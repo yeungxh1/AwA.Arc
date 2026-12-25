@@ -12,6 +12,7 @@
     <ProjectReference Include="../../src/AwA.Arc.Special/AwA.Arc.Special.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.Special.Ai/AwA.Arc.Special.Ai.csproj" />
     <PackageReference Include="AwAUI.UI" />
+    <PackageReference Include="AwAUI.Headless" />
     <PackageReference Include="AwAUI.Render" />
     <PackageReference Include="AwAUI.Text" />
     <PackageReference Include="AwAUI.Imaging" />
