@@ -1238,7 +1238,7 @@ internal sealed class TicketRouterRowEngine
         var box = new Rect(0.5f, 0.5f, bounds.Width - 1f, bounds.Height - 1f);
         var rr = new RoundRect(box, TicketRouterTokens.RowCornerRadius);
         dc.FillRoundRect(rr, tokens.Surface.WithAlpha(tokens.Surface.A * enterAlpha));
-        dc.StrokeRoundRect(rr, tokens.BorderSubtle.WithAlpha(enterAlpha), new Stroke(1f));
+        dc.StrokeRoundRect(rr, tokens.BorderSubtle.WithAlpha(tokens.BorderSubtle.A * enterAlpha), new Stroke(1f));
 
         if (HighlightOpacity > 0.005)
         {
@@ -1252,18 +1252,18 @@ internal sealed class TicketRouterRowEngine
 
         if (_isReview)
         {
-            dc.FillCircle(new Point(avX + avSize * 0.5f, cy), avSize * 0.5f, tokens.WarningSubtle.WithAlpha(enterAlpha));
-            icons.Draw(dc, ArcIcons.CircleHelp, new Rect(avX + (avSize - 13f) * 0.5f, cy - 6.5f, 13f, 13f), tokens.Warning.WithAlpha(enterAlpha));
+            dc.FillCircle(new Point(avX + avSize * 0.5f, cy), avSize * 0.5f, tokens.WarningSubtle.WithAlpha(tokens.WarningSubtle.A * enterAlpha));
+            icons.Draw(dc, ArcIcons.CircleHelp, new Rect(avX + (avSize - 13f) * 0.5f, cy - 6.5f, 13f, 13f), tokens.Warning.WithAlpha(tokens.Warning.A * enterAlpha));
         }
         else
         {
-            dc.FillCircle(new Point(avX + avSize * 0.5f, cy), avSize * 0.5f, tokens.AccentSubtle.WithAlpha(enterAlpha));
+            dc.FillCircle(new Point(avX + avSize * 0.5f, cy), avSize * 0.5f, tokens.AccentSubtle.WithAlpha(tokens.AccentSubtle.A * enterAlpha));
             if (engine is not null)
             {
                 string initials = TicketRouterTokens.Initials(_ticket.Assignee);
                 TicketRouterStatusEngine.DrawSingleLine(
                     dc, engine, initials, avX, cy, avSize,
-                    9.5f, FontWeight.SemiBold, tokens.AccentStrong.WithAlpha(enterAlpha), TextAlign.Center);
+                    9.5f, FontWeight.SemiBold, tokens.AccentStrong.WithAlpha(tokens.AccentStrong.A * enterAlpha), TextAlign.Center);
             }
         }
 

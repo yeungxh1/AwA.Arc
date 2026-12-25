@@ -58,6 +58,9 @@ internal static class ArcSpecialAiParts
     internal static Color WithAlpha(Color c, float alpha)
         => new(c.R, c.G, c.B, Math.Clamp(alpha, 0f, 1f));
 
+    internal static Color ScaleAlpha(Color c, float opacity)
+        => new(c.R, c.G, c.B, Math.Clamp(c.A * opacity, 0f, 1f));
+
     internal static Color SeriesColor(ArcDesignTokens tokens, int index, Color? explicitColor = null)
     {
         if (explicitColor.HasValue) return explicitColor.Value;

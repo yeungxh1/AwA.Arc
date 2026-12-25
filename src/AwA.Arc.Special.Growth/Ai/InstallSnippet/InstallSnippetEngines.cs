@@ -681,7 +681,7 @@ internal sealed class InstallSnippetCodeEngine
 
         if (tint > 0.005f)
         {
-            Color bg = ArcSpecialAiParts.WithAlpha(tokens.AccentSubtle, tint * alpha);
+            Color bg = ArcSpecialAiParts.ScaleAlpha(tokens.AccentSubtle, tint * alpha);
             dc.FillRoundRect(new RoundRect(new Rect(x - 2f, y + 1f, width + 4f, lineH - 2f), 4f), bg);
         }
 

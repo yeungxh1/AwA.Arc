@@ -543,8 +543,8 @@ internal sealed class StarterPromptsCardEngine
         var markRect = new Rect(innerX, innerY + riseY, markSize, markSize);
 
         Color markBg = hasApp
-            ? ArcSpecialAiParts.WithAlpha(tokens.AccentSubtle, alpha)
-            : ArcSpecialAiParts.WithAlpha(tokens.SurfaceMuted, alpha);
+            ? ArcSpecialAiParts.ScaleAlpha(tokens.AccentSubtle, alpha)
+            : ArcSpecialAiParts.ScaleAlpha(tokens.SurfaceMuted, alpha);
         dc.FillRoundRect(new RoundRect(markRect, StarterPromptsToken.MarkCornerRadius), markBg);
 
         SvgDocument? markDoc = hasApp
