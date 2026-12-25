@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Numerics;
 using AwA.Arc.Motion;
 using AwAUI;
+using AwAUI.Css;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
 using AwAUI.Svg;
@@ -448,6 +449,14 @@ internal sealed class ToolCallTextEngine
     public FontWeight FontWeight { get; set; } = FontWeight.Normal;
     public bool Tabular { get; set; }
     public bool AlignRight { get; set; }
+
+    public void ApplyStyle(ComputedStyle? style, string sizeVar, string lineHeightVar, float defaultSize, float defaultLineHeight)
+    {
+        float fs = SpecialAiCssMetrics.ResolveFontSize(style, sizeVar, defaultSize);
+        float lh = SpecialAiCssMetrics.ResolveLineHeight(style, lineHeightVar, fs, defaultSize, defaultLineHeight);
+        if (MathF.Abs(FontSize - fs) > 0.05f) FontSize = fs;
+        if (MathF.Abs(LineHeight - lh) > 0.05f) LineHeight = lh;
+    }
 
     /// <summary>Exact TKCode.Arc band center: <c>t * width + (2t - 1) * 2.2 * em</c>.</summary>
     public static double BandCenter(double t, double width, double em)
@@ -951,9 +960,10 @@ internal sealed class ToolCallChevronEngine
         return dirty;
     }
 
-    public void Paint(DrawingContext dc, Size bounds, ArcDesignTokens tokens, ToolCallIconCache icons, float iconSize = 16f)
+    public void Paint(DrawingContext dc, Size bounds, ArcDesignTokens tokens, ToolCallIconCache icons, float iconSize = 0f)
     {
         if (bounds.Width <= 0.5f || bounds.Height <= 0.5f) return;
+        float resolvedSize = iconSize > 0.5f ? iconSize : MathF.Min(bounds.Width, bounds.Height);
         Color color = _hover <= 0.001
             ? tokens.TextMuted
             : _hover >= 0.999
@@ -967,7 +977,7 @@ internal sealed class ToolCallChevronEngine
         {
             dc.Transform(Matrix3x2.CreateRotation((float)(_angle.Value * Math.PI / 180.0)));
         }
-        icons.Draw(dc, ArcIcons.ChevronDown, new Rect(-iconSize * 0.5f, -iconSize * 0.5f, iconSize, iconSize), color);
+        icons.Draw(dc, ArcIcons.ChevronDown, new Rect(-resolvedSize * 0.5f, -resolvedSize * 0.5f, resolvedSize, resolvedSize), color);
         dc.Restore();
     }
 }
@@ -1200,19 +1210,34 @@ internal sealed class ToolCallMetaEngine
         return dirty;
     }
 
-    public Size Measure(TextEngine engine)
+    private float _fontSize = ToolCallTokens.MetaFontSize;
+    private float _lineHeight = ToolCallTokens.MetaLineHeight;
+    private float _cachedFontSize;
+    private float _cachedLineHeight;
+
+    public void ApplyStyle(ComputedStyle? style)
     {
+        float fs = SpecialAiCssMetrics.ResolveFontSize(style, "--arc-tool-call-meta-size", ToolCallTokens.MetaFontSize);
+        float lh = SpecialAiCssMetrics.ResolveLineHeight(style, "--arc-tool-call-meta-line-height", fs, ToolCallTokens.MetaFontSize, ToolCallTokens.MetaLineHeight);
+        if (MathF.Abs(_fontSize - fs) > 0.05f) _fontSize = fs;
+        if (MathF.Abs(_lineHeight - lh) > 0.05f) _lineHeight = lh;
+    }
+
+    public Size Measure(TextEngine engine, ComputedStyle? style = null)
+    {
+        if (style is not null) ApplyStyle(style);
         string? text = DisplayedText;
         if (string.IsNullOrEmpty(text))
         {
-            return new Size(0f, ToolCallTokens.MetaLineHeight);
+            return new Size(0f, _lineHeight);
         }
         var layout = EnsureLayout(engine, text);
-        return new Size(MathF.Ceiling(layout.Width), ToolCallTokens.MetaLineHeight);
+        return new Size(MathF.Ceiling(layout.Width), _lineHeight);
     }
 
-    public void Paint(DrawingContext dc, TextEngine engine, Size bounds, ArcDesignTokens tokens)
+    public void Paint(DrawingContext dc, TextEngine engine, Size bounds, ArcDesignTokens tokens, ComputedStyle? style = null)
     {
+        if (style is not null) ApplyStyle(style);
         string? text = DisplayedText;
         if (string.IsNullOrEmpty(text) || _opacity <= 0.002)
         {
@@ -1227,17 +1252,21 @@ internal sealed class ToolCallMetaEngine
 
     private TextLayout EnsureLayout(TextEngine engine, string text)
     {
-        if (_layout is not null && ReferenceEquals(_engine, engine) && string.Equals(_cachedText, text, StringComparison.Ordinal))
+        if (_layout is not null
+            && ReferenceEquals(_engine, engine)
+            && string.Equals(_cachedText, text, StringComparison.Ordinal)
+            && MathF.Abs(_cachedFontSize - _fontSize) <= 0.05f
+            && MathF.Abs(_cachedLineHeight - _lineHeight) <= 0.05f)
         {
             return _layout;
         }
         var style = new TextStyle
         {
             FontFamilies = ToolCallTokens.UiFonts,
-            FontSize = ToolCallTokens.MetaFontSize,
+            FontSize = _fontSize,
             FontWeight = FontWeight.Normal,
             Color = Color.Black,
-            LineHeight = new LineHeight(new PixelLineHeight(ToolCallTokens.MetaLineHeight)),
+            LineHeight = new LineHeight(new PixelLineHeight(_lineHeight)),
             Features = s_tabular,
         };
         var para = new ParagraphStyle
@@ -1249,6 +1278,8 @@ internal sealed class ToolCallMetaEngine
         _layout = engine.CreateLayout(text, para, float.PositiveInfinity);
         _engine = engine;
         _cachedText = text;
+        _cachedFontSize = _fontSize;
+        _cachedLineHeight = _lineHeight;
         return _layout;
     }
 }
@@ -1315,25 +1346,31 @@ internal sealed class ToolCallMarkStackEngine
         return MathF.Max(0f, width);
     }
 
-    public bool SetMarks(IReadOnlyList<ToolCallItem> items, ArcMotionLevel level, bool animate)
+    public bool SetMarks(
+        IReadOnlyList<ToolCallItem> items,
+        ArcMotionLevel level,
+        bool animate,
+        int maxDiscs = ToolCallTokens.MarkStackMaxDiscs)
     {
-        var wanted = new List<(string Key, ToolCallItem Item)>(ToolCallTokens.MarkStackMaxDiscs);
-        for (int i = 0; i < items.Count; i++)
+        int cap = Math.Max(0, maxDiscs);
+        var wanted = new List<(string Key, ToolCallItem Item, SvgDocument ResolvedMark)>(Math.Min(cap, 8));
+        for (int i = 0; i < items.Count && wanted.Count < cap; i++)
         {
             var item = items[i];
             string key = string.IsNullOrEmpty(item.ToolName) ? "#" + item.Id : item.ToolName;
+            SvgDocument resolvedMark = item.ToolMark ?? ArcIcons.Wrench;
             bool exists = false;
             for (int w = 0; w < wanted.Count; w++)
             {
-                if (string.Equals(wanted[w].Key, key, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(wanted[w].Key, key, StringComparison.OrdinalIgnoreCase)
+                    || (ReferenceEquals(wanted[w].ResolvedMark, resolvedMark) && Nullable.Equals(wanted[w].Item.ToolMarkColor, item.ToolMarkColor)))
                 {
                     exists = true;
                     break;
                 }
             }
             if (exists) continue;
-            wanted.Add((key, item));
-            if (wanted.Count == ToolCallTokens.MarkStackMaxDiscs) break;
+            wanted.Add((key, item, resolvedMark));
         }
 
         bool changed = false;
@@ -1358,7 +1395,7 @@ internal sealed class ToolCallMarkStackEngine
         bool grow = animate && level == ArcMotionLevel.Full;
         for (int i = 0; i < wanted.Count; i++)
         {
-            var (key, item) = wanted[i];
+            var (key, item, _) = wanted[i];
             int idx = -1;
             for (int d = 0; d < _discs.Count; d++)
             {
@@ -1444,21 +1481,37 @@ internal sealed class ToolCallMarkStackEngine
         return dirty;
     }
 
-    public Size Measure() => _discs.Count == 0
-        ? new Size(0f, ToolCallTokens.MarkStackDiscSize)
-        : new Size(CurrentWidth(), ToolCallTokens.MarkStackDiscSize);
+    public Size Measure(ComputedStyle? style = null)
+    {
+        float discSize = ResolveDiscSize(style);
+        float overlap = discSize * (ToolCallTokens.MarkStackOverlap / ToolCallTokens.MarkStackDiscSize);
+        if (_discs.Count == 0)
+        {
+            return new Size(0f, discSize);
+        }
+        float width = 0f;
+        for (int i = 0; i < _discs.Count; i++)
+        {
+            float p = (float)Math.Clamp(_discs[i].Progress.Value, 0.0, 1.2);
+            width += i == 0 ? discSize * p : (discSize - overlap) * p;
+        }
+        return new Size(MathF.Max(0f, width), discSize);
+    }
 
-    public void Paint(DrawingContext dc, Size bounds, ArcDesignTokens tokens, ToolCallIconCache icons)
+    public void Paint(DrawingContext dc, Size bounds, ArcDesignTokens tokens, ToolCallIconCache icons, ComputedStyle? style = null)
     {
         if (_discs.Count == 0) return;
+        float discSize = ResolveDiscSize(style);
+        float overlap = discSize * (ToolCallTokens.MarkStackOverlap / ToolCallTokens.MarkStackDiscSize);
+        float baseMarkSize = ResolveDiscMarkSize(style, discSize);
         float cy = bounds.Height * 0.5f;
         float x = 0f;
         for (int i = 0; i < _discs.Count; i++)
         {
             var disc = _discs[i];
             float p = (float)Math.Clamp(disc.Progress.Value, 0.0, 1.2);
-            float left = i == 0 ? x : x - ToolCallTokens.MarkStackOverlap * p;
-            float slot = ToolCallTokens.MarkStackDiscSize * p;
+            float left = i == 0 ? x : x - overlap * p;
+            float slot = discSize * p;
             x = left + slot;
 
             float alpha = (float)Math.Clamp(disc.Fade, 0.0, 1.0);
@@ -1466,22 +1519,44 @@ internal sealed class ToolCallMarkStackEngine
 
             float scale = 0.6f + 0.4f * p;
             var center = new Point(left + slot * 0.5f, cy);
-            float r = ToolCallTokens.MarkStackDiscSize * 0.5f * scale;
+            float r = discSize * 0.5f * scale;
 
-            // Outer Surface cutout ring -> 1px Border ring -> Surface fill -> centered 12px tool mark
+            // Outer Surface cutout ring -> 1px Border ring -> Surface fill -> centered tool mark
             dc.FillCircle(center, r + 2f * scale, ArcSpecialAiParts.WithAlpha(tokens.Surface, tokens.Surface.A * alpha));
             dc.FillCircle(center, r + 1f * scale, ArcSpecialAiParts.WithAlpha(tokens.Border, tokens.Border.A * alpha));
             dc.FillCircle(center, r, ArcSpecialAiParts.WithAlpha(tokens.Surface, tokens.Surface.A * alpha));
 
             var mark = disc.Mark ?? ArcIcons.Wrench;
             var markColor = disc.Color ?? tokens.Foreground;
-            float markSize = ToolCallTokens.MarkStackMarkSize * scale;
+            float markSize = baseMarkSize * scale;
             icons.Draw(
                 dc,
                 mark,
                 new Rect(center.X - markSize * 0.5f, center.Y - markSize * 0.5f, markSize, markSize),
                 ArcSpecialAiParts.WithAlpha(markColor, markColor.A * alpha));
         }
+    }
+
+    private static float ResolveDiscSize(ComputedStyle? style)
+    {
+        if (SpecialAiCssMetrics.TryResolveLengthVar(style, "--arc-tool-call-disc-size", out float explicitDisc))
+        {
+            return explicitDisc;
+        }
+        if (SpecialAiCssMetrics.TryResolveLengthVar(style, "--arc-tool-call-icon-size", out float iconSize))
+        {
+            return MathF.Max(12f, iconSize * (ToolCallTokens.MarkStackDiscSize / ToolCallTokens.HeadCell));
+        }
+        return ToolCallTokens.MarkStackDiscSize;
+    }
+
+    private static float ResolveDiscMarkSize(ComputedStyle? style, float discSize)
+    {
+        if (SpecialAiCssMetrics.TryResolveLengthVar(style, "--arc-tool-call-disc-icon-size", out float explicitMark))
+        {
+            return explicitMark;
+        }
+        return discSize * (ToolCallTokens.MarkStackMarkSize / ToolCallTokens.MarkStackDiscSize);
     }
 }
 

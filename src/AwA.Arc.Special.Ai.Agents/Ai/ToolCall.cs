@@ -169,9 +169,13 @@ public sealed partial class ToolCall : Component
         _stepFrameAction = StepFrame;
         _onThemeChanged = HandleThemeChanged;
         _paintBackdrop = PaintBackdropSurface;
-        _measureTitle = ctx => _titleEngine.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _measureTitle = ctx =>
+        {
+            _titleEngine.ApplyStyle(ctx.Style, "--arc-tool-call-title-size", "--arc-tool-call-title-line-height", ToolCallTokens.TitleFontSize, ToolCallTokens.TitleLineHeight);
+            return _titleEngine.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        };
         _paintTitle = PaintTitleSurface;
-        _measureMeta = ctx => _metaEngine.Measure(ctx.TextEngine);
+        _measureMeta = ctx => _metaEngine.Measure(ctx.TextEngine, ctx.Style);
         _paintMeta = PaintMetaSurface;
         _paintStatus = PaintStatusSurface;
         _paintChevron = PaintChevronSurface;
@@ -323,6 +327,13 @@ public sealed partial class ToolCall : Component
         get => _managedActions;
         set => _managedActions = value;
     }
+
+    /// <summary>
+    /// Controls whether the inline <c>Retry</c> button is shown on <see cref="ToolCallStatus.Error"/>.
+    /// When <c>null</c> (default), standalone <see cref="ToolCall"/> shows Retry, while managed rows inside
+    /// <see cref="ToolCallGroup"/> only show Retry when a retry handler or simulation is present.
+    /// </summary>
+    public bool? ShowRetry { get; set; }
 
     /// <summary>Optional per-instance motion override (defaults to <see cref="ArcThemeManager.MotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride
@@ -561,10 +572,10 @@ public sealed partial class ToolCall : Component
         };
         backdrop.Attributes["aria-hidden"] = "true";
 
-        // 2. Head row: Mark (16) | Title (shimmer/swap surface) | Meta (tabular surface) / Actions | Status (16) | Chevron (16)
+        // 2. Head row: Mark | Title (shimmer/swap surface) | Meta (tabular surface) / Actions | Status | Chevron
         var markNode = ArcSpecialAiParts.Glyph(
             empty ? ArcIcons.Wrench : (item.ToolMark ?? ArcIcons.Wrench),
-            ArcSpecialAiParts.Cn("size-4 shrink-0 pointer-events-none", empty || status == ToolCallStatus.Denied ? "text-muted" : "text-foreground"));
+            ArcSpecialAiParts.Cn("shrink-0 pointer-events-none", empty || status == ToolCallStatus.Denied ? "text-muted" : "text-foreground"));
         if (!empty && item.ToolMarkColor is { } markColor)
         {
             markNode.Style = "color:" + ArcSpecialAiParts.CssColor(markColor) + ";";
@@ -592,26 +603,35 @@ public sealed partial class ToolCall : Component
         var statusSurface = new DrawingSurface(_paintStatus)
         {
             Ref = _statusSurfaceRef,
-            Measure = static _ => new Size(ToolCallTokens.HeadCell, ToolCallTokens.HeadCell),
+            Measure = static ctx =>
+            {
+                float sz = SpecialAiCssMetrics.ResolveIconSize(ctx.Style, "--arc-tool-call-icon-size", ToolCallTokens.HeadCell);
+                return new Size(sz, sz);
+            },
             ClipToBounds = false,
             Role = Role.Image,
             AriaLabel = empty ? string.Empty : ToolCallFormat.StatusWords(item, labels, status),
-            Class = empty ? "hidden" : "block size-4 shrink-0 select-none pointer-events-none",
+            Class = empty ? "hidden" : "block shrink-0 select-none pointer-events-none",
         };
         statusSurface.Attributes["data-slot"] = "arc-tool-call-status";
 
         var chevronSurface = new DrawingSurface(_paintChevron)
         {
             Ref = _chevronSurfaceRef,
-            Measure = static _ => new Size(ToolCallTokens.HeadCell, ToolCallTokens.HeadCell),
+            Measure = static ctx =>
+            {
+                float sz = SpecialAiCssMetrics.ResolveIconSize(ctx.Style, "--arc-tool-call-chevron-size", ToolCallTokens.HeadCell, "--arc-tool-call-icon-size");
+                return new Size(sz, sz);
+            },
             ClipToBounds = false,
-            Class = empty ? "hidden" : "block size-4 shrink-0 select-none pointer-events-none",
+            Class = empty ? "hidden" : "block shrink-0 select-none pointer-events-none",
         };
         chevronSurface.Attributes["aria-hidden"] = "true";
         chevronSurface.Attributes["data-slot"] = "arc-tool-call-chevron";
 
         // Inline action buttons (Retry / Deny + Allow) rendered only for Error / Approval
-        Node? actionsNode = !empty && ToolCallFormat.ShowsActions(status)
+        bool showRetryAction = ShowRetry ?? (!_managedActions || OnRetry is not null);
+        Node? actionsNode = !empty && ToolCallFormat.ShowsActions(status) && (status != ToolCallStatus.Error || showRetryAction)
             ? BuildActionsNode(item, status, labels)
             : null;
 
@@ -1636,16 +1656,19 @@ public sealed partial class ToolCall : Component
         => _backdropEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
 
     private void PaintTitleSurface(DrawingSurfacePaintContext ctx)
-        => _titleEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens().TextMuted, EffectiveMotionLevel);
+    {
+        _titleEngine.ApplyStyle(ctx.Style, "--arc-tool-call-title-size", "--arc-tool-call-title-line-height", ToolCallTokens.TitleFontSize, ToolCallTokens.TitleLineHeight);
+        _titleEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens().TextMuted, EffectiveMotionLevel);
+    }
 
     private void PaintMetaSurface(DrawingSurfacePaintContext ctx)
-        => _metaEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        => _metaEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), ctx.Style);
 
     private void PaintStatusSurface(DrawingSurfacePaintContext ctx)
         => _statusEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel, _icons);
 
     private void PaintChevronSurface(DrawingSurfacePaintContext ctx)
-        => _chevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons, 16f);
+        => _chevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons);
 
     private void PaintFoldChevronSurface(DrawingSurfacePaintContext ctx)
         => _foldChevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons, 14f);

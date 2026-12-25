@@ -59,6 +59,54 @@
   .arc-ai-pulse {
     animation: arc-ai-pulse 1.6s ease-in-out infinite;
   }
+
+  [data-slot="arc-tool-call"],
+  [data-slot="arc-tool-call-group"],
+  [data-slot="arc-reasoning-block"] {
+    font-size: 14px;
+  }
+
+  [data-slot="arc-tool-call-meta"],
+  [data-slot="arc-tool-call-group-meta"],
+  [data-slot="arc-reasoning-block-footer-status"] {
+    font-size: 12px;
+  }
+
+  [data-slot="arc-reasoning-block-preview-text"],
+  [data-slot="arc-reasoning-block-steps"],
+  [data-slot="arc-reasoning-block-error"] {
+    font-size: 13px;
+  }
+
+  [data-slot="arc-tool-call-mark"],
+  [data-slot="arc-tool-call-status"] {
+    width: var(--arc-tool-call-icon-size, 16px);
+    height: var(--arc-tool-call-icon-size, 16px);
+  }
+
+  [data-slot="arc-tool-call-chevron"],
+  [data-slot="arc-tool-call-group-chevron"] {
+    width: var(--arc-tool-call-chevron-size, var(--arc-tool-call-icon-size, 16px));
+    height: var(--arc-tool-call-chevron-size, var(--arc-tool-call-icon-size, 16px));
+  }
+
+  [data-slot="arc-tool-call-group-header"] {
+    height: var(--arc-tool-call-head-height, 40px);
+  }
+
+  [data-slot="arc-reasoning-block-mark"] {
+    width: var(--arc-reasoning-mark-size, 18px);
+    height: var(--arc-reasoning-mark-size, 18px);
+  }
+
+  [data-slot="arc-reasoning-block-chevron"] {
+    width: var(--arc-reasoning-chevron-size, 16px);
+    height: var(--arc-reasoning-chevron-size, 16px);
+  }
+
+  [data-slot="arc-reasoning-block-head"] {
+    height: var(--arc-reasoning-head-height, 44px);
+  }
 }
 
 [data-arc-motion=reduced] .arc-ai-pulse,
