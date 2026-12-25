@@ -196,6 +196,13 @@ public static class TableTokens
         public readonly ArcDesignTokens Tokens = tokens;
         public readonly TablePalette Palette = palette;
     }
+
+    /// <summary>
+    /// Returns a translucent overlay tint for sorted column cells so row inset focus rings,
+    /// striping, selection wash, and hover states remain visible and unbroken.
+    /// </summary>
+    public static string SortedColumnOverlayCss(TablePalette palette)
+        => Oklch.ToCssHex(Oklch.WithAlpha(palette.Foreground, palette.IsDark ? 0.045 : 0.03));
 }
 
 /// <summary>Resolved OKLCH color palette and pre-formatted CSS hex values for <see cref="Table"/>.</summary>

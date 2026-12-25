@@ -93,6 +93,8 @@ public static class TableValues
     /// <summary>
     /// Compares two cell values for table sorting with stability tie-breaker and empty-values-last
     /// in both ascending and descending directions (matching <c>TKCode.Arc</c>).
+    /// When <paramref name="customComparer"/> is provided, it receives empty values as <see cref="string.Empty"/>
+    /// directly so callers can implement custom empty ordering such as <c>NULLS FIRST</c>.
     /// </summary>
     public static int CompareForSort(
         string? left,
@@ -102,16 +104,25 @@ public static class TableValues
         bool descending,
         Func<string, string, int>? customComparer = null)
     {
-        bool emptyLeft = IsEmpty(left);
-        bool emptyRight = IsEmpty(right);
-        if (emptyLeft || emptyRight)
+        int cmp;
+        if (customComparer is not null)
         {
-            return emptyLeft == emptyRight
-                ? leftOriginalIndex.CompareTo(rightOriginalIndex)
-                : emptyLeft ? 1 : -1;
+            cmp = customComparer(left ?? string.Empty, right ?? string.Empty);
+        }
+        else
+        {
+            bool emptyLeft = IsEmpty(left);
+            bool emptyRight = IsEmpty(right);
+            if (emptyLeft || emptyRight)
+            {
+                return emptyLeft == emptyRight
+                    ? leftOriginalIndex.CompareTo(rightOriginalIndex)
+                    : emptyLeft ? 1 : -1;
+            }
+
+            cmp = Compare(left!, right!, null);
         }
 
-        int cmp = Compare(left!, right!, customComparer);
         if (descending)
         {
             cmp = -cmp;
@@ -226,6 +237,7 @@ internal sealed class TableViewIndex
     private Func<string, string, int>? _cachedComparer;
     private string? _cachedFilterQuery;
     private Func<TableRow, bool>? _cachedFilterPredicate;
+    private bool _cachedSkipSort;
 
     private int[] _order = [];
     private int[] _positionBySource = [];
@@ -244,7 +256,8 @@ internal sealed class TableViewIndex
         TableSortDirection sortDirection,
         Func<string, string, int>? customComparer,
         string? filterQuery,
-        Func<TableRow, bool>? filterPredicate)
+        Func<TableRow, bool>? filterPredicate,
+        bool skipSort = false)
     {
         bool sameInputs =
             ReferenceEquals(_cachedRows, rows) &&
@@ -253,7 +266,8 @@ internal sealed class TableViewIndex
             _cachedSortDirection == sortDirection &&
             ReferenceEquals(_cachedComparer, customComparer) &&
             string.Equals(_cachedFilterQuery, filterQuery, StringComparison.Ordinal) &&
-            ReferenceEquals(_cachedFilterPredicate, filterPredicate);
+            ReferenceEquals(_cachedFilterPredicate, filterPredicate) &&
+            _cachedSkipSort == skipSort;
 
         if (sameInputs)
         {
@@ -267,6 +281,7 @@ internal sealed class TableViewIndex
         _cachedComparer = customComparer;
         _cachedFilterQuery = filterQuery;
         _cachedFilterPredicate = filterPredicate;
+        _cachedSkipSort = skipSort;
 
         int sourceCount = rows.Count;
         _sourceIndexById.Clear();
@@ -309,7 +324,7 @@ internal sealed class TableViewIndex
             order = matched.ToArray();
         }
 
-        if (!string.IsNullOrEmpty(sortKey) && sortDirection != TableSortDirection.None && order.Length > 1)
+        if (!skipSort && !string.IsNullOrEmpty(sortKey) && sortDirection != TableSortDirection.None && order.Length > 1)
         {
             string key = sortKey;
             bool desc = sortDirection == TableSortDirection.Descending;
