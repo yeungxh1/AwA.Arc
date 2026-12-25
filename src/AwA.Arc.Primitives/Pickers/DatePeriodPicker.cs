@@ -154,6 +154,8 @@ public sealed partial class DatePeriodPicker : Component
     private State<bool> _open => field ??= new(false);
     private readonly State<int> _viewYear;
     private State<int> _focusedIndex => field ??= new(0);
+    private DatePeriod? _selectedPeriod;
+    private bool _selectedPeriodAssigned;
 
     public DatePeriodPicker()
     {
@@ -161,8 +163,19 @@ public sealed partial class DatePeriodPicker : Component
             SelectedPeriod?.Year ?? DefaultPeriod?.Year ?? DateOnly.FromDateTime(DateTime.Today).Year);
     }
 
-    /// <summary>Controlled selected period.</summary>
-    public DatePeriod? SelectedPeriod { get; set; }
+    /// <summary>Controlled selected period. Explicitly assigning <c>null</c> keeps controlled mode and clears selection.</summary>
+    public DatePeriod? SelectedPeriod
+    {
+        get => _selectedPeriod;
+        set
+        {
+            _selectedPeriod = value;
+            _selectedPeriodAssigned = true;
+        }
+    }
+
+    /// <summary>Optional explicit override for controlled mode.</summary>
+    public bool? IsControlled { get; set; }
 
     /// <summary>Initial period when uncontrolled.</summary>
     public DatePeriod? DefaultPeriod { get; set; }
@@ -226,9 +239,66 @@ public sealed partial class DatePeriodPicker : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    protected override bool PropsEqual(Component other) =>
+        other is DatePeriodPicker o
+        && _selectedPeriod == o._selectedPeriod
+        && _selectedPeriodAssigned == o._selectedPeriodAssigned
+        && IsControlled == o.IsControlled
+        && DefaultPeriod == o.DefaultPeriod
+        && Equals(SelectedPeriodChanged, o.SelectedPeriodChanged)
+        && Granularity == o.Granularity
+        && DefaultGranularity == o.DefaultGranularity
+        && Equals(GranularityChanged, o.GranularityChanged)
+        && Equals(AllowedGranularities, o.AllowedGranularities)
+        && FiscalYearStartMonth == o.FiscalYearStartMonth
+        && Equals(Presets, o.Presets)
+        && ShowPresets == o.ShowPresets
+        && Equals(DisabledPeriods, o.DisabledPeriods)
+        && Equals(IsPeriodDisabled, o.IsPeriodDisabled)
+        && Equals(ClosedPeriods, o.ClosedPeriods)
+        && AllowClosedPeriods == o.AllowClosedPeriods
+        && MinYear == o.MinYear
+        && MaxYear == o.MaxYear
+        && ShowDateRangePreview == o.ShowDateRangePreview
+        && string.Equals(Placeholder, o.Placeholder, StringComparison.Ordinal)
+        && Size == o.Size
+        && Disabled == o.Disabled
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (DatePeriodPicker)other;
+        _selectedPeriod = o._selectedPeriod;
+        _selectedPeriodAssigned = o._selectedPeriodAssigned;
+        IsControlled = o.IsControlled;
+        DefaultPeriod = o.DefaultPeriod;
+        SelectedPeriodChanged = o.SelectedPeriodChanged;
+        Granularity = o.Granularity;
+        DefaultGranularity = o.DefaultGranularity;
+        GranularityChanged = o.GranularityChanged;
+        AllowedGranularities = o.AllowedGranularities;
+        FiscalYearStartMonth = o.FiscalYearStartMonth;
+        Presets = o.Presets;
+        ShowPresets = o.ShowPresets;
+        DisabledPeriods = o.DisabledPeriods;
+        IsPeriodDisabled = o.IsPeriodDisabled;
+        ClosedPeriods = o.ClosedPeriods;
+        AllowClosedPeriods = o.AllowClosedPeriods;
+        MinYear = o.MinYear;
+        MaxYear = o.MaxYear;
+        ShowDateRangePreview = o.ShowDateRangePreview;
+        Placeholder = o.Placeholder;
+        Size = o.Size;
+        Disabled = o.Disabled;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
+
     protected override Node Build()
     {
-        var applied = _selected.Sync(SelectedPeriod.HasValue, SelectedPeriod, DefaultPeriod, SelectedPeriodChanged);
+        bool controlled = IsControlled ?? (_selectedPeriodAssigned || _selectedPeriod.HasValue || _selected.IsControlled);
+        var applied = _selected.Sync(controlled, _selectedPeriod, DefaultPeriod, SelectedPeriodChanged);
         var granularity = _granularity.Sync(Granularity.HasValue, Granularity ?? DefaultGranularity, DefaultGranularity, GranularityChanged);
         var allowed = AllowedGranularities is { Count: > 0 } a ? a : s_defaultGranularities;
         if (!ContainsGranularity(allowed, granularity))

@@ -77,6 +77,8 @@ public sealed partial class DateRangePicker : Component
     private List<Ref<Element>> _dayRefPool => field ??= new(84);
     private DateOnly? _hoverDay;
     private int _buildCount;
+    private DateRange? _selectedRange;
+    private bool _selectedRangeAssigned;
 
     internal int BuildCount => _buildCount;
 
@@ -85,8 +87,19 @@ public sealed partial class DateRangePicker : Component
         _viewMonth = new State<DateOnly>(() => FirstOfMonth(SelectedRange?.Start ?? DefaultRange?.Start ?? DateOnly.FromDateTime(DateTime.Today)));
     }
 
-    /// <summary>Controlled applied range. Leave null for uncontrolled mode.</summary>
-    public DateRange? SelectedRange { get; set; }
+    /// <summary>Controlled applied range. Explicitly assigning <c>null</c> keeps controlled mode and clears selection.</summary>
+    public DateRange? SelectedRange
+    {
+        get => _selectedRange;
+        set
+        {
+            _selectedRange = value;
+            _selectedRangeAssigned = true;
+        }
+    }
+
+    /// <summary>Optional explicit override for controlled mode.</summary>
+    public bool? IsControlled { get; set; }
 
     /// <summary>Initial range when uncontrolled.</summary>
     public DateRange? DefaultRange { get; set; }
@@ -141,10 +154,61 @@ public sealed partial class DateRangePicker : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    protected override bool PropsEqual(Component other) =>
+        other is DateRangePicker o
+        && _selectedRange == o._selectedRange
+        && _selectedRangeAssigned == o._selectedRangeAssigned
+        && IsControlled == o.IsControlled
+        && DefaultRange == o.DefaultRange
+        && Equals(SelectedRangeChanged, o.SelectedRangeChanged)
+        && Equals(Presets, o.Presets)
+        && ShowPresets == o.ShowPresets
+        && MonthCount == o.MonthCount
+        && MinDate == o.MinDate
+        && MaxDate == o.MaxDate
+        && MaxRangeDays == o.MaxRangeDays
+        && Equals(DisabledDates, o.DisabledDates)
+        && Equals(IsDateDisabled, o.IsDateDisabled)
+        && Equals(ClosedPeriods, o.ClosedPeriods)
+        && AllowClosedPeriods == o.AllowClosedPeriods
+        && string.Equals(Placeholder, o.Placeholder, StringComparison.Ordinal)
+        && string.Equals(Format, o.Format, StringComparison.Ordinal)
+        && Size == o.Size
+        && Disabled == o.Disabled
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (DateRangePicker)other;
+        _selectedRange = o._selectedRange;
+        _selectedRangeAssigned = o._selectedRangeAssigned;
+        IsControlled = o.IsControlled;
+        DefaultRange = o.DefaultRange;
+        SelectedRangeChanged = o.SelectedRangeChanged;
+        Presets = o.Presets;
+        ShowPresets = o.ShowPresets;
+        MonthCount = o.MonthCount;
+        MinDate = o.MinDate;
+        MaxDate = o.MaxDate;
+        MaxRangeDays = o.MaxRangeDays;
+        DisabledDates = o.DisabledDates;
+        IsDateDisabled = o.IsDateDisabled;
+        ClosedPeriods = o.ClosedPeriods;
+        AllowClosedPeriods = o.AllowClosedPeriods;
+        Placeholder = o.Placeholder;
+        Format = o.Format;
+        Size = o.Size;
+        Disabled = o.Disabled;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
+
     protected override Node Build()
     {
         _buildCount++;
-        var applied = _selected.Sync(SelectedRange.HasValue, SelectedRange, DefaultRange, SelectedRangeChanged);
+        bool controlled = IsControlled ?? (_selectedRangeAssigned || _selectedRange.HasValue || _selected.IsControlled);
+        var applied = _selected.Sync(controlled, _selectedRange, DefaultRange, SelectedRangeChanged);
         bool isOpen = !Disabled && _open.Value;
         var today = DateOnly.FromDateTime(DateTime.Today);
         var presets = Presets ?? DateRangePresets.Default;
