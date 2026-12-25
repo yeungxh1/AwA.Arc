@@ -181,14 +181,7 @@ public static class DonutChartMath
 
     /// <summary>Straight sRGB color interpolation matching <c>ChartPalette.Lerp</c>.</summary>
     public static Color LerpColor(Color a, Color b, double t)
-    {
-        t = Math.Clamp(t, 0.0, 1.0);
-        return Color.FromRgba(
-            (byte)Math.Round(a.R + (b.R - a.R) * t),
-            (byte)Math.Round(a.G + (b.G - a.G) * t),
-            (byte)Math.Round(a.B + (b.B - a.B) * t),
-            (byte)Math.Round(a.A + (b.A - a.A) * t));
-    }
+        => Color.Lerp(a, b, (float)Math.Clamp(t, 0.0, 1.0));
 
     /// <summary>Arc's standard ease-out curve approximating <c>cubic-bezier(0.2, 0, 0, 1)</c>.</summary>
     public static double EaseStandard(double t)

@@ -125,7 +125,7 @@ internal sealed class IllustrationRendererPalette
         {
             return c;
         }
-        return Oklch.WithAlpha(c, (c.A / 255.0) * clamped);
+        return Oklch.WithAlpha(c, c.A * clamped);
     }
 
     public static Stroke GetStroke(float thickness, bool dashed = false)

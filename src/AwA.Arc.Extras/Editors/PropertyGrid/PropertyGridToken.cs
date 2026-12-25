@@ -177,11 +177,15 @@ public static class PropertyGridTokens
 
     internal static string FormatCss(Color c)
     {
-        if (c.A >= 255)
+        byte r = (byte)Math.Clamp((int)MathF.Round(c.R * 255f), 0, 255);
+        byte g = (byte)Math.Clamp((int)MathF.Round(c.G * 255f), 0, 255);
+        byte b = (byte)Math.Clamp((int)MathF.Round(c.B * 255f), 0, 255);
+        float a = Math.Clamp(c.A, 0f, 1f);
+        if (a >= 0.999f)
         {
-            return string.Create(CultureInfo.InvariantCulture, $"rgb({c.R},{c.G},{c.B})");
+            return string.Create(CultureInfo.InvariantCulture, $"rgb({r},{g},{b})");
         }
-        double alpha = Math.Round(c.A / 255.0, 3);
-        return string.Create(CultureInfo.InvariantCulture, $"rgba({c.R},{c.G},{c.B},{alpha:0.###})");
+        double alpha = Math.Round(a, 3);
+        return string.Create(CultureInfo.InvariantCulture, $"rgba({r},{g},{b},{alpha:0.###})");
     }
 }

@@ -74,7 +74,7 @@ internal sealed class DonutChartRenderer
             float midRadius = (float)((geom.Outer + geom.Inner) * 0.5);
             float strokeWidth = (float)Math.Max(1.0, geom.Outer - geom.Inner);
             var trackPath = GetTrackPath(c, midRadius);
-            Color trackColor = Oklch.WithAlpha(tokens.SurfaceMuted, tokens.SurfaceMuted.A / 255.0 * trackAlpha);
+            Color trackColor = Oklch.WithAlpha(tokens.SurfaceMuted, tokens.SurfaceMuted.A * trackAlpha);
             dc.StrokePath(trackPath, trackColor, new Stroke(strokeWidth, StrokeCap.Butt, StrokeJoin.Round));
         }
 
@@ -134,7 +134,7 @@ internal sealed class DonutChartRenderer
             }
 
             Color baseColor = engine.SliceColor(item, tokens);
-            Color fill = alpha >= 0.999 ? baseColor : Oklch.WithAlpha(baseColor, (baseColor.A / 255.0) * alpha);
+            Color fill = alpha >= 0.999 ? baseColor : Oklch.WithAlpha(baseColor, baseColor.A * alpha);
 
             double dist = lift * DonutChartMath.Lift;
             if (dist > 0.005)
@@ -298,12 +298,12 @@ internal sealed class DonutChartRenderer
             double dotFillAlpha = (1.0 - hidden) * presence;
             if (dotFillAlpha > 0.005)
             {
-                dc.FillCircle(dotCenter, 4.25f, Oklch.WithAlpha(sliceColor, (sliceColor.A / 255.0) * dotFillAlpha));
+                dc.FillCircle(dotCenter, 4.25f, Oklch.WithAlpha(sliceColor, sliceColor.A * dotFillAlpha));
             }
             var dotPath = GetDotCirclePath();
             dc.Save();
             dc.Transform(Matrix3x2.CreateTranslation(dotCenter.X, dotCenter.Y));
-            dc.StrokePath(dotPath, Oklch.WithAlpha(sliceColor, (sliceColor.A / 255.0) * presence), s_dotStroke);
+            dc.StrokePath(dotPath, Oklch.WithAlpha(sliceColor, sliceColor.A * presence), s_dotStroke);
             dc.Restore();
 
             // 4. Right-aligned share (tabular Medium), value (tabular Regular), and left truncated label + members subtitle
@@ -438,7 +438,7 @@ internal sealed class DonutChartRenderer
         if (outAlpha > 0.01 && !string.IsNullOrEmpty(line.PreviousText))
         {
             float outOffset = (float)(-line.Direction * slidePx * p);
-            Color outColor = Oklch.WithAlpha(color, (color.A / 255.0) * outAlpha);
+            Color outColor = Oklch.WithAlpha(color, color.A * outAlpha);
             DrawCenteredText(dc, textEngine, line.PreviousText, centerX, slotTop + outOffset, maxWidth, slotHeight, fontSize, weight, tabular, display, outColor, scaleToFit);
         }
 
@@ -447,7 +447,7 @@ internal sealed class DonutChartRenderer
         if (inAlpha > 0.01 && !string.IsNullOrEmpty(line.CurrentText))
         {
             float inOffset = (float)(line.Direction * slidePx * (1.0 - p));
-            Color inColor = Oklch.WithAlpha(color, (color.A / 255.0) * inAlpha);
+            Color inColor = Oklch.WithAlpha(color, color.A * inAlpha);
             DrawCenteredText(dc, textEngine, line.CurrentText, centerX, slotTop + inOffset, maxWidth, slotHeight, fontSize, weight, tabular, display, inColor, scaleToFit);
         }
 
@@ -597,7 +597,7 @@ internal sealed class DonutChartRenderer
     }
 
     private static Color ApplyPresence(Color color, double presence)
-        => presence >= 0.999 ? color : Oklch.WithAlpha(color, (color.A / 255.0) * presence);
+        => presence >= 0.999 ? color : Oklch.WithAlpha(color, color.A * presence);
 
     private static float ResolveTypeXS(ArcDesignTokens tokens)
         => (float)(tokens.TypeXS > 0.0 ? tokens.TypeXS : 12.0);

@@ -141,18 +141,11 @@ public static class WaffleChartMath
 
     /// <summary>Multiplies a color's alpha channel by <paramref name="alpha"/>.</summary>
     public static Color WithAlpha(Color color, double alpha)
-        => Oklch.WithAlpha(color, color.A / 255.0 * Clamp(alpha, 0.0, 1.0));
+        => Oklch.WithAlpha(color, color.A * Clamp(alpha, 0.0, 1.0));
 
     /// <summary>Straight sRGB interpolation matching official TKCode.Arc <c>ChartsBMath.Lerp</c>.</summary>
     public static Color LerpSrgb(Color a, Color b, double t)
-    {
-        double u = Clamp(t, 0.0, 1.0);
-        return Color.FromRgba(
-            (byte)Math.Round(a.R + (b.R - a.R) * u),
-            (byte)Math.Round(a.G + (b.G - a.G) * u),
-            (byte)Math.Round(a.B + (b.B - a.B) * u),
-            (byte)Math.Round(a.A + (b.A - a.A) * u));
-    }
+        => Color.Lerp(a, b, (float)Clamp(t, 0.0, 1.0));
 
     /// <summary>Arc's default grouped number format (<c>#,0.#</c>, en-US).</summary>
     public static string Grouped(double value)
