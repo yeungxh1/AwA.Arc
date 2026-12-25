@@ -17,6 +17,13 @@ public sealed partial class CopyButton : Component
     public string Text { get; set; } = "";
     public string? Label { get; set; }
     public string? CopiedLabel { get; set; }
+    /// <summary>
+    /// Explicitly controls icon-only rendering. When <c>null</c> (default), renders icon-only if both
+    /// <see cref="Label"/> and <see cref="CopiedLabel"/> are null or empty; when <c>true</c>, omits the
+    /// text label even if <see cref="Label"/>/<see cref="CopiedLabel"/> are provided (using them for <c>aria-label</c>);
+    /// when <c>false</c>, renders a visible label using localized defaults (<c>arc.Common.Copy</c> / <c>arc.Common.Copied</c>).
+    /// </summary>
+    public bool? IconOnly { get; set; }
     public int ResetDelayMs { get; set; } = 1900;
     public ButtonVariant Variant { get; set; } = ButtonVariant.Secondary;
     public ControlSize Size { get; set; } = ControlSize.Small;
@@ -30,7 +37,9 @@ public sealed partial class CopyButton : Component
     {
         var tokens = ArcThemeManager.Tokens;
         bool copied = _copied.Value;
-        bool iconOnly = string.IsNullOrEmpty(Label) && string.IsNullOrEmpty(CopiedLabel);
+        bool iconOnly = IconOnly ?? (string.IsNullOrEmpty(Label) && string.IsNullOrEmpty(CopiedLabel));
+        string defaultCopy = ArcLocalization.Text(this, "arc.Common.Copy", "Copy");
+        string defaultCopied = ArcLocalization.Text(this, "arc.Common.Copied", "Copied");
 
         float checkSize = Size switch
         {
@@ -68,8 +77,8 @@ public sealed partial class CopyButton : Component
 
         if (!iconOnly)
         {
-            string idleText = Label ?? "";
-            string copiedText = CopiedLabel ?? idleText;
+            string idleText = !string.IsNullOrEmpty(Label) ? Label : defaultCopy;
+            string copiedText = !string.IsNullOrEmpty(CopiedLabel) ? CopiedLabel : defaultCopied;
             string visibleLabel = copied ? copiedText : idleText;
 
             // Reserve widest state via stacked CSS grid sizers so Copy <-> Copied never shifts neighboring layout
@@ -121,7 +130,9 @@ public sealed partial class CopyButton : Component
         var attrs = new AttributeDictionary(Rest);
         attrs["data-copied"] = copied ? "true" : "false";
         attrs["data-press-spring"] = "css";
-        attrs["aria-label"] ??= copied ? "Copied" : "Copy";
+        attrs["aria-label"] ??= copied
+            ? (!string.IsNullOrEmpty(CopiedLabel) ? CopiedLabel : defaultCopied)
+            : (!string.IsNullOrEmpty(Label) ? Label : defaultCopy);
 
         return new Button
         {

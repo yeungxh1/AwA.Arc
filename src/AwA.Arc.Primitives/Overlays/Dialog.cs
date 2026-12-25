@@ -75,10 +75,15 @@ public sealed partial class DialogContent : Component
         "focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface-raised disabled:pointer-events-none disabled:opacity-40 cursor-pointer";
 
     public bool ShowCloseButton { get; set; } = true;
-    public string CloseLabel { get; set; } = "Close";
+    public string? CloseLabel { get; set; }
     public int ZOrder { get; set; }
     public string? Class { get; set; }
     public NodeList? Children { get; set; }
+    /// <summary>
+    /// Optional lazy body factory invoked only while the dialog is open (and during its exit animation),
+    /// avoiding eager subtree construction while closed.
+    /// </summary>
+    public Func<Node?>? RenderBody { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     public Action<FocusScopeAutoFocusEvent>? OnOpenAutoFocus { get; set; }
@@ -91,12 +96,19 @@ public sealed partial class DialogContent : Component
     protected override Node Build()
     {
         var children = new NodeList(Children);
+        if (RenderBody is not null)
+        {
+            children.Add(new LazyOverlayBody { RenderBody = RenderBody });
+        }
         if (ShowCloseButton)
         {
+            string closeLabel = string.IsNullOrEmpty(CloseLabel)
+                ? ArcLocalization.Text(this, "arc.Common.Close", "Close")
+                : CloseLabel;
             children.Add(new DialogClose
             {
                 Class = CloseButtonClass,
-                Rest = new AttributeDictionary { ["type"] = "button", ["aria-label"] = CloseLabel },
+                Rest = new AttributeDictionary { ["type"] = "button", ["aria-label"] = closeLabel },
                 Children = [ArcParts.Glyph(ArcIcons.X, "size-4 pointer-events-none")],
             });
         }
@@ -182,4 +194,13 @@ public sealed partial class DialogFooter : Component
         "flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end",
         Class,
         Rest);
+}
+
+internal sealed partial class LazyOverlayBody : Component
+{
+    public Func<Node?>? RenderBody { get; set; }
+
+    protected override bool PropsEqual(Component other) => false;
+
+    protected override Node Build() => RenderBody?.Invoke() ?? new Fragment();
 }
