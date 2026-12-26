@@ -186,6 +186,56 @@ public sealed partial class ToolCall : Component
         _paintOutputCopy = PaintOutputCopySurface;
     }
 
+    protected override bool PropsEqual(Component other) => other is ToolCall o
+        && _itemExplicit == o._itemExplicit
+        && Equals(_item, o._item)
+        && _defaultExpandedExplicit == o._defaultExpandedExplicit
+        && _defaultExpanded == o._defaultExpanded
+        && _isExpandedProp == o._isExpandedProp
+        && _isFlush == o._isFlush
+        && ReferenceEquals(_labels, o._labels)
+        && _outputTemplate == o._outputTemplate
+        && _showLiveDuration == o._showLiveDuration
+        && _managedActions == o._managedActions
+        && ShowRetry == o.ShowRetry
+        && _motionLevelOverride == o._motionLevelOverride
+        && OnApprove == o.OnApprove
+        && OnDeny == o.OnDeny
+        && OnRetry == o.OnRetry
+        && OnExpandedChanged == o.OnExpandedChanged
+        && OnCopied == o.OnCopied
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (ToolCall)other;
+        if (o._itemExplicit) Item = o._item;
+        else if (_itemExplicit)
+        {
+            _itemExplicit = false;
+            _item = null;
+        }
+        if (o._defaultExpandedExplicit) DefaultExpanded = o._defaultExpanded;
+        IsExpanded = o._isExpandedProp;
+        IsFlush = o._isFlush;
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels!;
+        OutputTemplate = o._outputTemplate;
+        ShowLiveDuration = o._showLiveDuration;
+        ManagedActions = o._managedActions;
+        ShowRetry = o.ShowRetry;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnApprove = o.OnApprove;
+        OnDeny = o.OnDeny;
+        OnRetry = o.OnRetry;
+        OnExpandedChanged = o.OnExpandedChanged;
+        OnCopied = o.OnCopied;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
+
     // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
 
     /// <summary>
@@ -534,7 +584,7 @@ public sealed partial class ToolCall : Component
     protected override Node Build()
     {
         _buildCount++;
-        _ = Labels is null ? ToolCallLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? ToolCallLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         EnsureInitialized();
 
         var item = DisplayedItem;
@@ -1777,11 +1827,14 @@ public sealed partial class ToolCall : Component
         {
             (_titleSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
-        if (_metaEngine.Step(dt, motion))
+        if (_metaEngine.Step(dt, motion, out bool metaLayoutChanged))
         {
             if (_metaSurfaceRef.Current is DrawingSurfaceElement metaEl)
             {
-                metaEl.InvalidateLayout();
+                if (metaLayoutChanged)
+                {
+                    metaEl.InvalidateLayout();
+                }
                 metaEl.InvalidatePaint();
             }
         }

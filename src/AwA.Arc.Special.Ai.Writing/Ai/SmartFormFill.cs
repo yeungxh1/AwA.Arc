@@ -114,42 +114,89 @@ public sealed partial class SmartFormFill : Component
         public string NoteText { get; set; } = string.Empty;
     }
 
-    // ---- Refs for zero-DOM-rebuild imperative updates ----
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _progressSurfaceRef = new();
-    private readonly Ref<Element> _bodyRef = new();
-    private readonly Ref<Element> _gridRef = new();
-    private readonly Ref<Element> _footerRef = new();
-    private readonly Ref<Element> _editorRef = new();
+    private sealed class Runtime
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> ProgressSurfaceRef = new();
+        public readonly Ref<Element> BodyRef = new();
+        public readonly Ref<Element> GridRef = new();
+        public readonly Ref<Element> FooterRef = new();
+        public readonly Ref<Element> EditorRef = new();
+        public readonly Ref<Element> SourceFrameRef = new();
+        public readonly Ref<Element> SourceSurfaceRef = new();
+        public readonly Ref<Element> EditTextBtnRef = new();
+        public readonly Ref<Element> TrySampleBtnRef = new();
+        public readonly Ref<Element> ExtractBtnRef = new();
+        public readonly Ref<Element> ExtractSurfaceRef = new();
+        public readonly Ref<Element> UndoBtnRef = new();
+        public readonly Ref<Element> ResetBtnRef = new();
+        public readonly Ref<Element> SubmitBtnRef = new();
+        public readonly Ref<Element> SubmitSurfaceRef = new();
+        public readonly Ref<Element> StatusSurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
+
+        public readonly SmartFormFillIconCache IconCache = new();
+        public readonly SmartFormFillProgressEngine ProgressEngine = new();
+        public readonly SmartFormFillSourceViewEngine SourceViewEngine = new();
+        public readonly SmartFormFillStatusEngine StatusEngine = new();
+        public readonly SmartFormFillButtonSurfaceEngine ExtractBtnEngine = new();
+        public readonly SmartFormFillButtonSurfaceEngine SubmitBtnEngine = new();
+
+        public readonly List<FieldController> Controllers = [];
+        public readonly Dictionary<string, FieldController> ById = new(StringComparer.Ordinal);
+        public readonly List<string> AnnouncementHistory = [];
+        public readonly List<IDisposable> FillShots = [];
+        public readonly State<int> StructuralRevision = new(0);
+
+        public readonly Action StepFrameAction;
+        public readonly Action<ArcThemeState> OnThemeChanged;
+
+        public Runtime(SmartFormFill owner)
+        {
+            StepFrameAction = owner.StepFrame;
+            OnThemeChanged = owner.OnThemeChanged;
+        }
+    }
+
+    private Runtime? _rt;
+    private Runtime Rt => _rt ??= new Runtime(this);
+
+    // ---- Refs (lazily allocated so discarded parent-rebuild carriers allocate zero engines/caches/refs) ----
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _progressSurfaceRef => Rt.ProgressSurfaceRef;
+    private Ref<Element> _bodyRef => Rt.BodyRef;
+    private Ref<Element> _gridRef => Rt.GridRef;
+    private Ref<Element> _footerRef => Rt.FooterRef;
+    private Ref<Element> _editorRef => Rt.EditorRef;
     private IsolatedTextField? _editorHost;
-    private readonly Ref<Element> _sourceFrameRef = new();
-    private readonly Ref<Element> _sourceSurfaceRef = new();
-    private readonly Ref<Element> _editTextBtnRef = new();
-    private readonly Ref<Element> _trySampleBtnRef = new();
-    private readonly Ref<Element> _extractBtnRef = new();
-    private readonly Ref<Element> _extractSurfaceRef = new();
-    private readonly Ref<Element> _undoBtnRef = new();
-    private readonly Ref<Element> _resetBtnRef = new();
-    private readonly Ref<Element> _submitBtnRef = new();
-    private readonly Ref<Element> _submitSurfaceRef = new();
-    private readonly Ref<Element> _statusSurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private Ref<Element> _sourceFrameRef => Rt.SourceFrameRef;
+    private Ref<Element> _sourceSurfaceRef => Rt.SourceSurfaceRef;
+    private Ref<Element> _editTextBtnRef => Rt.EditTextBtnRef;
+    private Ref<Element> _trySampleBtnRef => Rt.TrySampleBtnRef;
+    private Ref<Element> _extractBtnRef => Rt.ExtractBtnRef;
+    private Ref<Element> _extractSurfaceRef => Rt.ExtractSurfaceRef;
+    private Ref<Element> _undoBtnRef => Rt.UndoBtnRef;
+    private Ref<Element> _resetBtnRef => Rt.ResetBtnRef;
+    private Ref<Element> _submitBtnRef => Rt.SubmitBtnRef;
+    private Ref<Element> _submitSurfaceRef => Rt.SubmitSurfaceRef;
+    private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
 
     // ---- Retained engines & icon cache ----
-    private readonly SmartFormFillIconCache _iconCache = new();
-    private readonly SmartFormFillProgressEngine _progressEngine = new();
-    private readonly SmartFormFillSourceViewEngine _sourceViewEngine = new();
-    private readonly SmartFormFillStatusEngine _statusEngine = new();
-    private readonly SmartFormFillButtonSurfaceEngine _extractBtnEngine = new();
-    private readonly SmartFormFillButtonSurfaceEngine _submitBtnEngine = new();
+    private SmartFormFillIconCache _iconCache => Rt.IconCache;
+    private SmartFormFillProgressEngine _progressEngine => Rt.ProgressEngine;
+    private SmartFormFillSourceViewEngine _sourceViewEngine => Rt.SourceViewEngine;
+    private SmartFormFillStatusEngine _statusEngine => Rt.StatusEngine;
+    private SmartFormFillButtonSurfaceEngine _extractBtnEngine => Rt.ExtractBtnEngine;
+    private SmartFormFillButtonSurfaceEngine _submitBtnEngine => Rt.SubmitBtnEngine;
 
-    private readonly List<FieldController> _controllers = [];
-    private readonly Dictionary<string, FieldController> _byId = new(StringComparer.Ordinal);
-    private readonly List<string> _announcementHistory = [];
-    private readonly List<IDisposable> _fillShots = [];
+    private List<FieldController> _controllers => Rt.Controllers;
+    private Dictionary<string, FieldController> _byId => Rt.ById;
+    private List<string> _announcementHistory => Rt.AnnouncementHistory;
+    private List<IDisposable> _fillShots => Rt.FillShots;
 
     // ---- Structural revision (only increments if field schema changes, NEVER per-frame) ----
-    private readonly State<int> _structuralRevision = new(0);
+    private State<int> _structuralRevision => Rt.StructuralRevision;
 
     // ---- Backing fields for backward compat + Simulation fallback ----
     private string _title = "New contact";
@@ -194,8 +241,8 @@ public sealed partial class SmartFormFill : Component
     private SmartFormFillAutoplayStep _autoplayNext = SmartFormFillAutoplayStep.Paste;
 
     // ---- Unified UIClock animation loop ----
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
     private IDisposable? _animLoop;
     private TimeSpan _lastFrameTime;
     private bool _hasLastFrameTime;
@@ -205,8 +252,6 @@ public sealed partial class SmartFormFill : Component
 
     public SmartFormFill()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = OnThemeChanged;
     }
 
     // ---- Public API (100% backward compatible + 1:1 TKCode.Arc parity) ----

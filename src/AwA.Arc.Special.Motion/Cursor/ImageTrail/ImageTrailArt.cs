@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using AwAUI;
 using AwAUI.Graphics;
@@ -105,6 +106,9 @@ public static class ImageTrailArt
     private static readonly float[][] s_farHillY = BuildNormalizedRidges(level: 0.58, swing: 0.12, seedOffset: 0);
     private static readonly float[][] s_nearHillY = BuildNormalizedRidges(level: 0.74, swing: 0.08, seedOffset: 5);
 
+    private readonly record struct LandscapeCacheKey(int Index, int XBits, int YBits, int WidthBits, int HeightBits);
+    private static readonly ConcurrentDictionary<LandscapeCacheKey, DisplayList> s_landscapeCache = new();
+
     private static IReadOnlyList<ImageTrailPicture>? s_photos;
     private static IReadOnlyList<ImageTrailPicture>? s_squares;
 
@@ -164,8 +168,6 @@ public static class ImageTrailArt
     /// </summary>
     public static void PaintLandscape(DrawingContext dc, Rect box, int sceneIndex)
     {
-        int idx = ((sceneIndex % s_palettes.Length) + s_palettes.Length) % s_palettes.Length;
-        var p = s_palettes[idx];
         float x0 = box.Left;
         float y0 = box.Top;
         float w = box.Width;
@@ -174,6 +176,36 @@ public static class ImageTrailArt
         {
             return;
         }
+
+        int idx = ((sceneIndex % s_palettes.Length) + s_palettes.Length) % s_palettes.Length;
+        var key = new LandscapeCacheKey(
+            idx,
+            BitConverter.SingleToInt32Bits(x0),
+            BitConverter.SingleToInt32Bits(y0),
+            BitConverter.SingleToInt32Bits(w),
+            BitConverter.SingleToInt32Bits(h));
+        if (!s_landscapeCache.TryGetValue(key, out var cached))
+        {
+            if (s_landscapeCache.Count >= 64)
+            {
+                s_landscapeCache.Clear();
+            }
+            using var recorder = new DrawingContext(1024);
+            RecordLandscape(recorder, idx, box);
+            cached = recorder.Finish();
+            s_landscapeCache[key] = cached;
+        }
+
+        dc.DrawDisplayList(cached);
+    }
+
+    private static void RecordLandscape(DrawingContext dc, int idx, Rect box)
+    {
+        var p = s_palettes[idx];
+        float x0 = box.Left;
+        float y0 = box.Top;
+        float w = box.Width;
+        float h = box.Height;
 
         // 1. Vertical sky gradient (0 -> 0.75 stop, holding SkyBottom to 1.0, exact match to ImageTrailDemoData)
         var sky = new LinearGradientBrush(

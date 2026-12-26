@@ -68,14 +68,22 @@ internal sealed class SpoilerDustRenderer
 
     private static readonly string[] s_hintFontFamilies = ["Geist", "Inter", "SF Pro Text", "sans-serif"];
     private static readonly Color s_mediaDepthTarget = Color.FromRgb(0x9A, 0xA2, 0xB2);
+    private static readonly Stroke s_stroke1 = new(1f);
 
     private readonly Color[] _palette = new Color[ToneCount * AlphaBuckets];
+    private readonly Paint[] _palettePaints = new Paint[ToneCount * AlphaBuckets];
+    private readonly int[] _bucketCounts = new int[ToneCount * AlphaBuckets];
+    private readonly int[] _bucketOffsets = new int[ToneCount * AlphaBuckets];
     private readonly GradientStop[] _radialMaskStops = new GradientStop[3];
+    private Rect[] _bucketRects = [];
+    private byte[] _grainBuckets = [];
 
     private bool _paletteValid;
     private Color _lastBase;
     private Color _lastSparkle;
     private Color _lastDepth;
+    private ArcDesignTokens? _lastTokens;
+    private SpoilerDustVisualTokens _cachedVisualTokens;
 
     private TextLayout? _hintLayout;
     private TextEngine? _hintTextEngine;
@@ -105,7 +113,12 @@ internal sealed class SpoilerDustRenderer
         }
 
         var field = args.Field;
-        var visualTokens = SpoilerDustVisualTokens.From(args.Tokens);
+        if (!ReferenceEquals(_lastTokens, args.Tokens))
+        {
+            _lastTokens = args.Tokens;
+            _cachedVisualTokens = SpoilerDustVisualTokens.From(args.Tokens);
+        }
+        var visualTokens = _cachedVisualTokens;
         EnsurePalette(args.ParticleColor, args.ParticleSparkleColor, args.ParticleDepthColor, args.Tokens, visualTokens, args.IsMedia);
 
         float radius = Math.Clamp(args.CornerRadius, 0f, MathF.Min(box.Width, box.Height) * 0.5f);
@@ -131,18 +144,71 @@ internal sealed class SpoilerDustRenderer
                 dc.ClipRoundRect(localRoundRect);
             }
 
-            Color[] palette = _palette;
-            for (int i = 0; i < grains.Length; i++)
+            int n = grains.Length;
+            if (_grainBuckets.Length < n)
+            {
+                _grainBuckets = new byte[n];
+            }
+
+            int[] counts = _bucketCounts;
+            Array.Clear(counts);
+            int totalVisible = 0;
+
+            for (int i = 0; i < n; i++)
             {
                 ref readonly var g = ref grains[i];
                 if (g.State == DustGrain.Gone || g.CurrentAlpha < 0.03f)
                 {
+                    _grainBuckets[i] = byte.MaxValue;
                     continue;
                 }
                 int bucket = Math.Clamp((int)(g.CurrentAlpha * AlphaBuckets), 0, AlphaBuckets - 1);
-                Color col = palette[g.Tone * AlphaBuckets + bucket];
-                float half = g.Size * 0.5f;
-                dc.FillRect(new Rect(g.X - half, g.Y - half, g.Size, g.Size), col);
+                int idx = g.Tone * AlphaBuckets + bucket;
+                _grainBuckets[i] = (byte)idx;
+                counts[idx]++;
+                totalVisible++;
+            }
+
+            if (totalVisible > 0)
+            {
+                if (_bucketRects.Length < totalVisible)
+                {
+                    _bucketRects = new Rect[totalVisible];
+                }
+
+                int[] offsets = _bucketOffsets;
+                int cursor = 0;
+                for (int b = 0; b < counts.Length; b++)
+                {
+                    offsets[b] = cursor;
+                    cursor += counts[b];
+                }
+
+                Rect[] rects = _bucketRects;
+                byte[] grainBuckets = _grainBuckets;
+                for (int i = 0; i < n; i++)
+                {
+                    byte b = grainBuckets[i];
+                    if (b == byte.MaxValue)
+                    {
+                        continue;
+                    }
+                    ref readonly var g = ref grains[i];
+                    float half = g.Size * 0.5f;
+                    rects[offsets[b]++] = new Rect(g.X - half, g.Y - half, g.Size, g.Size);
+                }
+
+                Paint[] paints = _palettePaints;
+                int start = 0;
+                for (int b = 0; b < counts.Length; b++)
+                {
+                    int c = counts[b];
+                    if (c > 0)
+                    {
+                        dc.FillRects(rects.AsSpan(start, c), paints[b]);
+                        start += c;
+                    }
+                }
             }
 
             if (clipResting)
@@ -242,7 +308,7 @@ internal sealed class SpoilerDustRenderer
                 dc.StrokeRoundRect(
                     new RoundRect(insetRect, MathF.Max(0f, radius - 0.5f)),
                     mediaBorder,
-                    new Stroke(1f));
+                    s_stroke1);
             }
         }
     }
@@ -290,7 +356,7 @@ internal sealed class SpoilerDustRenderer
         }
 
         dc.FillRoundRect(pillRR, fill);
-        dc.StrokeRoundRect(new RoundRect(pillRect.Inflate(-0.5f), MathF.Max(0f, pillRadius - 0.5f)), border, new Stroke(1f));
+        dc.StrokeRoundRect(new RoundRect(pillRect.Inflate(-0.5f), MathF.Max(0f, pillRadius - 0.5f)), border, s_stroke1);
         layout.Paint(dc, new Point(pillRect.Left + HintPadX, pillRect.Top + HintPadY), new Paint(fg));
 
         if (useLayer)
@@ -397,7 +463,9 @@ internal sealed class SpoilerDustRenderer
         for (int b = 0; b < AlphaBuckets; b++)
         {
             double alpha = (b + 1) / (double)AlphaBuckets;
-            _palette[offset + b] = ArcColor.WithOpacity(color, alpha);
+            Color c = ArcColor.WithOpacity(color, alpha);
+            _palette[offset + b] = c;
+            _palettePaints[offset + b] = new Paint(c);
         }
     }
 }

@@ -88,6 +88,8 @@ public sealed partial class AgentTimeline : Component
     private double _speed = 1.0;
     private IReadOnlyList<double>? _speeds;
     private bool _isLive;
+    private bool _isPlayingExplicit;
+    private bool _isPlayingProp;
     private AgentTimelineSpan? _pinnedSpan;
     private AgentTimelineLabels? _labels;
     private AgentTimelineLabels EffectiveLabels =>
@@ -97,10 +99,13 @@ public sealed partial class AgentTimeline : Component
     private bool _isPaused;
     private Func<DateTimeOffset>? _wallClock;
 
+    private static readonly ArcDesignTokens s_defaultTokens = ArcDesignTokens.Compute(ArcThemeState.Default);
+    private static readonly AgentTimelinePalette s_defaultPalette = new(s_defaultTokens);
+
     // Runtime state (plain fields -> 0 DOM rebuilds during playback/scrub/hover)
     private AgentTimelineModel _model = AgentTimelineModel.Empty;
-    private ArcDesignTokens _tokens = ArcDesignTokens.Compute(ArcThemeState.Default);
-    private AgentTimelinePalette _palette = new(ArcDesignTokens.Compute(ArcThemeState.Default));
+    private ArcDesignTokens _tokens = s_defaultTokens;
+    private AgentTimelinePalette _palette = s_defaultPalette;
     private ArcMotionLevel _effectiveMotionLevel = ArcMotionLevel.Full;
 
     private IDisposable? _timer;
@@ -156,6 +161,64 @@ public sealed partial class AgentTimeline : Component
         _paintLegend = ctx => _legend.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _palette);
         _paintCard = ctx => _card.Paint(ctx.DrawingContext, ctx.TextEngine, _palette);
         _paintPlayIcon = ctx => _playIcon.Paint(ctx.DrawingContext, ctx.ContentBox, _palette.Foreground);
+    }
+
+    protected override bool PropsEqual(Component other) => other is AgentTimeline o
+        && _runExplicit == o._runExplicit
+        && ReferenceEquals(_run, o._run)
+        && string.Equals(_title, o._title, StringComparison.Ordinal)
+        && _agentsExplicit == o._agentsExplicit
+        && ReferenceEquals(_agents, o._agents)
+        && _spansExplicit == o._spansExplicit
+        && ReferenceEquals(_spans, o._spans)
+        && _handoffsExplicit == o._handoffsExplicit
+        && ReferenceEquals(_handoffs, o._handoffs)
+        && _autoPlay == o._autoPlay
+        && EqualityComparer<double>.Default.Equals(_speed, o._speed)
+        && ReferenceEquals(_speeds, o._speeds)
+        && _isLive == o._isLive
+        && _isPlayingExplicit == o._isPlayingExplicit
+        && (!_isPlayingExplicit || _isPlayingProp == o._isPlayingProp)
+        && ReferenceEquals(_pinnedSpan, o._pinnedSpan)
+        && ReferenceEquals(_labels, o._labels)
+        && _motionLevelOverride == o._motionLevelOverride
+        && EqualityComparer<double?>.Default.Equals(_containerWidthOverride, o._containerWidthOverride)
+        && _isPaused == o._isPaused
+        && _wallClock == o._wallClock
+        && OnSpanSelected == o.OnSpanSelected
+        && OnCompleted == o.OnCompleted
+        && OnPlaybackChanged == o.OnPlaybackChanged
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AgentTimeline)other;
+        if (o._runExplicit) Run = o._run;
+        else if (_runExplicit) { _runExplicit = false; _run = null; if (IsMounted) { ResubscribeRun(); RebuildModel(resetStart: false); Invalidate(); } }
+        Title = o._title;
+        if (o._agentsExplicit) Agents = o._agents;
+        if (o._spansExplicit) Spans = o._spans;
+        if (o._handoffsExplicit) Handoffs = o._handoffs;
+        AutoPlay = o._autoPlay;
+        Speed = o._speed;
+        Speeds = o._speeds;
+        IsLive = o._isLive;
+        if (o._isPlayingExplicit) IsPlaying = o._isPlayingProp;
+        else _isPlayingExplicit = false;
+        PinnedSpan = o._pinnedSpan;
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels!;
+        MotionLevelOverride = o._motionLevelOverride;
+        ContainerWidthOverride = o._containerWidthOverride;
+        IsPaused = o._isPaused;
+        Clock = o._wallClock;
+        OnSpanSelected = o.OnSpanSelected;
+        OnCompleted = o.OnCompleted;
+        OnPlaybackChanged = o.OnPlaybackChanged;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ------------------------------------------------------------------ Public API (100% backward-compatible + 1:1 TKCode.Arc)
@@ -306,6 +369,8 @@ public sealed partial class AgentTimeline : Component
         get => _isPlaying;
         set
         {
+            _isPlayingExplicit = true;
+            _isPlayingProp = value;
             if (_isPlaying == value) return;
             if (value) Play();
             else Pause();
@@ -1553,7 +1618,7 @@ public sealed partial class AgentTimeline : Component
     protected override Node Build()
     {
         _buildCount++;
-        _ = Labels is null ? AgentTimelineLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? AgentTimelineLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         RefreshPalette();
         _effectiveMotionLevel = ResolveMotionLevel();

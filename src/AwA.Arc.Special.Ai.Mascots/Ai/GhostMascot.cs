@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
@@ -39,10 +40,10 @@ public sealed partial class GhostMascot : Component
         "sleeping",
     ];
 
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _surfaceRef = new();
-    private State<string> _labelText = new("Idle");
-    private readonly Func<string?> _labelReader;
+    private Ref<Element>? _rootRef;
+    private Ref<Element>? _surfaceRef;
+    private State<string>? _labelText;
+    private Func<string?>? _labelReader;
 
     private GhostMascotStatus? _status;
     private float _size = 96f;
@@ -72,8 +73,61 @@ public sealed partial class GhostMascot : Component
 
     public GhostMascot()
     {
-        _labelReader = () => _labelText.Value;
-        InitializeMotion();
+    }
+
+    protected override bool PropsEqual(Component other) => other is GhostMascot o
+        && _status == o._status
+        && _size == o._size
+        && _tone == o._tone
+        && _sheetColor == o._sheetColor
+        && _eyeColorOverride == o._eyeColorOverride
+        && _markColorOverride == o._markColorOverride
+        && _shadeColorOverride == o._shadeColorOverride
+        && _groundColorOverride == o._groundColorOverride
+        && _showGround == o._showGround
+        && _showStatusLabel == o._showStatusLabel
+        && _isPaused == o._isPaused
+        && string.Equals(_assistantName, o._assistantName, StringComparison.Ordinal)
+        && string.Equals(_accessibleName, o._accessibleName, StringComparison.Ordinal)
+        && _announce == o._announce
+        && ReferenceEquals(_labels, o._labels)
+        && FollowPointer == o.FollowPointer
+        && TapBounce == o.TapBounce
+        && _motionLevelOverride == o._motionLevelOverride
+        && OnStatusChanged == o.OnStatusChanged
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (GhostMascot)other;
+        Status = o._status;
+        Size = o._size;
+        Tone = o._tone;
+        SheetColor = o._sheetColor;
+        EyeColor = o._eyeColorOverride;
+        MarkColor = o._markColorOverride;
+        ShadeColor = o._shadeColorOverride;
+        GroundColor = o._groundColorOverride;
+        ShowGround = o._showGround;
+        ShowStatusLabel = o._showStatusLabel;
+        IsPaused = o._isPaused;
+        AssistantName = o._assistantName;
+        AccessibleName = o._accessibleName;
+        Announce = o._announce;
+        if (!ReferenceEquals(_labels, o._labels))
+        {
+            _labels = o._labels;
+            if (IsMounted) SyncDomAttributes();
+        }
+        FollowPointer = o.FollowPointer;
+        TapBounce = o.TapBounce;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnStatusChanged = o.OnStatusChanged;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     /// <summary>
@@ -90,7 +144,15 @@ public sealed partial class GhostMascot : Component
                 return;
             }
             _status = value;
-            OnRequestedStatusChanged(value);
+            if (_motionReady)
+            {
+                OnRequestedStatusChanged(value);
+            }
+            else
+            {
+                _effectiveStatus = value ?? GhostMascotSamples.StatusAt(0);
+                _poseStatus = _effectiveStatus;
+            }
         }
     }
 
@@ -109,11 +171,14 @@ public sealed partial class GhostMascot : Component
                 return;
             }
             _size = coerced;
-            UpdateDrawingLayout();
-            UpdateStrokes();
-            SyncOutline();
-            SyncDomAttributes();
-            InvalidateSurface();
+            if (_drawingReady)
+            {
+                UpdateDrawingLayout();
+                UpdateStrokes();
+                SyncOutline();
+                SyncDomAttributes();
+                InvalidateSurface();
+            }
         }
     }
 
@@ -128,8 +193,11 @@ public sealed partial class GhostMascot : Component
                 return;
             }
             _tone = value;
-            UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
-            InvalidateSurface();
+            if (_drawingReady)
+            {
+                UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
+                InvalidateSurface();
+            }
         }
     }
 
@@ -144,8 +212,11 @@ public sealed partial class GhostMascot : Component
                 return;
             }
             _sheetColor = value;
-            UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
-            InvalidateSurface();
+            if (_drawingReady)
+            {
+                UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
+                InvalidateSurface();
+            }
         }
     }
 
@@ -160,8 +231,11 @@ public sealed partial class GhostMascot : Component
                 return;
             }
             _eyeColorOverride = value;
-            UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
-            InvalidateSurface();
+            if (_drawingReady)
+            {
+                UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
+                InvalidateSurface();
+            }
         }
     }
 
@@ -176,8 +250,11 @@ public sealed partial class GhostMascot : Component
                 return;
             }
             _markColorOverride = value;
-            UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
-            InvalidateSurface();
+            if (_drawingReady)
+            {
+                UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
+                InvalidateSurface();
+            }
         }
     }
 
@@ -192,8 +269,11 @@ public sealed partial class GhostMascot : Component
                 return;
             }
             _shadeColorOverride = value;
-            UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
-            InvalidateSurface();
+            if (_drawingReady)
+            {
+                UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
+                InvalidateSurface();
+            }
         }
     }
 
@@ -208,8 +288,11 @@ public sealed partial class GhostMascot : Component
                 return;
             }
             _groundColorOverride = value;
-            UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
-            InvalidateSurface();
+            if (_drawingReady)
+            {
+                UpdateColors(_lastTokens ?? ArcThemeManager.PeekTokens());
+                InvalidateSurface();
+            }
         }
     }
 
@@ -364,6 +447,7 @@ public sealed partial class GhostMascot : Component
         {
             return;
         }
+        EnsureMotion();
         _status = status;
         OnRequestedStatusChanged(status);
     }
@@ -375,6 +459,7 @@ public sealed partial class GhostMascot : Component
         {
             return;
         }
+        EnsureMotion();
         _bounceStart = _clock;
         InvalidateSurface();
         UpdateLoop();
@@ -387,6 +472,7 @@ public sealed partial class GhostMascot : Component
         {
             return;
         }
+        EnsureMotion();
         _playTime = 0;
         _playIndex = (_playIndex + 1) % GhostMascotSamples.Count;
         ShowStatus(GhostMascotSamples.StatusAt(_playIndex), selfPlay: true);
@@ -394,6 +480,7 @@ public sealed partial class GhostMascot : Component
 
     protected override void OnMount()
     {
+        EnsureMotion();
         RefreshLevel();
         SyncDomAttributes();
         SyncStatusLabel(_effectiveStatus);
@@ -408,7 +495,8 @@ public sealed partial class GhostMascot : Component
     protected override Node Build()
     {
         _buildCount++;
-        _ = Labels is null ? GhostMascotLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        EnsureMotion();
+        _ = _labels is null ? GhostMascotLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var tokens = ArcThemeManager.Tokens;
         var motionLevel = _motionLevelOverride ?? ArcThemeManager.MotionLevel;
         float size = EffectiveSize();
@@ -430,6 +518,8 @@ public sealed partial class GhostMascot : Component
         }
 
         _paintDelegate ??= PaintSurface;
+        _rootRef ??= new Ref<Element>();
+        _surfaceRef ??= new Ref<Element>();
 
         var surface = new DrawingSurface(_paintDelegate)
         {
@@ -453,6 +543,8 @@ public sealed partial class GhostMascot : Component
         var children = new NodeList(_showStatusLabel ? 2 : 1) { surface };
         if (_showStatusLabel)
         {
+            _labelText ??= new State<string>(StatusDisplayName(_effectiveStatus));
+            _labelReader ??= () => _labelText.Value;
             var badgeText = UIText.Bind(_labelReader);
             var badge = new Span
             {
@@ -482,7 +574,7 @@ public sealed partial class GhostMascot : Component
 
     private void InvalidateSurface()
     {
-        if (_surfaceRef.Current is DrawingSurfaceElement surface)
+        if (_surfaceRef?.Current is DrawingSurfaceElement surface)
         {
             surface.InvalidatePaint();
         }
@@ -490,7 +582,7 @@ public sealed partial class GhostMascot : Component
 
     private void SyncDomAttributes()
     {
-        if (_surfaceRef.Current is { } surface)
+        if (_surfaceRef?.Current is { } surface)
         {
             surface.SetAttributeOverride("aria-label", SpokenName);
             surface.SetAttributeOverride("aria-live", _announce ? "polite" : "off");
@@ -503,7 +595,7 @@ public sealed partial class GhostMascot : Component
                 surface.SetStyleOverride("height", px);
             }
         }
-        if (_rootRef.Current is { } root)
+        if (_rootRef?.Current is { } root)
         {
             root.SetAttributeOverride("data-status", StatusDataValue(_effectiveStatus));
             root.SetAttributeOverride("data-compact", IsCompact ? "true" : null);
@@ -513,6 +605,12 @@ public sealed partial class GhostMascot : Component
     private void SyncStatusLabel(GhostMascotStatus status)
     {
         string text = StatusDisplayName(status);
+        if (_labelText is null)
+        {
+            if (!_showStatusLabel) return;
+            _labelText = new State<string>(text);
+            return;
+        }
         if (string.Equals(_labelText.Peek(), text, StringComparison.Ordinal))
         {
             return;
@@ -543,7 +641,7 @@ public sealed partial class GhostMascot : Component
         {
             return;
         }
-        var el = _surfaceRef.Current ?? e.CurrentTarget;
+        var el = _surfaceRef?.Current ?? e.CurrentTarget;
         if (el is null)
         {
             return;

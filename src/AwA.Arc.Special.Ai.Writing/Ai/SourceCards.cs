@@ -27,48 +27,109 @@ public sealed partial class SourceCards : Component
 {
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    // Element refs for zero-DOM-rebuild imperative updates
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _statusRowRef = new();
-    private readonly Ref<Element> _statusLeftRef = new();
-    private readonly Ref<Element> _statusSurfaceRef = new();
-    private readonly Ref<Element> _retryBtnRef = new();
-    private readonly Ref<Element> _retryTextRef = new();
-    private readonly Ref<Element> _searchAgainTextRef = new();
-    private readonly Ref<Element> _toggleBtnRef = new();
-    private readonly Ref<Element> _showAllTextRef = new();
-    private readonly Ref<Element> _showLessTextRef = new();
-    private readonly Ref<Element> _answerWrapRef = new();
-    private readonly Ref<Element> _gridClipRef = new();
-    private readonly Ref<Element> _gridRef = new();
-    private readonly Ref<Element> _stackBtnRef = new();
-    private readonly Ref<Element> _stackSurfaceRef = new();
-    private readonly Ref<Element> _previewWrapRef = new();
-    private readonly Ref<Element> _previewSurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class Runtime
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> StatusRowRef = new();
+        public readonly Ref<Element> StatusLeftRef = new();
+        public readonly Ref<Element> StatusSurfaceRef = new();
+        public readonly Ref<Element> RetryBtnRef = new();
+        public readonly Ref<Element> RetryTextRef = new();
+        public readonly Ref<Element> SearchAgainTextRef = new();
+        public readonly Ref<Element> ToggleBtnRef = new();
+        public readonly Ref<Element> ShowAllTextRef = new();
+        public readonly Ref<Element> ShowLessTextRef = new();
+        public readonly Ref<Element> AnswerWrapRef = new();
+        public readonly Ref<Element> GridClipRef = new();
+        public readonly Ref<Element> GridRef = new();
+        public readonly Ref<Element> StackBtnRef = new();
+        public readonly Ref<Element> StackSurfaceRef = new();
+        public readonly Ref<Element> PreviewWrapRef = new();
+        public readonly Ref<Element> PreviewSurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
+
+        public readonly SourceCardsIconCache Icons = new();
+        public readonly SourceCardsStatusLineEngine StatusEngine = new();
+        public readonly SourceCardsStackEngine StackEngine = new();
+        public readonly SourceCardsPreviewEngine PreviewEngine = new();
+        public readonly SourceCardsHeightEngine GridHeightEngine = new();
+
+        public readonly Dictionary<string, SourceCardsCardEngine> CardEngines = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, Ref<Element>> CardBtnRefs = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, Ref<Element>> CardSurfaceRefs = new(StringComparer.Ordinal);
+        public readonly List<Ref<Element>> SkeletonSurfaceRefs = new(8);
+        public readonly List<SourceCitation> Citations = new(8);
+        public readonly List<string> Announcements = new(8);
+        public List<SourceCardsCell> Plan = new(8);
+
+        public readonly Action StepFrameAction;
+        public readonly Action<ArcThemeState> OnThemeChanged;
+        public readonly Action<DrawingSurfacePaintContext> PaintStatus;
+        public readonly Action<DrawingSurfacePaintContext> PaintStack;
+        public readonly Action<DrawingSurfacePaintContext> PaintSkeleton;
+        public readonly Action<DrawingSurfacePaintContext> PaintPreview;
+        public readonly Func<DrawingSurfaceMeasureContext, Size> MeasurePreview;
+        public readonly Action<SourceCardsSimulatedAnswerHost> AttachSimAnswerHost;
+
+        public Runtime(SourceCards owner)
+        {
+            StepFrameAction = owner.StepFrame;
+            OnThemeChanged = owner.HandleThemeChanged;
+            PaintStatus = owner.PaintStatusSurface;
+            PaintStack = owner.PaintStackSurface;
+            PaintSkeleton = owner.PaintSkeletonSurface;
+            PaintPreview = owner.PaintPreviewSurface;
+            MeasurePreview = ctx => PreviewEngine.Measure(ctx.TextEngine);
+            AttachSimAnswerHost = host => owner._simAnswerHost = host;
+        }
+    }
+
+    private Runtime? _rt;
+    private Runtime Rt => _rt ??= new Runtime(this);
+    private SourceCardsSimulatedAnswerHost? _simAnswerHost;
+
+    // Element refs (lazily allocated so discarded parent-rebuild carriers allocate zero engines/caches/refs)
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _statusRowRef => Rt.StatusRowRef;
+    private Ref<Element> _statusLeftRef => Rt.StatusLeftRef;
+    private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
+    private Ref<Element> _retryBtnRef => Rt.RetryBtnRef;
+    private Ref<Element> _retryTextRef => Rt.RetryTextRef;
+    private Ref<Element> _searchAgainTextRef => Rt.SearchAgainTextRef;
+    private Ref<Element> _toggleBtnRef => Rt.ToggleBtnRef;
+    private Ref<Element> _showAllTextRef => Rt.ShowAllTextRef;
+    private Ref<Element> _showLessTextRef => Rt.ShowLessTextRef;
+    private Ref<Element> _answerWrapRef => Rt.AnswerWrapRef;
+    private Ref<Element> _gridClipRef => Rt.GridClipRef;
+    private Ref<Element> _gridRef => Rt.GridRef;
+    private Ref<Element> _stackBtnRef => Rt.StackBtnRef;
+    private Ref<Element> _stackSurfaceRef => Rt.StackSurfaceRef;
+    private Ref<Element> _previewWrapRef => Rt.PreviewWrapRef;
+    private Ref<Element> _previewSurfaceRef => Rt.PreviewSurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
 
     // Retained rendering engines
-    private readonly SourceCardsIconCache _icons = new();
-    private readonly SourceCardsStatusLineEngine _statusEngine = new();
-    private readonly SourceCardsStackEngine _stackEngine = new();
-    private readonly SourceCardsPreviewEngine _previewEngine = new();
-    private readonly SourceCardsHeightEngine _gridHeightEngine = new();
+    private SourceCardsIconCache _icons => Rt.Icons;
+    private SourceCardsStatusLineEngine _statusEngine => Rt.StatusEngine;
+    private SourceCardsStackEngine _stackEngine => Rt.StackEngine;
+    private SourceCardsPreviewEngine _previewEngine => Rt.PreviewEngine;
+    private SourceCardsHeightEngine _gridHeightEngine => Rt.GridHeightEngine;
 
-    private readonly Dictionary<string, SourceCardsCardEngine> _cardEngines = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Ref<Element>> _cardBtnRefs = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Ref<Element>> _cardSurfaceRefs = new(StringComparer.Ordinal);
-    private readonly List<Ref<Element>> _skeletonSurfaceRefs = new(8);
-    private readonly List<SourceCitation> _citations = new(8);
-    private readonly List<string> _announcements = new(8);
+    private Dictionary<string, SourceCardsCardEngine> _cardEngines => Rt.CardEngines;
+    private Dictionary<string, Ref<Element>> _cardBtnRefs => Rt.CardBtnRefs;
+    private Dictionary<string, Ref<Element>> _cardSurfaceRefs => Rt.CardSurfaceRefs;
+    private List<Ref<Element>> _skeletonSurfaceRefs => Rt.SkeletonSurfaceRefs;
+    private List<SourceCitation> _citations => Rt.Citations;
+    private List<string> _announcements => Rt.Announcements;
 
     // Cached delegates (zero per-frame delegate allocation)
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
-    private readonly Action<DrawingSurfacePaintContext> _paintStatus;
-    private readonly Action<DrawingSurfacePaintContext> _paintStack;
-    private readonly Action<DrawingSurfacePaintContext> _paintSkeleton;
-    private readonly Action<DrawingSurfacePaintContext> _paintPreview;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measurePreview;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
+    private Action<DrawingSurfacePaintContext> _paintStatus => Rt.PaintStatus;
+    private Action<DrawingSurfacePaintContext> _paintStack => Rt.PaintStack;
+    private Action<DrawingSurfacePaintContext> _paintSkeleton => Rt.PaintSkeleton;
+    private Action<DrawingSurfacePaintContext> _paintPreview => Rt.PaintPreview;
+    private Func<DrawingSurfaceMeasureContext, Size> _measurePreview => Rt.MeasurePreview;
 
     // Property backing fields
     private IReadOnlyList<SourceCardsSource>? _sources;
@@ -95,7 +156,11 @@ public sealed partial class SourceCards : Component
     // Runtime state
     private INotifyCollectionChanged? _observedSources;
     private SourceCardsSimulation? _hookedSim;
-    private List<SourceCardsCell> _plan = new(8);
+    private List<SourceCardsCell> _plan
+    {
+        get => Rt.Plan;
+        set => Rt.Plan = value;
+    }
     private int _columns = 4;
     private float _containerWidth = 700f;
     private bool _hasMeasuredWidth;
@@ -128,20 +193,97 @@ public sealed partial class SourceCards : Component
 
     // Build structural snapshot (prevents unnecessary rebuilds)
     private int _builtCellHash;
-    private int _builtAnswerShown;
     private bool _builtSimulating;
     private Node? _builtContent;
     private SourceCardsLabels? _builtLabels;
+    private bool _lastHasSimAnswer;
 
     public SourceCards()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = HandleThemeChanged;
-        _paintStatus = PaintStatusSurface;
-        _paintStack = PaintStackSurface;
-        _paintSkeleton = PaintSkeletonSurface;
-        _paintPreview = PaintPreviewSurface;
-        _measurePreview = ctx => _previewEngine.Measure(ctx.TextEngine);
+    }
+
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not SourceCards o) return false;
+        return _sourcesExplicit == o._sourcesExplicit
+            && SourcesSequenceEqual(_sources, o._sources)
+            && _status == o._status
+            && _total == o._total
+            && string.Equals(_query, o._query, StringComparison.Ordinal)
+            && _duration == o._duration
+            && _durationMsExplicit == o._durationMsExplicit
+            && _durationMs == o._durationMs
+            && _max == o._max
+            && _isExpanded == o._isExpanded
+            && _highlighted == o._highlighted
+            && _opensLinks == o._opensLinks
+            && _allowsRetry == o._allowsRetry
+            && string.Equals(_errorText, o._errorText, StringComparison.Ordinal)
+            && _isStatusVisible == o._isStatusVisible
+            && ReferenceEquals(_simulation, o._simulation)
+            && ReferenceEquals(_labels, o._labels)
+            && Equals(_content, o._content)
+            && _motionLevelOverride == o._motionLevelOverride
+            && Equals(OnOpenSource, o.OnOpenSource)
+            && Equals(OnSourceInvoked, o.OnSourceInvoked)
+            && Equals(OnRetry, o.OnRetry)
+            && Equals(OnExpandedChanged, o.OnExpandedChanged)
+            && Equals(OnHighlightChanged, o.OnHighlightChanged)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (SourceCards)other;
+        if (o._sourcesExplicit)
+        {
+            if (!_sourcesExplicit || !SourcesSequenceEqual(_sources, o._sources))
+            {
+                Sources = o._sources;
+            }
+        }
+        else if (_sourcesExplicit)
+        {
+            _sourcesExplicit = false;
+            _sources = null;
+        }
+        Status = o._status;
+        Total = o._total;
+        Query = o._query;
+        Duration = o._duration;
+        if (o._durationMsExplicit) DurationMs = o._durationMs;
+        Max = o._max;
+        IsExpanded = o._isExpanded;
+        Highlighted = o._highlighted;
+        OpensLinks = o._opensLinks;
+        AllowsRetry = o._allowsRetry;
+        ErrorText = o._errorText;
+        IsStatusVisible = o._isStatusVisible;
+        Simulation = o._simulation;
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels;
+        Content = o._content;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnOpenSource = o.OnOpenSource;
+        OnSourceInvoked = o.OnSourceInvoked;
+        OnRetry = o.OnRetry;
+        OnExpandedChanged = o.OnExpandedChanged;
+        OnHighlightChanged = o.OnHighlightChanged;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
+
+    private static bool SourcesSequenceEqual(IReadOnlyList<SourceCardsSource>? a, IReadOnlyList<SourceCardsSource>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!Equals(a[i], b[i])) return false;
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
@@ -709,7 +851,6 @@ public sealed partial class SourceCards : Component
         SyncAllEngines(animate: false);
 
         _builtCellHash = ComputePlanHash(_plan, sources);
-        _builtAnswerShown = ActiveSimulation?.AnswerShown ?? 0;
         _builtSimulating = IsSimulating;
         _builtContent = _content;
         _builtLabels = labels;
@@ -814,13 +955,16 @@ public sealed partial class SourceCards : Component
 
         // 2. Answer container (wrapped in Provide<SourceCards>(this, ...) so inline SourceCitation auto-links!)
         Node? answerContent = BuildAnswerContent();
-        bool hasAnswer = answerContent is not null;
+        bool hasAnswer = IsSimulating
+            ? (ActiveSimulation is { } activeSim && activeSim.AnswerShown > 0)
+            : answerContent is not null;
+        _lastHasSimAnswer = hasAnswer;
         var answerBox = new Div
         {
             Ref = _answerWrapRef,
             Class = "w-full text-sm leading-[22px] text-foreground",
             Style = hasAnswer ? "margin-bottom:12px;" : "margin-bottom:0px;",
-            Children = hasAnswer ? [answerContent!] : [],
+            Children = answerContent is not null ? [answerContent] : [],
         };
         answerBox.Attributes["data-slot"] = "arc-source-cards-answer";
         answerBox.Attributes["data-has-answer"] = hasAnswer ? "true" : "false";
@@ -967,47 +1111,11 @@ public sealed partial class SourceCards : Component
     {
         if (IsSimulating)
         {
-            var sim = ActiveSimulation!;
-            int shown = Math.Min(sim.AnswerShown, sim.AnswerWords.Count);
-            if (shown <= 0) return null;
-
-            var parts = new NodeList(shown * 2);
-            var textBuf = new System.Text.StringBuilder(64);
-            for (int i = 0; i < shown; i++)
+            return new SourceCardsSimulatedAnswerHost
             {
-                string token = sim.AnswerWords[i];
-                if (SourceCardsFormat.CitationOf(token, out string trailing) is { } num)
-                {
-                    if (textBuf.Length > 0)
-                    {
-                        parts.Add(new UIText(textBuf.ToString()) { Key = FormattableString.Invariant($"sim-txt-{i}") });
-                        textBuf.Clear();
-                    }
-                    parts.Add(new SourceCitation
-                    {
-                        Key = FormattableString.Invariant($"sim-cit-{i}-{num}"),
-                        Number = num,
-                    });
-                    if (trailing.Length > 0)
-                    {
-                        textBuf.Append(trailing);
-                    }
-                    textBuf.Append(' ');
-                }
-                else
-                {
-                    textBuf.Append(token).Append(' ');
-                }
-            }
-            if (textBuf.Length > 0)
-            {
-                parts.Add(new UIText(textBuf.ToString()) { Key = "sim-txt-end" });
-            }
-
-            return new Div
-            {
-                Class = "flex flex-wrap items-baseline gap-y-0.5 text-sm leading-[22px] text-foreground",
-                Children = parts,
+                Key = "sim-answer-host",
+                InitialSimulation = ActiveSimulation,
+                OnHostMounted = Rt.AttachSimAnswerHost,
             };
         }
 
@@ -1464,6 +1572,19 @@ public sealed partial class SourceCards : Component
         PruneStaleCards(sources);
         SyncAllEngines(animate);
 
+        if (IsSimulating)
+        {
+            var sim = ActiveSimulation;
+            _simAnswerHost?.Sync(sim);
+            bool hasSimAns = sim is not null && sim.AnswerShown > 0;
+            if (hasSimAns != _lastHasSimAnswer && _answerWrapRef.Current is { } aw)
+            {
+                _lastHasSimAnswer = hasSimAns;
+                aw.SetStyleOverride("margin-bottom", hasSimAns ? "12px" : "0px");
+                aw.SetAttributeOverride("data-has-answer", hasSimAns ? "true" : "false");
+            }
+        }
+
         bool needsRebuild = NeedsStructuralRebuild(sources);
         if (needsRebuild)
         {
@@ -1496,9 +1617,7 @@ public sealed partial class SourceCards : Component
     private bool NeedsStructuralRebuild(IReadOnlyList<SourceCardsSource> sources)
     {
         int planHash = ComputePlanHash(_plan, sources);
-        int answerShown = ActiveSimulation?.AnswerShown ?? 0;
         return planHash != _builtCellHash
-            || answerShown != _builtAnswerShown
             || IsSimulating != _builtSimulating
             || !ReferenceEquals(_content, _builtContent)
             || !ReferenceEquals(EffectiveLabels, _builtLabels);
@@ -2229,4 +2348,82 @@ public sealed partial class SourceCards : Component
         SourceCardsStatus.Error => "error",
         _ => "done",
     };
+}
+
+/// <summary>
+/// Tiny isolated host for simulated streaming answer text so word-by-word streaming
+/// never forces a structural rebuild of the parent <see cref="SourceCards"/> component.
+/// </summary>
+internal sealed partial class SourceCardsSimulatedAnswerHost : Component
+{
+    private SourceCardsSimulation? _sim;
+    private int _shown;
+
+    public SourceCardsSimulation? InitialSimulation { get; set; }
+    public Action<SourceCardsSimulatedAnswerHost>? OnHostMounted { get; set; }
+
+    protected override void OnMount()
+    {
+        _sim = InitialSimulation;
+        _shown = _sim?.AnswerShown ?? 0;
+        OnHostMounted?.Invoke(this);
+    }
+
+    public void Sync(SourceCardsSimulation? sim)
+    {
+        int nextShown = sim?.AnswerShown ?? 0;
+        if (ReferenceEquals(_sim, sim) && _shown == nextShown) return;
+        _sim = sim;
+        _shown = nextShown;
+        if (IsMounted) Invalidate();
+    }
+
+    protected override Node Build()
+    {
+        var sim = _sim ?? InitialSimulation;
+        int shown = sim is not null ? Math.Min(sim.AnswerShown, sim.AnswerWords.Count) : 0;
+        if (sim is null || shown <= 0)
+        {
+            return new Div { Style = "display:none;" };
+        }
+
+        var parts = new NodeList(shown * 2);
+        var textBuf = new System.Text.StringBuilder(64);
+        for (int i = 0; i < shown; i++)
+        {
+            string token = sim.AnswerWords[i];
+            if (SourceCardsFormat.CitationOf(token, out string trailing) is { } num)
+            {
+                if (textBuf.Length > 0)
+                {
+                    parts.Add(new UIText(textBuf.ToString()) { Key = FormattableString.Invariant($"sim-txt-{i}") });
+                    textBuf.Clear();
+                }
+                parts.Add(new SourceCitation
+                {
+                    Key = FormattableString.Invariant($"sim-cit-{i}-{num}"),
+                    Number = num,
+                });
+                if (trailing.Length > 0)
+                {
+                    textBuf.Append(trailing);
+                }
+                textBuf.Append(' ');
+            }
+            else
+            {
+                textBuf.Append(token).Append(' ');
+            }
+        }
+        if (textBuf.Length > 0)
+        {
+            parts.Add(new UIText(textBuf.ToString()) { Key = "sim-txt-end" });
+        }
+
+        return new Div
+        {
+            Class = "flex flex-wrap items-baseline gap-y-0.5 text-sm leading-[22px] text-foreground",
+            Children = parts,
+        };
+    }
 }

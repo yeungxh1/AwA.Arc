@@ -416,7 +416,7 @@ public sealed partial class RichTextEditor
                 menuOpen
                     ? "border-border-strong bg-surface-muted text-foreground shadow-resting"
                     : "border-border-subtle bg-surface-raised hover:border-border-strong hover:bg-surface-muted hover:text-foreground shadow-resting"),
-            Style = "left: 8px; top: 0px; transform: translate3d(0, 0px, 0) scale(0.9); opacity: 0; pointer-events: none; will-change: transform, opacity;",
+            Style = "left: 8px; top: 0px; pointer-events: none;",
             OnPointerEnter = _ => _surface.HandleGutterPointerEnter(),
             OnPointerLeave = _ => _surface.HandleGutterPointerLeave(),
             OnPointerDown = e => e.PreventDefault(),

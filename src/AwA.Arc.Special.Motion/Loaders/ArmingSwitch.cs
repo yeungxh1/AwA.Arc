@@ -108,6 +108,7 @@ public sealed partial class ArmingSwitch : Component
     // Timers (driven by Root.Clock so ManualUIClock tests are 100% deterministic)
     private IDisposable? _frameTimer;
     private TimeSpan _frameScheduledInterval;
+    private Action? _onFrameTickDelegate;
     private IDisposable? _autoSafeTimer;
     private IDisposable? _refusalTimer;
     private bool _themeSubscribed;
@@ -645,7 +646,8 @@ public sealed partial class ArmingSwitch : Component
             }
         }
         _frameScheduledInterval = interval;
-        _frameTimer = clock.Schedule(interval, OnFrameTick);
+        _onFrameTickDelegate ??= OnFrameTick;
+        _frameTimer = clock.Schedule(interval, _onFrameTickDelegate);
     }
 
     private void StopFrameTimer()
@@ -676,8 +678,20 @@ public sealed partial class ArmingSwitch : Component
         _frameScheduledInterval = default;
         if (!IsMounted) return;
 
-        bool active = StepAll(dt > 0.001 ? dt : 1.0 / 60.0);
-        InvalidateAllSurfaces();
+        bool wasChipAnimating = _chip.IsAnimating;
+        bool wasHintAnimating = _hint.IsAnimating;
+        var (stageMoving, chipMoving, hintMoving) = StepAllParts(dt > 0.001 ? dt : 1.0 / 60.0);
+        bool active = stageMoving || chipMoving || hintMoving;
+
+        (_stageSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        if (chipMoving || wasChipAnimating)
+        {
+            (_chipSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+        if (hintMoving || wasHintAnimating)
+        {
+            (_hintSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
 
         if (active || _motion.IsHolding || _chip.IsAnimating || _hint.IsAnimating)
         {
@@ -691,6 +705,12 @@ public sealed partial class ArmingSwitch : Component
     }
 
     private bool StepAll(double dt)
+    {
+        var (stageMoving, chipMoving, hintMoving) = StepAllParts(dt);
+        return stageMoving || chipMoving || hintMoving;
+    }
+
+    private (bool StageMoving, bool ChipMoving, bool HintMoving) StepAllParts(double dt)
     {
         var level = EffectiveMotionLevel;
         bool stageMoving = _motion.StepFrame(
@@ -706,7 +726,7 @@ public sealed partial class ArmingSwitch : Component
         bool hintMoving = _hint.Step(dt, level);
 
         UpdateViewAndHits(force: false);
-        return stageMoving || chipMoving || hintMoving;
+        return (stageMoving, chipMoving, hintMoving);
     }
 
     private void InvalidateAllSurfaces()

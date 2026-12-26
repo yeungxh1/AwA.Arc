@@ -262,7 +262,7 @@ internal sealed partial class GltfReader
             var data = ReadAccessor(accessor);
             if (data.ComponentType == TypeFloat && data.Components == 16 && data.Count >= bones.Length)
             {
-                MemoryMarshal.Cast<byte, Matrix4x4>(data.Bytes.AsSpan(0, bones.Length * 64)).CopyTo(inverse);
+                MemoryMarshal.Cast<byte, Matrix4x4>(data.Bytes.Span.Slice(0, bones.Length * 64)).CopyTo(inverse);
             }
             else
             {

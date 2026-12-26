@@ -147,11 +147,23 @@ public sealed partial class RealtimeStream : Component
     private IDisposable? _loopTimer;
     private TimeSpan _lastLoopTick;
     private bool _hasLastLoopTick;
+    private bool _inTick;
+    private bool _tickKeepRequested;
+    private Action? _onTickDelegate;
     private Action<DrawingSurfacePaintContext>? _plotPaintDelegate;
     private Action<Rect, float>? _plotBoxChangedDelegate;
     private Action<DrawingSurfacePaintContext>? _headerPaintDelegate;
     private Action<DrawingSurfacePaintContext>? _statusPaintDelegate;
     private Action<DrawingSurfacePaintContext>? _statsPaintDelegate;
+    private Func<double, string>? _formatValueDelegate;
+    private Func<long, string>? _formatTimeDelegate;
+    private double _cachedStatCurrentVal = double.NaN;
+    private double _cachedStatAvgVal = double.NaN;
+    private double _cachedStatPeakVal = double.NaN;
+    private string _cachedStatCurrentStr = string.Empty;
+    private string _cachedStatAvgStr = string.Empty;
+    private string _cachedStatPeakStr = string.Empty;
+    private int _cachedStatsTextStamp = -1;
     private int _buildCount;
 
     // ---- Official TKCode.Arc public API -------------------------------------------------------------------------
@@ -885,10 +897,23 @@ public sealed partial class RealtimeStream : Component
         {
             (_plotSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
-        if (anyHeaderChange || _statsDirty)
+        if (anyHeaderChange)
         {
             (_headerValueSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-            (_statsSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+        if (_statsDirty)
+        {
+            RefreshStats();
+            double curKey = ValueFormatter is null ? Math.Round(_statCurrent, 1, MidpointRounding.AwayFromZero) : _statCurrent;
+            double avgKey = ValueFormatter is null ? Math.Round(_statAvg, 1, MidpointRounding.AwayFromZero) : _statAvg;
+            double peakKey = ValueFormatter is null ? Math.Round(_statPeak, 1, MidpointRounding.AwayFromZero) : _statPeak;
+            if (_cachedStatsTextStamp != _textStamp
+                || curKey != _cachedStatCurrentVal
+                || avgKey != _cachedStatAvgVal
+                || peakKey != _cachedStatPeakVal)
+            {
+                (_statsSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            }
         }
         if (anyStatusChange)
         {
@@ -1083,6 +1108,11 @@ public sealed partial class RealtimeStream : Component
 
     private void EnsureLoop()
     {
+        if (_inTick)
+        {
+            _tickKeepRequested = true;
+            return;
+        }
         if (_loopTimer is not null || !IsMounted || Root?.Clock is not { } clock)
         {
             return;
@@ -1094,31 +1124,41 @@ public sealed partial class RealtimeStream : Component
 
         _lastLoopTick = clock.Now;
         _hasLastLoopTick = true;
+        _onTickDelegate ??= OnLoopTick;
+        _loopTimer = clock.Schedule(FrameInterval, _onTickDelegate);
+    }
 
-        void ScheduleNext() => _loopTimer = clock.Schedule(FrameInterval, OnTick);
-
-        void OnTick()
+    private void OnLoopTick()
+    {
+        _loopTimer = null;
+        if (!IsMounted || Root?.Clock is not { } clk)
         {
-            _loopTimer = null;
-            if (!IsMounted || Root?.Clock is not { } clk)
-            {
-                return;
-            }
-
-            double dt = _hasLastLoopTick ? (clk.Now - _lastLoopTick).TotalSeconds : 1.0 / 60.0;
-            _lastLoopTick = clk.Now;
-            _hasLastLoopTick = true;
-            if (dt <= 0.0) dt = 1.0 / 60.0;
-            if (dt > MaxFrameDt) dt = MaxFrameDt;
-
-            bool keep = AdvanceFrame(dt);
-            if (keep)
-            {
-                ScheduleNext();
-            }
+            return;
         }
 
-        ScheduleNext();
+        double dt = _hasLastLoopTick ? (clk.Now - _lastLoopTick).TotalSeconds : 1.0 / 60.0;
+        _lastLoopTick = clk.Now;
+        _hasLastLoopTick = true;
+        if (dt <= 0.0) dt = 1.0 / 60.0;
+        if (dt > MaxFrameDt) dt = MaxFrameDt;
+
+        _inTick = true;
+        _tickKeepRequested = false;
+        bool keep;
+        try
+        {
+            keep = AdvanceFrame(dt);
+        }
+        finally
+        {
+            _inTick = false;
+        }
+
+        if ((keep || _tickKeepRequested) && _loopTimer is null && IsMounted && Root?.Clock is { } nextClock)
+        {
+            _onTickDelegate ??= OnLoopTick;
+            _loopTimer = nextClock.Schedule(FrameInterval, _onTickDelegate);
+        }
     }
 
     private void StopLoop()
@@ -1841,14 +1881,17 @@ public sealed partial class RealtimeStream : Component
             _extraRenderScratch.Add(new ExtraSeriesRenderData(es.Series.Key, es.Series.Label, col, es.Buffer, dashed: i % 2 == 1));
         }
 
+        _formatValueDelegate ??= FormatValue;
+        _formatTimeDelegate ??= FormatTime;
+
         var paintState = new RealtimeStreamRenderer.PlotPaintState
         {
             Tokens = tokens,
             Buffer = _buffer,
             Markers = _markers,
             ExtraSeries = _extraRenderScratch,
-            FormatValue = FormatValue,
-            FormatTime = FormatTime,
+            FormatValue = _formatValueDelegate,
+            FormatTime = _formatTimeDelegate,
             HeadTicks = _headTicks,
             WindowTicks = WindowTicks,
             OffsetTicks = _offset.Ticks,
@@ -1926,24 +1969,44 @@ public sealed partial class RealtimeStream : Component
             PausedLabel);
     }
 
+    private string FormatCachedStat(double value, ref double cachedVal, ref string cachedStr)
+    {
+        double key = ValueFormatter is null ? Math.Round(value, 1, MidpointRounding.AwayFromZero) : value;
+        if (cachedVal == key && cachedStr.Length > 0)
+        {
+            return cachedStr;
+        }
+        cachedVal = key;
+        cachedStr = FormatValue(value);
+        return cachedStr;
+    }
+
     private void PaintStatsSurface(DrawingSurfacePaintContext ctx)
     {
         RefreshStats();
         var tokens = ArcThemeManager.Tokens;
+        if (_cachedStatsTextStamp != _textStamp)
+        {
+            _cachedStatsTextStamp = _textStamp;
+            _cachedStatCurrentVal = double.NaN;
+            _cachedStatAvgVal = double.NaN;
+            _cachedStatPeakVal = double.NaN;
+        }
         string hint = _isHeld
             ? (_explicitPaused ? "Paused — click status or press Space to resume" : "Holding view — move away to glide live")
             : (EffectivePauseOnHover ? "Hover or focus plot to hold and inspect" : "Focus plot or click status to hold");
 
+        bool empty = IsEmpty;
         _renderer.PaintStatsStrip(
             ctx.DrawingContext,
             ctx.TextEngine,
             ctx.ContentBox,
             tokens,
-            IsEmpty,
+            empty,
             _isHeld,
-            FormatValue(_statCurrent),
-            FormatValue(_statAvg),
-            FormatValue(_statPeak),
+            empty ? string.Empty : FormatCachedStat(_statCurrent, ref _cachedStatCurrentVal, ref _cachedStatCurrentStr),
+            empty ? string.Empty : FormatCachedStat(_statAvg, ref _cachedStatAvgVal, ref _cachedStatAvgStr),
+            empty ? string.Empty : FormatCachedStat(_statPeak, ref _cachedStatPeakVal, ref _cachedStatPeakStr),
             hint);
     }
 

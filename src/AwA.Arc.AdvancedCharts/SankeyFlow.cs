@@ -96,8 +96,12 @@ public sealed partial class SankeyFlow : Component
     private IDisposable? _loopTimer;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
+    private bool _inTick;
+    private bool _tickKeepRequested;
+    private Action? _onTickDelegate;
     private Action<DrawingSurfacePaintContext>? _paintDelegate;
     private Action<Rect, float>? _boxChangedDelegate;
+    private Func<double, string>? _formatValueDelegate;
 
     // ---- public API (backwards-compatible + official TKCode.Arc properties) ------------------------------------
 
@@ -987,40 +991,55 @@ public sealed partial class SankeyFlow : Component
 
     private void EnsureLoop()
     {
+        if (_inTick)
+        {
+            _tickKeepRequested = true;
+            return;
+        }
         if (_loopTimer is not null || !IsMounted || Root?.Clock is not { } clock)
         {
             return;
         }
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
+        _onTickDelegate ??= OnLoopTick;
+        _loopTimer = clock.Schedule(SankeyFlowMotionSpecs.FrameInterval, _onTickDelegate);
+    }
 
-        void ScheduleNext() => _loopTimer = clock.Schedule(SankeyFlowMotionSpecs.FrameInterval, OnTick);
-
-        void OnTick()
+    private void OnLoopTick()
+    {
+        _loopTimer = null;
+        if (!IsMounted || Root?.Clock is not { } clk)
         {
-            _loopTimer = null;
-            if (!IsMounted || Root?.Clock is not { } clk)
-            {
-                return;
-            }
-
-            double dt = _hasLastTickTime ? (clk.Now - _lastTickTime).TotalSeconds : 1.0 / 60.0;
-            _lastTickTime = clk.Now;
-            _hasLastTickTime = true;
-            if (dt <= 0.0001 || dt > SankeyFlowMotionSpecs.MaxFrameDt)
-            {
-                dt = 1.0 / 60.0;
-            }
-
-            bool keep = StepAnimation(dt);
-            InvalidateSurfacePaint();
-            if (keep)
-            {
-                ScheduleNext();
-            }
+            return;
         }
 
-        ScheduleNext();
+        double dt = _hasLastTickTime ? (clk.Now - _lastTickTime).TotalSeconds : 1.0 / 60.0;
+        _lastTickTime = clk.Now;
+        _hasLastTickTime = true;
+        if (dt <= 0.0001 || dt > SankeyFlowMotionSpecs.MaxFrameDt)
+        {
+            dt = 1.0 / 60.0;
+        }
+
+        _inTick = true;
+        _tickKeepRequested = false;
+        bool keep;
+        try
+        {
+            keep = StepAnimation(dt);
+        }
+        finally
+        {
+            _inTick = false;
+        }
+
+        InvalidateSurfacePaint();
+        if ((keep || _tickKeepRequested) && _loopTimer is null && IsMounted && Root?.Clock is { } nextClock)
+        {
+            _onTickDelegate ??= OnLoopTick;
+            _loopTimer = nextClock.Schedule(SankeyFlowMotionSpecs.FrameInterval, _onTickDelegate);
+        }
     }
 
     private void StopLoop()
@@ -1090,6 +1109,7 @@ public sealed partial class SankeyFlow : Component
             }
         }
 
+        _formatValueDelegate ??= Format;
         var state = new SankeyFlowRenderer.PaintState
         {
             Tokens = tokens,
@@ -1098,7 +1118,7 @@ public sealed partial class SankeyFlow : Component
             NodeItems = _nodeItems,
             LinkItems = _linkItems,
             Columns = Columns,
-            FormatValue = Format,
+            FormatValue = _formatValueDelegate,
             EmptyLabel = EmptyLabel,
             SurfaceBox = new Rect(0f, 0f, _placedWidth > 1f ? _placedWidth : ctx.ContentBox.Width, _placedHeight > 1f ? _placedHeight : ctx.ContentBox.Height),
             Upright = _placedUpright,

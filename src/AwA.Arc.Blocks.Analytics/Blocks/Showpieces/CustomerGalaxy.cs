@@ -59,7 +59,7 @@ public sealed partial class CustomerGalaxy : Component
     private readonly State<string> _announcement = new("");
 
     private readonly Ref<Element> _surfaceRef = new();
-    private readonly ShowpieceCanvasText _text = new();
+    private ShowpieceCanvasText _text = null!;
     private const int RadiusBucketCount = 14; // 0.75 .. 4.00 px in 0.25 px steps (max 0.125px delta, hits Metal CircleRun!)
     private static readonly float[] s_bucketRadii = BuildBucketRadii();
 
@@ -70,12 +70,12 @@ public sealed partial class CustomerGalaxy : Component
         return arr;
     }
 
-    private readonly Point[][] _fullPointBuckets = CreateStarPointBuckets();
-    private readonly int[] _fullPointCounts = new int[4 * RadiusBucketCount];
-    private readonly Point[][] _dimPointBuckets = CreateStarPointBuckets();
-    private readonly int[] _dimPointCounts = new int[4 * RadiusBucketCount];
-    private CircleInstance[] _largeFullBuf = new CircleInstance[64];
-    private CircleInstance[] _largeDimBuf = new CircleInstance[64];
+    private Point[][] _fullPointBuckets = null!;
+    private int[] _fullPointCounts = null!;
+    private Point[][] _dimPointBuckets = null!;
+    private int[] _dimPointCounts = null!;
+    private CircleInstance[] _largeFullBuf = null!;
+    private CircleInstance[] _largeDimBuf = null!;
 
     private static Point[][] CreateStarPointBuckets()
     {
@@ -91,17 +91,33 @@ public sealed partial class CustomerGalaxy : Component
     private Color _starsCacheSurface, _starsCacheAccent;
     private int _hoverTipDot = -1;
     private string _hoverTipSub = "";
-    private readonly CustomerGalaxyField _field = new();
-    private readonly ShowpieceCamera2D _camera = new()
+    private CustomerGalaxyField _field = null!;
+    private ShowpieceCamera2D _camera = null!;
+    private bool _runtimeInitialized;
+
+    private void EnsureRuntime()
     {
-        MinZoom = 1,
-        MaxZoom = 9,
-        Insets = new ShowpieceInsets(14, 14, 14, 14),
-        BoundsMode = ShowpieceBoundsMode.AfterGesture,
-        FollowSpring = ShowpieceSprings.ZoomFollow,
-        FlySpring = ShowpieceSprings.FlyFollow,
-        SettleSpring = ShowpieceSprings.Recenter,
-    };
+        if (_runtimeInitialized) return;
+        _runtimeInitialized = true;
+        _text = new ShowpieceCanvasText();
+        _fullPointBuckets = CreateStarPointBuckets();
+        _fullPointCounts = new int[4 * RadiusBucketCount];
+        _dimPointBuckets = CreateStarPointBuckets();
+        _dimPointCounts = new int[4 * RadiusBucketCount];
+        _largeFullBuf = new CircleInstance[64];
+        _largeDimBuf = new CircleInstance[64];
+        _field = new CustomerGalaxyField();
+        _camera = new ShowpieceCamera2D
+        {
+            MinZoom = 1,
+            MaxZoom = 9,
+            Insets = new ShowpieceInsets(14, 14, 14, 14),
+            BoundsMode = ShowpieceBoundsMode.AfterGesture,
+            FollowSpring = ShowpieceSprings.ZoomFollow,
+            FlySpring = ShowpieceSprings.FlyFollow,
+            SettleSpring = ShowpieceSprings.Recenter,
+        };
+    }
 
     private GalaxyModel? _model;
     private IReadOnlyList<GalaxyCustomer>? _modelSource;
@@ -160,6 +176,7 @@ public sealed partial class CustomerGalaxy : Component
     /// <summary>Morphs every star between the spiral galaxy (<c>"all"</c>/<c>"galaxy"</c>) and labeled clusters (<c>"plan"</c>/<c>"tier"</c>, <c>"region"</c>, <c>"health"</c>, <c>"industry"</c>).</summary>
     public void SetGroupMode(string mode)
     {
+        EnsureRuntime();
         string norm = NormalizeMode(mode);
         EnsureModel();
         if (string.Equals(_groupMode.Peek(), norm, StringComparison.Ordinal) && _focusedCluster.Peek() < 0) return;
@@ -183,6 +200,7 @@ public sealed partial class CustomerGalaxy : Component
     /// <summary>Flies the camera smoothly into a cluster and dims all other clusters.</summary>
     public void FlyToCluster(string name, int index = -1)
     {
+        EnsureRuntime();
         EnsureModel();
         var layout = _field.Layout;
         if (layout is null)
@@ -227,6 +245,7 @@ public sealed partial class CustomerGalaxy : Component
     /// <summary>Selects an account and flies the camera to zoom in on it (at least 3×).</summary>
     public void SelectCustomer(string id)
     {
+        EnsureRuntime();
         EnsureModel();
         var list = _model!.Customers;
         int idx = -1;
@@ -254,6 +273,7 @@ public sealed partial class CustomerGalaxy : Component
     /// <summary>Resets zoom, pan, cluster focus, and dimming back to fit-all.</summary>
     public void ResetView()
     {
+        EnsureRuntime();
         _focusedCluster.Value = -1;
         _selectedDot = -1;
         _selectedId.Value = null;
@@ -275,6 +295,7 @@ public sealed partial class CustomerGalaxy : Component
     protected override void OnMount()
     {
         base.OnMount();
+        EnsureRuntime();
         EnsureModel();
         string initMode = NormalizeMode(InitialGroupMode);
         if (initMode != "all")
@@ -861,6 +882,7 @@ public sealed partial class CustomerGalaxy : Component
     protected override Node Build()
     {
         BuildCount++;
+        EnsureRuntime();
         EnsureModel();
         var model = _model!;
         string mode = _groupMode.Value;

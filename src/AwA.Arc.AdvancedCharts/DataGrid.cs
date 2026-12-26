@@ -1099,10 +1099,19 @@ public sealed partial class DataGrid : Component
             SyncRecycledSlotsForBuild(
                 displayItems, visibleCols, edits, selected, selMinR, selMaxR,
                 scrollTop, viewH, rowH, editingCell);
-            var bodyNodes = BuildRecycledBodyNodes(
+            int bodyVersion = PrepareRecycledBodyComponent(
                 displayItems, visibleCols, colWidths, stickyLefts, lastPinnedIdx,
                 edits, selected, editingCell, editDraft, editInvalid, flashedKeys,
                 selMinR, selMaxR, rowH);
+            var bodyNodes = new NodeList(5)
+            {
+                new DataGridRecycledRows
+                {
+                    Key = "__arc-dg-recycled-rows",
+                    Owner = this,
+                    BodyVersion = bodyVersion,
+                },
+            };
 
             // Floating spring-animated selection & fill-handle overlay layers (imperative 60Hz updates -> zero per-frame VDOM rebuilds)
             ClearOverlayStyleOverrides();

@@ -126,8 +126,11 @@ public sealed partial class DictationButton : Component
     private int _sendPaintVersion;
     private int _lastLiveLineCount = 1;
 
-    private ArcDesignTokens _tokens = ArcDesignTokens.Compute(ArcThemeState.Default);
-    private DictationTokens _dTokens = DictationTokens.Compute(ArcDesignTokens.Compute(ArcThemeState.Default));
+    private static readonly ArcDesignTokens s_defaultTokens = ArcDesignTokens.Compute(ArcThemeState.Default);
+    private static readonly DictationTokens s_defaultDictationTokens = DictationTokens.Compute(s_defaultTokens);
+
+    private ArcDesignTokens _tokens = s_defaultTokens;
+    private DictationTokens _dTokens = s_defaultDictationTokens;
     private ArcMotionLevel _effectiveMotionLevel = ArcMotionLevel.Full;
 
     private Func<DrawingSurfaceMeasureContext, Size>? _pillMeasureDelegate;
@@ -147,6 +150,71 @@ public sealed partial class DictationButton : Component
         _controller.Committed += OnControllerCommitted;
         _controller.Cancelled += OnControllerCancelled;
         _controller.SpeechEnded += OnControllerSpeechEnded;
+    }
+
+    protected override bool PropsEqual(Component other) => other is DictationButton o
+        && string.Equals(Text, o.Text, StringComparison.Ordinal)
+        && string.Equals(Placeholder, o.Placeholder, StringComparison.Ordinal)
+        && string.Equals(ModelName, o.ModelName, StringComparison.Ordinal)
+        && Equals(Model, o.Model)
+        && EqualityComparer<double>.Default.Equals(_maxDurationSeconds, o._maxDurationSeconds)
+        && ReferenceEquals(Phrases, o.Phrases)
+        && ReferenceEquals(Recognizer, o.Recognizer)
+        && _simulationExplicit == o._simulationExplicit
+        && ReferenceEquals(_simulation, o._simulation)
+        && ReferenceEquals(_labelsOverride, o._labelsOverride)
+        && AutoPlay == o.AutoPlay
+        && LoopAutoPlay == o.LoopAutoPlay
+        && Disabled == o.Disabled
+        && IsPaused == o.IsPaused
+        && MotionLevelOverride == o.MotionLevelOverride
+        && EqualityComparer<double?>.Default.Equals(ContainerWidthOverride, o.ContainerWidthOverride)
+        && OnTranscriptChanged == o.OnTranscriptChanged
+        && OnLiveTranscriptChanged == o.OnLiveTranscriptChanged
+        && OnCommitted == o.OnCommitted
+        && OnDictationCommitted == o.OnDictationCommitted
+        && OnStatusChanged == o.OnStatusChanged
+        && OnDictationStatusChanged == o.OnDictationStatusChanged
+        && OnSend == o.OnSend
+        && OnSendRequested == o.OnSendRequested
+        && OnCancelled == o.OnCancelled
+        && OnSpeechEnded == o.OnSpeechEnded
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (DictationButton)other;
+        Text = o.Text;
+        Placeholder = o.Placeholder;
+        ModelName = o.ModelName;
+        Model = o.Model;
+        _maxDurationSeconds = o._maxDurationSeconds;
+        Phrases = o.Phrases;
+        Recognizer = o.Recognizer;
+        _simulationExplicit = o._simulationExplicit;
+        _simulation = o._simulation;
+        _labelsOverride = o._labelsOverride;
+        AutoPlay = o.AutoPlay;
+        LoopAutoPlay = o.LoopAutoPlay;
+        Disabled = o.Disabled;
+        IsPaused = o.IsPaused;
+        MotionLevelOverride = o.MotionLevelOverride;
+        ContainerWidthOverride = o.ContainerWidthOverride;
+        OnTranscriptChanged = o.OnTranscriptChanged;
+        OnLiveTranscriptChanged = o.OnLiveTranscriptChanged;
+        OnCommitted = o.OnCommitted;
+        OnDictationCommitted = o.OnDictationCommitted;
+        OnStatusChanged = o.OnStatusChanged;
+        OnDictationStatusChanged = o.OnDictationStatusChanged;
+        OnSend = o.OnSend;
+        OnSendRequested = o.OnSendRequested;
+        OnCancelled = o.OnCancelled;
+        OnSpeechEnded = o.OnSpeechEnded;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ---- Public API (100% backward-compatible + official TKCode.Arc extensions) ----

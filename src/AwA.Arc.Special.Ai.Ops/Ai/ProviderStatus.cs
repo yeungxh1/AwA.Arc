@@ -63,37 +63,94 @@ public sealed partial class ProviderStatus : Component
         public Action<DrawingSurfacePaintContext>? PaintIncident;
     }
 
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _headerSurfaceRef = new();
-    private readonly Ref<Element> _refreshButtonRef = new();
-    private readonly Ref<Element> _refreshIconSurfaceRef = new();
-    private readonly Ref<Element> _columnsSurfaceRef = new();
-    private readonly Ref<Element> _skeletonSurfaceRef = new();
-    private readonly Ref<Element> _tooltipSurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class RuntimeState
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> HeaderSurfaceRef = new();
+        public readonly Ref<Element> RefreshButtonRef = new();
+        public readonly Ref<Element> RefreshIconSurfaceRef = new();
+        public readonly Ref<Element> ColumnsSurfaceRef = new();
+        public readonly Ref<Element> SkeletonSurfaceRef = new();
+        public readonly Ref<Element> TooltipSurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
 
-    private readonly ProviderStatusIconCache _icons = new();
-    private readonly ProviderStatusHeaderEngine _headerEngine = new();
-    private readonly ProviderStatusRefreshIconEngine _refreshIconEngine = new();
-    private readonly ProviderStatusColumnHeaderEngine _columnsEngine = new();
-    private readonly ProviderStatusSkeletonEngine _skeletonEngine = new();
-    private readonly ProviderStatusTooltipEngine _tooltipEngine = new();
+        public readonly ProviderStatusIconCache Icons = new();
+        public readonly ProviderStatusHeaderEngine HeaderEngine = new();
+        public readonly ProviderStatusRefreshIconEngine RefreshIconEngine = new();
+        public readonly ProviderStatusColumnHeaderEngine ColumnsEngine = new();
+        public readonly ProviderStatusSkeletonEngine SkeletonEngine = new();
+        public readonly ProviderStatusTooltipEngine TooltipEngine = new();
 
-    private readonly Dictionary<string, RowState> _rows = new(8, StringComparer.Ordinal);
-    private readonly List<string> _orderedIds = new(8);
-    private readonly List<string> _announcements = new(8);
+        public readonly Dictionary<string, RowState> Rows = new(8, StringComparer.Ordinal);
+        public readonly List<string> OrderedIds = new(8);
+        public readonly List<string> Announcements = new(8);
 
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureHeader;
-    private readonly Action<DrawingSurfacePaintContext> _paintHeader;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureRefreshIcon;
-    private readonly Action<DrawingSurfacePaintContext> _paintRefreshIcon;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureColumns;
-    private readonly Action<DrawingSurfacePaintContext> _paintColumns;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureSkeleton;
-    private readonly Action<DrawingSurfacePaintContext> _paintSkeleton;
-    private readonly Action<DrawingSurfacePaintContext> _paintTooltip;
+        public Action StepFrameAction = null!;
+        public Action<ArcThemeState> OnThemeChanged = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureHeader = null!;
+        public Action<DrawingSurfacePaintContext> PaintHeader = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureRefreshIcon = null!;
+        public Action<DrawingSurfacePaintContext> PaintRefreshIcon = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureColumns = null!;
+        public Action<DrawingSurfacePaintContext> PaintColumns = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureSkeleton = null!;
+        public Action<DrawingSurfacePaintContext> PaintSkeleton = null!;
+        public Action<DrawingSurfacePaintContext> PaintTooltip = null!;
+    }
+
+    private static readonly Func<DrawingSurfaceMeasureContext, Size> s_measureRefreshIcon = static _ => new Size(16f, 16f);
+
+    private RuntimeState? _rt;
+    private RuntimeState Rt => _rt ??= CreateRuntime();
+
+    private RuntimeState CreateRuntime()
+    {
+        var rt = new RuntimeState();
+        rt.StepFrameAction = StepFrame;
+        rt.OnThemeChanged = HandleThemeChanged;
+        rt.MeasureHeader = ctx => rt.HeaderEngine.Measure(ctx.AvailableWidth);
+        rt.PaintHeader = PaintHeaderSurface;
+        rt.MeasureRefreshIcon = s_measureRefreshIcon;
+        rt.PaintRefreshIcon = PaintRefreshIconSurface;
+        rt.MeasureColumns = ctx => rt.ColumnsEngine.Measure(ctx.AvailableWidth);
+        rt.PaintColumns = PaintColumnsSurface;
+        rt.MeasureSkeleton = ctx => rt.SkeletonEngine.Measure(ctx.AvailableWidth);
+        rt.PaintSkeleton = PaintSkeletonSurface;
+        rt.PaintTooltip = PaintTooltipSurface;
+        return rt;
+    }
+
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _headerSurfaceRef => Rt.HeaderSurfaceRef;
+    private Ref<Element> _refreshButtonRef => Rt.RefreshButtonRef;
+    private Ref<Element> _refreshIconSurfaceRef => Rt.RefreshIconSurfaceRef;
+    private Ref<Element> _columnsSurfaceRef => Rt.ColumnsSurfaceRef;
+    private Ref<Element> _skeletonSurfaceRef => Rt.SkeletonSurfaceRef;
+    private Ref<Element> _tooltipSurfaceRef => Rt.TooltipSurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+
+    private ProviderStatusIconCache _icons => Rt.Icons;
+    private ProviderStatusHeaderEngine _headerEngine => Rt.HeaderEngine;
+    private ProviderStatusRefreshIconEngine _refreshIconEngine => Rt.RefreshIconEngine;
+    private ProviderStatusColumnHeaderEngine _columnsEngine => Rt.ColumnsEngine;
+    private ProviderStatusSkeletonEngine _skeletonEngine => Rt.SkeletonEngine;
+    private ProviderStatusTooltipEngine _tooltipEngine => Rt.TooltipEngine;
+
+    private Dictionary<string, RowState> _rows => Rt.Rows;
+    private List<string> _orderedIds => Rt.OrderedIds;
+    private List<string> _announcements => Rt.Announcements;
+
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureHeader => Rt.MeasureHeader;
+    private Action<DrawingSurfacePaintContext> _paintHeader => Rt.PaintHeader;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureRefreshIcon => Rt.MeasureRefreshIcon;
+    private Action<DrawingSurfacePaintContext> _paintRefreshIcon => Rt.PaintRefreshIcon;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureColumns => Rt.MeasureColumns;
+    private Action<DrawingSurfacePaintContext> _paintColumns => Rt.PaintColumns;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureSkeleton => Rt.MeasureSkeleton;
+    private Action<DrawingSurfacePaintContext> _paintSkeleton => Rt.PaintSkeleton;
+    private Action<DrawingSurfacePaintContext> _paintTooltip => Rt.PaintTooltip;
 
     // Backing fields for public properties
     private string _title = "AI providers";
@@ -144,17 +201,76 @@ public sealed partial class ProviderStatus : Component
 
     public ProviderStatus()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = HandleThemeChanged;
-        _measureHeader = ctx => _headerEngine.Measure(ctx.AvailableWidth);
-        _paintHeader = PaintHeaderSurface;
-        _measureRefreshIcon = static _ => new Size(16f, 16f);
-        _paintRefreshIcon = PaintRefreshIconSurface;
-        _measureColumns = ctx => _columnsEngine.Measure(ctx.AvailableWidth);
-        _paintColumns = PaintColumnsSurface;
-        _measureSkeleton = ctx => _skeletonEngine.Measure(ctx.AvailableWidth);
-        _paintSkeleton = PaintSkeletonSurface;
-        _paintTooltip = PaintTooltipSurface;
+    }
+
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not ProviderStatus o) return false;
+        return string.Equals(_title, o._title, StringComparison.Ordinal)
+            && ReferenceEquals(_providersProp, o._providersProp)
+            && ReferenceEquals(_refreshHandler, o._refreshHandler)
+            && _refreshInterval == o._refreshInterval
+            && _isLoading == o._isLoading
+            && string.Equals(_errorText, o._errorText, StringComparison.Ordinal)
+            && string.Equals(_expandedId, o._expandedId, StringComparison.Ordinal)
+            && Equals(_footnote, o._footnote)
+            && string.Equals(_notice, o._notice, StringComparison.Ordinal)
+            && _simulationExplicit == o._simulationExplicit
+            && (!_simulationExplicit || ReferenceEquals(_simulation, o._simulation))
+            && ReferenceEquals(_labels, o._labels)
+            && _historyDays == o._historyDays
+            && _autoPlay == o._autoPlay
+            && _motionLevelOverride == o._motionLevelOverride
+            && Equals(OnExpandedChanged, o.OnExpandedChanged)
+            && Equals(_onRefresh, o._onRefresh)
+            && Equals(_onIncidentOpened, o._onIncidentOpened)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (ProviderStatus)other;
+        Title = o._title;
+        Providers = o._providersProp;
+        RefreshHandler = o._refreshHandler;
+        RefreshInterval = o._refreshInterval;
+        IsLoading = o._isLoading;
+        ErrorText = o._errorText;
+        ExpandedId = o._expandedId;
+        Footnote = o._footnote;
+        Notice = o._notice;
+        if (o._simulationExplicit)
+        {
+            Simulation = o._simulation;
+        }
+        else if (_simulationExplicit)
+        {
+            _simulationExplicit = false;
+            _simulation = null;
+            if (IsMounted)
+            {
+                CancelInFlightCheck();
+                if (!_isChecking) RestartCountdown();
+                SyncAll(instant: false);
+                UpdateClock();
+            }
+        }
+        if (!ReferenceEquals(_labels, o._labels))
+        {
+            _labels = o._labels;
+            if (IsMounted) SyncAll(instant: false);
+        }
+        HistoryDays = o._historyDays;
+        AutoPlay = o._autoPlay;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnExpandedChanged = o.OnExpandedChanged;
+        OnRefresh = o._onRefresh;
+        OnIncidentOpened = o._onIncidentOpened;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
@@ -1497,11 +1613,11 @@ public sealed partial class ProviderStatus : Component
         }
 
         StepEngines(dt, EffectiveMotionLevel, advanceCountdown: _autoPlay);
-        if (NeedsClock() && Root?.Clock is { } nextClock)
+        if (_timer is null && NeedsClock() && Root?.Clock is { } nextClock)
         {
             _timer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
         }
-        else
+        else if (_timer is null)
         {
             _hasClock = false;
         }

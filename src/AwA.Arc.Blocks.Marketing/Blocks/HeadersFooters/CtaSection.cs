@@ -28,13 +28,11 @@ public sealed record CtaAction(string Label, string? Href = null, string? Confir
 public sealed record CtaActionEventArgs(CtaAction Action, bool IsPrimary, bool IsConfirmed);
 
 /// <summary>
-/// Faithful call-to-action block matching official <c>uiarc.dev/components/blocks/cta-section</c>:
-/// <see cref="CtaVariant.Centered"/> with overlapping portrait faces,
-/// <see cref="CtaVariant.Split"/> with the self-completing <c>Northwind</c> workspace setup card
-/// (<c>520 + i × 620ms</c> timeline, dashed→solid→green checkmark, progress line, staggered teammate avatars,
-/// and <c>Setting up</c> ↔ <c>Ready</c> swap), and
-/// <see cref="CtaVariant.Banner"/> with smooth spring height collapse dismissal (<c>Smooth 0.40s</c>).
+/// Call to action ported from Arc's cta-section block: a closing card (<see cref="CtaVariant.Centered"/>), copy beside a setup
+/// card that completes itself once it is in view (<see cref="CtaVariant.Split"/>), and a banner that closes its gap when
+/// dismissed (<see cref="CtaVariant.Banner"/>). It adapts to the width of its container.
 /// </summary>
+/// <remarks>The setup card is built once: its whole timeline runs on compositor slots, without rebuilds, layout or repaints.</remarks>
 public sealed partial class CtaSection : Component
 {
     private static readonly string[] DefaultPoints =
@@ -53,25 +51,61 @@ public sealed partial class CtaSection : Component
 
     private readonly State<bool> _primaryConfirmed = new(false);
     private readonly State<bool> _secondaryConfirmed = new(false);
-    private readonly State<int> _completedSteps = new(0);
     private readonly State<bool> _isOpen = new(true);
-    private readonly State<bool> _dismissing = new(false);
+    /// <summary>The moving parts of one setup step. Every visual state is its own layer, so a state change is a cross-fade.</summary>
+    private sealed class StepView
+    {
+        public readonly Ref<Element> Highlight = new();
+        public readonly Ref<Element> Label = new();
+        public readonly Ref<Element> Dashed = new();
+        public readonly Ref<Element> Ring = new();
+        public readonly Ref<Element> Disc = new();
+        public readonly Ref<Element> Check = new();
+        public SiteTween Reached; // active or done
+        public SiteTween Done;
+        public SiteTween CheckAlpha;
+        public SiteSpringChannel CheckScale = new(0.5, 0.002, 0.02);
+    }
 
-    // Zero-rebuild spring channels for banner collapse & progress bar
-    private readonly Ref<Element> _bannerWrapRef = new();
-    private readonly Ref<Element> _progressFillRef = new();
-    private SiteSpringChannel _bannerHeight = new(76, 0.5, 2.0);
-    private SiteSpringChannel _bannerAlpha = new(1, 0.01, 0.05);
-    private SiteSpringChannel _progressVal = new(0, 0.002, 0.01);
+    private const int FaceCount = 4;
+    private const double FaceStagger = 0.060;
 
-    private IDisposable? _frameSchedule;
-    private Action? _tickAction;
+    private readonly Ref<Element> _bannerRef = new();
+    private readonly Ref<Element> _stageRef = new();
+    private readonly Ref<Element> _setupRef = new();
+    private readonly Ref<Element> _progressRef = new();
+    private readonly Ref<Element> _pendingRef = new();
+    private readonly Ref<Element> _readyRef = new();
+    private readonly Ref<Element>[] _faceRefs = [new(), new(), new(), new()];
+    private readonly List<StepView> _steps = new(3);
+    private readonly SiteTween[] _faceAlpha = new SiteTween[FaceCount];
+    private readonly SiteTween[] _faceSlide = new SiteTween[FaceCount];
+
+    private readonly SiteFrameLoop _loop;
+    private readonly SiteViewObserver _stageView;
+    private readonly SiteViewObserver _setupView;
+    private SiteTween _stage;
+    private SiteTween _progress;
+    private SiteTween _ready;
+    private SiteSpringChannel _bannerHeight = new(0, 0.5, 2.0);
+    private SiteTween _bannerAlpha = new(1);
+    private bool _dismissing;
+    private bool _stageSeen;
+    private int _completed;
+
     private readonly List<IDisposable> _stepTimers = new(4);
-    private bool _setupTimelineStarted;
+    private bool _setupStarted;
     private bool _readyFired;
 
+    public CtaSection()
+    {
+        _loop = new SiteFrameLoop(Step);
+        _stageView = new SiteViewObserver(_stageRef, OnStageView);
+        _setupView = new SiteViewObserver(_setupRef, OnSetupView);
+    }
+
     internal int BuildCount { get; private set; }
-    internal bool IsAnimationLoopActive => _frameSchedule is not null;
+    internal bool IsAnimationLoopActive => _loop.IsActive;
 
     public CtaVariant Variant { get; set; } = CtaVariant.Centered;
     public string? Title { get; set; }
@@ -100,7 +134,7 @@ public sealed partial class CtaSection : Component
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     public bool IsOpen => _isOpen.Peek();
-    public int CompletedSteps => _completedSteps.Peek();
+    public int CompletedSteps => _completed;
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevel ?? ArcThemeManager.Peek().MotionLevel;
     private bool Animates => EffectiveMotionLevel == ArcMotionLevel.Full;
@@ -108,50 +142,47 @@ public sealed partial class CtaSection : Component
     /// <summary>Restores a dismissed banner.</summary>
     public void Show()
     {
-        _dismissing.Value = false;
+        _dismissing = false;
         _isOpen.Value = true;
         _bannerAlpha.Jump(1);
-        _bannerHeight.Jump(76);
+        _bannerHeight.Jump(0);
+        if (_bannerRef.Current is { } banner)
+        {
+            banner.SetStyleOverride("height", null);
+            banner.SetVisualOverride(VisualProps.Identity);
+        }
     }
 
-    /// <summary>Dismisses the banner with smooth spring height collapse (<c>Smooth 0.40s</c> + 160ms fade).</summary>
+    /// <summary>Dismisses the banner: it fades in 160ms while its gap closes on a spring.</summary>
     public void Dismiss()
     {
-        if (!_isOpen.Peek() || _dismissing.Peek()) return;
-        if (!Animates)
+        if (!_isOpen.Peek() || _dismissing) return;
+        if (!Animates || _bannerRef.Current is not { IsAttached: true } banner)
         {
             _isOpen.Value = false;
             OnDismiss?.Invoke();
             return;
         }
-
-        double currentH = _bannerWrapRef.Current is { } el && el.BoundingRect.Height > 4f
-            ? el.BoundingRect.Height
-            : 76.0;
-        _dismissing.Value = true;
-        _bannerHeight.Jump(currentH);
+        _dismissing = true;
+        _bannerHeight.Jump(banner.BoundingRect.Height);
+        _bannerHeight.SpringTo(0, SiteMotion.Smooth);
         _bannerAlpha.Jump(1);
-        _bannerHeight.SpringTo(0, SiteMotion.Smooth, true);
-        _bannerAlpha.SpringTo(0, SiteMotion.Snappy, true);
-        EnsureAnimationLoop();
+        _bannerAlpha.To(0, SiteMotion.Fast, SiteEase.Standard);
+        _loop.Start(Root?.Clock);
     }
 
     /// <summary>Replays the Split setup card's automatic 3-step completion timeline.</summary>
     public void ReplaySetup()
     {
         ClearStepTimers();
-        _setupTimelineStarted = false;
-        _completedSteps.Value = 0;
-        _progressVal.Jump(0);
+        _setupStarted = false;
+        SetCompleted(0, animate: false);
         StartSetupTimeline();
     }
 
     protected override void OnMount()
     {
         base.OnMount();
-        if (Variant == CtaVariant.Split && Visual is null)
-            StartSetupTimeline();
-
         if (!_readyFired && OnReady is not null)
         {
             _readyFired = true;
@@ -162,7 +193,9 @@ public sealed partial class CtaSection : Component
     protected override void OnUnmount()
     {
         ClearStepTimers();
-        StopAnimationLoop();
+        _stageView.Detach();
+        _setupView.Detach();
+        _loop.Stop();
         base.OnUnmount();
     }
 
@@ -172,85 +205,154 @@ public sealed partial class CtaSection : Component
         _stepTimers.Clear();
     }
 
+    private void OnStageView(double shown)
+    {
+        if (shown < 0.35) return;
+        _stageSeen = true;
+        _stageView.Detach();
+        _stage.To(1, SiteMotion.Considered, SiteEase.Enter);
+        _loop.Start(Root?.Clock);
+    }
+
+    private void OnSetupView(double shown)
+    {
+        if (shown < 0.5) return;
+        _setupView.Detach();
+        StartSetupTimeline();
+    }
+
     private void StartSetupTimeline()
     {
-        if (_setupTimelineStarted) return;
-        _setupTimelineStarted = true;
-        var steps = EffectiveSetupSteps();
-        int total = steps.Count;
-        if (total == 0) return;
-
+        if (_setupStarted) return;
+        _setupStarted = true;
+        int total = EffectiveSetupSteps().Count;
         if (!Animates || Root?.Clock is not { } clock)
         {
-            _completedSteps.Value = total;
-            _progressVal.Jump(1);
+            SetCompleted(total, animate: false);
             return;
         }
-
         for (int i = 0; i < total; i++)
         {
-            int nextDone = i + 1;
-            int delayMs = 520 + i * 620;
-            var handle = clock.Schedule(TimeSpan.FromMilliseconds(delayMs), () =>
+            int done = i + 1;
+            _stepTimers.Add(clock.Schedule(TimeSpan.FromMilliseconds(520 + i * 620), () =>
             {
-                if (!IsMounted) return;
-                _completedSteps.Value = nextDone;
-                _progressVal.SpringTo((double)nextDone / total, SiteMotion.Smooth, Animates);
-                EnsureAnimationLoop();
+                if (IsMounted) SetCompleted(done, animate: true);
+            }));
+        }
+    }
+
+    /// <summary>Moves every layer of the setup card toward the state for <paramref name="completed"/> finished steps.</summary>
+    private void SetCompleted(int completed, bool animate)
+    {
+        _completed = completed;
+        int total = EffectiveSetupSteps().Count;
+        while (_steps.Count < total) _steps.Add(new StepView());
+        for (int i = 0; i < _steps.Count; i++)
+        {
+            var step = _steps[i];
+            bool done = i < completed;
+            step.Reached.To(i <= completed ? 1 : 0, SiteMotion.Standard, SiteEase.Standard, animate);
+            step.Done.To(done ? 1 : 0, SiteMotion.Standard, SiteEase.Standard, animate);
+            step.CheckAlpha.To(done ? 1 : 0, SiteMotion.Fast, SiteEase.Standard, animate);
+            step.CheckScale.SpringTo(done ? 1 : 0.5, SiteMotion.Morph, animate);
+        }
+        bool facesShown = total > 0 && completed >= total - 1;
+        for (int i = 0; i < FaceCount; i++)
+        {
+            _faceAlpha[i].To(facesShown ? 1 : 0, SiteMotion.Standard, SiteEase.Standard, animate, i * FaceStagger);
+            _faceSlide[i].To(facesShown ? 1 : 0, 0.58, SiteEase.Enter, animate, i * FaceStagger);
+        }
+        _progress.To(total > 0 ? (double)completed / total : 0, SiteMotion.Considered, SiteEase.InOut, animate);
+        _ready.To(total > 0 && completed >= total ? 1 : 0, SiteMotion.Standard, SiteEase.Standard, animate);
+        ApplySetup();
+        if (animate) _loop.Start(Root?.Clock);
+    }
+
+    private bool Step(double dt)
+    {
+        if (!IsMounted) return false;
+        if (_stage.Step(dt)) ApplyStage();
+
+        bool setup = _progress.Step(dt) | _ready.Step(dt);
+        for (int i = 0; i < _steps.Count; i++)
+        {
+            var step = _steps[i];
+            setup |= step.Reached.Step(dt) | step.Done.Step(dt) | step.CheckAlpha.Step(dt) | step.CheckScale.Step(dt);
+        }
+        for (int i = 0; i < FaceCount; i++) setup |= _faceAlpha[i].Step(dt) | _faceSlide[i].Step(dt);
+        if (setup) ApplySetup();
+
+        if (_dismissing && (_bannerHeight.Step(dt) | _bannerAlpha.Step(dt)))
+        {
+            ApplyBanner();
+            if (!_bannerHeight.IsMoving && !_bannerAlpha.IsMoving)
+            {
+                _dismissing = false;
+                _isOpen.Value = false;
+                OnDismiss?.Invoke();
+            }
+        }
+        return HasMotion();
+    }
+
+    private bool HasMotion()
+    {
+        if (_stage.IsMoving || _progress.IsMoving || _ready.IsMoving || _dismissing) return true;
+        for (int i = 0; i < _steps.Count; i++)
+        {
+            var step = _steps[i];
+            if (step.Reached.IsMoving || step.Done.IsMoving || step.CheckAlpha.IsMoving || step.CheckScale.IsMoving) return true;
+        }
+        for (int i = 0; i < FaceCount; i++)
+            if (_faceAlpha[i].IsMoving || _faceSlide[i].IsMoving) return true;
+        return false;
+    }
+
+    private void ApplyBanner()
+    {
+        if (_bannerRef.Current is not { } banner) return;
+        banner.SetStyleOverride("height", string.Create(CultureInfo.InvariantCulture, $"{Math.Max(0, Math.Round(_bannerHeight.Value * 2) / 2):0.#}px"));
+        banner.SetVisualOverride(new VisualProps { Opacity = (float)_bannerAlpha.Value });
+    }
+
+    private void ApplyStage() => _stageRef.Current?.SetVisualOverride(new VisualProps
+    {
+        TranslateY = 24f * (1f - (float)_stage.Value),
+        Opacity = (float)_stage.Value,
+    });
+
+    private void ApplySetup()
+    {
+        for (int i = 0; i < _steps.Count; i++)
+        {
+            var step = _steps[i];
+            float reached = (float)step.Reached.Value, done = (float)step.Done.Value;
+            SetOpacity(step.Highlight, reached * (1f - done));
+            SetOpacity(step.Label, reached);
+            SetOpacity(step.Dashed, 1f - reached);
+            SetOpacity(step.Ring, reached * (1f - done));
+            SetOpacity(step.Disc, done);
+            float scale = (float)step.CheckScale.Value;
+            step.Check.Current?.SetVisualOverride(new VisualProps { ScaleX = scale, ScaleY = scale, Opacity = (float)step.CheckAlpha.Value });
+        }
+        for (int i = 0; i < FaceCount; i++)
+        {
+            float slide = (float)_faceSlide[i].Value;
+            _faceRefs[i].Current?.SetVisualOverride(new VisualProps
+            {
+                TranslateX = -6f * (1f - slide),
+                ScaleX = 0.9f + 0.1f * slide,
+                ScaleY = 0.9f + 0.1f * slide,
+                Opacity = (float)_faceAlpha[i].Value,
             });
-            _stepTimers.Add(handle);
         }
-    }
+        _progressRef.Current?.SetVisualOverride(new VisualProps { ScaleX = Math.Max(0.0001f, (float)_progress.Value), OriginX = 0f });
+        float ready = (float)_ready.Value;
+        _pendingRef.Current?.SetVisualOverride(new VisualProps { TranslateY = 4f * ready, Opacity = 1f - ready });
+        _readyRef.Current?.SetVisualOverride(new VisualProps { TranslateY = 4f * (1f - ready), Opacity = ready });
 
-    private void EnsureAnimationLoop()
-    {
-        if (_frameSchedule is not null || !IsMounted) return;
-        var clock = Root?.Clock;
-        if (clock is null) { ApplyOverrides(); return; }
-        _tickAction ??= OnAnimationTick;
-        _frameSchedule = clock.Schedule(SiteMotion.FrameStep, _tickAction);
-    }
-
-    private void StopAnimationLoop()
-    {
-        _frameSchedule?.Dispose();
-        _frameSchedule = null;
-    }
-
-    private void OnAnimationTick()
-    {
-        _frameSchedule = null;
-        if (!IsMounted) return;
-
-        const double dt = 1.0 / 60.0;
-        bool bannerHMoved = _bannerHeight.Step(dt);
-        bool bannerAMoved = _bannerAlpha.Step(dt);
-        bool progMoved = _progressVal.Step(dt);
-        bool moving = bannerHMoved || bannerAMoved || progMoved;
-        if (moving) ApplyOverrides(bannerHMoved, bannerAMoved, progMoved);
-
-        if (_dismissing.Peek() && !_bannerHeight.IsMoving && !_bannerAlpha.IsMoving)
-        {
-            _dismissing.Value = false;
-            _isOpen.Value = false;
-            OnDismiss?.Invoke();
-            return;
-        }
-
-        if (moving) EnsureAnimationLoop();
-    }
-
-    private void ApplyOverrides(bool bannerH = true, bool bannerA = true, bool progress = true)
-    {
-        if ((bannerH || bannerA) && _bannerWrapRef.Current is { } bw && _dismissing.Peek())
-        {
-            if (bannerH) bw.SetStyleOverride("height", string.Create(CultureInfo.InvariantCulture, $"{Math.Max(0, _bannerHeight.Value):0.##}px"));
-            if (bannerA) bw.SetStyleOverride("opacity", string.Create(CultureInfo.InvariantCulture, $"{Math.Clamp(_bannerAlpha.Value, 0, 1):0.###}"));
-        }
-        if (progress && _progressFillRef.Current is { } pf)
-        {
-            pf.SetStyleOverride("transform", string.Create(CultureInfo.InvariantCulture, $"scaleX({Math.Clamp(_progressVal.Value, 0, 1):0.####})"));
-        }
+        static void SetOpacity(Ref<Element> target, float opacity) =>
+            target.Current?.SetVisualOverride(new VisualProps { Opacity = opacity });
     }
 
     private string DisplayTitle() => (Title ?? Heading) ?? Variant switch
@@ -302,99 +404,120 @@ public sealed partial class CtaSection : Component
         OnActionInvoked?.Invoke(new CtaActionEventArgs(action, isPrimary, confirmed));
     }
 
+    /// <summary>Joins the wide classes with the ones for narrow containers; <see cref="CompactLayout"/> forces the narrow ones.</summary>
+    private string Responsive(string wide, string narrow, string container) =>
+        CompactLayout ? narrow : $"{wide} {container}";
+
     private Node BuildActionButton(CtaAction action, bool isPrimary, bool compactSize)
     {
         bool confirmed = isPrimary ? _primaryConfirmed.Value : _secondaryConfirmed.Value;
-        string label = confirmed ? (action.ConfirmedLabel ?? action.Label) : action.Label;
-
         var kids = new NodeList();
         if (confirmed)
         {
             kids.Add(BlockParts.Glyph(ArcIcons.Check, "size-4 shrink-0"));
-            kids.Add(new UIText(label));
+            kids.Add(new UIText(action.ConfirmedLabel ?? action.Label));
         }
         else
         {
-            kids.Add(new UIText(label));
-            if (isPrimary) kids.Add(BlockParts.Glyph(ArcIcons.ArrowRight, "size-4 shrink-0"));
+            kids.Add(new UIText(action.Label));
+            if (isPrimary)
+                kids.Add(BlockParts.Glyph(ArcIcons.ArrowRight, "size-4 shrink-0 transition-transform duration-[160ms] group-hover:translate-x-[3px]"));
         }
-
-        string sizeCls = compactSize
-            ? "h-9 px-3.5 text-[13px]"
-            : CompactLayout ? "h-11 px-5 text-[14px] w-full" : "h-11 px-5 text-[14px]";
-        string toneCls = isPrimary
-            ? "bg-foreground text-background hover:opacity-90"
-            : "border border-border bg-surface text-foreground hover:bg-surface-muted";
-
-        var btn = new UIButton
+        return new Button
         {
-            Class = $"inline-flex items-center justify-center gap-2 rounded-control font-medium cursor-pointer transition-all {sizeCls} {toneCls}" + (isPrimary ? " border-0" : ""),
+            Variant = isPrimary ? ButtonVariant.Primary : ButtonVariant.Secondary,
+            Size = compactSize ? ControlSize.Small : ControlSize.Large,
+            Class = compactSize ? "group" : Responsive("group", "group w-full", "@max-[560px]:w-full"),
             OnClick = _ => HandleAction(action, isPrimary),
             Children = kids,
         };
-        btn.Attributes["type"] = "button";
-        return btn;
     }
+
+    private Node BuildActions(string wide, string margin)
+    {
+        var secondary = EffectiveSecondary();
+        var kids = new NodeList { BuildActionButton(EffectivePrimary(), isPrimary: true, compactSize: false) };
+        if (IsSecondaryActionVisible && !string.IsNullOrEmpty(secondary.Label))
+            kids.Add(BuildActionButton(secondary, isPrimary: false, compactSize: false));
+        return new Div
+        {
+            Class = BlockParts.Cn(margin, Responsive(wide, "flex w-full flex-col gap-3", "@max-[560px]:w-full @max-[560px]:flex-col")),
+            Children = kids,
+        };
+    }
+
+    private Node BuildTitle(string? extra) => new UIText(DisplayTitle())
+    {
+        Class = BlockParts.Cn(
+            CompactLayout ? "text-[30px]" : "text-[clamp(1.875rem,calc(1rem+3.4cqi),3.25rem)]",
+            "leading-[1.1] font-medium tracking-[-0.03em] text-balance text-foreground whitespace-normal",
+            extra),
+    };
+
+    private Node BuildDescription(string? extra) => new UIText(DisplayDescription())
+    {
+        Class = BlockParts.Cn(
+            Responsive("text-lg", "text-base", "@max-[560px]:text-base"),
+            "leading-[1.4] text-secondary whitespace-normal",
+            extra),
+    };
 
     private Node BuildSetupCard()
     {
         var steps = EffectiveSetupSteps();
-        int done = Math.Clamp(_completedSteps.Value, 0, steps.Count);
-        bool isReady = done >= steps.Count && steps.Count > 0;
-        string initial = string.IsNullOrEmpty(SetupWorkspace) ? "N" : SetupWorkspace[..1].ToUpperInvariant();
-        double pct = steps.Count > 0 ? Math.Clamp(_progressVal.IsMoving ? _progressVal.Value * 100.0 : (double)done / steps.Count * 100.0, 0, 100) : 0;
+        while (_steps.Count < steps.Count) _steps.Add(new StepView());
 
         var rows = new NodeList(steps.Count);
         for (int i = 0; i < steps.Count; i++)
         {
-            bool stepDone = i < done;
-            bool stepActive = i == done && !isReady;
-            bool isLast = i == steps.Count - 1;
-
-            Node circle = stepDone
-                ? new Div
-                {
-                    Class = "flex size-5 shrink-0 items-center justify-center rounded-full bg-success text-background",
-                    Children = [BlockParts.Glyph(ArcIcons.Check, "size-3")],
-                }
-                : new Div
-                {
-                    Class = stepActive
-                        ? "size-5 shrink-0 rounded-full border-[1.5px] border-muted bg-transparent"
-                        : "size-5 shrink-0 rounded-full border-[1.5px] border-dashed border-border-strong bg-transparent",
-                };
-
+            var step = _steps[i];
             var rowKids = new NodeList
             {
-                circle,
-                new UIText(steps[i])
+                new Div { Ref = step.Highlight, Class = "pointer-events-none absolute inset-0 rounded-[14px] bg-surface-muted" },
+                new Div
                 {
-                    Class = BlockParts.Cn(
-                        "flex-1 min-w-0 truncate text-[13.5px]",
-                        stepDone || stepActive ? "text-foreground font-medium" : "text-muted"),
+                    Class = "relative size-5 shrink-0",
+                    Children =
+                    [
+                        new Div { Ref = step.Dashed, Class = "absolute inset-0 rounded-full border-[1.5px] border-dashed border-border-strong" },
+                        new Div { Ref = step.Ring, Class = "absolute inset-0 rounded-full border-[1.5px] border-muted" },
+                        new Div { Ref = step.Disc, Class = "absolute inset-0 rounded-full bg-success" },
+                        new Div
+                        {
+                            Ref = step.Check,
+                            Class = "absolute inset-0 flex items-center justify-center text-background",
+                            Children = [BlockParts.Glyph(ArcIcons.Check, "size-3")],
+                        },
+                    ],
+                },
+                new Div
+                {
+                    Class = "relative min-w-0 text-sm",
+                    Children =
+                    [
+                        new UIText(steps[i]) { Class = "truncate text-muted" },
+                        new Div { Ref = step.Label, Class = "absolute inset-0", Children = [new UIText(steps[i]) { Class = "truncate text-foreground" }] },
+                    ],
                 },
             };
-
-            if (isLast && ShowFaces && (stepActive || stepDone))
+            if (i == steps.Count - 1 && ShowFaces)
             {
-                rowKids.Add(SiteArtwork.BuildFaceStack(4, 4, 22, 6, "ring-surface-raised"));
+                rowKids.Add(new Div
+                {
+                    Class = "ml-auto",
+                    Children = [SiteArtwork.BuildFaceStack(4, FaceCount, 22, 6, "border-surface-raised", _faceRefs)],
+                });
             }
-
-            rows.Add(new Div
-            {
-                Class = BlockParts.Cn(
-                    "min-h-[44px] px-2.5 rounded-[14px] flex items-center gap-3 transition-colors duration-200",
-                    stepActive ? "bg-surface-muted" : "bg-transparent"),
-                Children = rowKids,
-            });
+            rows.Add(new Div { Class = "relative flex min-h-[44px] items-center gap-3 px-2.5", Children = rowKids });
         }
 
-        return new Div
+        string initial = string.IsNullOrEmpty(SetupWorkspace) ? "N" : SetupWorkspace[..1].ToUpperInvariant();
+        var card = new Div
         {
-            Class = "w-full max-w-[360px] rounded-[20px] border border-border bg-surface-raised shadow-raised overflow-hidden flex flex-col",
+            Ref = _setupRef,
+            Class = "w-full max-w-[360px] overflow-hidden rounded-panel border border-border bg-surface-raised shadow-raised flex flex-col",
             Children =
             [
-                // Card header: initial badge + workspace name + Setting up / Ready status
                 new Div
                 {
                     Class = "px-[18px] pt-4 pb-3.5 flex items-center gap-2.5",
@@ -402,35 +525,187 @@ public sealed partial class CtaSection : Component
                     [
                         new Div
                         {
-                            Class = "flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-foreground text-background text-[13px] font-medium",
+                            Class = "flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-foreground text-background text-sm font-medium",
                             Children = [new UIText(initial)],
                         },
-                        new UIText(SetupWorkspace) { Class = "text-[14px] font-medium text-foreground flex-1 min-w-0 truncate" },
-                        new UIText(isReady ? "Ready" : "Setting up")
+                        new UIText(SetupWorkspace) { Class = "text-sm font-medium text-foreground flex-1 min-w-0 truncate" },
+                        new Div
                         {
-                            Class = isReady ? "text-xs font-medium text-success shrink-0" : "text-xs text-muted shrink-0",
+                            Class = "relative shrink-0 text-xs",
+                            Children =
+                            [
+                                new Div { Ref = _pendingRef, Children = [new UIText("Setting up") { Class = "text-muted whitespace-nowrap" }] },
+                                new Div { Ref = _readyRef, Class = "absolute right-0 top-0", Children = [new UIText("Ready") { Class = "font-medium text-success whitespace-nowrap" }] },
+                            ],
                         },
                     ],
                 },
-                // 2px progress line
                 new Div
                 {
-                    Class = "mx-[18px] h-[2px] rounded-full bg-border overflow-hidden",
+                    Class = "mx-[18px] h-[2px] rounded-[1px] bg-border overflow-hidden",
+                    Children = [new Div { Ref = _progressRef, Class = "h-full w-full bg-success" }],
+                },
+                new Div { Class = "px-2 pt-2.5 pb-3 flex flex-col gap-0.5", Children = rows },
+            ],
+        };
+        card.Attributes["aria-hidden"] = "true"; // an illustration, as in Arc
+        return card;
+    }
+
+    private Node BuildBanner()
+    {
+        var actions = new NodeList { BuildActionButton(EffectivePrimary(), isPrimary: true, compactSize: true) };
+        if (IsDismissible)
+        {
+            var dismiss = new UIButton
+            {
+                Class = "border-0 bg-transparent inline-flex items-center justify-center size-9 rounded-full text-muted hover:bg-surface-muted hover:text-foreground active:scale-[0.94] cursor-pointer transition duration-[160ms] shrink-0",
+                OnClick = _ => Dismiss(),
+                Children = [BlockParts.Glyph(ArcIcons.X, "size-4")],
+            };
+            dismiss.Attributes["type"] = "button";
+            dismiss.Attributes["aria-label"] = "Dismiss";
+            actions.Add(dismiss);
+        }
+        return new Div
+        {
+            Key = "banner",
+            Ref = _bannerRef,
+            Class = "w-full overflow-hidden",
+            Children =
+            [
+                // The query container sits inside the collapsing box: its size stays put, so closing does not evaluate queries again
+                new Div { Class = "@container w-full", Children = [
+                new Div
+                {
+                    Class = Responsive("mx-auto max-w-[1184px] px-8 py-6", "mx-auto max-w-[1184px] p-4", "@max-[560px]:p-4"),
                     Children =
                     [
                         new Div
                         {
-                            Ref = _progressFillRef,
-                            Class = "w-full h-full rounded-full bg-success",
-                            Style = string.Create(CultureInfo.InvariantCulture, $"transform-origin: left center; transform: scaleX({Math.Clamp(pct / 100.0, 0, 1):0.####});"),
+                            Class = Responsive(
+                                "rounded-[20px] border border-border bg-surface py-2.5 pr-2.5 pl-5 flex items-center justify-between gap-4",
+                                "rounded-[20px] border border-border bg-surface p-4 flex flex-col items-start gap-4",
+                                "@max-[560px]:flex-col @max-[560px]:items-start @max-[560px]:p-4"),
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Class = "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0 text-sm leading-[1.4]",
+                                    Children =
+                                    [
+                                        new UIText(DisplayTitle()) { Class = "font-medium text-foreground" },
+                                        new UIText(DisplayDescription()) { Class = "text-secondary whitespace-normal" },
+                                    ],
+                                },
+                                new Div
+                                {
+                                    Class = Responsive(
+                                        "flex shrink-0 items-center gap-1",
+                                        "flex w-full items-center justify-between gap-1",
+                                        "@max-[560px]:w-full @max-[560px]:justify-between"),
+                                    Children = actions,
+                                },
+                            ],
                         },
                     ],
                 },
-                // Step rows
+                ] },
+            ],
+        };
+    }
+
+    private Node BuildSplit()
+    {
+        UseEffect(() =>
+        {
+            if (_stageSeen || !Animates) { _stageSeen = true; _stage.Jump(1); }
+            else _stageView.Attach(Root);
+            ApplyStage();
+            if (Visual is null)
+            {
+                if (_setupStarted) ApplySetup();
+                else
+                {
+                    SetCompleted(0, animate: false);
+                    if (Animates) _setupView.Attach(Root);
+                    else StartSetupTimeline();
+                }
+            }
+            return null;
+        }, BuildCount);
+
+        var points = EffectivePoints();
+        var pointNodes = new NodeList(points.Count);
+        for (int i = 0; i < points.Count; i++)
+        {
+            pointNodes.Add(new Div
+            {
+                Class = "flex items-center gap-3",
+                Children =
+                [
+                    BlockParts.Glyph(ArcIcons.Check, "size-4 text-success shrink-0"),
+                    new UIText(points[i]) { Class = "text-sm text-secondary" },
+                ],
+            });
+        }
+
+        var copy = new NodeList { BuildTitle(null), BuildDescription(null) };
+        if (points.Count > 0) copy.Add(new Div { Class = "mt-2 flex flex-col gap-2", Children = pointNodes });
+        copy.Add(BuildActions("flex flex-wrap items-center gap-3", "mt-4"));
+
+        return new Div
+        {
+            Key = "split",
+            Class = Responsive(
+                "mx-auto grid max-w-[1120px] grid-cols-2 items-center gap-16 px-8 py-24",
+                "mx-auto grid max-w-[1120px] grid-cols-1 gap-10 px-4 py-12",
+                "@max-[860px]:grid-cols-1 @max-[860px]:gap-10 @max-[860px]:py-16 @max-[560px]:px-4 @max-[560px]:py-12"),
+            Children =
+            [
+                new Div { Class = "flex min-w-0 flex-col items-start gap-4 text-left", Children = copy },
                 new Div
                 {
-                    Class = "px-2 pt-2.5 pb-3 flex flex-col gap-0.5",
-                    Children = rows,
+                    Ref = _stageRef,
+                    Class = BlockParts.Cn(
+                        "flex min-w-0 items-center justify-center border border-border bg-[color-mix(in_oklab,var(--arc-surface-muted)_55%,var(--arc-surface))]",
+                        Responsive(
+                            "min-h-[380px] rounded-surface p-8",
+                            "min-h-[320px] rounded-[28px] p-5",
+                            "@max-[860px]:min-h-[320px] @max-[560px]:rounded-[28px] @max-[560px]:p-5")),
+                    Children = [Visual ?? BuildSetupCard()],
+                },
+            ],
+        };
+    }
+
+    private Node BuildCentered()
+    {
+        var card = new NodeList
+        {
+            BuildTitle("max-w-[18ch] text-center"),
+            BuildDescription("max-w-[34rem] text-center"),
+            BuildActions("flex flex-wrap items-center justify-center gap-3", "mt-4"),
+        };
+        if (ShowFaces || !string.IsNullOrEmpty(Note))
+        {
+            var note = new NodeList();
+            if (ShowFaces) note.Add(SiteArtwork.BuildFaceStack(0, 4));
+            if (!string.IsNullOrEmpty(Note)) note.Add(new UIText(Note) { Class = "text-sm text-muted" });
+            card.Add(new Div { Class = "mt-3 flex flex-wrap items-center justify-center gap-3", Children = note });
+        }
+        return new Div
+        {
+            Key = "centered",
+            Class = Responsive("mx-auto max-w-[1120px] px-8 py-16", "mx-auto max-w-[1120px] px-4 py-10", "@max-[560px]:px-4 @max-[560px]:py-10"),
+            Children =
+            [
+                new Div
+                {
+                    Class = BlockParts.Cn(
+                        "flex flex-col items-center gap-4 border border-border text-center bg-[color-mix(in_oklab,var(--arc-surface-muted)_45%,var(--arc-surface))]",
+                        Responsive("rounded-surface px-8 py-24", "rounded-[28px] px-5 py-16", "@max-[560px]:rounded-[28px] @max-[560px]:px-5 @max-[560px]:py-16")),
+                    Children = card,
                 },
             ],
         };
@@ -439,194 +714,16 @@ public sealed partial class CtaSection : Component
     protected override Node Build()
     {
         BuildCount++;
-        var primary = EffectivePrimary();
-        var secondary = EffectiveSecondary();
-
-        Node content;
-        if (Variant == CtaVariant.Banner)
-        {
-            if (!_isOpen.Value)
-            {
-                var emptyRoot = new Div { Class = Class };
-                emptyRoot.Attributes["data-slot"] = "arc-block-cta-section";
-                return emptyRoot;
-            }
-
-            var rightKids = new NodeList { BuildActionButton(primary, isPrimary: true, compactSize: true) };
-            if (IsDismissible)
-            {
-                var dismissBtn = new UIButton
-                {
-                    Class = "border-0 bg-transparent inline-flex items-center justify-center size-9 rounded-full text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer transition-colors shrink-0",
-                    OnClick = _ => Dismiss(),
-                    Children = [BlockParts.Glyph(ArcIcons.X, "size-4")],
-                };
-                dismissBtn.Attributes["type"] = "button";
-                dismissBtn.Attributes["aria-label"] = "Dismiss";
-                rightKids.Add(dismissBtn);
-            }
-
-            content = new Div
-            {
-                Ref = _bannerWrapRef,
-                Class = "w-full overflow-hidden",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = CompactLayout ? "mx-auto max-w-[1184px] p-4" : "mx-auto max-w-[1184px] px-8 py-6",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = CompactLayout
-                                    ? "rounded-[20px] border border-border bg-surface p-4 flex flex-col items-start gap-3"
-                                    : "rounded-[20px] border border-border bg-surface py-2.5 pr-2.5 pl-5 flex flex-wrap items-center justify-between gap-4",
-                                Children =
-                                [
-                                    new Div
-                                    {
-                                        Class = "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0",
-                                        Children =
-                                        [
-                                            new UIText(DisplayTitle()) { Class = "text-[14px] font-medium text-foreground" },
-                                            new UIText(DisplayDescription()) { Class = "text-[14px] text-secondary" },
-                                        ],
-                                    },
-                                    new Div
-                                    {
-                                        Class = CompactLayout ? "w-full flex items-center justify-between gap-1" : "flex items-center gap-1 shrink-0",
-                                        Children = rightKids,
-                                    },
-                                ],
-                            },
-                        ],
-                    },
-                ],
-            };
-        }
-        else if (Variant == CtaVariant.Split)
-        {
-            UseEffect(() =>
-            {
-                if (Visual is null) StartSetupTimeline();
-                return null;
-            }, Variant);
-
-            var actionKids = new NodeList { BuildActionButton(primary, isPrimary: true, compactSize: false) };
-            if (IsSecondaryActionVisible && !string.IsNullOrEmpty(secondary.Label))
-                actionKids.Add(BuildActionButton(secondary, isPrimary: false, compactSize: false));
-
-            var pts = EffectivePoints();
-            var ptNodes = new NodeList(pts.Count);
-            for (int i = 0; i < pts.Count; i++)
-            {
-                ptNodes.Add(new Div
-                {
-                    Class = "flex items-center gap-3",
-                    Children =
-                    [
-                        BlockParts.Glyph(ArcIcons.Check, "size-4 text-success shrink-0"),
-                        new UIText(pts[i]) { Class = "text-[14px] text-secondary" },
-                    ],
-                });
-            }
-
-            var leftKids = new NodeList
-            {
-                new UIText(DisplayTitle())
-                {
-                    Class = CompactLayout
-                        ? "text-[30px] leading-[1.1] font-medium tracking-[-0.03em] text-foreground"
-                        : "text-[40px] leading-[1.1] font-medium tracking-[-0.03em] text-foreground",
-                },
-                new UIText(DisplayDescription())
-                {
-                    Class = CompactLayout ? "text-[15px] leading-relaxed text-secondary" : "text-[16px] leading-relaxed text-secondary",
-                },
-            };
-            if (pts.Count > 0) leftKids.Add(new Div { Class = "flex flex-col gap-2 mt-2", Children = ptNodes });
-            leftKids.Add(new Div
-            {
-                Class = CompactLayout ? "flex flex-col gap-2.5 mt-3 w-full" : "flex flex-wrap items-center gap-3 mt-3",
-                Children = actionKids,
-            });
-
-            content = new Div
-            {
-                Class = CompactLayout
-                    ? "mx-auto max-w-[1120px] px-4 py-12 flex flex-col gap-10"
-                    : "mx-auto max-w-[1120px] px-8 py-14 grid grid-cols-2 gap-12 items-center",
-                Children =
-                [
-                    new Div { Class = "flex flex-col gap-4 items-start text-left", Children = leftKids },
-                    new Div
-                    {
-                        Class = CompactLayout
-                            ? "min-h-[300px] rounded-[28px] border border-border bg-surface-muted/55 p-5 flex items-center justify-center"
-                            : "min-h-[360px] rounded-[32px] border border-border bg-surface-muted/55 p-8 flex items-center justify-center",
-                        Children = [Visual ?? BuildSetupCard()],
-                    },
-                ],
-            };
-        }
-        else // Centered
-        {
-            var actionKids = new NodeList { BuildActionButton(primary, isPrimary: true, compactSize: false) };
-            if (IsSecondaryActionVisible && !string.IsNullOrEmpty(secondary.Label))
-                actionKids.Add(BuildActionButton(secondary, isPrimary: false, compactSize: false));
-
-            var cardKids = new NodeList
-            {
-                new UIText(DisplayTitle())
-                {
-                    Class = CompactLayout
-                        ? "max-w-[18ch] text-[30px] leading-[1.1] font-medium tracking-[-0.03em] text-foreground text-center"
-                        : "max-w-[18ch] text-[44px] leading-[1.1] font-medium tracking-[-0.03em] text-foreground text-center",
-                },
-                new UIText(DisplayDescription())
-                {
-                    Class = CompactLayout
-                        ? "max-w-[544px] text-[15px] leading-relaxed text-secondary text-center"
-                        : "max-w-[544px] text-[16px] leading-relaxed text-secondary text-center",
-                },
-                new Div
-                {
-                    Class = CompactLayout
-                        ? "mt-4 flex flex-col items-stretch gap-2.5 w-full"
-                        : "mt-4 flex flex-wrap items-center justify-center gap-3",
-                    Children = actionKids,
-                },
-            };
-
-            if (ShowFaces || !string.IsNullOrEmpty(Note))
-            {
-                var noteKids = new NodeList();
-                if (ShowFaces) noteKids.Add(SiteArtwork.BuildFaceStack(0, 4, 26, 6, "ring-surface"));
-                if (!string.IsNullOrEmpty(Note)) noteKids.Add(new UIText(Note) { Class = "text-[13.5px] text-muted" });
-                cardKids.Add(new Div { Class = "mt-3 flex flex-wrap items-center justify-center gap-3", Children = noteKids });
-            }
-
-            content = new Div
-            {
-                Class = CompactLayout ? "mx-auto max-w-[1120px] px-4 py-10" : "mx-auto max-w-[1120px] px-8 py-14",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = CompactLayout
-                            ? "rounded-[28px] border border-border bg-surface-muted/45 px-5 py-16 flex flex-col items-center text-center gap-4"
-                            : "rounded-[32px] border border-border bg-surface-muted/45 px-8 py-20 flex flex-col items-center text-center gap-4",
-                        Children = cardKids,
-                    },
-                ],
-            };
-        }
-
+        bool open = _isOpen.Value;
         var root = new Div
         {
-            Class = BlockParts.Cn("w-full bg-background", Class),
-            Children = [content],
+            Class = BlockParts.Cn(Variant != CtaVariant.Banner ? "@container w-full bg-background" : open ? "w-full bg-background" : null, Class),
+            Children = Variant switch
+            {
+                CtaVariant.Banner => open ? [BuildBanner()] : [],
+                CtaVariant.Split => [BuildSplit()],
+                _ => [BuildCentered()],
+            },
         };
         root.Attributes["data-slot"] = "arc-block-cta-section";
         if (Rest is not null) foreach (var kv in Rest) root.Attributes[kv.Key] = kv.Value?.ToString() ?? "";

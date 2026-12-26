@@ -109,14 +109,14 @@ internal sealed class CubicCurveLut
         if (b - a <= 0.002f || color.A == 0) return;
 
         const int steps = 14;
-        var pb = new PathBuilder();
-        pb.MoveTo(SampleByFraction(a));
+        Span<Point> pts = stackalloc Point[steps + 1];
+        pts[0] = SampleByFraction(a);
         for (int i = 1; i <= steps; i++)
         {
             float f = a + (b - a) * (i / (float)steps);
-            pb.LineTo(SampleByFraction(f));
+            pts[i] = SampleByFraction(f);
         }
-        dc.StrokePath(pb.ToPath(), color, new Stroke(thickness, StrokeCap.Round, StrokeJoin.Round));
+        dc.DrawPolyline(pts, new Paint(color), IllustrationArcDrawing.GetRoundStroke(thickness));
     }
 }
 
@@ -126,6 +126,329 @@ internal sealed class CubicCurveLut
 /// </summary>
 internal static class IllustrationArcDrawing
 {
+    private static readonly Stroke s_plain1 = new(1f);
+    private static readonly Stroke s_plain1_1 = new(1.1f);
+    private static readonly Stroke s_plain1_2 = new(1.2f);
+    private static readonly Stroke s_plain1_25 = new(1.25f);
+    private static readonly Stroke s_plain1_3 = new(1.3f);
+    private static readonly Stroke s_plain1_4 = new(1.4f);
+    private static readonly Stroke s_plain1_5 = new(1.5f);
+    private static readonly Stroke s_plain1_6 = new(1.6f);
+    private static readonly Stroke s_plain1_65 = new(1.65f);
+    private static readonly Stroke s_plain1_7 = new(1.7f);
+    private static readonly Stroke s_plain1_8 = new(1.8f);
+    private static readonly Stroke s_plain2 = new(2f);
+    private static readonly Stroke s_plain2_2 = new(2.2f);
+
+    private static readonly Stroke s_round1 = new(1f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_05 = new(1.05f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_1 = new(1.1f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_15 = new(1.15f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_2 = new(1.2f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_25 = new(1.25f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_3 = new(1.3f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_35 = new(1.35f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_4 = new(1.4f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_5 = new(1.5f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_6 = new(1.6f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_65 = new(1.65f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_7 = new(1.7f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_75 = new(1.75f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_8 = new(1.8f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round1_85 = new(1.85f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round2 = new(2f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round2_5 = new(2.5f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_round2_6 = new(2.6f, StrokeCap.Round, StrokeJoin.Round);
+
+    private static readonly Stroke s_roundCap1_6 = new(1.6f, StrokeCap.Round);
+    private static readonly VectorPath s_playTriangle = BuildPlayTriangle();
+
+    private readonly record struct EllipseKey(int CxBits, int CyBits, int RxBits, int RyBits);
+    private readonly record struct DashPatternKey(int DashBits, int GapBits);
+    private readonly record struct DashedStrokeKey(int WidthBits, int DashBits, int GapBits);
+    private readonly record struct SlabKey(int TxBits, int TyBits, int RxBits, int RyBits, int BxBits, int ByBits, int LxBits, int LyBits, int ThickBits);
+    private readonly record struct BrandPathKey(IllustrationBrandMark Mark, int SizeBits);
+
+    private static readonly object s_cacheLock = new();
+    private static readonly Dictionary<int, Stroke> s_plainStrokeCache = new();
+    private static readonly Dictionary<int, Stroke> s_roundStrokeCache = new();
+    private static readonly Dictionary<DashPatternKey, float[]> s_dashPatternCache = new();
+    private static readonly Dictionary<DashedStrokeKey, Stroke> s_dashedStrokeCache = new();
+    private static readonly Dictionary<EllipseKey, VectorPath> s_ellipseCache = new();
+    private static readonly Dictionary<SlabKey, (VectorPath Left, VectorPath Right, VectorPath Top)> s_slabCache = new();
+    private static readonly Dictionary<BrandPathKey, (VectorPath P1, VectorPath? P2, Stroke? Stroke)> s_brandPathCache = new();
+
+    private static VectorPath BuildPlayTriangle()
+    {
+        var tri = new PathBuilder();
+        tri.MoveTo(new Point(-3.2f, -5.2f));
+        tri.LineTo(new Point(5.4f, 0f));
+        tri.LineTo(new Point(-3.2f, 5.2f));
+        tri.Close();
+        return tri.ToPath();
+    }
+
+    public static Stroke GetPlainStroke(float width)
+    {
+        if (width == 1f) return s_plain1;
+        if (width == 1.1f) return s_plain1_1;
+        if (width == 1.2f) return s_plain1_2;
+        if (width == 1.25f) return s_plain1_25;
+        if (width == 1.3f) return s_plain1_3;
+        if (width == 1.4f) return s_plain1_4;
+        if (width == 1.5f) return s_plain1_5;
+        if (width == 1.6f) return s_plain1_6;
+        if (width == 1.65f) return s_plain1_65;
+        if (width == 1.7f) return s_plain1_7;
+        if (width == 1.8f) return s_plain1_8;
+        if (width == 2f) return s_plain2;
+        if (width == 2.2f) return s_plain2_2;
+
+        int bits = BitConverter.SingleToInt32Bits(width);
+        lock (s_cacheLock)
+        {
+            if (s_plainStrokeCache.TryGetValue(bits, out var s)) return s;
+            if (s_plainStrokeCache.Count > 64) s_plainStrokeCache.Clear();
+            s = new Stroke(width);
+            s_plainStrokeCache[bits] = s;
+            return s;
+        }
+    }
+
+    public static Stroke GetRoundStroke(float width)
+    {
+        if (width == 1f) return s_round1;
+        if (width == 1.05f) return s_round1_05;
+        if (width == 1.1f) return s_round1_1;
+        if (width == 1.15f) return s_round1_15;
+        if (width == 1.2f) return s_round1_2;
+        if (width == 1.25f) return s_round1_25;
+        if (width == 1.3f) return s_round1_3;
+        if (width == 1.35f) return s_round1_35;
+        if (width == 1.4f) return s_round1_4;
+        if (width == 1.5f) return s_round1_5;
+        if (width == 1.6f) return s_round1_6;
+        if (width == 1.65f) return s_round1_65;
+        if (width == 1.7f) return s_round1_7;
+        if (width == 1.75f) return s_round1_75;
+        if (width == 1.8f) return s_round1_8;
+        if (width == 1.85f) return s_round1_85;
+        if (width == 2f) return s_round2;
+        if (width == 2.5f) return s_round2_5;
+        if (width == 2.6f) return s_round2_6;
+
+        int bits = BitConverter.SingleToInt32Bits(width);
+        lock (s_cacheLock)
+        {
+            if (s_roundStrokeCache.TryGetValue(bits, out var s)) return s;
+            if (s_roundStrokeCache.Count > 64) s_roundStrokeCache.Clear();
+            s = new Stroke(width, StrokeCap.Round, StrokeJoin.Round);
+            s_roundStrokeCache[bits] = s;
+            return s;
+        }
+    }
+
+    public static Stroke GetDashedRoundStroke(float width, float dashLen, float gapLen, float phaseOffset = 0f)
+    {
+        int wBits = BitConverter.SingleToInt32Bits(width);
+        int dBits = BitConverter.SingleToInt32Bits(dashLen);
+        int gBits = BitConverter.SingleToInt32Bits(gapLen);
+
+        if (phaseOffset == 0f)
+        {
+            var skey = new DashedStrokeKey(wBits, dBits, gBits);
+            lock (s_cacheLock)
+            {
+                if (s_dashedStrokeCache.TryGetValue(skey, out var cached)) return cached;
+                if (s_dashedStrokeCache.Count > 64) s_dashedStrokeCache.Clear();
+                var pat = GetDashPatternLocked(dBits, gBits, dashLen, gapLen);
+                cached = new Stroke(width, StrokeCap.Round, StrokeJoin.Round, 4f, pat, 0f);
+                s_dashedStrokeCache[skey] = cached;
+                return cached;
+            }
+        }
+
+        float[] pattern;
+        lock (s_cacheLock)
+        {
+            pattern = GetDashPatternLocked(dBits, gBits, dashLen, gapLen);
+        }
+        return new Stroke(width, StrokeCap.Round, StrokeJoin.Round, 4f, pattern, phaseOffset);
+    }
+
+    private static float[] GetDashPatternLocked(int dBits, int gBits, float dashLen, float gapLen)
+    {
+        var pkey = new DashPatternKey(dBits, gBits);
+        if (s_dashPatternCache.TryGetValue(pkey, out var pat)) return pat;
+        if (s_dashPatternCache.Count > 64) s_dashPatternCache.Clear();
+        pat = [dashLen, gapLen];
+        s_dashPatternCache[pkey] = pat;
+        return pat;
+    }
+
+    private static VectorPath GetEllipsePath(Point center, float rx, float ry)
+    {
+        var key = new EllipseKey(
+            BitConverter.SingleToInt32Bits(center.X),
+            BitConverter.SingleToInt32Bits(center.Y),
+            BitConverter.SingleToInt32Bits(rx),
+            BitConverter.SingleToInt32Bits(ry));
+        lock (s_cacheLock)
+        {
+            if (s_ellipseCache.TryGetValue(key, out var cached)) return cached;
+            if (s_ellipseCache.Count > 128) s_ellipseCache.Clear();
+
+            const int segs = 56;
+            var pb = new PathBuilder();
+            for (int i = 0; i <= segs; i++)
+            {
+                float a = (i / (float)segs) * MathF.Tau;
+                var pt = new Point(center.X + MathF.Cos(a) * rx, center.Y + MathF.Sin(a) * ry);
+                if (i == 0) pb.MoveTo(pt);
+                else pb.LineTo(pt);
+            }
+            pb.Close();
+            cached = pb.ToPath();
+            s_ellipseCache[key] = cached;
+            return cached;
+        }
+    }
+
+    private static (VectorPath Left, VectorPath Right, VectorPath Top) GetSlabPaths(
+        Point top, Point right, Point bottom, Point left, float thickness)
+    {
+        var key = new SlabKey(
+            BitConverter.SingleToInt32Bits(top.X),
+            BitConverter.SingleToInt32Bits(top.Y),
+            BitConverter.SingleToInt32Bits(right.X),
+            BitConverter.SingleToInt32Bits(right.Y),
+            BitConverter.SingleToInt32Bits(bottom.X),
+            BitConverter.SingleToInt32Bits(bottom.Y),
+            BitConverter.SingleToInt32Bits(left.X),
+            BitConverter.SingleToInt32Bits(left.Y),
+            BitConverter.SingleToInt32Bits(thickness));
+
+        lock (s_cacheLock)
+        {
+            if (s_slabCache.TryGetValue(key, out var cached)) return cached;
+            if (s_slabCache.Count > 64) s_slabCache.Clear();
+
+            Point rBot = new(right.X, right.Y + thickness);
+            Point bBot = new(bottom.X, bottom.Y + thickness);
+            Point lBot = new(left.X, left.Y + thickness);
+
+            var leftFace = new PathBuilder();
+            leftFace.MoveTo(left);
+            leftFace.LineTo(bottom);
+            leftFace.LineTo(bBot);
+            leftFace.LineTo(lBot);
+            leftFace.Close();
+
+            var rightFace = new PathBuilder();
+            rightFace.MoveTo(bottom);
+            rightFace.LineTo(right);
+            rightFace.LineTo(rBot);
+            rightFace.LineTo(bBot);
+            rightFace.Close();
+
+            var topFace = new PathBuilder();
+            topFace.MoveTo(top);
+            topFace.LineTo(right);
+            topFace.LineTo(bottom);
+            topFace.LineTo(left);
+            topFace.Close();
+
+            cached = (leftFace.ToPath(), rightFace.ToPath(), topFace.ToPath());
+            s_slabCache[key] = cached;
+            return cached;
+        }
+    }
+
+    private static (VectorPath P1, VectorPath? P2, Stroke? Stroke) GetBrandPaths(IllustrationBrandMark mark, float s)
+    {
+        var key = new BrandPathKey(mark, BitConverter.SingleToInt32Bits(s));
+        lock (s_cacheLock)
+        {
+            if (s_brandPathCache.TryGetValue(key, out var cached)) return cached;
+            if (s_brandPathCache.Count > 64) s_brandPathCache.Clear();
+
+            switch (mark)
+            {
+                case IllustrationBrandMark.Supabase:
+                {
+                    var p1 = new PathBuilder();
+                    p1.MoveTo(new Point(s * 0.04f, -s * 0.44f));
+                    p1.LineTo(new Point(-s * 0.36f, s * 0.06f));
+                    p1.LineTo(new Point(s * 0.04f, s * 0.06f));
+                    p1.Close();
+
+                    var p2 = new PathBuilder();
+                    p2.MoveTo(new Point(-s * 0.04f, s * 0.44f));
+                    p2.LineTo(new Point(s * 0.36f, -s * 0.06f));
+                    p2.LineTo(new Point(-s * 0.04f, -s * 0.06f));
+                    p2.Close();
+
+                    cached = (p1.ToPath(), p2.ToPath(), null);
+                    break;
+                }
+                case IllustrationBrandMark.Stripe:
+                {
+                    var pb = new PathBuilder();
+                    pb.MoveTo(new Point(s * 0.28f, -s * 0.25f));
+                    pb.CubicTo(
+                        new Point(s * 0.16f, -s * 0.37f),
+                        new Point(-s * 0.26f, -s * 0.38f),
+                        new Point(-s * 0.26f, -s * 0.14f));
+                    pb.CubicTo(
+                        new Point(-s * 0.26f, s * 0.06f),
+                        new Point(s * 0.24f, -s * 0.02f),
+                        new Point(s * 0.24f, s * 0.17f));
+                    pb.CubicTo(
+                        new Point(s * 0.24f, s * 0.37f),
+                        new Point(-s * 0.16f, s * 0.38f),
+                        new Point(-s * 0.29f, s * 0.25f));
+                    cached = (pb.ToPath(), null, new Stroke(s * 0.21f, StrokeCap.Round, StrokeJoin.Round));
+                    break;
+                }
+                case IllustrationBrandMark.GitHub:
+                {
+                    float r = s * 0.44f;
+                    var ears = new PathBuilder();
+                    ears.MoveTo(new Point(-r * 0.34f, -r * 0.22f));
+                    ears.LineTo(new Point(-r * 0.38f, -r * 0.52f));
+                    ears.LineTo(new Point(-r * 0.12f, -r * 0.36f));
+                    ears.Close();
+                    ears.MoveTo(new Point(r * 0.34f, -r * 0.22f));
+                    ears.LineTo(new Point(r * 0.38f, -r * 0.52f));
+                    ears.LineTo(new Point(r * 0.12f, -r * 0.36f));
+                    ears.Close();
+                    cached = (ears.ToPath(), null, null);
+                    break;
+                }
+                case IllustrationBrandMark.Notion:
+                {
+                    var n = new PathBuilder();
+                    n.MoveTo(new Point(-s * 0.17f, s * 0.19f));
+                    n.LineTo(new Point(-s * 0.17f, -s * 0.19f));
+                    n.LineTo(new Point(s * 0.17f, s * 0.19f));
+                    n.LineTo(new Point(s * 0.17f, -s * 0.19f));
+                    cached = (n.ToPath(), null, s_round1_6);
+                    break;
+                }
+                default: // Linear
+                {
+                    var cut = new PathBuilder();
+                    cut.MoveTo(new Point(-s * 0.32f, s * 0.05f));
+                    cut.LineTo(new Point(-s * 0.05f, s * 0.32f));
+                    cached = (cut.ToPath(), null, s_roundCap1_6);
+                    break;
+                }
+            }
+
+            s_brandPathCache[key] = cached;
+            return cached;
+        }
+    }
     public static float Hypot(float dx, float dy) => MathF.Sqrt(dx * dx + dy * dy);
 
     public static void StrokeCircle(this DrawingContext dc, Point center, float radius, Color color, Stroke stroke)
@@ -246,19 +569,12 @@ internal static class IllustrationArcDrawing
                 // Official Supabase green dual-tone lightning bolt
                 Color top = ScaleAlpha(Color.FromRgb(62, 207, 142), opacity);
                 Color bot = ScaleAlpha(Color.FromRgb(36, 180, 126), opacity);
-                var p1 = new PathBuilder();
-                p1.MoveTo(new Point(cx + s * 0.04f, cy - s * 0.44f));
-                p1.LineTo(new Point(cx - s * 0.36f, cy + s * 0.06f));
-                p1.LineTo(new Point(cx + s * 0.04f, cy + s * 0.06f));
-                p1.Close();
-                dc.FillPath(p1.ToPath(), top);
-
-                var p2 = new PathBuilder();
-                p2.MoveTo(new Point(cx - s * 0.04f, cy + s * 0.44f));
-                p2.LineTo(new Point(cx + s * 0.36f, cy - s * 0.06f));
-                p2.LineTo(new Point(cx - s * 0.04f, cy - s * 0.06f));
-                p2.Close();
-                dc.FillPath(p2.ToPath(), bot);
+                var (p1, p2, _) = GetBrandPaths(IllustrationBrandMark.Supabase, s);
+                dc.Save();
+                dc.Translate(cx, cy);
+                dc.FillPath(p1, top);
+                dc.FillPath(p2!, bot);
+                dc.Restore();
                 return;
             }
 
@@ -266,21 +582,11 @@ internal static class IllustrationArcDrawing
             {
                 // Clean bold Stripe "S" glyph in indigo (#635BFF)
                 Color indigo = ScaleAlpha(Color.FromRgb(99, 91, 255), opacity);
-                var pb = new PathBuilder();
-                pb.MoveTo(new Point(cx + s * 0.28f, cy - s * 0.25f));
-                pb.CubicTo(
-                    new Point(cx + s * 0.16f, cy - s * 0.37f),
-                    new Point(cx - s * 0.26f, cy - s * 0.38f),
-                    new Point(cx - s * 0.26f, cy - s * 0.14f));
-                pb.CubicTo(
-                    new Point(cx - s * 0.26f, cy + s * 0.06f),
-                    new Point(cx + s * 0.24f, cy - s * 0.02f),
-                    new Point(cx + s * 0.24f, cy + s * 0.17f));
-                pb.CubicTo(
-                    new Point(cx + s * 0.24f, cy + s * 0.37f),
-                    new Point(cx - s * 0.16f, cy + s * 0.38f),
-                    new Point(cx - s * 0.29f, cy + s * 0.25f));
-                dc.StrokePath(pb.ToPath(), indigo, new Stroke(s * 0.21f, StrokeCap.Round, StrokeJoin.Round));
+                var (path, _, stroke) = GetBrandPaths(IllustrationBrandMark.Stripe, s);
+                dc.Save();
+                dc.Translate(cx, cy);
+                dc.StrokePath(path, indigo, stroke!);
+                dc.Restore();
                 return;
             }
 
@@ -345,16 +651,11 @@ internal static class IllustrationArcDrawing
                 dc.FillCircle(new Point(cx, cy - r * 0.06f), r * 0.42f, hole);
                 dc.FillRoundRect(new RoundRect(new Rect(cx - r * 0.24f, cy + r * 0.22f, r * 0.48f, r * 0.72f), r * 0.2f), hole);
                 // Ears
-                var ears = new PathBuilder();
-                ears.MoveTo(new Point(cx - r * 0.34f, cy - r * 0.22f));
-                ears.LineTo(new Point(cx - r * 0.38f, cy - r * 0.52f));
-                ears.LineTo(new Point(cx - r * 0.12f, cy - r * 0.36f));
-                ears.Close();
-                ears.MoveTo(new Point(cx + r * 0.34f, cy - r * 0.22f));
-                ears.LineTo(new Point(cx + r * 0.38f, cy - r * 0.52f));
-                ears.LineTo(new Point(cx + r * 0.12f, cy - r * 0.36f));
-                ears.Close();
-                dc.FillPath(ears.ToPath(), hole);
+                var (ears, _, _) = GetBrandPaths(IllustrationBrandMark.GitHub, s);
+                dc.Save();
+                dc.Translate(cx, cy);
+                dc.FillPath(ears, hole);
+                dc.Restore();
                 return;
             }
 
@@ -362,13 +663,12 @@ internal static class IllustrationArcDrawing
             {
                 Color ink = ScaleAlpha(fallbackInk, opacity);
                 var rr = new RoundRect(new Rect(cx - s * 0.38f, cy - s * 0.38f, s * 0.76f, s * 0.76f), s * 0.16f);
-                dc.StrokeRoundRect(rr, ink, new Stroke(1.4f));
-                var n = new PathBuilder();
-                n.MoveTo(new Point(cx - s * 0.17f, cy + s * 0.19f));
-                n.LineTo(new Point(cx - s * 0.17f, cy - s * 0.19f));
-                n.LineTo(new Point(cx + s * 0.17f, cy + s * 0.19f));
-                n.LineTo(new Point(cx + s * 0.17f, cy - s * 0.19f));
-                dc.StrokePath(n.ToPath(), ink, new Stroke(1.6f, StrokeCap.Round, StrokeJoin.Round));
+                dc.StrokeRoundRect(rr, ink, s_plain1_4);
+                var (nPath, _, stroke) = GetBrandPaths(IllustrationBrandMark.Notion, s);
+                dc.Save();
+                dc.Translate(cx, cy);
+                dc.StrokePath(nPath, ink, stroke!);
+                dc.Restore();
                 return;
             }
 
@@ -376,10 +676,11 @@ internal static class IllustrationArcDrawing
             {
                 Color purple = ScaleAlpha(Color.FromRgb(94, 106, 210), opacity);
                 dc.FillCircle(new Point(cx, cy), s * 0.42f, purple);
-                var cut = new PathBuilder();
-                cut.MoveTo(new Point(cx - s * 0.32f, cy + s * 0.05f));
-                cut.LineTo(new Point(cx - s * 0.05f, cy + s * 0.32f));
-                dc.StrokePath(cut.ToPath(), pal.ColorOf(IllustrationInk.Surface), new Stroke(1.6f, StrokeCap.Round));
+                var (cutPath, _, stroke) = GetBrandPaths(IllustrationBrandMark.Linear, s);
+                dc.Save();
+                dc.Translate(cx, cy);
+                dc.StrokePath(cutPath, pal.ColorOf(IllustrationInk.Surface), stroke!);
+                dc.Restore();
                 return;
             }
         }
@@ -399,42 +700,12 @@ internal static class IllustrationArcDrawing
         Color edgeStroke,
         float strokeWidth = 1f)
     {
-        var down = new Point(0f, thickness);
-        Point rBot = new(right.X, right.Y + down.Y);
-        Point bBot = new(bottom.X, bottom.Y + down.Y);
-        Point lBot = new(left.X, left.Y + down.Y);
+        var (lfPath, rfPath, tfPath) = GetSlabPaths(top, right, bottom, left, thickness);
 
-        // Left vertical face
-        var leftFace = new PathBuilder();
-        leftFace.MoveTo(left);
-        leftFace.LineTo(bottom);
-        leftFace.LineTo(bBot);
-        leftFace.LineTo(lBot);
-        leftFace.Close();
-        var lfPath = leftFace.ToPath();
+        var st = GetRoundStroke(strokeWidth);
         dc.FillPath(lfPath, leftFill);
-
-        // Right vertical face
-        var rightFace = new PathBuilder();
-        rightFace.MoveTo(bottom);
-        rightFace.LineTo(right);
-        rightFace.LineTo(rBot);
-        rightFace.LineTo(bBot);
-        rightFace.Close();
-        var rfPath = rightFace.ToPath();
         dc.FillPath(rfPath, rightFill);
-
-        // Top face
-        var topFace = new PathBuilder();
-        topFace.MoveTo(top);
-        topFace.LineTo(right);
-        topFace.LineTo(bottom);
-        topFace.LineTo(left);
-        topFace.Close();
-        var tfPath = topFace.ToPath();
         dc.FillPath(tfPath, topFill);
-
-        var st = new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round);
         dc.StrokePath(lfPath, edgeStroke, st);
         dc.StrokePath(rfPath, edgeStroke, st);
         dc.StrokePath(tfPath, edgeStroke, st);
@@ -474,17 +745,7 @@ internal static class IllustrationArcDrawing
         float phaseOffset = 0f,
         Color? fillColor = null)
     {
-        const int segs = 56;
-        var pb = new PathBuilder();
-        for (int i = 0; i <= segs; i++)
-        {
-            float a = (i / (float)segs) * MathF.Tau;
-            var pt = new Point(center.X + MathF.Cos(a) * rx, center.Y + MathF.Sin(a) * ry);
-            if (i == 0) pb.MoveTo(pt);
-            else pb.LineTo(pt);
-        }
-        pb.Close();
-        var path = pb.ToPath();
+        var path = GetEllipsePath(center, rx, ry);
 
         if (fillColor is { A: > 0 } fc)
         {
@@ -493,15 +754,10 @@ internal static class IllustrationArcDrawing
 
         if (strokeColor.A > 0)
         {
-            if (dashed)
-            {
-                var st = new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round, 4f, [dashLen, gapLen], phaseOffset);
-                dc.StrokePath(path, strokeColor, st);
-            }
-            else
-            {
-                dc.StrokePath(path, strokeColor, new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round));
-            }
+            var st = dashed
+                ? GetDashedRoundStroke(strokeWidth, dashLen, gapLen, phaseOffset)
+                : GetRoundStroke(strokeWidth);
+            dc.StrokePath(path, strokeColor, st);
         }
     }
 
@@ -518,6 +774,18 @@ internal static class IllustrationArcDrawing
     {
         if (MathF.Abs(sweepRad) < 0.01f || color.A == 0) return;
         int steps = Math.Max(8, (int)MathF.Ceiling(MathF.Abs(sweepRad) * 14f));
+        var st = GetRoundStroke(thickness);
+        if (steps <= 96)
+        {
+            Span<Point> pts = stackalloc Point[steps + 1];
+            for (int i = 0; i <= steps; i++)
+            {
+                float a = startRad + sweepRad * (i / (float)steps);
+                pts[i] = new Point(center.X + MathF.Cos(a) * rx, center.Y + MathF.Sin(a) * ry);
+            }
+            dc.DrawPolyline(pts, new Paint(color), st);
+            return;
+        }
         var pb = new PathBuilder();
         for (int i = 0; i <= steps; i++)
         {
@@ -526,7 +794,7 @@ internal static class IllustrationArcDrawing
             if (i == 0) pb.MoveTo(pt);
             else pb.LineTo(pt);
         }
-        dc.StrokePath(pb.ToPath(), color, new Stroke(thickness, StrokeCap.Round, StrokeJoin.Round));
+        dc.StrokePath(pb.ToPath(), color, st);
     }
 
     /// <summary>Draws an official Arc status pill chip with optional filled/hollow indicator dot.</summary>
@@ -559,7 +827,7 @@ internal static class IllustrationArcDrawing
         dc.FillRoundRect(rr, ScaleAlpha(fillColor, opacity));
         if (borderColor.A > 0)
         {
-            dc.StrokeRoundRect(rr, ScaleAlpha(borderColor, opacity), new Stroke(1f));
+            dc.StrokeRoundRect(rr, ScaleAlpha(borderColor, opacity), s_plain1);
         }
 
         float contentX = rect.X + 10f;
@@ -568,7 +836,7 @@ internal static class IllustrationArcDrawing
             var dotCenter = new Point(contentX + 3.5f, rect.Center.Y);
             if (hollowDot)
             {
-                dc.StrokeCircle(dotCenter, 3f, ScaleAlpha(dotColor, opacity), new Stroke(1.4f));
+                dc.StrokeCircle(dotCenter, 3f, ScaleAlpha(dotColor, opacity), s_plain1_4);
             }
             else
             {
@@ -615,7 +883,7 @@ internal static class IllustrationArcDrawing
         var rr = new RoundRect(rect, 8f);
         dc.DrawBoxShadow(rr, pal.RestingShadow);
         dc.FillRoundRect(rr, ScaleAlpha(pal.ColorOf(IllustrationInk.Raised), opacity));
-        dc.StrokeRoundRect(rr, ScaleAlpha(pal.ColorOf(IllustrationInk.StrongLine), opacity), new Stroke(1f));
+        dc.StrokeRoundRect(rr, ScaleAlpha(pal.ColorOf(IllustrationInk.StrongLine), opacity), s_plain1);
         if (layout is not null)
         {
             IllustrationRendererPalette.DrawTextColor(
@@ -641,7 +909,7 @@ internal static class IllustrationArcDrawing
         Color glyph = pal.ColorOf(IllustrationInk.Secondary);
 
         dc.FillCircle(center, r, fill);
-        dc.StrokeCircle(center, r, stroke, new Stroke(1f));
+        dc.StrokeCircle(center, r, stroke, s_plain1);
 
         if (isPlaying)
         {
@@ -654,12 +922,10 @@ internal static class IllustrationArcDrawing
         else
         {
             // Crisp play triangle
-            var tri = new PathBuilder();
-            tri.MoveTo(new Point(center.X - 3.2f, center.Y - 5.2f));
-            tri.LineTo(new Point(center.X + 5.4f, center.Y));
-            tri.LineTo(new Point(center.X - 3.2f, center.Y + 5.2f));
-            tri.Close();
-            dc.FillPath(tri.ToPath(), glyph);
+            dc.Save();
+            dc.Translate(center.X, center.Y);
+            dc.FillPath(s_playTriangle, glyph);
+            dc.Restore();
         }
     }
 

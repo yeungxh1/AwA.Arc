@@ -28,10 +28,14 @@ public sealed partial class WorkflowCanvas : Component
     private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _gridSurfaceRef = new();
     private readonly Ref<Element> _edgeSurfaceRef = new();
+    private readonly Ref<Element> _arrowSurfaceRef = new();
     private readonly Ref<Element> _worldLayerRef = new();
     private readonly Dictionary<string, Ref<Element>> _edgeLabelRefs = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string EdgeId, int DotIndex), Ref<Element>> _pulseDotRefs = new();
     private readonly Dictionary<string, Element> _dragNodeElements = new(StringComparer.Ordinal);
     private readonly PathBuilder _labelPathBuilder = new();
+    private readonly PathBuilder _edgePathBuilder = new();
+    private readonly Dictionary<Color, Action<DrawingSurfacePaintContext>> _pulseDotDelegates = new();
     [ThreadStatic]
     private static List<Point>? t_gridDotBatch;
     [ThreadStatic]
@@ -39,6 +43,7 @@ public sealed partial class WorkflowCanvas : Component
     private readonly State<int> _revision = new(0);
     private Action<DrawingSurfacePaintContext>? _paintGridDelegate;
     private Action<DrawingSurfacePaintContext>? _paintEdgesDelegate;
+    private Action<DrawingSurfacePaintContext>? _paintArrowsDelegate;
     private int _buildCount;
 
     internal int BuildCount => _buildCount;
@@ -417,6 +422,7 @@ public sealed partial class WorkflowCanvas : Component
         StopAnimationLoop();
         ClearDragNodeOverrides();
         _edgeLabelRefs.Clear();
+        _pulseDotRefs.Clear();
         AttachGraph(null);
     }
 
@@ -475,6 +481,7 @@ public sealed partial class WorkflowCanvas : Component
         }
         _rootRef.Current?.SetAttributeOverride("data-zoom", _zoom.ToString("0.##", CultureInfo.InvariantCulture));
         UpdateEdgeLabelPositionsImperatively();
+        UpdatePulseDotPositionsImperatively(invalidatePaint: true);
         InvalidateGridLayer();
         InvalidateEdgeLayer();
     }
@@ -492,6 +499,10 @@ public sealed partial class WorkflowCanvas : Component
         if (_edgeSurfaceRef.Current is DrawingSurfaceElement surface)
         {
             surface.InvalidatePaint();
+        }
+        if (_arrowSurfaceRef.Current is DrawingSurfaceElement arrowSurface)
+        {
+            arrowSurface.InvalidatePaint();
         }
     }
 
@@ -558,6 +569,80 @@ public sealed partial class WorkflowCanvas : Component
         return r;
     }
 
+    private Ref<Element> GetPulseDotRef(string edgeId, int dotIndex)
+    {
+        var key = (edgeId, dotIndex);
+        if (!_pulseDotRefs.TryGetValue(key, out var r))
+        {
+            r = new Ref<Element>();
+            _pulseDotRefs[key] = r;
+        }
+        return r;
+    }
+
+    private Action<DrawingSurfacePaintContext> GetPulseDotDrawDelegate(Color wireColor)
+    {
+        if (!_pulseDotDelegates.TryGetValue(wireColor, out var del))
+        {
+            del = ctx =>
+            {
+                var tokens = ArcThemeManager.PeekTokens();
+                float scale = (float)Math.Clamp(_zoom, 0.25, 3.0);
+                var center = new Point(7f, 7f);
+                ctx.DrawingContext.FillCircle(center, Math.Clamp(3.5f * scale, 2.2f, 6f), tokens.AccentForeground);
+                ctx.DrawingContext.FillCircle(center, Math.Clamp(2.4f * scale, 1.6f, 4.5f), wireColor);
+            };
+            _pulseDotDelegates[wireColor] = del;
+        }
+        return del;
+    }
+
+    private void UpdatePulseDotPositionsImperatively(bool invalidatePaint = false)
+    {
+        if (_pulseDotRefs.Count == 0 || Graph is not { } graph) return;
+        var defaultStyle = EdgeStyle;
+        var layoutDir = LayoutDirection;
+        float scale = (float)Math.Clamp(_zoom, 0.25, 3.0);
+        float phase = _flowPhase;
+
+        for (int i = 0; i < graph.Edges.Count; i++)
+        {
+            var edge = graph.Edges[i];
+            if (!graph.TryGetNode(edge.SourceNodeId, out var src) || !graph.TryGetNode(edge.TargetNodeId, out var tgt))
+            {
+                continue;
+            }
+            var effectiveState = ResolveEdgeState(edge, src, tgt);
+            bool isRunning = !edge.IsSelected && (effectiveState == WorkflowNodeState.Running || edge.IsAnimated);
+            if (!isRunning) continue;
+
+            var startPt = WorldToScreen(src.GetPortWorldPosition(edge.SourcePortId, WorkflowPortDirection.Output, layoutDir));
+            var endPt = WorldToScreen(tgt.GetPortWorldPosition(edge.TargetPortId, WorkflowPortDirection.Input, layoutDir));
+            var startSide = src.GetPortSide(edge.SourcePortId, WorkflowPortDirection.Output, layoutDir);
+            var endSide = tgt.GetPortSide(edge.TargetPortId, WorkflowPortDirection.Input, layoutDir);
+            var style = edge.Style ?? defaultStyle;
+
+            for (int k = 0; k < 2; k++)
+            {
+                if (_pulseDotRefs.TryGetValue((edge.Id, k), out var dotRef) && dotRef.Current is { IsAttached: true } el)
+                {
+                    float t = (phase + k * 0.5f) % 1f;
+                    var pulsePt = WorkflowEdgeGeometry.SampleAt(startPt, startSide, endPt, endSide, style, scale, t);
+                    var visual = new VisualProps
+                    {
+                        TranslateX = pulsePt.X - 7f,
+                        TranslateY = pulsePt.Y - 7f,
+                    };
+                    el.SetVisualOverride(in visual);
+                    if (invalidatePaint && el is DrawingSurfaceElement dse)
+                    {
+                        dse.InvalidatePaint();
+                    }
+                }
+            }
+        }
+    }
+
     private void SetInteractionCursor(string? cursor)
         => _rootRef.Current?.SetStyleOverride("cursor", cursor);
 
@@ -610,7 +695,7 @@ public sealed partial class WorkflowCanvas : Component
             _animTimer = null;
             if (!IsMounted || !HasAnimatedEdges()) return;
             _flowPhase = (_flowPhase + 0.025f) % 1f;
-            InvalidateEdgeLayer();
+            UpdatePulseDotPositionsImperatively();
             ScheduleNext();
         }
 
@@ -651,10 +736,9 @@ public sealed partial class WorkflowCanvas : Component
         var layoutDir = LayoutDirection;
         var draft = _draftConnection;
         var marquee = _marqueeScreen;
-        float flowPhase = _flowPhase;
 
         int gridPaintVersion = HashCode.Combine(rev, tokens.IsDark, gridStyle, gridSize, zoom, panX, panY);
-        int edgePaintVersion = HashCode.Combine(rev, graphVer, tokens.IsDark, defaultEdgeStyle, layoutDir, draft, marquee, flowPhase);
+        int edgePaintVersion = HashCode.Combine(rev, graphVer, tokens.IsDark, defaultEdgeStyle, layoutDir, draft, marquee);
 
         _paintGridDelegate ??= ctx => DrawGrid(
             ctx.DrawingContext,
@@ -678,7 +762,25 @@ public sealed partial class WorkflowCanvas : Component
             _panY,
             _draftConnection,
             _marqueeScreen,
-            _flowPhase);
+            _edgePathBuilder,
+            drawWires: true,
+            drawArrowsAndOverlays: false);
+
+        _paintArrowsDelegate ??= ctx => DrawEdgesAndOverlays(
+            ctx.DrawingContext,
+            ctx.ContentBox,
+            Graph,
+            ArcThemeManager.PeekTokens(),
+            EdgeStyle,
+            LayoutDirection,
+            _zoom,
+            _panX,
+            _panY,
+            _draftConnection,
+            _marqueeScreen,
+            _edgePathBuilder,
+            drawWires: false,
+            drawArrowsAndOverlays: true);
 
         // Layer 1: Background Grid DrawingSurface (retained, zero-rebuild repaint on pan/zoom)
         var gridLayer = new DrawingSurface(_paintGridDelegate)
@@ -688,10 +790,18 @@ public sealed partial class WorkflowCanvas : Component
             PaintVersion = gridPaintVersion,
         };
 
-        // Layer 2: Edges + Arrowheads + Animated Running Highlight + Draft Wire + Marquee Box
+        // Layer 2: Edge wires + halos (never invalidated during idle pulse animation)
         var edgeLayer = new DrawingSurface(_paintEdgesDelegate)
         {
             Ref = _edgeSurfaceRef,
+            Class = "pointer-events-none absolute inset-0 w-full h-full",
+            PaintVersion = edgePaintVersion,
+        };
+
+        // Layer 2c: Arrowheads + Draft Wire + Marquee Box (sits above pulse dots so dots pass under arrowheads)
+        var arrowLayer = new DrawingSurface(_paintArrowsDelegate)
+        {
+            Ref = _arrowSurfaceRef,
             Class = "pointer-events-none absolute inset-0 w-full h-full",
             PaintVersion = edgePaintVersion,
         };
@@ -773,9 +883,62 @@ public sealed partial class WorkflowCanvas : Component
             }
         }
 
-        var rootChildren = new NodeList(5);
+        // Layer 2b: Compositor-driven animated pulse dots on running edges (zero DrawingSurface repaint per tick)
+        var pulseDotNodes = new NodeList();
+        if (AnimateRunningEdges && graph is not null)
+        {
+            int dotPaintVer = HashCode.Combine(tokens.IsDark, (float)Math.Clamp(zoom, 0.25, 3.0));
+            for (int i = 0; i < graph.Edges.Count; i++)
+            {
+                var edge = graph.Edges[i];
+                if (edge.IsSelected) continue;
+                if (!graph.TryGetNode(edge.SourceNodeId, out var src) || !graph.TryGetNode(edge.TargetNodeId, out var tgt))
+                {
+                    continue;
+                }
+                var effectiveState = ResolveEdgeState(edge, src, tgt);
+                if (effectiveState != WorkflowNodeState.Running && !edge.IsAnimated) continue;
+
+                Color wireColor = effectiveState switch
+                {
+                    WorkflowNodeState.Running => tokens.Accent,
+                    WorkflowNodeState.Succeeded => tokens.Success,
+                    WorkflowNodeState.Failed => tokens.Danger,
+                    WorkflowNodeState.Warning => tokens.Warning,
+                    WorkflowNodeState.Skipped => WorkflowParts.WithAlpha(tokens.TextMuted, 0.55f),
+                    _ => tokens.BorderStrong,
+                };
+                var drawDot = GetPulseDotDrawDelegate(wireColor);
+                for (int k = 0; k < 2; k++)
+                {
+                    pulseDotNodes.Add(new DrawingSurface(drawDot)
+                    {
+                        Key = $"edge-dot-{edge.Id}-{k}",
+                        Ref = GetPulseDotRef(edge.Id, k),
+                        Width = 14f,
+                        Height = 14f,
+                        PaintVersion = dotPaintVer,
+                        Class = "pointer-events-none absolute left-0 top-0",
+                        Style = "width: 14px; height: 14px;",
+                    });
+                }
+            }
+        }
+
+        UseEffect(() =>
+        {
+            UpdatePulseDotPositionsImperatively();
+            return null;
+        });
+
+        var rootChildren = new NodeList(7);
         rootChildren.Add(gridLayer);
         rootChildren.Add(edgeLayer);
+        if (pulseDotNodes.Count > 0)
+        {
+            rootChildren.Add(new Div { Class = "pointer-events-none absolute inset-0 overflow-hidden", Children = pulseDotNodes });
+        }
+        rootChildren.Add(arrowLayer);
         rootChildren.Add(worldLayer);
         if (labelChildren.Count > 0)
         {
@@ -903,14 +1066,15 @@ public sealed partial class WorkflowCanvas : Component
         double panY,
         WorkflowDraftConnection? draft,
         Rect? marqueeScreen,
-        float flowPhase)
+        PathBuilder pb,
+        bool drawWires,
+        bool drawArrowsAndOverlays)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0) return;
 
         float ox = bounds.Left;
         float oy = bounds.Top;
         float scale = (float)Math.Clamp(zoom, 0.25, 3.0);
-        var pb = new PathBuilder();
 
         Point ToCanvas(Point world)
             => new(ox + (float)(world.X * zoom + panX), oy + (float)(world.Y * zoom + panY));
@@ -959,39 +1123,38 @@ public sealed partial class WorkflowCanvas : Component
                         _ => tokens.BorderStrong,
                     };
 
-                if (edge.IsSelected)
+                if (drawWires)
                 {
-                    dc.StrokePath(path, WorkflowParts.WithAlpha(tokens.Accent, 0.24f), haloStroke);
-                    dc.StrokePath(path, tokens.Accent, activeStroke);
-                }
-                else if (isRunning)
-                {
-                    dc.StrokePath(path, WorkflowParts.WithAlpha(wireColor, 0.22f), haloStroke);
-                    dc.StrokePath(path, wireColor, activeStroke);
-
-                    // Animated traveling flow dots along running edge
-                    for (int k = 0; k < 2; k++)
+                    if (edge.IsSelected)
                     {
-                        float t = (flowPhase + k * 0.5f) % 1f;
-                        var pulsePt = WorkflowEdgeGeometry.SampleAt(startPt, startSide, endPt, endSide, style, scale, t);
-                        dc.FillCircle(pulsePt, Math.Clamp(3.5f * scale, 2.2f, 6f), tokens.AccentForeground);
-                        dc.FillCircle(pulsePt, Math.Clamp(2.4f * scale, 1.6f, 4.5f), wireColor);
+                        dc.StrokePath(path, WorkflowParts.WithAlpha(tokens.Accent, 0.24f), haloStroke);
+                        dc.StrokePath(path, tokens.Accent, activeStroke);
+                    }
+                    else if (isRunning)
+                    {
+                        dc.StrokePath(path, WorkflowParts.WithAlpha(wireColor, 0.22f), haloStroke);
+                        dc.StrokePath(path, wireColor, activeStroke);
+                    }
+                    else if (isSkipped)
+                    {
+                        dc.StrokePath(path, wireColor, skippedStroke);
+                    }
+                    else
+                    {
+                        dc.StrokePath(path, wireColor, solidStroke);
                     }
                 }
-                else if (isSkipped)
-                {
-                    dc.StrokePath(path, wireColor, skippedStroke);
-                }
-                else
-                {
-                    dc.StrokePath(path, wireColor, solidStroke);
-                }
 
-                // Directional arrowhead at target port
-                var arrowPath = WorkflowEdgeGeometry.BuildArrowhead(pb, endPt, endDir.Dx, endDir.Dy, arrowLen, arrowHalfW);
-                dc.FillPath(arrowPath, wireColor);
+                if (drawArrowsAndOverlays)
+                {
+                    // Directional arrowhead at target port
+                    var arrowPath = WorkflowEdgeGeometry.BuildArrowhead(pb, endPt, endDir.Dx, endDir.Dy, arrowLen, arrowHalfW);
+                    dc.FillPath(arrowPath, wireColor);
+                }
             }
         }
+
+        if (!drawArrowsAndOverlays) return;
 
         // Live draft connection wire
         if (draft is { } d)
@@ -1301,6 +1464,7 @@ public sealed partial class WorkflowCanvas : Component
                     }
                 }
                 UpdateEdgeLabelPositionsImperatively();
+                UpdatePulseDotPositionsImperatively();
                 InvalidateEdgeLayer();
                 SceneChanged?.Invoke();
                 break;

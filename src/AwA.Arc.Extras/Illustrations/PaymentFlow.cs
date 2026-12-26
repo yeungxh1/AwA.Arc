@@ -137,6 +137,52 @@ public sealed partial class PaymentFlow : Illustration
     private const float NetworkWayX = 553f;   // CardRects[2].Center.X
     private const float ProcessorWayX = 327f; // CardRects[1].Center.X
 
+    private static readonly Stroke s_wireBase = new(1.3f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_wireLit = new(1.75f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_dashedDrop = new(1.25f, StrokeCap.Round, StrokeJoin.Round, 4f, [3f, 3.5f]);
+    private static readonly (Point[] Pts, VectorPath Path, float TotalLen) s_settlementRail = CreateSettlementRail();
+
+    private static (Point[], VectorPath, float) CreateSettlementRail()
+    {
+        var pts = BuildSettlementRailPath(out var path);
+        float total = 0f;
+        for (int i = 1; i < pts.Length; i++)
+            total += IllustrationArcDrawing.Hypot(pts[i].X - pts[i - 1].X, pts[i].Y - pts[i - 1].Y);
+        return (pts, path, total);
+    }
+
+    // Cached formatted strings (zero per-frame allocations)
+    private string? _cachedFmtCurrency;
+    private decimal _cachedFmtAmountVal = decimal.MinValue;
+    private string _cachedFmtAmountStr = "";
+    private decimal _cachedFmtNetVal = decimal.MinValue;
+    private string _cachedFmtNetStr = "";
+    private decimal _cachedFmtFeeVal = decimal.MinValue;
+    private string _cachedFmtFeeStr = "";
+    private decimal _cachedFmtBalVal = decimal.MinValue;
+    private string _cachedFmtBalStr = "";
+    private int _cachedAuthCs = int.MinValue;
+    private string _cachedAuthStr = "";
+
+    private string FormatAmountCached(decimal val, ref decimal cachedVal, ref string cachedStr)
+    {
+        if (val == cachedVal && ReferenceEquals(_currency, _cachedFmtCurrency))
+        {
+            return cachedStr;
+        }
+        if (!ReferenceEquals(_currency, _cachedFmtCurrency))
+        {
+            _cachedFmtCurrency = _currency;
+            _cachedFmtAmountVal = decimal.MinValue;
+            _cachedFmtNetVal = decimal.MinValue;
+            _cachedFmtFeeVal = decimal.MinValue;
+            _cachedFmtBalVal = decimal.MinValue;
+        }
+        cachedVal = val;
+        cachedStr = FormatAmount(val);
+        return cachedStr;
+    }
+
     private decimal _amount = 42.50m;
     private decimal _fee = 1.53m;
     private decimal _initialBalance = 1284.10m;
@@ -421,16 +467,12 @@ public sealed partial class PaymentFlow : Illustration
         }
 
         // ---- 1. Top Authorization Wires & Bottom Settlement Rail ----
-        var wireBase = new Stroke(1.3f, StrokeCap.Round, StrokeJoin.Round);
-        var wireLit = new Stroke(1.75f, StrokeCap.Round, StrokeJoin.Round);
-        var dashedDrop = new Stroke(1.25f, StrokeCap.Round, StrokeJoin.Round, 4f, [3f, 3.5f]);
-
         // Top 3 horizontal wires between cards 0-1, 1-2, 2-3
         for (int i = 0; i < 3; i++)
         {
             Point a = new(CardRects[i].Right, TopWireY);
             Point b = new(CardRects[i + 1].X, TopWireY);
-            dc.DrawLine(a, b, strongLine, wireBase);
+            dc.DrawLine(a, b, strongLine, s_wireBase);
 
             // Outbound accent paint (t: 0.55->1.75, 1.75->2.95, 2.95->4.15)
             float outStart = 0.55f + i * 1.20f;
@@ -448,19 +490,19 @@ public sealed partial class PaymentFlow : Illustration
             if (outFill > 0.01f && topFade > 0.01f)
             {
                 Point mid = new(IllustrationArcDrawing.Lerp(a.X, b.X, outFill), TopWireY);
-                dc.DrawLine(a, mid, IllustrationArcDrawing.ScaleAlpha(fg, 0.72f * topFade), wireLit);
+                dc.DrawLine(a, mid, IllustrationArcDrawing.ScaleAlpha(fg, 0.72f * topFade), s_wireLit);
             }
             if (retFill > 0.01f && topFade > 0.01f)
             {
                 Color retColor = willDecline ? danger : success;
                 Point mid = new(IllustrationArcDrawing.Lerp(b.X, a.X, retFill), TopWireY);
-                dc.DrawLine(b, mid, IllustrationArcDrawing.ScaleAlpha(retColor, 0.88f * topFade), wireLit);
+                dc.DrawLine(b, mid, IllustrationArcDrawing.ScaleAlpha(retColor, 0.88f * topFade), s_wireLit);
             }
         }
 
         // Bottom settlement rail (Bank.Bottom -> down -> curve left -> Balance.Right)
-        var railLut = BuildSettlementRailPath(out var railFullPath);
-        dc.StrokePath(railFullPath, strongLine, wireBase);
+        var (railLut, railFullPath, railTotalLen) = s_settlementRail;
+        dc.StrokePath(railFullPath, strongLine, s_wireBase);
 
         // Vertical dashed drop lines from Mastercard and Stripe down to rail waypoints
         bool networkCleared = !willDecline && lt >= 9.25;
@@ -469,12 +511,12 @@ public sealed partial class PaymentFlow : Illustration
             new Point(NetworkWayX, CardRects[2].Bottom + 3f),
             new Point(NetworkWayX, BottomRailY - 4f),
             networkCleared ? fg : strongLine,
-            dashedDrop);
+            s_dashedDrop);
         dc.DrawLine(
             new Point(ProcessorWayX, CardRects[1].Bottom + 3f),
             new Point(ProcessorWayX, BottomRailY - 4f),
             processorFeeTaken ? fg : strongLine,
-            dashedDrop);
+            s_dashedDrop);
 
         // Highlight active portion of settlement rail behind moving settlement chip
         if (!willDecline && settleProgress > 0.005f)
@@ -482,7 +524,7 @@ public sealed partial class PaymentFlow : Illustration
             float railFade = lt > 13.4 ? MathF.Max(0f, 1f - (float)((lt - 13.4) / 0.9)) : 1f;
             if (railFade > 0.01f)
             {
-                DrawPartialPolyline(dc, railLut, settleProgress, IllustrationArcDrawing.ScaleAlpha(fg, 0.78f * railFade), 1.65f);
+                DrawPartialPolyline(dc, railLut, railTotalLen, settleProgress, IllustrationArcDrawing.ScaleAlpha(fg, 0.78f * railFade), 1.65f);
             }
         }
 
@@ -497,7 +539,8 @@ public sealed partial class PaymentFlow : Illustration
             float chipX = ComputeTopOutboundChipX(lt);
             float alpha = lt < 0.65 ? (float)((lt - 0.45) / 0.20)
                 : lt > 4.05 ? (float)((4.30 - lt) / 0.25) : 1f;
-            DrawAmountChip(dc, pal, textEngine, new Point(chipX, TopWireY), FormatAmount(_amount),
+            string grossText = FormatAmountCached(_amount, ref _cachedFmtAmountVal, ref _cachedFmtAmountStr);
+            DrawAmountChip(dc, pal, textEngine, new Point(chipX, TopWireY), grossText,
                 fill: surfaceMuted, border: strongLine, textColor: fg, alpha: alpha, showCheck: false, checkColor: success);
         }
 
@@ -519,13 +562,13 @@ public sealed partial class PaymentFlow : Illustration
         if (!willDecline && lt >= 7.35 && lt <= 12.50)
         {
             float u = IllustrationArcDrawing.Clamp01((float)((lt - 7.35) / 5.0));
-            Point chipPos = SamplePolyline(railLut, u);
+            Point chipPos = SamplePolyline(railLut, railTotalLen, u);
             float alpha = lt < 7.60 ? (float)((lt - 7.35) / 0.25)
                 : lt > 12.15 ? (float)((12.50 - lt) / 0.35) : 1f;
             bool afterFee = chipPos.X <= ProcessorWayX + 6f;
-            string grossText = FormatAmount(_amount);
-            string netText = FormatAmount(NetAmount);
-            string label = afterFee ? netText : grossText;
+            string label = afterFee
+                ? FormatAmountCached(NetAmount, ref _cachedFmtNetVal, ref _cachedFmtNetStr)
+                : FormatAmountCached(_amount, ref _cachedFmtAmountVal, ref _cachedFmtAmountStr);
             DrawAmountChip(dc, pal, textEngine, chipPos, label,
                 fill: surfaceMuted, border: strongLine, textColor: fg, alpha: alpha, showCheck: false, checkColor: success);
         }
@@ -546,12 +589,17 @@ public sealed partial class PaymentFlow : Illustration
             float rightX = LogicalW - 24f - colW;
 
             // Left: Authorization + live timer "0.54 s" -> "1.34 s"
-            string authTimeStr = string.Create(CultureInfo.InvariantCulture, $"{displayedAuthSec:0.00} s");
+            int authCs = (int)Math.Round(displayedAuthSec * 100.0);
+            if (authCs != _cachedAuthCs)
+            {
+                _cachedAuthCs = authCs;
+                _cachedAuthStr = string.Create(CultureInfo.InvariantCulture, $"{displayedAuthSec:0.00} s");
+            }
             DrawPhaseBar(
                 dc, pal, textEngine,
                 leftX, rowY, colW,
                 labels.AuthorizationPhase,
-                authTimeStr,
+                _cachedAuthStr,
                 authProgress,
                 active: lt < 7.2,
                 fillColor: fg,
@@ -672,7 +720,7 @@ public sealed partial class PaymentFlow : Illustration
                 }
                 else if (!willDecline && lt >= 10.45 && lt < 13.8)
                 {
-                    status = labels.FeeText(FormatAmount(_fee));
+                    status = labels.FeeText(FormatAmountCached(_fee, ref _cachedFmtFeeVal, ref _cachedFmtFeeStr));
                     dotColor = fg;
                     borderColor = fg;
                     borderThickness = 1.25f;
@@ -744,7 +792,7 @@ public sealed partial class PaymentFlow : Illustration
             default: // 4: Your balance
                 title = string.Equals(_merchantName, "Your balance", StringComparison.Ordinal) ? labels.Merchant : _merchantName;
                 mark = IllustrationBrandMark.Store;
-                status = FormatAmount(shownBalance);
+                status = FormatAmountCached(shownBalance, ref _cachedFmtBalVal, ref _cachedFmtBalStr);
                 bool credited = !willDecline && lt >= 11.85 && lt < 14.2;
                 dotColor = credited ? success : IllustrationArcDrawing.ScaleAlpha(muted, 0.45f);
                 if (credited)
@@ -765,7 +813,7 @@ public sealed partial class PaymentFlow : Illustration
         var rr = new RoundRect(rect, 15f);
         dc.DrawBoxShadow(rr, pal.RestingShadow);
         dc.FillRoundRect(rr, surface);
-        dc.StrokeRoundRect(rr, borderColor, new Stroke(borderThickness));
+        dc.StrokeRoundRect(rr, borderColor, IllustrationArcDrawing.GetPlainStroke(borderThickness));
 
         // Icon
         IllustrationArcDrawing.DrawBrandMark(dc, pal, mark, new Rect(rect.X + 14f, rect.Center.Y - 9f, 18f, 18f), secondary);
@@ -846,7 +894,7 @@ public sealed partial class PaymentFlow : Illustration
         var rr = new RoundRect(rect, h * 0.5f);
 
         dc.FillRoundRect(rr, IllustrationArcDrawing.ScaleAlpha(fill, alpha));
-        dc.StrokeRoundRect(rr, IllustrationArcDrawing.ScaleAlpha(border, alpha), new Stroke(1.1f));
+        dc.StrokeRoundRect(rr, IllustrationArcDrawing.ScaleAlpha(border, alpha), IllustrationArcDrawing.GetPlainStroke(1.1f));
 
         float x = rect.X + 10f;
         if (showCheck)
@@ -866,13 +914,13 @@ public sealed partial class PaymentFlow : Illustration
     private static void DrawPort(DrawingContext dc, Point c, Color surface, Color stroke)
     {
         dc.FillCircle(c, 3f, surface);
-        dc.StrokeCircle(c, 3f, stroke, new Stroke(1.1f));
+        dc.StrokeCircle(c, 3f, stroke, IllustrationArcDrawing.GetPlainStroke(1.1f));
     }
 
     private static void DrawWaypoint(DrawingContext dc, Point c, Color surface, Color stroke, Color fill, bool filled)
     {
         dc.FillCircle(c, 4.2f, filled ? fill : surface);
-        dc.StrokeCircle(c, 4.2f, filled ? fill : stroke, new Stroke(1.25f));
+        dc.StrokeCircle(c, 4.2f, filled ? fill : stroke, IllustrationArcDrawing.GetPlainStroke(1.25f));
     }
 
     private static void DrawPhaseBar(
@@ -936,12 +984,9 @@ public sealed partial class PaymentFlow : Illustration
         return pts;
     }
 
-    private static Point SamplePolyline(Point[] pts, float fraction)
+    private static Point SamplePolyline(Point[] pts, float total, float fraction)
     {
         float f = IllustrationArcDrawing.Clamp01(fraction);
-        float total = 0f;
-        for (int i = 1; i < pts.Length; i++)
-            total += IllustrationArcDrawing.Hypot(pts[i].X - pts[i - 1].X, pts[i].Y - pts[i - 1].Y);
         float target = f * total;
         float acc = 0f;
         for (int i = 1; i < pts.Length; i++)
@@ -959,34 +1004,32 @@ public sealed partial class PaymentFlow : Illustration
         return pts[^1];
     }
 
-    private static void DrawPartialPolyline(DrawingContext dc, Point[] pts, float fraction, Color color, float thickness)
+    private static void DrawPartialPolyline(DrawingContext dc, Point[] pts, float total, float fraction, Color color, float thickness)
     {
         float f = IllustrationArcDrawing.Clamp01(fraction);
         if (f <= 0.002f) return;
-        float total = 0f;
-        for (int i = 1; i < pts.Length; i++)
-            total += IllustrationArcDrawing.Hypot(pts[i].X - pts[i - 1].X, pts[i].Y - pts[i - 1].Y);
         float target = f * total;
         float acc = 0f;
-        var pb = new PathBuilder();
-        pb.MoveTo(pts[0]);
+        Span<Point> outPts = stackalloc Point[pts.Length];
+        int count = 0;
+        outPts[count++] = pts[0];
         for (int i = 1; i < pts.Length; i++)
         {
             float seg = IllustrationArcDrawing.Hypot(pts[i].X - pts[i - 1].X, pts[i].Y - pts[i - 1].Y);
             if (acc + seg < target)
             {
-                pb.LineTo(pts[i]);
+                outPts[count++] = pts[i];
                 acc += seg;
             }
             else
             {
                 float u = seg > 1e-4f ? (target - acc) / seg : 0f;
-                pb.LineTo(new Point(
+                outPts[count++] = new Point(
                     pts[i - 1].X + (pts[i].X - pts[i - 1].X) * u,
-                    pts[i - 1].Y + (pts[i].Y - pts[i - 1].Y) * u));
+                    pts[i - 1].Y + (pts[i].Y - pts[i - 1].Y) * u);
                 break;
             }
         }
-        dc.StrokePath(pb.ToPath(), color, new Stroke(thickness, StrokeCap.Round, StrokeJoin.Round));
+        dc.DrawPolyline(outPts[..count], new Paint(color), IllustrationArcDrawing.GetRoundStroke(thickness));
     }
 }

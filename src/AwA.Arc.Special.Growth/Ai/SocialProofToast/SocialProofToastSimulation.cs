@@ -75,4 +75,23 @@ public sealed class SocialProofToastSimulation
                 VerifiedLabel: verifiedLabel),
             Ago = ago,
         };
+
+    internal static bool ContentEquals(SocialProofToastSimulation? a, SocialProofToastSimulation? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        var ea = a.Events;
+        var eb = b.Events;
+        if (ReferenceEquals(ea, eb)) return true;
+        if (ea is null || eb is null || ea.Count != eb.Count) return false;
+        for (int i = 0; i < ea.Count; i++)
+        {
+            var xa = ea[i];
+            var xb = eb[i];
+            if (ReferenceEquals(xa, xb)) continue;
+            if (xa is null || xb is null) return false;
+            if (xa.Ago != xb.Ago || !Equals(xa.Event, xb.Event)) return false;
+        }
+        return true;
+    }
 }

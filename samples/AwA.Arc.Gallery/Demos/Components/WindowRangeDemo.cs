@@ -205,10 +205,13 @@ public sealed partial class WindowRangeReportView : Component
         _range?.SetRange(last - length + 1, last);
     }
 
+    private void OnRangeReady(WindowRange range) => _range = range;
+
+    private double RoundedTotal() => Math.Round(_total.Value);
+
     protected override Node Build()
     {
         var (start, end, _) = _window.Value;
-        double animatedTotal = _total.Value;
         int last = _sessions.Length - 1;
         int length = end - start + 1;
         double total = Sum(_sessions, start, end);
@@ -280,6 +283,10 @@ public sealed partial class WindowRangeReportView : Component
             },
         };
 
+        var totalText = UIText.BindFormatted(RoundedTotal, "N0", s_culture);
+        totalText.Class = "font-medium text-foreground";
+        totalText.Style = "font-size:28px;line-height:30.8px;letter-spacing:-0.84px;font-variant-numeric:tabular-nums;";
+
         var header = new Div
         {
             Class = "flex flex-wrap items-start justify-between gap-4",
@@ -296,11 +303,7 @@ public sealed partial class WindowRangeReportView : Component
                             Class = "text-[13px] text-secondary",
                             Style = "line-height:18.2px;",
                         },
-                        new UIText(Math.Round(animatedTotal).ToString("N0", s_culture))
-                        {
-                            Class = "font-medium text-foreground",
-                            Style = "font-size:28px;line-height:30.8px;letter-spacing:-0.84px;font-variant-numeric:tabular-nums;",
-                        },
+                        totalText,
                         trendRow,
                     ],
                 },
@@ -320,7 +323,7 @@ public sealed partial class WindowRangeReportView : Component
             ValueFormatter = FormatDay,
             SpanFormatter = FormatDaysSpan,
             Ticks = _ticks,
-            OnReady = r => _range = r,
+            OnReady = OnRangeReady,
             OnValueChanged = OnRangeChanged,
         };
 

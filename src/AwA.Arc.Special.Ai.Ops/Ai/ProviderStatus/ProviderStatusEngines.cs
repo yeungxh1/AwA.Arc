@@ -1130,10 +1130,21 @@ internal sealed class ProviderStatusIncidentEngine
         public string Message { get; set; } = string.Empty;
         public double Opacity { get; set; } = 1.0;
         public bool FadingIn { get; set; }
+        public CachedTextLayout StageLayout;
+        public CachedTextLayout TimeLayout;
+        public TextEngine? MsgEngine;
+        public string? MsgText;
+        public float MsgWidth;
+        public TextLayout? MsgLayout;
     }
 
     private readonly List<UpdateEntry> _entries = new(4);
     private readonly List<string> _regions = new(4);
+    private readonly List<CachedTextLayout> _regionLayouts = new(4);
+    private TextEngine? _titleEngine;
+    private string? _titleCachedText;
+    private float _titleCachedWidth;
+    private TextLayout? _titleCachedLayout;
 
     private string? _incidentId;
     private string _title = string.Empty;
@@ -1415,7 +1426,7 @@ internal sealed class ProviderStatusIncidentEngine
         // 1. Incident title
         if (!string.IsNullOrEmpty(_title))
         {
-            var titleLayout = CreateWrapped(textEngine, _title, ProviderStatusTokens.NameFontSize, FontWeight.Medium, contentW);
+            var titleLayout = GetTitleLayout(textEngine, contentW);
             titleLayout.Paint(dc, new Point(padL, y), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * alpha)));
             y += titleLayout.Height + (_regions.Count > 0 ? 8f : 12f);
         }
@@ -1433,7 +1444,7 @@ internal sealed class ProviderStatusIncidentEngine
 
             for (int i = 0; i < _regions.Count; i++)
             {
-                var rLayout = CreateSingleLine(textEngine, _regions[i], 11f, FontWeight.Medium, contentW, mono: true);
+                var rLayout = GetRegionLayout(i, textEngine, _regions[i], contentW);
                 float pw = rLayout.Width + pillPadX * 2f;
                 if (rx > padL && rx + pw > padL + contentW)
                 {
@@ -1464,11 +1475,11 @@ internal sealed class ProviderStatusIncidentEngine
             bool first = i == 0;
             bool last = i == count - 1;
 
-            var stageLayout = CreateSingleLine(textEngine, entry.StageText, ProviderStatusTokens.UpdateFontSize, FontWeight.Medium, textW);
+            var stageLayout = entry.StageLayout.Get(textEngine, entry.StageText, ProviderStatusTokens.UpdateFontSize, FontWeight.Medium, MathF.Max(20f, textW));
             TextLayout? timeLayout = !string.IsNullOrEmpty(entry.TimeText)
-                ? CreateSingleLine(textEngine, entry.TimeText, 12f, FontWeight.Normal, textW, tabular: true)
+                ? entry.TimeLayout.Get(textEngine, entry.TimeText, 12f, FontWeight.Normal, MathF.Max(20f, textW), tabular: true)
                 : null;
-            var msgLayout = CreateWrapped(textEngine, entry.Message, ProviderStatusTokens.UpdateFontSize, FontWeight.Normal, textW);
+            var msgLayout = GetMessageLayout(entry, textEngine, textW);
 
             float headH = MathF.Max(ProviderStatusTokens.UpdateLineHeight, stageLayout.Height);
             float blockH = headH + 2f + msgLayout.Height;
@@ -1530,7 +1541,7 @@ internal sealed class ProviderStatusIncidentEngine
         float y = padT;
         if (!string.IsNullOrEmpty(_title))
         {
-            var titleLayout = CreateWrapped(textEngine, _title, ProviderStatusTokens.NameFontSize, FontWeight.Medium, contentW);
+            var titleLayout = GetTitleLayout(textEngine, contentW);
             y += titleLayout.Height + (_regions.Count > 0 ? 8f : 12f);
         }
 
@@ -1541,7 +1552,7 @@ internal sealed class ProviderStatusIncidentEngine
             const float pillPadX = 7f;
             for (int i = 0; i < _regions.Count; i++)
             {
-                var rLayout = CreateSingleLine(textEngine, _regions[i], 11f, FontWeight.Medium, contentW, mono: true);
+                var rLayout = GetRegionLayout(i, textEngine, _regions[i], contentW);
                 float pw = rLayout.Width + pillPadX * 2f;
                 if (rx > padL && rx + pw > padL + contentW)
                 {
@@ -1558,13 +1569,59 @@ internal sealed class ProviderStatusIncidentEngine
         for (int i = 0; i < count; i++)
         {
             var entry = _entries[i];
-            var stageLayout = CreateSingleLine(textEngine, entry.StageText, ProviderStatusTokens.UpdateFontSize, FontWeight.Medium, textW);
-            var msgLayout = CreateWrapped(textEngine, entry.Message, ProviderStatusTokens.UpdateFontSize, FontWeight.Normal, textW);
+            var stageLayout = entry.StageLayout.Get(textEngine, entry.StageText, ProviderStatusTokens.UpdateFontSize, FontWeight.Medium, MathF.Max(20f, textW));
+            var msgLayout = GetMessageLayout(entry, textEngine, textW);
             float headH = MathF.Max(ProviderStatusTokens.UpdateLineHeight, stageLayout.Height);
             y += headH + 2f + msgLayout.Height + (i == count - 1 ? 0f : ProviderStatusTokens.UpdateGap);
         }
 
         return y + padB;
+    }
+
+    private TextLayout GetTitleLayout(TextEngine engine, float contentW)
+    {
+        float qw = MathF.Max(40f, contentW);
+        if (_titleCachedLayout is not null
+            && ReferenceEquals(_titleEngine, engine)
+            && string.Equals(_titleCachedText, _title, StringComparison.Ordinal)
+            && MathF.Abs(_titleCachedWidth - qw) <= 0.5f)
+        {
+            return _titleCachedLayout;
+        }
+        _titleCachedLayout = CreateWrapped(engine, _title, ProviderStatusTokens.NameFontSize, FontWeight.Medium, qw);
+        _titleEngine = engine;
+        _titleCachedText = _title;
+        _titleCachedWidth = qw;
+        return _titleCachedLayout;
+    }
+
+    private TextLayout GetRegionLayout(int index, TextEngine engine, string text, float contentW)
+    {
+        while (_regionLayouts.Count <= index)
+        {
+            _regionLayouts.Add(default);
+        }
+        var cache = _regionLayouts[index];
+        var layout = cache.Get(engine, text, 11f, FontWeight.Medium, MathF.Max(20f, contentW), mono: true);
+        _regionLayouts[index] = cache;
+        return layout;
+    }
+
+    private static TextLayout GetMessageLayout(UpdateEntry entry, TextEngine engine, float textW)
+    {
+        float qw = MathF.Max(40f, textW);
+        if (entry.MsgLayout is not null
+            && ReferenceEquals(entry.MsgEngine, engine)
+            && string.Equals(entry.MsgText, entry.Message, StringComparison.Ordinal)
+            && MathF.Abs(entry.MsgWidth - qw) <= 0.5f)
+        {
+            return entry.MsgLayout;
+        }
+        entry.MsgLayout = CreateWrapped(engine, entry.Message, ProviderStatusTokens.UpdateFontSize, FontWeight.Normal, qw);
+        entry.MsgEngine = engine;
+        entry.MsgText = entry.Message;
+        entry.MsgWidth = qw;
+        return entry.MsgLayout;
     }
 
     private void StartHeightSpring(double target)

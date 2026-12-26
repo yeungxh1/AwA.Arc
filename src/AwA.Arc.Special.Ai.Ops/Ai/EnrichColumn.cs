@@ -43,31 +43,88 @@ public sealed partial class EnrichColumn : Component
         public EnrichColumnCell Cell { get; set; } = EnrichColumnCell.Idle;
     }
 
-    // ---- Refs for zero-DOM-rebuild imperative updates ----
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _runBtnRef = new();
-    private readonly Ref<Element> _runSurfaceRef = new();
-    private readonly Ref<Element> _resetBtnRef = new();
-    private readonly Ref<Element> _retryFailedBtnRef = new();
-    private readonly Ref<Element> _headerTextSurfaceRef = new();
-    private readonly Ref<Element> _editBtnRef = new();
-    private readonly Ref<Element> _editorRef = new();
-    private readonly Ref<Element> _progressSurfaceRef = new();
-    private readonly Ref<Element> _counterSurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class RuntimeState
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> RunBtnRef = new();
+        public readonly Ref<Element> RunSurfaceRef = new();
+        public readonly Ref<Element> ResetBtnRef = new();
+        public readonly Ref<Element> RetryFailedBtnRef = new();
+        public readonly Ref<Element> HeaderTextSurfaceRef = new();
+        public readonly Ref<Element> EditBtnRef = new();
+        public readonly Ref<Element> EditorRef = new();
+        public readonly Ref<Element> ProgressSurfaceRef = new();
+        public readonly Ref<Element> CounterSurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
 
-    // ---- Retained engines & caches ----
-    private readonly EnrichColumnIconCache _iconCache = new();
-    private readonly EnrichColumnProgressEngine _progressEngine = new();
-    private readonly EnrichColumnCounterEngine _counterEngine = new();
-    private readonly EnrichColumnRunButtonEngine _runBtnEngine = new();
-    private readonly EnrichColumnHeaderTextEngine _headerTextEngine = new();
+        public readonly EnrichColumnIconCache IconCache = new();
+        public readonly EnrichColumnProgressEngine ProgressEngine = new();
+        public readonly EnrichColumnCounterEngine CounterEngine = new();
+        public readonly EnrichColumnRunButtonEngine RunBtnEngine = new();
+        public readonly EnrichColumnHeaderTextEngine HeaderTextEngine = new();
 
-    private readonly List<RowController> _rowControllers = [];
-    private readonly Dictionary<string, RowController> _byId = new(StringComparer.Ordinal);
-    private readonly List<string> _announcementHistory = [];
-    private readonly EnrichColumnUIClock _uiClock;
-    private readonly EnrichColumnRunner _runner;
+        public readonly List<RowController> RowControllers = [];
+        public readonly Dictionary<string, RowController> ById = new(StringComparer.Ordinal);
+        public readonly List<string> AnnouncementHistory = [];
+        public readonly State<int> StructuralRevision = new(0);
+
+        public EnrichColumnUIClock UiClock = null!;
+        public EnrichColumnRunner Runner = null!;
+        public Action StepFrameAction = null!;
+        public Action<ArcThemeState> OnThemeChanged = null!;
+    }
+
+    private RuntimeState? _rt;
+    private RuntimeState Rt => _rt ??= CreateRuntime();
+
+    private RuntimeState CreateRuntime()
+    {
+        var rt = new RuntimeState();
+        rt.StepFrameAction = StepFrame;
+        rt.OnThemeChanged = OnThemeChanged;
+        rt.UiClock = new EnrichColumnUIClock(() => Root?.Clock);
+        rt.Runner = new EnrichColumnRunner(
+            () => _activeRows,
+            () => EffectiveColumn,
+            RunCellAsync,
+            () => EffectiveLabels.UnknownError,
+            rt.UiClock)
+        {
+            Concurrency = _concurrency,
+        };
+        if (_initialCells is not null)
+        {
+            rt.Runner.Seed(_initialCells);
+        }
+        rt.Runner.CellChanged += OnRunnerCellChanged;
+        rt.Runner.Started += OnRunnerStarted;
+        rt.Runner.Settled += OnRunnerSettled;
+        return rt;
+    }
+
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _runBtnRef => Rt.RunBtnRef;
+    private Ref<Element> _runSurfaceRef => Rt.RunSurfaceRef;
+    private Ref<Element> _resetBtnRef => Rt.ResetBtnRef;
+    private Ref<Element> _retryFailedBtnRef => Rt.RetryFailedBtnRef;
+    private Ref<Element> _headerTextSurfaceRef => Rt.HeaderTextSurfaceRef;
+    private Ref<Element> _editBtnRef => Rt.EditBtnRef;
+    private Ref<Element> _editorRef => Rt.EditorRef;
+    private Ref<Element> _progressSurfaceRef => Rt.ProgressSurfaceRef;
+    private Ref<Element> _counterSurfaceRef => Rt.CounterSurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+
+    private EnrichColumnIconCache _iconCache => Rt.IconCache;
+    private EnrichColumnProgressEngine _progressEngine => Rt.ProgressEngine;
+    private EnrichColumnCounterEngine _counterEngine => Rt.CounterEngine;
+    private EnrichColumnRunButtonEngine _runBtnEngine => Rt.RunBtnEngine;
+    private EnrichColumnHeaderTextEngine _headerTextEngine => Rt.HeaderTextEngine;
+
+    private List<RowController> _rowControllers => Rt.RowControllers;
+    private Dictionary<string, RowController> _byId => Rt.ById;
+    private List<string> _announcementHistory => Rt.AnnouncementHistory;
+    private EnrichColumnUIClock _uiClock => Rt.UiClock;
+    private EnrichColumnRunner _runner => Rt.Runner;
 
     // ---- Explicit-set backing fields for 100% backward compat + Simulation fallback ----
     private string _title = "Prospects";
@@ -87,7 +144,7 @@ public sealed partial class EnrichColumn : Component
     private int _concurrency = 2;
     private EnrichColumnLabels? _customLabels;
     // ---- Runtime state (no per-frame State<T>!) ----
-    private readonly State<int> _structuralRevision = new(0);
+    private State<int> _structuralRevision => Rt.StructuralRevision;
     private IReadOnlyList<EnrichColumnRow> _activeRows = [];
     private bool _isEditing;
     private string _nameDraft = string.Empty;
@@ -104,8 +161,8 @@ public sealed partial class EnrichColumn : Component
     private bool _editorAnimating;
 
     // Unified UIClock animation loop
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
     private IDisposable? _animLoop;
     private TimeSpan _lastFrameTime;
     private bool _hasLastFrameTime;
@@ -113,21 +170,85 @@ public sealed partial class EnrichColumn : Component
 
     public EnrichColumn()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = OnThemeChanged;
-        _uiClock = new EnrichColumnUIClock(() => Root?.Clock);
-        _runner = new EnrichColumnRunner(
-            () => _activeRows,
-            () => EffectiveColumn,
-            RunCellAsync,
-            () => EffectiveLabels.UnknownError,
-            _uiClock)
+    }
+
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not EnrichColumn o) return false;
+        return _titleExplicit == o._titleExplicit
+            && string.Equals(_title, o._title, StringComparison.Ordinal)
+            && _columnNameExplicit == o._columnNameExplicit
+            && string.Equals(_columnName, o._columnName, StringComparison.Ordinal)
+            && _promptExplicit == o._promptExplicit
+            && string.Equals(_prompt, o._prompt, StringComparison.Ordinal)
+            && _modelNameExplicit == o._modelNameExplicit
+            && string.Equals(_modelName, o._modelName, StringComparison.Ordinal)
+            && ReferenceEquals(Rows, o.Rows)
+            && Equals(Enrich, o.Enrich)
+            && Equals(EnrichAsync, o.EnrichAsync)
+            && Equals(_column, o._column)
+            && ReferenceEquals(_initialCells, o._initialCells)
+            && _concurrency == o._concurrency
+            && Equals(Model, o.Model)
+            && string.Equals(Note, o.Note, StringComparison.Ordinal)
+            && _simulationExplicit == o._simulationExplicit
+            && (!_simulationExplicit || EnrichColumnSimulation.ContentEquals(_simulation, o._simulation))
+            && ReferenceEquals(_customLabels, o._customLabels)
+            && IsEditable == o.IsEditable
+            && AutoRun == o.AutoRun
+            && MotionLevelOverride == o.MotionLevelOverride
+            && DensityOverride == o.DensityOverride
+            && Equals(OnCellChanged, o.OnCellChanged)
+            && Equals(OnCellStateChanged, o.OnCellStateChanged)
+            && Equals(OnRunCompleted, o.OnRunCompleted)
+            && Equals(OnRunSettled, o.OnRunSettled)
+            && Equals(OnPromptChanged, o.OnPromptChanged)
+            && Equals(OnColumnChanged, o.OnColumnChanged)
+            && Equals(OnSourceRequested, o.OnSourceRequested)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (EnrichColumn)other;
+        _title = o._title;
+        _titleExplicit = o._titleExplicit;
+        _columnName = o._columnName;
+        _columnNameExplicit = o._columnNameExplicit;
+        _prompt = o._prompt;
+        _promptExplicit = o._promptExplicit;
+        _modelName = o._modelName;
+        _modelNameExplicit = o._modelNameExplicit;
+        Rows = o.Rows;
+        Enrich = o.Enrich;
+        EnrichAsync = o.EnrichAsync;
+        _column = o._column;
+        InitialCells = o._initialCells;
+        Concurrency = o._concurrency;
+        Model = o.Model;
+        Note = o.Note;
+        _simulation = o._simulation;
+        _simulationExplicit = o._simulationExplicit;
+        if (!ReferenceEquals(_customLabels, o._customLabels))
         {
-            Concurrency = _concurrency,
-        };
-        _runner.CellChanged += OnRunnerCellChanged;
-        _runner.Started += OnRunnerStarted;
-        _runner.Settled += OnRunnerSettled;
+            Labels = o._customLabels;
+        }
+        IsEditable = o.IsEditable;
+        AutoRun = o.AutoRun;
+        MotionLevelOverride = o.MotionLevelOverride;
+        DensityOverride = o.DensityOverride;
+        OnCellChanged = o.OnCellChanged;
+        OnCellStateChanged = o.OnCellStateChanged;
+        OnRunCompleted = o.OnRunCompleted;
+        OnRunSettled = o.OnRunSettled;
+        OnPromptChanged = o.OnPromptChanged;
+        OnColumnChanged = o.OnColumnChanged;
+        OnSourceRequested = o.OnSourceRequested;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ---- Public API (100% backward compatible + 1:1 TKCode.Arc parity) ----
@@ -183,9 +304,9 @@ public sealed partial class EnrichColumn : Component
         set
         {
             _initialCells = value;
-            if (value is not null)
+            if (value is not null && _rt is not null)
             {
-                _runner.Seed(value);
+                _rt.Runner.Seed(value);
             }
         }
     }
@@ -197,7 +318,10 @@ public sealed partial class EnrichColumn : Component
         set
         {
             _concurrency = Math.Max(1, value);
-            _runner.Concurrency = _concurrency;
+            if (_rt is not null)
+            {
+                _rt.Runner.Concurrency = _concurrency;
+            }
         }
     }
 

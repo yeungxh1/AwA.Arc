@@ -93,6 +93,7 @@ public sealed partial class StatusDot : Component
 
     private bool _isPulsing;
     private double _pulsePhase;
+    private bool _lastHaloDrawn;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
     private IDisposable? _morphTimer;
@@ -564,13 +565,30 @@ public sealed partial class StatusDot : Component
             }
         }
 
+        bool needsInvalidate = wasMorphing;
         if (_isPulsing)
         {
             // Synchronize every mounted live StatusDot to the same shared clock phase
             _pulsePhase = (now.TotalSeconds % PulseCycleSeconds) / PulseCycleSeconds;
+            bool haloActive = _motionLevel == ArcMotionLevel.Full
+                && _pulsePhase >= 0.0
+                && _pulsePhase < PulseActiveFraction;
+            if (haloActive || _lastHaloDrawn)
+            {
+                needsInvalidate = true;
+                _lastHaloDrawn = haloActive;
+            }
+        }
+        else if (_lastHaloDrawn)
+        {
+            needsInvalidate = true;
+            _lastHaloDrawn = false;
         }
 
-        InvalidateMark();
+        if (needsInvalidate)
+        {
+            InvalidateMark();
+        }
 
         if (HasActiveMorph())
         {
@@ -604,6 +622,7 @@ public sealed partial class StatusDot : Component
         float radius = side * 0.5f;
 
         // 1. Synchronized calm live halo (grows to 2.6x dot diameter and fades, then rests)
+        bool drewHalo = false;
         if (_isPulsing && _motionLevel == ArcMotionLevel.Full)
         {
             double phase = Root?.Clock is { } clock
@@ -619,6 +638,7 @@ public sealed partial class StatusDot : Component
                 float haloAlpha = (float)((1.0 - u) * (1.0 - u) * 0.42);
                 if (haloAlpha > 0.005f)
                 {
+                    drewHalo = true;
                     float haloRadius = radius * haloScale;
                     var haloRect = new Rect(center.X - haloRadius, center.Y - haloRadius, haloRadius * 2f, haloRadius * 2f);
                     var haloColor = new Color(markColor.R, markColor.G, markColor.B, markColor.A * haloAlpha);
@@ -626,6 +646,7 @@ public sealed partial class StatusDot : Component
                 }
             }
         }
+        _lastHaloDrawn = drewHalo;
 
         // 2. Primary morphing base shape (circle <-> diamond via cornerRatio & rotationDeg)
         float cornerRatio = (float)Math.Clamp(_cornerRatio.Value, 0.05, 0.50);

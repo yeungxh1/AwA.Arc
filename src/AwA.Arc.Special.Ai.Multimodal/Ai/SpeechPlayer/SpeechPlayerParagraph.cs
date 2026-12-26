@@ -75,7 +75,7 @@ internal sealed class SpeechPlayerTranscriptEngine
     private readonly List<SpeechPlayerParagraph> _paragraphs = new();
     private readonly List<LaidOutWord> _words = new();
     private readonly List<(float Top, float Bottom, int FirstWord, int WordCount)> _paragraphRanges = new();
-    private readonly Dictionary<string, TextLayout> _wordLayouts = new(256);
+    private Dictionary<string, TextLayout>? _wordLayouts;
 
     private SpeechPlayerText _document = SpeechPlayerText.Empty;
     private TextEngine? _textEngine;
@@ -563,7 +563,7 @@ internal sealed class SpeechPlayerTranscriptEngine
         if (!ReferenceEquals(_textEngine, engine))
         {
             _textEngine = engine;
-            _wordLayouts.Clear();
+            _wordLayouts?.Clear();
             var sp = CreateWordLayout(engine, " ");
             _spaceWidth = MathF.Max(4f, sp.Width);
             _layoutDirty = true;
@@ -654,16 +654,17 @@ internal sealed class SpeechPlayerTranscriptEngine
 
     private TextLayout GetWordLayout(TextEngine engine, string word)
     {
-        if (_wordLayouts.TryGetValue(word, out var cached))
+        var layouts = _wordLayouts ??= new Dictionary<string, TextLayout>(256);
+        if (layouts.TryGetValue(word, out var cached))
         {
             return cached;
         }
-        if (_wordLayouts.Count > 512)
+        if (layouts.Count > 512)
         {
-            _wordLayouts.Clear();
+            layouts.Clear();
         }
         var layout = CreateWordLayout(engine, word);
-        _wordLayouts[word] = layout;
+        layouts[word] = layout;
         return layout;
     }
 

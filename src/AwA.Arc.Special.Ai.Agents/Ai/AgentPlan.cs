@@ -174,6 +174,70 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
         _uiScheduler = new AgentPlanUiClockScheduler(() => Root?.Clock);
     }
 
+    protected override bool PropsEqual(Component other) => other is AgentPlan o
+        && _goalExplicit == o._goalExplicit
+        && string.Equals(_goal, o._goal, StringComparison.Ordinal)
+        && _modelNameExplicit == o._modelNameExplicit
+        && string.Equals(_modelName, o._modelName, StringComparison.Ordinal)
+        && Equals(_model, o._model)
+        && _summaryExplicit == o._summaryExplicit
+        && string.Equals(_summary, o._summary, StringComparison.Ordinal)
+        && ReferenceEquals(_stepsProp, o._stepsProp)
+        && _statusProp == o._statusProp
+        && _simulationExplicit == o._simulationExplicit
+        && ReferenceEquals(_simulation, o._simulation)
+        && ReferenceEquals(_labels, o._labels)
+        && _isPlanning == o._isPlanning
+        && _canKeepPlanning == o._canKeepPlanning
+        && _motionLevelOverride == o._motionLevelOverride
+        && OnApproved == o.OnApproved
+        && OnStatusChanged == o.OnStatusChanged
+        && OnStepRemoved == o.OnStepRemoved
+        && OnChanged == o.OnChanged
+        && OnStepAction == o.OnStepAction
+        && OnKeepPlanningRequested == o.OnKeepPlanningRequested
+        && OnPauseChanged == o.OnPauseChanged
+        && OnStartOverRequested == o.OnStartOverRequested
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AgentPlan)other;
+        if (o._goalExplicit) Goal = o._goal;
+        else if (_goalExplicit) { _goalExplicit = false; _goal = null; if (IsMounted) { SyncHeader(animate: false); SyncRootAttributes(); } }
+        if (o._modelNameExplicit) ModelName = o._modelName ?? string.Empty;
+        else if (_modelNameExplicit) { _modelNameExplicit = false; _modelName = null; if (IsMounted) { SyncHeader(animate: false); SyncRootAttributes(); } }
+        Model = o._model;
+        if (o._summaryExplicit) Summary = o._summary;
+        else if (_summaryExplicit) { _summaryExplicit = false; _summary = null; if (IsMounted && CurrentStatus == AgentPlanStatus.Completed) SyncDoneText(stream: false); }
+        Steps = o._stepsProp;
+        Status = o._statusProp;
+        if (o._simulationExplicit) Simulation = o._simulation;
+        else if (_simulationExplicit)
+        {
+            _simulationExplicit = false;
+            _simulation = null;
+            if (IsMounted && _statusProp is null) { ReleaseSimulation(clearDraft: true); EnsureSimulationAttached(); Invalidate(); }
+        }
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels!;
+        IsPlanning = o._isPlanning;
+        CanKeepPlanning = o._canKeepPlanning;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnApproved = o.OnApproved;
+        OnStatusChanged = o.OnStatusChanged;
+        OnStepRemoved = o.OnStepRemoved;
+        OnChanged = o.OnChanged;
+        OnStepAction = o.OnStepAction;
+        OnKeepPlanningRequested = o.OnKeepPlanningRequested;
+        OnPauseChanged = o.OnPauseChanged;
+        OnStartOverRequested = o.OnStartOverRequested;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
+
     // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
 
     /// <summary>What the plan is for, shown under the header and in the plan's accessible name.</summary>
@@ -946,7 +1010,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
     protected override Node Build()
     {
         _buildCount++;
-        _ = Labels is null ? AgentPlanLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? AgentPlanLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         EnsureInitialized();
 
         var status = CurrentStatus;

@@ -391,8 +391,14 @@ public sealed partial class MixtureOfExperts : Component
             _lastClockNow = Root.Clock.Now;
             _hasClockNow = true;
         }
-        _timer = Root.Clock.Schedule(s_frameStep, OnTick);
+        _onTickAction ??= OnTick;
+        _timer = Root.Clock.Schedule(s_frameStep, _onTickAction);
     }
+
+    private Action? _onTickAction;
+    private bool _seqWasAnim;
+    private bool _footerWasAnim;
+    private bool _paramsWasAnim;
 
     private void OnTick()
     {
@@ -463,8 +469,34 @@ public sealed partial class MixtureOfExperts : Component
         var moment = CurrentMoment;
         _engine.SetPacketTime(moment.IsSummary ? -1 : moment.Token, moment.Local);
 
-        InvalidateAllSurfaces();
+        InvalidateTickSurfaces();
         EnsureTickScheduled();
+    }
+
+    private void InvalidateTickSurfaces()
+    {
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+
+        bool seqAnim = _engine.IsSequenceAnimating(_wallTime);
+        if (seqAnim || _seqWasAnim)
+        {
+            (_sequenceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+        _seqWasAnim = seqAnim;
+
+        bool footerAnim = _engine.IsFooterAnimating(_wallTime);
+        if (footerAnim || _footerWasAnim)
+        {
+            (_footerRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+        _footerWasAnim = footerAnim;
+
+        bool paramsAnim = _engine.IsParamsAnimating(_wallTime);
+        if (paramsAnim || _paramsWasAnim)
+        {
+            (_paramsRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        }
+        _paramsWasAnim = paramsAnim;
     }
 
     private void RaiseRoutes()

@@ -295,6 +295,7 @@ public sealed partial class CursorTrailDraw : Component
     private readonly List<double> _laserWidths = new(256);
     private readonly HashSet<PhysicalKey> _held = new();
     private readonly CursorTrailDrawTexts _texts = new();
+    private readonly PathBuilder _pathBuilder = new() { FillRule = FillRule.NonZero };
 
     private IReadOnlyList<CursorTrailDrawItem> _publicItems = Array.Empty<CursorTrailDrawItem>();
     private VectorPath? _livePath;
@@ -359,6 +360,9 @@ public sealed partial class CursorTrailDraw : Component
     private double _chipLift;
     private double _chipStartOpacity;
     private double _chipDismissRemaining;
+    private bool? _appliedChipShown;
+    private bool? _appliedChipVisible;
+    private bool? _appliedHintShown;
 
     // Accessibility live announcement
     private int _announceCount;
@@ -368,6 +372,9 @@ public sealed partial class CursorTrailDraw : Component
     private IDisposable? _frameTimer;
     private TimeSpan _lastTickClock;
     private bool _hasLastTickClock;
+    private Action? _onFrameTickDelegate;
+    private Action<DrawingSurfacePaintContext>? _paintBoardDelegate;
+    private int _buildVersion;
 
     /// <summary>Optional fixed canvas width in logical pixels. Leave 0 for responsive width up to <see cref="MaxWidth"/>.</summary>
     public float Width { get; set; }
@@ -664,6 +671,9 @@ public sealed partial class CursorTrailDraw : Component
         _gridStripBitmap?.Dispose();
         _gridStripBitmap = null;
         _held.Clear();
+        _appliedChipShown = null;
+        _appliedChipVisible = null;
+        _appliedHintShown = null;
     }
 
     protected override Node Build()
@@ -693,6 +703,13 @@ public sealed partial class CursorTrailDraw : Component
         {
             BeginIntroIfWanted();
         }
+
+        _buildVersion++;
+        UseEffect(() =>
+        {
+            ApplyChipStyles();
+            return null;
+        }, _buildVersion);
 
         int liveCount = LiveItemCount();
         string countText = string.Format(
@@ -740,7 +757,7 @@ public sealed partial class CursorTrailDraw : Component
         float explicitW = Width > 0f ? MathF.Max(200f, Width) : 0f;
         float explicitH = Height > 0f ? MathF.Max(140f, Height) : 0f;
 
-        var surface = new DrawingSurface(PaintBoard)
+        var surface = new DrawingSurface(_paintBoardDelegate ??= PaintBoard)
         {
             Key = "board-surface",
             Ref = _surfaceRef,
@@ -1049,13 +1066,11 @@ public sealed partial class CursorTrailDraw : Component
     private string BuildChipStyle(CursorTrailDrawTokens ct)
     {
         double op = Math.Clamp(_chipOpacity, 0.0, 1.0);
-        double ty = _chipExiting ? -6.0 * (1.0 - op) : -8.0 * (1.0 - _chipLift);
-        double sc = _chipExiting ? 1.0 : 0.96 + 0.04 * _chipLift;
         string pe = _chipShown ? "auto" : "none";
         string vis = op > 0.002 ? "visible" : "hidden";
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"top:{CursorTrailDrawTokens.ChipMarginTop:0}px;left:50%;height:{CursorTrailDrawTokens.ChipHeight:0}px;padding:4px 4px 4px 12px;gap:{CursorTrailDrawTokens.ChipSpacing:0}px;background-color:{ArcSpecialParts.CssColor(ct.ToolbarBackground)};box-shadow:{ct.ToolbarBoxShadow};opacity:{op:0.###};pointer-events:{pe};visibility:{vis};transform:translateX(-50%) translateY({ty:0.##}px) scale({sc:0.####});");
+            $"top:{CursorTrailDrawTokens.ChipMarginTop:0}px;left:50%;height:{CursorTrailDrawTokens.ChipHeight:0}px;padding:4px 4px 4px 12px;gap:{CursorTrailDrawTokens.ChipSpacing:0}px;background-color:{ArcSpecialParts.CssColor(ct.ToolbarBackground)};box-shadow:{ct.ToolbarBoxShadow};pointer-events:{pe};visibility:{vis};transform:translateX(-50%);");
     }
 
     private static Div BuildToolbarDivider(double marginX) => new()
@@ -2069,11 +2084,30 @@ public sealed partial class CursorTrailDraw : Component
         double op = Math.Clamp(_chipOpacity, 0.0, 1.0);
         double ty = _chipExiting ? -6.0 * (1.0 - op) : -8.0 * (1.0 - _chipLift);
         double sc = _chipExiting ? 1.0 : 0.96 + 0.04 * _chipLift;
-        chip.SetStyleOverride("opacity", op.ToString("0.###", CultureInfo.InvariantCulture));
-        chip.SetStyleOverride("pointer-events", _chipShown ? "auto" : "none");
-        chip.SetStyleOverride("visibility", op > 0.002 ? "visible" : "hidden");
-        chip.SetStyleOverride("transform", FormattableString.Invariant($"translateX(-50%) translateY({ty:0.##}px) scale({sc:0.####})"));
-        chip.SetAttributeOverride("data-shown", _chipShown ? "true" : "false");
+        bool visible = op > 0.002;
+
+        var vp = new VisualProps
+        {
+            TranslateY = (float)ty,
+            ScaleX = (float)sc,
+            ScaleY = (float)sc,
+            Opacity = (float)op,
+            OriginX = 0f,
+            OriginY = 0.5f,
+        };
+        chip.SetVisualOverride(in vp);
+
+        if (_appliedChipShown != _chipShown)
+        {
+            _appliedChipShown = _chipShown;
+            chip.SetStyleOverride("pointer-events", _chipShown ? "auto" : "none");
+            chip.SetAttributeOverride("data-shown", _chipShown ? "true" : "false");
+        }
+        if (_appliedChipVisible != visible)
+        {
+            _appliedChipVisible = visible;
+            chip.SetStyleOverride("visibility", visible ? "visible" : "hidden");
+        }
     }
 
     private void SyncHintVisual()
@@ -2084,7 +2118,11 @@ public sealed partial class CursorTrailDraw : Component
             return;
         }
         bool showHint = LiveItemCount() == 0 && _intro is null && !_down && !string.IsNullOrEmpty(Hint);
-        hint.SetStyleOverride("opacity", showHint ? "1" : "0");
+        if (_appliedHintShown != showHint)
+        {
+            _appliedHintShown = showHint;
+            hint.SetStyleOverride("opacity", showHint ? "1" : "0");
+        }
     }
 
     private void SyncHintAndChipVisuals()
@@ -2127,7 +2165,8 @@ public sealed partial class CursorTrailDraw : Component
         }
         _hasLastTickClock = true;
         _lastTickClock = Root.Clock.Now;
-        _frameTimer = Root.Clock.Schedule(s_frameInterval, OnFrameTick);
+        _onFrameTickDelegate ??= OnFrameTick;
+        _frameTimer = Root.Clock.Schedule(s_frameInterval, _onFrameTickDelegate);
     }
 
     private void StopFrameTimer()
@@ -2504,7 +2543,7 @@ public sealed partial class CursorTrailDraw : Component
                 StartTaperPx / scale,
                 morph.ToClean ? 0.0 : EndTaperPx / scale,
                 _outline);
-            if (CursorTrailDrawInkGeometry.ToPath(_outline) is { } morphPath)
+            if (CursorTrailDrawInkGeometry.ToPath(_outline, _pathBuilder) is { } morphPath)
             {
                 dc.FillPath(morphPath, color);
             }
@@ -2527,7 +2566,7 @@ public sealed partial class CursorTrailDraw : Component
                 StartTaperPx / scale,
                 EndTaperPx / scale,
                 _outline);
-            item.InkPath = CursorTrailDrawInkGeometry.ToPath(_outline);
+            item.InkPath = CursorTrailDrawInkGeometry.ToPath(_outline, _pathBuilder);
         }
         if (item.InkPath is not null)
         {
@@ -2550,7 +2589,7 @@ public sealed partial class CursorTrailDraw : Component
         {
             _liveDirty = false;
             CursorTrailDrawInkGeometry.Build(_live, _liveWidths, _live.Count, StartTaperPx / scale, 0.0, _outline);
-            _livePath = CursorTrailDrawInkGeometry.ToPath(_outline);
+            _livePath = CursorTrailDrawInkGeometry.ToPath(_outline, _pathBuilder);
         }
         if (_livePath is not null)
         {
@@ -2577,7 +2616,7 @@ public sealed partial class CursorTrailDraw : Component
             _laserWidths.Add(head * (1.0 - age));
         }
         CursorTrailDrawInkGeometry.Build(_laserPoints, _laserWidths, _laserPoints.Count, 0.0, 0.0, _outline);
-        if (CursorTrailDrawInkGeometry.ToPath(_outline) is { } path)
+        if (CursorTrailDrawInkGeometry.ToPath(_outline, _pathBuilder) is { } path)
         {
             dc.FillPath(path, ArcSpecialParts.WithAlpha(effectiveAccent, (float)(effectiveAccent.A * 0.9)));
         }

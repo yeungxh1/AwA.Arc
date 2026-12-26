@@ -486,6 +486,8 @@ public sealed partial class StickerPeel : Component
             overlaySurface.Attributes["data-slot"] = "arc-sticker-peel-overlay";
 
             string initialTransform = rt.FormatTransform();
+            bool initialPeeling = rt.Motion.Phase is StickerPeelPhase.Peeling or StickerPeelPhase.Carried;
+            rt.RecordBuiltState(initialTransform, initialPeeling, rt.Motion.Phase, rt.Motion.IsCarried);
             string stickerStyle = FormattableString.Invariant(
                 $"left: {placement.X * 100.0:0.###}%; top: {placement.Y * 100.0:0.###}%; transform-origin: 50% 50%; transform: {initialTransform}; z-index: {rt.ZIndex};");
 
@@ -511,7 +513,7 @@ public sealed partial class StickerPeel : Component
             };
             stickerEl.Attributes["data-slot"] = "arc-sticker-peel-item";
             stickerEl.Attributes["data-sticker-id"] = item.Id;
-            stickerEl.Attributes["data-peeling"] = rt.Motion.Phase is StickerPeelPhase.Peeling or StickerPeelPhase.Carried ? "true" : "false";
+            stickerEl.Attributes["data-peeling"] = initialPeeling ? "true" : "false";
             stickerEl.Attributes["data-phase"] = PhaseName(rt.Motion.Phase);
             stickerEl.Attributes["aria-roledescription"] = "sticker";
             stickerEl.Attributes["aria-pressed"] = rt.Motion.IsCarried ? "true" : "false";
@@ -870,6 +872,20 @@ public sealed partial class StickerPeel : Component
         private float _measuredW;
         private float _measuredH;
         private bool _clipped;
+        private string? _lastTransform;
+        private bool? _lastPeeling;
+        private StickerPeelPhase? _lastPhase;
+        private bool? _lastCarried;
+        private string? _lastClipPath;
+
+        public void RecordBuiltState(string transform, bool peeling, StickerPeelPhase phase, bool carried)
+        {
+            _lastTransform = transform;
+            _lastPeeling = peeling;
+            _lastPhase = phase;
+            _lastCarried = carried;
+            _lastClipPath = null;
+        }
 
         public StickerRuntime(StickerPeel owner, StickerPeelItem item, int initialZ)
         {
@@ -1061,8 +1077,26 @@ public sealed partial class StickerPeel : Component
         {
             EnsureMeasured();
             _motion.CanMove = full;
+
+            var prevOffset = _motion.Offset;
+            var prevFold = _motion.Fold;
+            double prevLift = _motion.Lift;
+            double prevShadow = _motion.Shadow;
+            bool prevHasFold = _motion.HasFold;
+            var prevPhase = _motion.Phase;
+
             bool moving = _motion.Step(dt);
-            ApplyPose();
+
+            bool changed = prevHasFold != _motion.HasFold
+                || prevPhase != _motion.Phase
+                || prevShadow != _motion.Shadow
+                || prevLift != _motion.Lift
+                || prevOffset.X != _motion.Offset.X || prevOffset.Y != _motion.Offset.Y
+                || prevFold.X != _motion.Fold.X || prevFold.Y != _motion.Fold.Y;
+            if (changed)
+            {
+                ApplyPose(invalidateOverlay: prevHasFold || _motion.HasFold);
+            }
             return moving;
         }
 
@@ -1080,16 +1114,35 @@ public sealed partial class StickerPeel : Component
             ApplyPose();
         }
 
-        public void ApplyPose()
+        public void ApplyPose(bool invalidateOverlay = true)
         {
             if (RootRef.Current is { } rootEl)
             {
-                rootEl.SetStyleOverride("transform", FormatTransform());
+                string tf = FormatTransform();
+                if (!string.Equals(_lastTransform, tf, StringComparison.Ordinal))
+                {
+                    _lastTransform = tf;
+                    rootEl.SetStyleOverride("transform", tf);
+                }
+
                 bool isPeeling = _motion.Phase is StickerPeelPhase.Peeling or StickerPeelPhase.Carried;
-                rootEl.SetAttributeOverride("data-peeling", isPeeling ? "true" : "false");
-                rootEl.SetAttributeOverride("data-phase", PhaseName(_motion.Phase));
-                rootEl.SetAttributeOverride("aria-pressed", _motion.IsCarried ? "true" : "false");
-                rootEl.SetStyleOverride("cursor", _motion.IsCarried ? "grabbing" : "grab");
+                if (_lastPeeling != isPeeling)
+                {
+                    _lastPeeling = isPeeling;
+                    rootEl.SetAttributeOverride("data-peeling", isPeeling ? "true" : "false");
+                }
+                if (_lastPhase != _motion.Phase)
+                {
+                    _lastPhase = _motion.Phase;
+                    rootEl.SetAttributeOverride("data-phase", PhaseName(_motion.Phase));
+                }
+                bool isCarried = _motion.IsCarried;
+                if (_lastCarried != isCarried)
+                {
+                    _lastCarried = isCarried;
+                    rootEl.SetAttributeOverride("aria-pressed", isCarried ? "true" : "false");
+                    rootEl.SetStyleOverride("cursor", isCarried ? "grabbing" : "grab");
+                }
             }
 
             if (FaceRef.Current is { } faceEl)
@@ -1115,17 +1168,27 @@ public sealed partial class StickerPeel : Component
                         _clipBuilder.Append("px");
                     }
                     _clipBuilder.Append(')');
-                    faceEl.SetStyleOverride("clip-path", _clipBuilder.ToString());
+                    string clip = _clipBuilder.ToString();
+                    if (!string.Equals(_lastClipPath, clip, StringComparison.Ordinal))
+                    {
+                        _lastClipPath = clip;
+                        faceEl.SetStyleOverride("clip-path", clip);
+                    }
                     _clipped = true;
                 }
                 else if (_clipped)
                 {
+                    _lastClipPath = null;
                     faceEl.SetStyleOverride("clip-path", null);
                     _clipped = false;
                 }
             }
 
-            InvalidateVisuals();
+            (UnderlayRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            if (invalidateOverlay)
+            {
+                (OverlayRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+            }
         }
 
         public void InvalidateVisuals()

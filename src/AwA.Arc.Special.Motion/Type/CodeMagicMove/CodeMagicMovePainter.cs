@@ -59,13 +59,27 @@ internal sealed class CodeMagicMovePainter
 
     // Fallback TextLayout cache (used for TestTextEngine, proportional fallback fonts, or non-ASCII text).
     private readonly Dictionary<LayoutCacheKey, TextLayout> _layoutCache = new();
+    private readonly Dictionary<GlyphRunCacheKey, GlyphRun> _glyphRunCache = new();
     private double _cacheFontSize;
 
     // Scratch buffers for zero-allocation GlyphRun rendering.
     private ushort[] _glyphScratch = new ushort[64];
     private Point[] _posScratch = new Point[64];
 
+    private static readonly string[] s_lineNumbers = BuildLineNumbers(256);
+
+    private static string[] BuildLineNumbers(int count)
+    {
+        var arr = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            arr[i] = (i + 1).ToString(CultureInfo.InvariantCulture);
+        }
+        return arr;
+    }
+
     private readonly record struct LayoutCacheKey(string Text, uint ColorArgb);
+    private readonly record struct GlyphRunCacheKey(string Text, int CharCount);
 
     public double FittedFontSize => _fittedFontSize;
     public double LineHeight => _lineHeight;
@@ -81,6 +95,7 @@ internal sealed class CodeMagicMovePainter
     public void ClearCache()
     {
         _layoutCache.Clear();
+        _glyphRunCache.Clear();
     }
 
     private void EnsureFontMetrics(TextEngine engine)
@@ -91,6 +106,7 @@ internal sealed class CodeMagicMovePainter
         }
         _cachedEngine = engine;
         _layoutCache.Clear();
+        _glyphRunCache.Clear();
         _monoFace = null;
         _asciiGlyphs = null;
         _isTrueMonospace = false;
@@ -174,6 +190,7 @@ internal sealed class CodeMagicMovePainter
         {
             _fittedFontSize = size;
             _layoutCache.Clear();
+            _glyphRunCache.Clear();
         }
 
         _lineHeight = _fittedFontSize * LineSpacing;
@@ -220,6 +237,7 @@ internal sealed class CodeMagicMovePainter
         {
             _cacheFontSize = _fittedFontSize;
             _layoutCache.Clear();
+            _glyphRunCache.Clear();
         }
 
         float w = contentBox.Width;
@@ -341,7 +359,9 @@ internal sealed class CodeMagicMovePainter
             {
                 break;
             }
-            string numText = (i + 1).ToString(CultureInfo.InvariantCulture);
+            string numText = i < s_lineNumbers.Length
+                ? s_lineNumbers[i]
+                : (i + 1).ToString(CultureInfo.InvariantCulture);
             Color c = shown >= 0.999
                 ? lineNumberColor
                 : ArcSpecialParts.WithAlpha(lineNumberColor, (float)(lineNumberColor.A * shown));
@@ -516,34 +536,47 @@ internal sealed class CodeMagicMovePainter
 
     private void DrawAsciiFast(DrawingContext dc, string text, int charCount, double x, double y, Color color)
     {
-        FontFace face = _monoFace!;
-        ushort[] table = _asciiGlyphs!;
-        float charW = (float)_charWidth;
-
-        if (_glyphScratch.Length < charCount)
+        var key = new GlyphRunCacheKey(text, charCount);
+        if (!_glyphRunCache.TryGetValue(key, out GlyphRun? run))
         {
-            int cap = Math.Max(64, charCount);
-            _glyphScratch = new ushort[cap];
-            _posScratch = new Point[cap];
+            FontFace face = _monoFace!;
+            ushort[] table = _asciiGlyphs!;
+            float charW = (float)_charWidth;
+
+            if (_glyphScratch.Length < charCount)
+            {
+                int cap = Math.Max(64, charCount);
+                _glyphScratch = new ushort[cap];
+                _posScratch = new Point[cap];
+            }
+
+            int count = 0;
+            for (int i = 0; i < charCount; i++)
+            {
+                char ch = text[i];
+                if (ch == ' ') continue;
+                ushort g = table[ch];
+                if (g == 0) continue;
+                _glyphScratch[count] = g;
+                _posScratch[count] = new Point(i * charW, 0f);
+                count++;
+            }
+
+            if (count == 0)
+            {
+                return;
+            }
+
+            if (_glyphRunCache.Count >= 2048)
+            {
+                _glyphRunCache.Clear();
+            }
+
+            run = new GlyphRun(face, (float)_fittedFontSize, _glyphScratch.AsSpan(0, count), _posScratch.AsSpan(0, count));
+            _glyphRunCache[key] = run;
         }
 
-        int count = 0;
-        for (int i = 0; i < charCount; i++)
-        {
-            char ch = text[i];
-            if (ch == ' ') continue;
-            ushort g = table[ch];
-            if (g == 0) continue;
-            _glyphScratch[count] = g;
-            _posScratch[count] = new Point(i * charW, 0f);
-            count++;
-        }
-
-        if (count > 0)
-        {
-            var run = new GlyphRun(face, (float)_fittedFontSize, _glyphScratch.AsSpan(0, count), _posScratch.AsSpan(0, count));
-            dc.DrawGlyphRun(run, new Point((float)x, (float)(y + _baselineOffset)), color);
-        }
+        dc.DrawGlyphRun(run, new Point((float)x, (float)(y + _baselineOffset)), color);
     }
 
     private void DrawCaret(DrawingContext dc, CodeMagicMovePlan? plan, Color accent, int maxLineCount)

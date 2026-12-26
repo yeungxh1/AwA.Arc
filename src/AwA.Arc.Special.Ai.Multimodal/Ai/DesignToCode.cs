@@ -89,9 +89,9 @@ public sealed partial class DesignToCode : Component
     private readonly Action<DrawingSurfacePaintContext> _paintMainLabel;
 
     // ---- Run & Simulation State ----
-    private readonly List<DesignToCodeRegion> _detectedRegions = new(8);
-    private readonly StringBuilder _received = new(2048);
-    private readonly List<(int Start, string? Region)> _marks = new(16);
+    private readonly List<DesignToCodeRegion> _detectedRegions = new();
+    private readonly StringBuilder _received = new();
+    private readonly List<(int Start, string? Region)> _marks = new();
     private readonly DesignToCodeWordPacer _pacer = new();
     private CancellationTokenSource? _runCts;
     private CancellationTokenSource? _importCts;
@@ -197,6 +197,84 @@ public sealed partial class DesignToCode : Component
         _paintCopy = PaintCopySurface;
         _measureMainLabel = ctx => _mainLabelEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
         _paintMainLabel = PaintMainLabelSurface;
+    }
+
+    protected override bool PropsEqual(Component other) => other is DesignToCode o
+        && _sourceExplicit == o._sourceExplicit
+        && ReferenceEquals(_source, o._source)
+        && _view == o._view
+        && _sourceNameExplicit == o._sourceNameExplicit
+        && string.Equals(_sourceName, o._sourceName, StringComparison.Ordinal)
+        && _fileNameExplicit == o._fileNameExplicit
+        && string.Equals(_fileName, o._fileName, StringComparison.Ordinal)
+        && _languageExplicit == o._languageExplicit
+        && string.Equals(_language, o._language, StringComparison.Ordinal)
+        && _modelNameExplicit == o._modelNameExplicit
+        && string.Equals(_modelName, o._modelName, StringComparison.Ordinal)
+        && Equals(_model, o._model)
+        && _autoPlayExplicit == o._autoPlayExplicit
+        && _autoPlay == o._autoPlay
+        && string.Equals(_acceptedFileTypes, o._acceptedFileTypes, StringComparison.Ordinal)
+        && _maxFileSize == o._maxFileSize
+        && _generator == o._generator
+        && _designFileImporter == o._designFileImporter
+        && _previewFactory == o._previewFactory
+        && _simulationExplicit == o._simulationExplicit
+        && ReferenceEquals(_simulation, o._simulation)
+        && ReferenceEquals(_labels, o._labels)
+        && ReferenceEquals(_regionsProp, o._regionsProp)
+        && ReferenceEquals(_codeLinesProp, o._codeLinesProp)
+        && ReferenceEquals(_targetsProp, o._targetsProp)
+        && string.Equals(_selectedTargetId, o._selectedTargetId, StringComparison.Ordinal)
+        && _showTargetTabs == o._showTargetTabs
+        && _motionLevelOverride == o._motionLevelOverride
+        && OnPhaseChanged == o.OnPhaseChanged
+        && OnCompleted == o.OnCompleted
+        && OnCompletedArgs == o.OnCompletedArgs
+        && OnViewChanged == o.OnViewChanged
+        && OnChooseFileRequested == o.OnChooseFileRequested
+        && OnCopied == o.OnCopied
+        && OnTargetChanged == o.OnTargetChanged
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (DesignToCode)other;
+        if (o._sourceExplicit) Source = o._source;
+        else if (_sourceExplicit) { _sourceExplicit = false; _source = null; if (IsMounted) { ResetRun(announce: false); Invalidate(); UpdateClock(); } }
+        if (_view != o._view) View = o._view;
+        if (o._sourceNameExplicit) SourceName = o._sourceName;
+        if (o._fileNameExplicit) FileName = o._fileName;
+        if (o._languageExplicit) Language = o._language;
+        if (o._modelNameExplicit) ModelName = o._modelName;
+        Model = o._model;
+        if (o._autoPlayExplicit) AutoPlay = o._autoPlay;
+        AcceptedFileTypes = o._acceptedFileTypes;
+        MaxFileSize = o._maxFileSize;
+        Generator = o._generator;
+        DesignFileImporter = o._designFileImporter;
+        PreviewFactory = o._previewFactory;
+        if (o._simulationExplicit) Simulation = o._simulation;
+        else if (_simulationExplicit) { _simulationExplicit = false; _simulation = null; if (IsMounted) { ResetRun(announce: false); Invalidate(); UpdateClock(); } }
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels!;
+        Regions = o._regionsProp;
+        CodeLines = o._codeLinesProp;
+        Targets = o._targetsProp;
+        SelectedTargetId = o._selectedTargetId;
+        ShowTargetTabs = o._showTargetTabs;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnPhaseChanged = o.OnPhaseChanged;
+        OnCompleted = o.OnCompleted;
+        OnCompletedArgs = o.OnCompletedArgs;
+        OnViewChanged = o.OnViewChanged;
+        OnChooseFileRequested = o.OnChooseFileRequested;
+        OnCopied = o.OnCopied;
+        OnTargetChanged = o.OnTargetChanged;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
@@ -2123,7 +2201,7 @@ public sealed partial class DesignToCode : Component
     protected override Node Build()
     {
         _buildCount++;
-        _ = Labels is null ? DesignToCodeLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? DesignToCodeLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         var tokens = ArcThemeManager.PeekTokens();
         var source = EffectiveSource;

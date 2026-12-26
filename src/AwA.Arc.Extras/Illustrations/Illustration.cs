@@ -88,23 +88,53 @@ public partial class Illustration : Component
     private static readonly VectorPath s_busyArc = CreateBusyArc();
     private static readonly double[] s_speedSteps = [1.0, 2.0, 0.5];
 
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _canvasRef = new();
-    private readonly Ref<Element> _captionRef = new();
-    private readonly Ref<Element> _playIconRef = new();
-    private readonly Ref<Element> _playBtnRef = new();
-    private readonly Ref<Element> _speedBtnRef = new();
-    private readonly Ref<Element> _speedSurfaceRef = new();
-    private readonly Ref<Element> _badgeSurfaceRef = new();
+    private Ref<Element>? _rootRef;
+    private Ref<Element>? _canvasRef;
+    private Ref<Element>? _captionRef;
+    private Ref<Element>? _playIconRef;
+    private Ref<Element>? _playBtnRef;
+    private Ref<Element>? _speedBtnRef;
+    private Ref<Element>? _speedSurfaceRef;
+    private Ref<Element>? _badgeSurfaceRef;
 
-    private readonly IllustrationRendererPalette _rendererPalette = new();
-    private readonly IllustrationPacket[] _packets = new IllustrationPacket[PacketCapacity];
-    private readonly List<IllustrationNode> _nodes = new();
-    private readonly List<IllustrationEdge> _edges = new();
-    private readonly List<IllustrationGroup> _groups = new();
-    private readonly List<IllustrationLabel> _labels = new();
-    private readonly IllustrationScript _script = new();
-    private readonly List<(double At, Action Act)> _pending = new();
+    private IllustrationRendererPalette? _rendererPalette;
+    private IllustrationPacket[]? _packets;
+    private List<IllustrationNode>? _nodes;
+    private List<IllustrationEdge>? _edges;
+    private List<IllustrationGroup>? _groups;
+    private List<IllustrationLabel>? _labels;
+    private IllustrationScript? _script;
+    private List<(double At, Action Act)>? _pending;
+
+    // Cached default PaintScene geometry (zero per-frame CubicCurveLut / VectorPath allocations)
+    private Rect _defaultSceneBounds;
+    private CubicCurveLut? _defaultIn0, _defaultIn1, _defaultOut0, _defaultOut1;
+    private VectorPath? _defaultInPath0, _defaultInPath1, _defaultOutPath0, _defaultOutPath1;
+
+    // Cached live attribute state so SyncLiveAttributes skips redundant DOM writes/restyles
+    private bool _attrsSynced;
+    private bool _attrPlaying;
+    private bool _attrPoster;
+    private int _attrStep = int.MinValue;
+    private double _attrSpeed = double.NaN;
+    private string? _attrCaption;
+
+    private Ref<Element> RootRef => _rootRef ??= new Ref<Element>();
+    private Ref<Element> CanvasRef => _canvasRef ??= new Ref<Element>();
+    private Ref<Element> CaptionRef => _captionRef ??= new Ref<Element>();
+    private Ref<Element> PlayIconRef => _playIconRef ??= new Ref<Element>();
+    private Ref<Element> PlayBtnRef => _playBtnRef ??= new Ref<Element>();
+    private Ref<Element> SpeedBtnRef => _speedBtnRef ??= new Ref<Element>();
+    private Ref<Element> SpeedSurfaceRef => _speedSurfaceRef ??= new Ref<Element>();
+    private Ref<Element> BadgeSurfaceRef => _badgeSurfaceRef ??= new Ref<Element>();
+
+    private IllustrationPacket[] Packets => _packets ??= new IllustrationPacket[PacketCapacity];
+    private List<IllustrationNode> NodesList => _nodes ??= new List<IllustrationNode>();
+    private List<IllustrationEdge> EdgesList => _edges ??= new List<IllustrationEdge>();
+    private List<IllustrationGroup> GroupsList => _groups ??= new List<IllustrationGroup>();
+    private List<IllustrationLabel> LabelsList => _labels ??= new List<IllustrationLabel>();
+    private IllustrationScript ScriptInstance => _script ??= new IllustrationScript();
+    private List<(double At, Action Act)> PendingList => _pending ??= new List<(double At, Action Act)>();
 
     private DisplayList? _staticLayerCache;
     private double _staticLayerScale = -1.0;
@@ -266,7 +296,7 @@ public partial class Illustration : Component
         get
         {
             EnsureSceneBuilt();
-            return _nodes.Count;
+            return _nodes?.Count ?? 0;
         }
     }
 
@@ -279,6 +309,7 @@ public partial class Illustration : Component
             {
                 return OfficialPacketCount;
             }
+            if (_packets is null) return 0;
             int count = 0;
             for (int i = 0; i < _packets.Length; i++)
             {
@@ -340,7 +371,7 @@ public partial class Illustration : Component
         EnsureSceneBuilt();
         ResetScene();
         _scriptTime = 0.0;
-        _script.Rewind();
+        _script?.Rewind();
         OnRestart();
         if (_poster)
         {
@@ -348,7 +379,7 @@ public partial class Illustration : Component
         }
         else
         {
-            _script.Advance(ref _scriptTime, 0.0);
+            ScriptInstance.Advance(ref _scriptTime, 0.0);
         }
         InvalidateAllLayers();
         InvalidateCaptionSurface();
@@ -404,9 +435,10 @@ public partial class Illustration : Component
         }
 
         _time += seconds;
-        _livePhase = (float)((_script.Length > 0.0 ? _scriptTime / _script.Length : (_time * 0.15)) % 1.0);
+        var script = ScriptInstance;
+        _livePhase = (float)((script.Length > 0.0 ? _scriptTime / script.Length : (_time * 0.15)) % 1.0);
         OnSceneTick(seconds);
-        _script.Advance(ref _scriptTime, seconds);
+        script.Advance(ref _scriptTime, seconds);
         RunPending();
         UpdatePackets();
         InvalidateAfterTick();
@@ -461,24 +493,61 @@ public partial class Illustration : Component
         var coreRect = new Rect(bounds.Center.X - coreSize * 0.5f, cy - coreSize * 0.5f, coreSize, coreSize);
 
         float spread = MathF.Min(56f, h * 0.28f);
-        float[] ys = [cy - spread, cy + spread];
-        var strokeLine = new Stroke(1.25f, StrokeCap.Round, StrokeJoin.Round);
+        float y0 = cy - spread;
+        float y1 = cy + spread;
+        var strokeLine = IllustrationArcDrawing.GetRoundStroke(1.25f);
+        var stroke1 = IllustrationArcDrawing.GetPlainStroke(1f);
+        var stroke1_1 = IllustrationArcDrawing.GetPlainStroke(1.1f);
+        var stroke1_25 = IllustrationArcDrawing.GetPlainStroke(1.25f);
+        var stroke1_7 = IllustrationArcDrawing.GetPlainStroke(1.7f);
+        var stroke2 = IllustrationArcDrawing.GetPlainStroke(2f);
         Color accent = AccentColor ?? palette.Accent;
+
+        if (_defaultIn0 is null || _defaultSceneBounds != bounds)
+        {
+            _defaultSceneBounds = bounds;
+            for (int i = 0; i < 2; i++)
+            {
+                float y = i == 0 ? y0 : y1;
+                var p0 = new Point(leftX + cardW + 4f, y);
+                var p3 = new Point(coreRect.X - 3f, cy + (i == 0 ? -10f : 10f));
+                float dx = (p3.X - p0.X) * 0.52f;
+                var inLut = new CubicCurveLut(p0, new Point(p0.X + dx, p0.Y), new Point(p3.X - dx, p3.Y), p3);
+
+                var q0 = new Point(coreRect.Right + 3f, cy + (i == 0 ? -10f : 10f));
+                var q3 = new Point(rightX - 4f, y);
+                float dx2 = (q3.X - q0.X) * 0.52f;
+                var outLut = new CubicCurveLut(q0, new Point(q0.X + dx2, q0.Y), new Point(q3.X - dx2, q3.Y), q3);
+
+                if (i == 0)
+                {
+                    _defaultIn0 = inLut;
+                    _defaultInPath0 = inLut.BuildFullPath();
+                    _defaultOut0 = outLut;
+                    _defaultOutPath0 = outLut.BuildFullPath();
+                }
+                else
+                {
+                    _defaultIn1 = inLut;
+                    _defaultInPath1 = inLut.BuildFullPath();
+                    _defaultOut1 = outLut;
+                    _defaultOutPath1 = outLut.BuildFullPath();
+                }
+            }
+        }
 
         for (int i = 0; i < 2; i++)
         {
-            float y = ys[i];
-            var p0 = new Point(leftX + cardW + 4f, y);
-            var p3 = new Point(coreRect.X - 3f, cy + (i == 0 ? -10f : 10f));
-            float dx = (p3.X - p0.X) * 0.52f;
-            var inLut = new CubicCurveLut(p0, new Point(p0.X + dx, p0.Y), new Point(p3.X - dx, p3.Y), p3);
-            dc.StrokePath(inLut.BuildFullPath(), palette.BorderStrong, strokeLine);
+            float y = i == 0 ? y0 : y1;
+            var inLut = i == 0 ? _defaultIn0! : _defaultIn1!;
+            var inPath = i == 0 ? _defaultInPath0! : _defaultInPath1!;
+            var outLut = i == 0 ? _defaultOut0! : _defaultOut1!;
+            var outPath = i == 0 ? _defaultOutPath0! : _defaultOutPath1!;
+            var p0 = inLut.Start;
+            var q3 = outLut.End;
 
-            var q0 = new Point(coreRect.Right + 3f, cy + (i == 0 ? -10f : 10f));
-            var q3 = new Point(rightX - 4f, y);
-            float dx2 = (q3.X - q0.X) * 0.52f;
-            var outLut = new CubicCurveLut(q0, new Point(q0.X + dx2, q0.Y), new Point(q3.X - dx2, q3.Y), q3);
-            dc.StrokePath(outLut.BuildFullPath(), palette.BorderStrong, strokeLine);
+            dc.StrokePath(inPath, palette.BorderStrong, strokeLine);
+            dc.StrokePath(outPath, palette.BorderStrong, strokeLine);
 
             // Moving raw hollow dot on in-path, solid accent square on out-path
             float tIn = (phase + i * 0.5f) % 1f;
@@ -488,7 +557,7 @@ public partial class Illustration : Component
                 inLut.DrawSubTrail(dc, MathF.Max(0f, u - 0.16f), u, Oklch.WithAlpha(palette.Ink, 0.55), 1.75f);
                 var pt = inLut.SampleByFraction(u);
                 dc.FillCircle(pt, 4.2f, palette.Surface);
-                dc.StrokeCircle(pt, 4.2f, palette.Ink, new Stroke(1.7f));
+                dc.StrokeCircle(pt, 4.2f, palette.Ink, stroke1_7);
             }
             else
             {
@@ -502,14 +571,14 @@ public partial class Illustration : Component
             var srcRect = new Rect(leftX, y - cardH * 0.5f, cardW, cardH);
             var dstRect = new Rect(rightX, y - cardH * 0.5f, cardW, cardH);
             dc.FillRoundRect(new RoundRect(srcRect, 12f), palette.Surface);
-            dc.StrokeRoundRect(new RoundRect(srcRect, 12f), palette.BorderStrong, new Stroke(1f));
+            dc.StrokeRoundRect(new RoundRect(srcRect, 12f), palette.BorderStrong, stroke1);
             dc.FillCircle(p0, 3.2f, palette.Surface);
-            dc.StrokeCircle(p0, 3.2f, palette.BorderStrong, new Stroke(1.1f));
+            dc.StrokeCircle(p0, 3.2f, palette.BorderStrong, stroke1_1);
 
             dc.FillRoundRect(new RoundRect(dstRect, 12f), palette.Surface);
-            dc.StrokeRoundRect(new RoundRect(dstRect, 12f), palette.BorderStrong, new Stroke(1f));
+            dc.StrokeRoundRect(new RoundRect(dstRect, 12f), palette.BorderStrong, stroke1);
             dc.FillCircle(q3, 3.2f, palette.Surface);
-            dc.StrokeCircle(q3, 3.2f, palette.BorderStrong, new Stroke(1.1f));
+            dc.StrokeCircle(q3, 3.2f, palette.BorderStrong, stroke1_1);
 
             // Mini placeholder bars inside cards
             dc.FillRoundRect(new RoundRect(new Rect(srcRect.X + 14f, srcRect.Y + 12f, cardW * 0.44f, 6f), 3f), palette.Ink);
@@ -520,8 +589,8 @@ public partial class Illustration : Component
 
         // Central processing core with double ring & rotating dashed circle
         dc.FillRoundRect(new RoundRect(coreRect, 16f), palette.Surface);
-        dc.StrokeRoundRect(new RoundRect(coreRect, 16f), palette.BorderStrong, new Stroke(1.25f));
-        dc.StrokeRoundRect(new RoundRect(coreRect.Inflate(-3f), 13.5f), palette.Border, new Stroke(1f));
+        dc.StrokeRoundRect(new RoundRect(coreRect, 16f), palette.BorderStrong, stroke1_25);
+        dc.StrokeRoundRect(new RoundRect(coreRect.Inflate(-3f), 13.5f), palette.Border, stroke1);
         IllustrationArcDrawing.DrawEllipseOutline(
             dc,
             coreRect.Center,
@@ -534,7 +603,7 @@ public partial class Illustration : Component
             gapLen: 4f,
             phaseOffset: -phase * 48f);
         dc.FillCircle(coreRect.Center, 4.5f, palette.Surface);
-        dc.StrokeCircle(coreRect.Center, 4.5f, palette.Secondary, new Stroke(2f));
+        dc.StrokeCircle(coreRect.Center, 4.5f, palette.Secondary, stroke2);
     }
 
     // ---- Official Arc Custom Stage Extension Points -------------------------------------------
@@ -589,13 +658,13 @@ public partial class Illustration : Component
 
     internal double Now => _time;
 
-    internal IllustrationRendererPalette RendererPalette => _rendererPalette;
+    internal IllustrationRendererPalette RendererPalette => _rendererPalette ??= new IllustrationRendererPalette();
 
-    internal IReadOnlyList<IllustrationNode> Nodes => _nodes;
+    internal IReadOnlyList<IllustrationNode> Nodes => NodesList;
 
-    internal IReadOnlyList<IllustrationEdge> Edges => _edges;
+    internal IReadOnlyList<IllustrationEdge> Edges => EdgesList;
 
-    internal IReadOnlyList<IllustrationGroup> Groups => _groups;
+    internal IReadOnlyList<IllustrationGroup> Groups => GroupsList;
 
     internal virtual void BuildScene()
     {
@@ -645,25 +714,25 @@ public partial class Illustration : Component
 
     internal IllustrationNode AddNode(IllustrationNode node)
     {
-        _nodes.Add(node);
+        NodesList.Add(node);
         return node;
     }
 
     internal IllustrationEdge AddEdge(IllustrationEdge edge)
     {
-        _edges.Add(edge);
+        EdgesList.Add(edge);
         return edge;
     }
 
     internal IllustrationGroup AddGroup(IllustrationGroup group)
     {
-        _groups.Add(group);
+        GroupsList.Add(group);
         return group;
     }
 
     internal IllustrationLabel AddLabel(IllustrationLabel label)
     {
-        _labels.Add(label);
+        LabelsList.Add(label);
         return label;
     }
 
@@ -707,12 +776,13 @@ public partial class Illustration : Component
         double dropAt = double.NaN,
         bool eased = false)
     {
-        int index = _edges.IndexOf(edge);
+        int index = _edges is not null ? _edges.IndexOf(edge) : -1;
         if (index < 0) return false;
-        for (int i = 0; i < _packets.Length; i++)
+        var packets = Packets;
+        for (int i = 0; i < packets.Length; i++)
         {
-            if (_packets[i].Alive) continue;
-            _packets[i] = new IllustrationPacket
+            if (packets[i].Alive) continue;
+            packets[i] = new IllustrationPacket
             {
                 Alive = true,
                 Edge = index,
@@ -733,6 +803,7 @@ public partial class Illustration : Component
 
     internal void DropPackets(IllustrationEdge edge)
     {
+        if (_edges is null || _packets is null) return;
         int index = _edges.IndexOf(edge);
         if (index < 0) return;
         for (int i = 0; i < _packets.Length; i++)
@@ -752,13 +823,14 @@ public partial class Illustration : Component
     internal void After(double seconds, Action action)
     {
         if (_poster) return;
-        _pending.Add((_time + seconds, action));
+        PendingList.Add((_time + seconds, action));
     }
 
-    internal void CancelPending() => _pending.Clear();
+    internal void CancelPending() => _pending?.Clear();
 
     internal void ClearPackets()
     {
+        if (_packets is null) return;
         for (int i = 0; i < _packets.Length; i++)
         {
             _packets[i].Alive = false;
@@ -790,10 +862,10 @@ public partial class Illustration : Component
         }
 
         _built = false;
-        _nodes.Clear();
-        _edges.Clear();
-        _groups.Clear();
-        _labels.Clear();
+        _nodes?.Clear();
+        _edges?.Clear();
+        _groups?.Clear();
+        _labels?.Clear();
         _hovered = null;
         ClearPackets();
         EnsureSceneBuilt();
@@ -926,7 +998,7 @@ public partial class Illustration : Component
         {
             var officialSurface = new DrawingSurface(_paintStageDelegate)
             {
-                Ref = _canvasRef,
+                Ref = CanvasRef,
                 Width = targetW,
                 Height = targetH,
                 OnContentBoxChanged = _stageBoxChangedDelegate,
@@ -954,7 +1026,7 @@ public partial class Illustration : Component
 
             var officialRoot = new Div
             {
-                Ref = _rootRef,
+                Ref = RootRef,
                 TabIndex = 0,
                 Role = Role.Region,
                 AriaLabel = Label ?? DefaultAccessibleLabel,
@@ -989,7 +1061,7 @@ public partial class Illustration : Component
             {
                 var badgeSurface = new DrawingSurface(_paintBadgeDelegate)
                 {
-                    Ref = _badgeSurfaceRef,
+                    Ref = BadgeSurfaceRef,
                     Width = 148f,
                     Height = 20f,
                     Class = "block shrink-0",
@@ -1017,7 +1089,7 @@ public partial class Illustration : Component
         {
             var speedSurface = new DrawingSurface(_paintSpeedDelegate)
             {
-                Ref = _speedSurfaceRef,
+                Ref = SpeedSurfaceRef,
                 Width = 30f,
                 Height = 16f,
                 Class = "block pointer-events-none",
@@ -1025,7 +1097,7 @@ public partial class Illustration : Component
             };
             var speedBtn = new UIButton
             {
-                Ref = _speedBtnRef,
+                Ref = SpeedBtnRef,
                 Class = "inline-flex h-7 items-center justify-center rounded-pill border border-border bg-surface px-2 text-[11px] font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 Style = _poster ? "display: none;" : null,
                 OnClick = _ => CycleSpeed(),
@@ -1062,7 +1134,7 @@ public partial class Illustration : Component
         // ---- Main Retained DrawingSurface Stage ----
         var surface = new DrawingSurface(_paintStageDelegate)
         {
-            Ref = _canvasRef,
+            Ref = CanvasRef,
             Width = targetW,
             Height = targetH,
             OnContentBoxChanged = _stageBoxChangedDelegate,
@@ -1102,7 +1174,7 @@ public partial class Illustration : Component
             {
                 var captionSurface = new DrawingSurface(_paintCaptionDelegate)
                 {
-                    Ref = _captionRef,
+                    Ref = CaptionRef,
                     Width = 480f,
                     Height = 28f,
                     Class = "block flex-1 min-w-0",
@@ -1117,7 +1189,7 @@ public partial class Illustration : Component
             {
                 var playGlyph = new DrawingSurface(_paintPlayGlyphDelegate)
                 {
-                    Ref = _playIconRef,
+                    Ref = PlayIconRef,
                     Width = 14f,
                     Height = 14f,
                     Class = "block pointer-events-none",
@@ -1125,7 +1197,7 @@ public partial class Illustration : Component
                 };
                 var playBtn = new UIButton
                 {
-                    Ref = _playBtnRef,
+                    Ref = PlayBtnRef,
                     Class = "inline-flex size-7 shrink-0 items-center justify-center rounded-pill text-muted hover:bg-surface-muted hover:text-foreground arc-press-96 transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                     Style = _poster ? "display: none;" : null,
                     OnClick = _ => TogglePlay(),
@@ -1147,7 +1219,7 @@ public partial class Illustration : Component
 
         var root = new Div
         {
-            Ref = _rootRef,
+            Ref = RootRef,
             TabIndex = 0,
             Role = Role.Region,
             AriaLabel = Label ?? DefaultAccessibleLabel,
@@ -1329,28 +1401,60 @@ public partial class Illustration : Component
 
     private void SyncLiveAttributes()
     {
-        if (_rootRef.Current is { } root)
+        bool playing = _isPlaying;
+        bool poster = _poster;
+        int step = Math.Max(0, _step);
+        double speed = Speed;
+        string caption = CurrentCaption;
+
+        if (_attrsSynced
+            && playing == _attrPlaying
+            && poster == _attrPoster
+            && step == _attrStep
+            && speed == _attrSpeed
+            && string.Equals(caption, _attrCaption, StringComparison.Ordinal))
         {
-            root.SetAttributeOverride("data-playing", _isPlaying ? "true" : "false");
-            root.SetAttributeOverride("data-poster", _poster ? "true" : "false");
-            root.SetAttributeOverride("data-step", Math.Max(0, _step).ToString(CultureInfo.InvariantCulture));
-            root.SetAttributeOverride("data-phase", _livePhase.ToString("0.###", CultureInfo.InvariantCulture));
-            root.SetAttributeOverride("data-speed", Speed.ToString("0.##", CultureInfo.InvariantCulture));
-            root.SetAttributeOverride("data-caption", CurrentCaption);
-            root.SetAttributeOverride("aria-description", CurrentCaption);
+            return;
         }
-        if (_captionRef.Current is { } capEl)
+
+        bool first = !_attrsSynced;
+        bool playingChanged = first || playing != _attrPlaying;
+        bool posterChanged = first || poster != _attrPoster;
+        bool stepChanged = first || step != _attrStep;
+        bool speedChanged = first || speed != _attrSpeed;
+        bool captionChanged = first || !string.Equals(caption, _attrCaption, StringComparison.Ordinal);
+
+        if (_rootRef?.Current is { } root)
         {
-            capEl.SetAttributeOverride("data-caption", CurrentCaption);
+            _attrsSynced = true;
+            _attrPlaying = playing;
+            _attrPoster = poster;
+            _attrStep = step;
+            _attrSpeed = speed;
+            _attrCaption = caption;
+
+            if (playingChanged) root.SetAttributeOverride("data-playing", playing ? "true" : "false");
+            if (posterChanged) root.SetAttributeOverride("data-poster", poster ? "true" : "false");
+            if (stepChanged) root.SetAttributeOverride("data-step", step.ToString(CultureInfo.InvariantCulture));
+            if (speedChanged) root.SetAttributeOverride("data-speed", speed.ToString("0.##", CultureInfo.InvariantCulture));
+            if (captionChanged)
+            {
+                root.SetAttributeOverride("data-caption", caption);
+                root.SetAttributeOverride("aria-description", caption);
+            }
         }
-        if (_playBtnRef.Current is { } playEl)
+        if (captionChanged && _captionRef?.Current is { } capEl)
         {
-            playEl.SetAttributeOverride("aria-label", _isPlaying ? "Pause illustration" : "Play illustration");
-            playEl.SetStyleOverride("display", _poster ? "none" : null);
+            capEl.SetAttributeOverride("data-caption", caption);
         }
-        if (_speedBtnRef.Current is { } speedEl)
+        if (_playBtnRef?.Current is { } playEl)
         {
-            speedEl.SetStyleOverride("display", _poster ? "none" : null);
+            if (playingChanged) playEl.SetAttributeOverride("aria-label", playing ? "Pause illustration" : "Play illustration");
+            if (posterChanged) playEl.SetStyleOverride("display", poster ? "none" : null);
+        }
+        if (posterChanged && _speedBtnRef?.Current is { } speedEl)
+        {
+            speedEl.SetStyleOverride("display", poster ? "none" : null);
         }
     }
 
@@ -1362,12 +1466,14 @@ public partial class Illustration : Component
         _built = true;
         if (!UsesSceneGraph) return;
         BuildScene();
-        _script.Clear();
-        BuildScript(_script);
+        var script = ScriptInstance;
+        script.Clear();
+        BuildScript(script);
     }
 
     private void RunPending()
     {
+        if (_pending is null || _pending.Count == 0) return;
         while (true)
         {
             int due = -1;
@@ -1387,6 +1493,7 @@ public partial class Illustration : Component
 
     private void UpdatePackets()
     {
+        if (_packets is null) return;
         for (int i = 0; i < _packets.Length; i++)
         {
             ref var packet = ref _packets[i];
@@ -1408,7 +1515,7 @@ public partial class Illustration : Component
             if (_time >= packet.Start + packet.Duration)
             {
                 packet.Alive = false;
-                if (packet.Edge >= 0 && packet.Edge < _edges.Count)
+                if (_edges is not null && packet.Edge >= 0 && packet.Edge < _edges.Count)
                 {
                     OnPacketArrived(_edges[packet.Edge], packet.Tag, packet.Tone);
                 }
@@ -1419,21 +1526,30 @@ public partial class Illustration : Component
     private void ResetScene()
     {
         ClearPackets();
-        _pending.Clear();
-        for (int i = 0; i < _nodes.Count; i++) _nodes[i].Reset();
-        for (int i = 0; i < _edges.Count; i++)
+        _pending?.Clear();
+        if (_nodes is not null)
         {
-            var e = _edges[i];
-            e.Active.Jump(0.0);
-            e.Dim.Jump(0.0);
-            e.Shown.Jump(1.0);
-            e.ActiveTone = IllustrationTone.Accent;
+            for (int i = 0; i < _nodes.Count; i++) _nodes[i].Reset();
         }
-        for (int i = 0; i < _groups.Count; i++)
+        if (_edges is not null)
         {
-            var g = _groups[i];
-            g.SetTone(IllustrationTone.Success, _time, animate: false);
-            g.Alarm.Jump(0.0);
+            for (int i = 0; i < _edges.Count; i++)
+            {
+                var e = _edges[i];
+                e.Active.Jump(0.0);
+                e.Dim.Jump(0.0);
+                e.Shown.Jump(1.0);
+                e.ActiveTone = IllustrationTone.Accent;
+            }
+        }
+        if (_groups is not null)
+        {
+            for (int i = 0; i < _groups.Count; i++)
+            {
+                var g = _groups[i];
+                g.SetTone(IllustrationTone.Success, _time, animate: false);
+                g.Alarm.Jump(0.0);
+            }
         }
         if (_hovered is { } hovered)
         {
@@ -1444,36 +1560,48 @@ public partial class Illustration : Component
 
     private bool IsStaticMoving(double now)
     {
-        for (int i = 0; i < _nodes.Count; i++)
+        if (_nodes is not null)
         {
-            var n = _nodes[i];
-            if (n.ToneMix.IsMoving(now) || n.Emphasis.IsMoving(now) || n.Muted.IsMoving(now) ||
-                (n.Badge is { } b && b.Visible.IsMoving(now)))
+            for (int i = 0; i < _nodes.Count; i++)
             {
-                return true;
+                var n = _nodes[i];
+                if (n.ToneMix.IsMoving(now) || n.Emphasis.IsMoving(now) || n.Muted.IsMoving(now) ||
+                    (n.Badge is { } b && b.Visible.IsMoving(now)))
+                {
+                    return true;
+                }
             }
         }
-        for (int i = 0; i < _edges.Count; i++)
+        if (_edges is not null)
         {
-            var e = _edges[i];
-            if (e.Active.IsMoving(now) || e.Dim.IsMoving(now) || e.Hover.IsMoving(now) || e.Shown.IsMoving(now))
+            for (int i = 0; i < _edges.Count; i++)
             {
-                return true;
+                var e = _edges[i];
+                if (e.Active.IsMoving(now) || e.Dim.IsMoving(now) || e.Hover.IsMoving(now) || e.Shown.IsMoving(now))
+                {
+                    return true;
+                }
             }
         }
-        for (int i = 0; i < _groups.Count; i++)
+        if (_groups is not null)
         {
-            var g = _groups[i];
-            if (g.ToneMix.IsMoving(now) || g.Alarm.IsMoving(now))
+            for (int i = 0; i < _groups.Count; i++)
             {
-                return true;
+                var g = _groups[i];
+                if (g.ToneMix.IsMoving(now) || g.Alarm.IsMoving(now))
+                {
+                    return true;
+                }
             }
         }
-        for (int i = 0; i < _labels.Count; i++)
+        if (_labels is not null)
         {
-            if (_labels[i].Opacity.IsMoving(now))
+            for (int i = 0; i < _labels.Count; i++)
             {
-                return true;
+                if (_labels[i].Opacity.IsMoving(now))
+                {
+                    return true;
+                }
             }
         }
         return IsMoving(now);
@@ -1481,28 +1609,37 @@ public partial class Illustration : Component
 
     private bool TextChanged()
     {
-        for (int i = 0; i < _nodes.Count; i++)
+        if (_nodes is not null)
         {
-            var n = _nodes[i];
-            if (n.IsHidden) continue;
-            if (!ReferenceEquals(n.Title, n.DrawnTitle) || !ReferenceEquals(n.Subtitle, n.DrawnSubtitle) ||
-                (n.Badge is { } b && (!ReferenceEquals(b.Text, b.DrawnText) || b.Tone != b.DrawnTone)))
+            for (int i = 0; i < _nodes.Count; i++)
             {
-                return true;
+                var n = _nodes[i];
+                if (n.IsHidden) continue;
+                if (!ReferenceEquals(n.Title, n.DrawnTitle) || !ReferenceEquals(n.Subtitle, n.DrawnSubtitle) ||
+                    (n.Badge is { } b && (!ReferenceEquals(b.Text, b.DrawnText) || b.Tone != b.DrawnTone)))
+                {
+                    return true;
+                }
             }
         }
-        for (int i = 0; i < _groups.Count; i++)
+        if (_groups is not null)
         {
-            if (!ReferenceEquals(_groups[i].Status, _groups[i].DrawnStatus))
+            for (int i = 0; i < _groups.Count; i++)
             {
-                return true;
+                if (!ReferenceEquals(_groups[i].Status, _groups[i].DrawnStatus))
+                {
+                    return true;
+                }
             }
         }
-        for (int i = 0; i < _labels.Count; i++)
+        if (_labels is not null)
         {
-            if (!ReferenceEquals(_labels[i].Text, _labels[i].DrawnText))
+            for (int i = 0; i < _labels.Count; i++)
             {
-                return true;
+                if (!ReferenceEquals(_labels[i].Text, _labels[i].DrawnText))
+                {
+                    return true;
+                }
             }
         }
         return false;
@@ -1510,14 +1647,20 @@ public partial class Illustration : Component
 
     private bool HasMotion()
     {
-        for (int i = 0; i < _packets.Length; i++)
+        if (_packets is not null)
         {
-            if (_packets[i].Alive) return true;
+            for (int i = 0; i < _packets.Length; i++)
+            {
+                if (_packets[i].Alive) return true;
+            }
         }
-        for (int i = 0; i < _nodes.Count; i++)
+        if (_nodes is not null)
         {
-            var n = _nodes[i];
-            if (n.IsBusy || n.Meter.IsMoving(_time)) return true;
+            for (int i = 0; i < _nodes.Count; i++)
+            {
+                var n = _nodes[i];
+                if (n.IsBusy || n.Meter.IsMoving(_time)) return true;
+            }
         }
         return NeedsMotionFrame(_time);
     }
@@ -1549,19 +1692,19 @@ public partial class Illustration : Component
     }
 
     private void InvalidateStage()
-        => (_canvasRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        => (_canvasRef?.Current as DrawingSurfaceElement)?.InvalidatePaint();
 
     private void InvalidateCaptionSurface()
-        => (_captionRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        => (_captionRef?.Current as DrawingSurfaceElement)?.InvalidatePaint();
 
     private void InvalidatePlayGlyphSurface()
-        => (_playIconRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        => (_playIconRef?.Current as DrawingSurfaceElement)?.InvalidatePaint();
 
     private void InvalidateSpeedSurface()
-        => (_speedSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        => (_speedSurfaceRef?.Current as DrawingSurfaceElement)?.InvalidatePaint();
 
     internal void InvalidateBadgeSurface()
-        => (_badgeSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        => (_badgeSurfaceRef?.Current as DrawingSurfaceElement)?.InvalidatePaint();
 
     // ---- Pointer & Keyboard Input -------------------------------------------------------------
 
@@ -1604,6 +1747,7 @@ public partial class Illustration : Component
 
     private IllustrationNode? HitTestNode(Point scenePoint)
     {
+        if (_nodes is null) return null;
         for (int i = _nodes.Count - 1; i >= 0; i--)
         {
             if (!_nodes[i].IsHidden && _nodes[i].Bounds.Inflate(4f).Contains(scenePoint))
@@ -1623,7 +1767,7 @@ public partial class Illustration : Component
             if (officialInteractive != _lastHitCursor)
             {
                 _lastHitCursor = officialInteractive;
-                _canvasRef.Current?.SetStyleOverride("cursor", officialInteractive ? "pointer" : "default");
+                _canvasRef?.Current?.SetStyleOverride("cursor", officialInteractive ? "pointer" : "default");
             }
             InvalidateStage();
             return;
@@ -1637,7 +1781,7 @@ public partial class Illustration : Component
         if (interactive != _lastHitCursor)
         {
             _lastHitCursor = interactive;
-            _canvasRef.Current?.SetStyleOverride("cursor", interactive ? "pointer" : "default");
+            _canvasRef?.Current?.SetStyleOverride("cursor", interactive ? "pointer" : "default");
         }
 
         if (ReferenceEquals(hit, _hovered))
@@ -1647,16 +1791,25 @@ public partial class Illustration : Component
         _hovered?.Emphasis.Tween(0.0, _time, 0.24);
         _hovered = hit;
         hit?.Emphasis.Tween(1.0, _time, 0.16);
-        for (int i = 0; i < _edges.Count; i++)
+        if (_edges is not null)
         {
-            var e = _edges[i];
-            bool connected = hit is not null && (ReferenceEquals(e.From, hit) || ReferenceEquals(e.To, hit));
-            e.Hover.Tween(connected ? 1.0 : 0.0, _time, 0.2);
+            for (int i = 0; i < _edges.Count; i++)
+            {
+                var e = _edges[i];
+                bool connected = hit is not null && (ReferenceEquals(e.From, hit) || ReferenceEquals(e.To, hit));
+                e.Hover.Tween(connected ? 1.0 : 0.0, _time, 0.2);
+            }
         }
         if (_timer is null)
         {
-            for (int i = 0; i < _nodes.Count; i++) _nodes[i].Emphasis.Jump(_nodes[i].Emphasis.Target);
-            for (int i = 0; i < _edges.Count; i++) _edges[i].Hover.Jump(_edges[i].Hover.Target);
+            if (_nodes is not null)
+            {
+                for (int i = 0; i < _nodes.Count; i++) _nodes[i].Emphasis.Jump(_nodes[i].Emphasis.Target);
+            }
+            if (_edges is not null)
+            {
+                for (int i = 0; i < _edges.Count; i++) _edges[i].Hover.Jump(_edges[i].Hover.Target);
+            }
         }
         InvalidateAllLayers();
     }
@@ -1694,7 +1847,7 @@ public partial class Illustration : Component
 
     private Point ToLocalCanvasPoint(PointerEvent e)
     {
-        if (_canvasRef.Current is { } el)
+        if (_canvasRef?.Current is { } el)
         {
             var box = el.GetBoundingClientRect();
             if (box.Width > 0f)
@@ -1736,7 +1889,8 @@ public partial class Illustration : Component
 
         _stageBox = box;
         var tokens = ArcThemeManager.PeekTokens();
-        bool paletteChanged = _rendererPalette.Capture(tokens, ctx.TextEngine);
+        var rendererPalette = RendererPalette;
+        bool paletteChanged = rendererPalette.Capture(tokens, ctx.TextEngine);
 
         if (UseOfficialArcMode)
         {
@@ -1753,7 +1907,7 @@ public partial class Illustration : Component
         // 1. Cached dotted frame backdrop (16px grid, 0.9px dots — single DisplayList replay!)
         if (ShowDottedBackdrop)
         {
-            _rendererPalette.DrawDotGrid(dc, box);
+            rendererPalette.DrawDotGrid(dc, box);
         }
 
         if (!UsesSceneGraph)
@@ -1774,7 +1928,7 @@ public partial class Illustration : Component
             || _staticDirty
             || paletteChanged
             || scaleChanged
-            || _staticLayerPaletteVersion != _rendererPalette.Version
+            || _staticLayerPaletteVersion != rendererPalette.Version
             || IsStaticMoving(_time)
             || TextChanged();
 
@@ -1782,7 +1936,7 @@ public partial class Illustration : Component
         {
             _staticDirty = false;
             _staticLayerScale = scale;
-            _staticLayerPaletteVersion = _rendererPalette.Version;
+            _staticLayerPaletteVersion = rendererPalette.Version;
             StaticLayerRebuildCount++;
             using var rec = new DrawingContext(4096);
             RenderStatic(rec, ctx.TextEngine, scale);
@@ -1808,25 +1962,40 @@ public partial class Illustration : Component
         int lod = scale < 0.5 ? 2 : scale < 0.72 ? 1 : 0;
         RenderUnderlay(dc, textEngine, scale);
 
-        for (int i = 0; i < _groups.Count; i++) DrawGroup(dc, _groups[i]);
-        for (int i = 0; i < _edges.Count; i++) DrawEdge(dc, _edges[i]);
-        for (int i = 0; i < _groups.Count; i++)
+        if (_groups is not null)
         {
-            DrawGroupTitle(dc, textEngine, _groups[i]);
-            _groups[i].DrawnStatus = _groups[i].Status;
+            for (int i = 0; i < _groups.Count; i++) DrawGroup(dc, _groups[i]);
         }
-        for (int i = 0; i < _nodes.Count; i++)
+        if (_edges is not null)
         {
-            if (!_nodes[i].IsHidden) DrawNode(dc, textEngine, _nodes[i], lod);
+            for (int i = 0; i < _edges.Count; i++) DrawEdge(dc, _edges[i]);
         }
-        for (int i = 0; i < _nodes.Count; i++)
+        if (_groups is not null)
         {
-            if (_nodes[i].Badge is { } badge) DrawBadge(dc, textEngine, _nodes[i], badge);
+            for (int i = 0; i < _groups.Count; i++)
+            {
+                DrawGroupTitle(dc, textEngine, _groups[i]);
+                _groups[i].DrawnStatus = _groups[i].Status;
+            }
         }
-        for (int i = 0; i < _labels.Count; i++)
+        if (_nodes is not null)
         {
-            DrawLabel(dc, textEngine, _labels[i]);
-            _labels[i].DrawnText = _labels[i].Text;
+            for (int i = 0; i < _nodes.Count; i++)
+            {
+                if (!_nodes[i].IsHidden) DrawNode(dc, textEngine, _nodes[i], lod);
+            }
+            for (int i = 0; i < _nodes.Count; i++)
+            {
+                if (_nodes[i].Badge is { } badge) DrawBadge(dc, textEngine, _nodes[i], badge);
+            }
+        }
+        if (_labels is not null)
+        {
+            for (int i = 0; i < _labels.Count; i++)
+            {
+                DrawLabel(dc, textEngine, _labels[i]);
+                _labels[i].DrawnText = _labels[i].Text;
+            }
         }
         RenderOverlay(dc, textEngine, scale);
     }
@@ -1834,37 +2003,40 @@ public partial class Illustration : Component
     private void RenderMotion(DrawingContext dc, TextEngine? textEngine, double scale)
     {
         DrawPackets(dc);
-        var p = _rendererPalette;
+        var p = RendererPalette;
 
-        for (int i = 0; i < _nodes.Count; i++)
+        if (_nodes is not null)
         {
-            var node = _nodes[i];
-            if (node.IsHidden) continue;
-            var b = node.Bounds;
-
-            if (node.IsBusy)
+            for (int i = 0; i < _nodes.Count; i++)
             {
-                var center = scale < 0.5 || string.IsNullOrEmpty(node.Title)
-                    ? b.Center
-                    : new Point(b.X + 24f, b.Center.Y);
-                float angle = (float)((_time * 450.0 % 360.0) * Math.PI / 180.0);
-                dc.Save();
-                dc.Transform(Matrix3x2.CreateRotation(angle) * Matrix3x2.CreateTranslation(center.X, center.Y));
-                dc.StrokePath(s_busyArc, p.ColorOf(IllustrationInk.Accent), IllustrationRendererPalette.Stroke1_5);
-                dc.Restore();
-            }
+                var node = _nodes[i];
+                if (node.IsHidden) continue;
+                var b = node.Bounds;
 
-            double meter = node.Meter.Value(_time);
-            if (meter >= 0.0)
-            {
-                var track = new Rect(b.X + 14f, b.Bottom - 6f, MathF.Max(2f, b.Width - 28f), 2f);
-                dc.FillRoundRect(new RoundRect(track, 1f), p.ColorOf(IllustrationInk.SubtleLine));
-                float fillW = track.Width * (float)Math.Clamp(meter, 0.0, 1.0);
-                if (fillW > 0.5f)
+                if (node.IsBusy)
                 {
-                    dc.FillRoundRect(
-                        new RoundRect(new Rect(track.X, track.Y, fillW, track.Height), 1f),
-                        p.Tint(IllustrationInk.Accent, 0.7));
+                    var center = scale < 0.5 || string.IsNullOrEmpty(node.Title)
+                        ? b.Center
+                        : new Point(b.X + 24f, b.Center.Y);
+                    float angle = (float)((_time * 450.0 % 360.0) * Math.PI / 180.0);
+                    dc.Save();
+                    dc.Transform(Matrix3x2.CreateRotation(angle) * Matrix3x2.CreateTranslation(center.X, center.Y));
+                    dc.StrokePath(s_busyArc, p.ColorOf(IllustrationInk.Accent), IllustrationRendererPalette.Stroke1_5);
+                    dc.Restore();
+                }
+
+                double meter = node.Meter.Value(_time);
+                if (meter >= 0.0)
+                {
+                    var track = new Rect(b.X + 14f, b.Bottom - 6f, MathF.Max(2f, b.Width - 28f), 2f);
+                    dc.FillRoundRect(new RoundRect(track, 1f), p.ColorOf(IllustrationInk.SubtleLine));
+                    float fillW = track.Width * (float)Math.Clamp(meter, 0.0, 1.0);
+                    if (fillW > 0.5f)
+                    {
+                        dc.FillRoundRect(
+                            new RoundRect(new Rect(track.X, track.Y, fillW, track.Height), 1f),
+                            p.Tint(IllustrationInk.Accent, 0.7));
+                    }
                 }
             }
         }
@@ -1874,7 +2046,7 @@ public partial class Illustration : Component
 
     private void DrawGroup(DrawingContext dc, IllustrationGroup group)
     {
-        var p = _rendererPalette;
+        var p = RendererPalette;
         var frame = new RoundRect(group.Bounds, 16f);
         dc.FillRoundRect(frame, p.Tint(IllustrationInk.SurfaceMuted, 0.55));
         dc.StrokeRoundRect(frame, p.ColorOf(IllustrationInk.StrongLine), IllustrationRendererPalette.DashedStroke1);
@@ -1888,7 +2060,7 @@ public partial class Illustration : Component
 
     private void DrawGroupTitle(DrawingContext dc, TextEngine? textEngine, IllustrationGroup group)
     {
-        var p = _rendererPalette;
+        var p = RendererPalette;
         var dot = new Point(group.Bounds.X + 16f, group.Bounds.Y + 17f);
         var title = p.GetText(textEngine, group.Title, small: true, medium: true, mono: true);
         var status = string.IsNullOrEmpty(group.Status)
@@ -1926,7 +2098,7 @@ public partial class Illustration : Component
 
     private void DrawEdge(DrawingContext dc, IllustrationEdge edge)
     {
-        var p = _rendererPalette;
+        var p = RendererPalette;
         double shown = Math.Clamp(edge.Shown.Value(_time), 0.0, 1.0);
         if (shown <= 0.01) return;
 
@@ -1952,7 +2124,8 @@ public partial class Illustration : Component
 
     private void DrawPackets(DrawingContext dc)
     {
-        var p = _rendererPalette;
+        if (_packets is null || _edges is null) return;
+        var p = RendererPalette;
         const float size = PacketSizePx;
 
         for (int i = 0; i < _packets.Length; i++)
@@ -2005,7 +2178,7 @@ public partial class Illustration : Component
 
     private void DrawNode(DrawingContext dc, TextEngine? textEngine, IllustrationNode node, int lod)
     {
-        var p = _rendererPalette;
+        var p = RendererPalette;
         var b = node.Bounds;
         double muted = Math.Clamp(node.Muted.Value(_time), 0.0, 1.0);
         double nodeAlpha = 1.0 - 0.55 * muted;
@@ -2079,14 +2252,15 @@ public partial class Illustration : Component
     {
         if (tone == IllustrationTone.Neutral || amount <= 0.01) return;
         var ink = IllustrationRendererPalette.InkOf(tone);
-        dc.FillRoundRect(card, _rendererPalette.Tint(ink, 0.06 * amount));
-        dc.StrokeRoundRect(card, _rendererPalette.Tint(ink, 0.45 * amount), IllustrationRendererPalette.Stroke1);
+        var p = RendererPalette;
+        dc.FillRoundRect(card, p.Tint(ink, 0.06 * amount));
+        dc.StrokeRoundRect(card, p.Tint(ink, 0.45 * amount), IllustrationRendererPalette.Stroke1);
     }
 
     private void DrawToneTile(DrawingContext dc, in RoundRect tile, IllustrationTone tone, double amount)
     {
         if (tone == IllustrationTone.Neutral || amount <= 0.01) return;
-        dc.FillRoundRect(tile, _rendererPalette.Tint(IllustrationRendererPalette.InkOf(tone), 0.14 * amount));
+        dc.FillRoundRect(tile, RendererPalette.Tint(IllustrationRendererPalette.InkOf(tone), 0.14 * amount));
     }
 
     private void DrawBadge(DrawingContext dc, TextEngine? textEngine, IllustrationNode node, IllustrationBadge badge)
@@ -2096,7 +2270,7 @@ public partial class Illustration : Component
         double v = badge.Visible.Value(_time);
         if (v <= 0.01) return;
 
-        var p = _rendererPalette;
+        var p = RendererPalette;
         var ink = IllustrationRendererPalette.NodeInkOf(badge.Tone);
         var text = p.GetText(textEngine, badge.Text, small: true, medium: true);
         float textW = text?.Width ?? (badge.Text.Length * 6.5f);
@@ -2162,7 +2336,8 @@ public partial class Illustration : Component
         double opacity = Math.Clamp(label.Opacity.Value(_time), 0.0, 1.0);
         if (opacity <= 0.01 || string.IsNullOrEmpty(label.Text)) return;
 
-        var layout = _rendererPalette.GetText(textEngine, label.Text, label.IsSmall, label.IsMedium, label.IsMono);
+        var p = RendererPalette;
+        var layout = p.GetText(textEngine, label.Text, label.IsSmall, label.IsMedium, label.IsMono);
         float textW = layout?.Width ?? 0f;
         float x = label.Align switch
         {
@@ -2170,7 +2345,7 @@ public partial class Illustration : Component
             > 0 => label.Anchor.X - textW,
             _ => label.Anchor.X,
         };
-        _rendererPalette.DrawText(dc, layout, new Point(x, label.Anchor.Y), label.Ink, opacity);
+        p.DrawText(dc, layout, new Point(x, label.Anchor.Y), label.Ink, opacity);
     }
 
     // ---- Retained Chrome Surfaces (Caption, Play/Pause, Speed, Dynamic Badge) -----------------
@@ -2182,7 +2357,8 @@ public partial class Illustration : Component
         if (box.Width <= 1f || box.Height <= 1f) return;
 
         var tokens = ArcThemeManager.PeekTokens();
-        _rendererPalette.Capture(tokens, ctx.TextEngine);
+        var p = RendererPalette;
+        p.Capture(tokens, ctx.TextEngine);
 
         float textX = box.X;
         // Draw compact step indicator pills when scene has multiple steps and is not in poster mode
@@ -2210,25 +2386,25 @@ public partial class Illustration : Component
         if (swapProgress < 0.995 && !string.IsNullOrEmpty(_prevCaption) && !string.Equals(_prevCaption, current, StringComparison.Ordinal))
         {
             double eased = IllustrationEasings.Evaluate(IllustrationEasing.Standard, swapProgress);
-            var prevLayout = _rendererPalette.GetText(ctx.TextEngine, _prevCaption, small: true, medium: false, mono: false, maxWidth: maxW);
-            var curLayout = _rendererPalette.GetText(ctx.TextEngine, current, small: true, medium: false, mono: false, maxWidth: maxW);
+            var prevLayout = p.GetText(ctx.TextEngine, _prevCaption, small: true, medium: false, mono: false, maxWidth: maxW);
+            var curLayout = p.GetText(ctx.TextEngine, current, small: true, medium: false, mono: false, maxWidth: maxW);
             if (prevLayout is not null)
             {
                 float py = box.Center.Y - prevLayout.Height * 0.5f - (float)(eased * 4.0);
-                _rendererPalette.DrawText(dc, prevLayout, new Point(textX, py), IllustrationInk.Secondary, 1.0 - eased);
+                p.DrawText(dc, prevLayout, new Point(textX, py), IllustrationInk.Secondary, 1.0 - eased);
             }
             if (curLayout is not null)
             {
                 float cy = box.Center.Y - curLayout.Height * 0.5f + (float)((1.0 - eased) * 4.0);
-                _rendererPalette.DrawText(dc, curLayout, new Point(textX, cy), IllustrationInk.Secondary, eased);
+                p.DrawText(dc, curLayout, new Point(textX, cy), IllustrationInk.Secondary, eased);
             }
             return;
         }
 
-        var layout = _rendererPalette.GetText(ctx.TextEngine, current, small: true, medium: false, mono: false, maxWidth: maxW);
+        var layout = p.GetText(ctx.TextEngine, current, small: true, medium: false, mono: false, maxWidth: maxW);
         if (layout is not null)
         {
-            _rendererPalette.DrawText(dc, layout, new Point(textX, box.Center.Y - layout.Height * 0.5f), IllustrationInk.Secondary);
+            p.DrawText(dc, layout, new Point(textX, box.Center.Y - layout.Height * 0.5f), IllustrationInk.Secondary);
         }
     }
 
@@ -2239,9 +2415,10 @@ public partial class Illustration : Component
         if (box.Width <= 1f || box.Height <= 1f) return;
 
         var tokens = ArcThemeManager.PeekTokens();
-        _rendererPalette.Capture(tokens, ctx.TextEngine);
+        var p = RendererPalette;
+        p.Capture(tokens, ctx.TextEngine);
         var glyph = _isPlaying ? ArcIcons.Pause : ArcIcons.Play;
-        _rendererPalette.DrawIcon(dc, glyph, new Rect(box.X, box.Y, MathF.Min(box.Width, 14f), MathF.Min(box.Height, 14f)), IllustrationInk.Secondary);
+        p.DrawIcon(dc, glyph, new Rect(box.X, box.Y, MathF.Min(box.Width, 14f), MathF.Min(box.Height, 14f)), IllustrationInk.Secondary);
     }
 
     private void PaintSpeedSurface(DrawingSurfacePaintContext ctx)
@@ -2251,17 +2428,18 @@ public partial class Illustration : Component
         if (box.Width <= 1f || box.Height <= 1f) return;
 
         var tokens = ArcThemeManager.PeekTokens();
-        _rendererPalette.Capture(tokens, ctx.TextEngine);
+        var p = RendererPalette;
+        p.Capture(tokens, ctx.TextEngine);
         string label = Speed switch
         {
             < 0.75 => "0.5×",
             > 1.5 => "2×",
             _ => "1×",
         };
-        var layout = _rendererPalette.GetText(ctx.TextEngine, label, small: true, medium: true, mono: true);
+        var layout = p.GetText(ctx.TextEngine, label, small: true, medium: true, mono: true);
         if (layout is not null)
         {
-            _rendererPalette.DrawText(
+            p.DrawText(
                 dc,
                 layout,
                 new Point(box.Center.X - layout.Width * 0.5f, box.Center.Y - layout.Height * 0.5f),
@@ -2279,9 +2457,10 @@ public partial class Illustration : Component
         if (string.IsNullOrEmpty(text)) return;
 
         var tokens = ArcThemeManager.PeekTokens();
-        _rendererPalette.Capture(tokens, ctx.TextEngine);
+        var p = RendererPalette;
+        p.Capture(tokens, ctx.TextEngine);
 
-        var layout = _rendererPalette.GetText(ctx.TextEngine, text!, small: true, medium: true, mono: true, maxWidth: box.Width - 16f);
+        var layout = p.GetText(ctx.TextEngine, text!, small: true, medium: true, mono: true, maxWidth: box.Width - 16f);
         float textW = layout?.Width ?? MathF.Min(box.Width - 16f, text!.Length * 6.5f);
         float textH = layout?.Height ?? 12f;
         float pillW = MathF.Min(box.Width, textW + 16f);
@@ -2290,7 +2469,7 @@ public partial class Illustration : Component
         dc.FillRoundRect(pill, tokens.AccentSubtle);
         if (layout is not null)
         {
-            _rendererPalette.DrawText(
+            p.DrawText(
                 dc,
                 layout,
                 new Point(box.X + 8f, box.Center.Y - textH * 0.5f),

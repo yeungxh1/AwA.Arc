@@ -522,4 +522,79 @@ public sealed class TicketRouterSimulation
             Routed = initialRouted,
         };
     }
+
+    internal static bool ContentEquals(TicketRouterSimulation? a, TicketRouterSimulation? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        if (!string.Equals(a.Model, b.Model, StringComparison.Ordinal)) return false;
+        if (!LanesEqual(a.Lanes, b.Lanes)) return false;
+        if (!TicketsEqual(a.Tickets, b.Tickets)) return false;
+        if (!RoutedEqual(a.Routed, b.Routed)) return false;
+        return true;
+    }
+
+    private static bool LanesEqual(IReadOnlyList<TicketLane>? a, IReadOnlyList<TicketLane>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            var la = a[i];
+            var lb = b[i];
+            if (ReferenceEquals(la, lb)) continue;
+            if (!string.Equals(la.Id, lb.Id, StringComparison.Ordinal)
+                || !string.Equals(la.Label, lb.Label, StringComparison.Ordinal)
+                || !string.Equals(la.Assignee, lb.Assignee, StringComparison.Ordinal)
+                || la.IsReview != lb.IsReview
+                || la.Count != lb.Count)
+            {
+                return false;
+            }
+            var aa = la.Assignees;
+            var ab = lb.Assignees;
+            if (!ReferenceEquals(aa, ab))
+            {
+                if (aa is null || ab is null || aa.Count != ab.Count) return false;
+                for (int j = 0; j < aa.Count; j++)
+                {
+                    if (!string.Equals(aa[j], ab[j], StringComparison.Ordinal)) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static bool TicketsEqual(IReadOnlyList<TicketMessage>? a, IReadOnlyList<TicketMessage>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!Equals(a[i], b[i])) return false;
+        }
+        return true;
+    }
+
+    private static bool RoutedEqual(IReadOnlyList<RoutedTicket>? a, IReadOnlyList<RoutedTicket>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            var ra = a[i];
+            var rb = b[i];
+            if (ReferenceEquals(ra, rb)) continue;
+            if (!Equals(ra.Ticket, rb.Ticket)
+                || !string.Equals(ra.LaneId, rb.LaneId, StringComparison.Ordinal)
+                || ra.NeedsReview != rb.NeedsReview
+                || !Equals(ra.Classification, rb.Classification)
+                || !string.Equals(ra.Assignee, rb.Assignee, StringComparison.Ordinal)
+                || !string.Equals(ra.SuggestedLaneId, rb.SuggestedLaneId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 }

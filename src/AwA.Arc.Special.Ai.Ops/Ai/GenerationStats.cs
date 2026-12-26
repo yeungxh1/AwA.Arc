@@ -47,83 +47,198 @@ public sealed partial class GenerationStats : Component
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly GenerationUsage s_noUsage = new();
 
-    // Element refs for zero-DOM-rebuild invalidation & accessible attribute syncing
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _headSurfaceRef = new();
-    private readonly Ref<Element> _inlineModelSurfaceRef = new();
-    private readonly Ref<Element> _inlineStatusSurfaceRef = new();
-    private readonly Ref<Element> _detailsBtnRef = new();
-    private readonly Ref<Element> _detailsSurfaceRef = new();
-    private readonly Ref<Element> _cellLinesSurfaceRef = new();
-    private readonly Ref<Element> _ttftCellRef = new();
-    private readonly Ref<Element> _speedCellRef = new();
-    private readonly Ref<Element> _outputCellRef = new();
-    private readonly Ref<Element> _costCellRef = new();
-    private readonly Ref<Element> _ttftSurfaceRef = new();
-    private readonly Ref<Element> _speedSurfaceRef = new();
-    private readonly Ref<Element> _outputSurfaceRef = new();
-    private readonly Ref<Element> _costSurfaceRef = new();
-    private readonly Ref<Element> _sparklineSurfaceRef = new();
-    private readonly Ref<Element> _breakdownSurfaceRef = new();
-    private readonly Ref<Element> _copyBtnRef = new();
-    private readonly Ref<Element> _copySurfaceRef = new();
-    private readonly Ref<Element> _retryBtnRef = new();
-    private readonly Ref<Element> _errorTextRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class RuntimeState
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> HeadSurfaceRef = new();
+        public readonly Ref<Element> InlineModelSurfaceRef = new();
+        public readonly Ref<Element> InlineStatusSurfaceRef = new();
+        public readonly Ref<Element> DetailsBtnRef = new();
+        public readonly Ref<Element> DetailsSurfaceRef = new();
+        public readonly Ref<Element> CellLinesSurfaceRef = new();
+        public readonly Ref<Element> TtftCellRef = new();
+        public readonly Ref<Element> SpeedCellRef = new();
+        public readonly Ref<Element> OutputCellRef = new();
+        public readonly Ref<Element> CostCellRef = new();
+        public readonly Ref<Element> TtftSurfaceRef = new();
+        public readonly Ref<Element> SpeedSurfaceRef = new();
+        public readonly Ref<Element> OutputSurfaceRef = new();
+        public readonly Ref<Element> CostSurfaceRef = new();
+        public readonly Ref<Element> SparklineSurfaceRef = new();
+        public readonly Ref<Element> BreakdownSurfaceRef = new();
+        public readonly Ref<Element> CopyBtnRef = new();
+        public readonly Ref<Element> CopySurfaceRef = new();
+        public readonly Ref<Element> RetryBtnRef = new();
+        public readonly Ref<Element> ErrorTextRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
 
-    // Retained visual engines (zero per-frame DOM rebuilds)
-    private readonly GenerationStatsHeaderEngine _header = new();
-    private readonly GenerationStatsNumberEngine _ttft = new();
-    private readonly GenerationStatsNumberEngine _speed = new();
-    private readonly GenerationStatsNumberEngine _output = new();
-    private readonly GenerationStatsNumberEngine _cost = new();
-    private readonly GenerationStatsSparklineEngine _sparkline = new();
-    private readonly GenerationStatsCellLinesEngine _cellLines = new();
-    private readonly GenerationStatsBreakdownEngine _breakdown = new();
-    private readonly GenerationStatsDetailsButtonEngine _detailsBtn = new();
-    private readonly GenerationStatsCopyIconEngine _copyIcon = new();
+        public readonly GenerationStatsHeaderEngine Header = new();
+        public readonly GenerationStatsNumberEngine Ttft = new();
+        public readonly GenerationStatsNumberEngine Speed = new();
+        public readonly GenerationStatsNumberEngine Output = new();
+        public readonly GenerationStatsNumberEngine Cost = new();
+        public readonly GenerationStatsSparklineEngine Sparkline = new();
+        public readonly GenerationStatsCellLinesEngine CellLines = new();
+        public readonly GenerationStatsBreakdownEngine Breakdown = new();
+        public readonly GenerationStatsDetailsButtonEngine DetailsBtn = new();
+        public readonly GenerationStatsCopyIconEngine CopyIcon = new();
 
-    // Cached label TextLayouts for cell headers & inline units
+        public readonly Dictionary<(string Text, float Size, float MaxW), TextLayout> CellTextCache = new(24);
+        public readonly List<double> Samples = new(GenerationStatsFormat.MaxSpeedSamples);
+        public readonly List<string> Announcements = [];
+
+        public Action StepFrameAction = null!;
+        public Action<ArcThemeState> OnThemeChanged = null!;
+        public Action OnSimChanged = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureCardHead = null!;
+        public Action<DrawingSurfacePaintContext> PaintCardHead = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureInlineModel = null!;
+        public Action<DrawingSurfacePaintContext> PaintInlineModel = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureInlineStatus = null!;
+        public Action<DrawingSurfacePaintContext> PaintInlineStatus = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureDetailsBtn = null!;
+        public Action<DrawingSurfacePaintContext> PaintDetailsBtn = null!;
+        public Action<DrawingSurfacePaintContext> PaintCellLines = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureTtftCell = null!;
+        public Action<DrawingSurfacePaintContext> PaintTtftCell = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureSpeedCell = null!;
+        public Action<DrawingSurfacePaintContext> PaintSpeedCell = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureOutputCell = null!;
+        public Action<DrawingSurfacePaintContext> PaintOutputCell = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureCostCell = null!;
+        public Action<DrawingSurfacePaintContext> PaintCostCell = null!;
+        public Action<DrawingSurfacePaintContext> PaintSparkline = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureInlineTtft = null!;
+        public Action<DrawingSurfacePaintContext> PaintInlineTtft = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureInlineSpeed = null!;
+        public Action<DrawingSurfacePaintContext> PaintInlineSpeed = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureInlineOutput = null!;
+        public Action<DrawingSurfacePaintContext> PaintInlineOutput = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureInlineCost = null!;
+        public Action<DrawingSurfacePaintContext> PaintInlineCost = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureBreakdown = null!;
+        public Action<DrawingSurfacePaintContext> PaintBreakdown = null!;
+        public Action<DrawingSurfacePaintContext> PaintCopyIcon = null!;
+    }
+
+    private RuntimeState? _rt;
+    private RuntimeState Rt => _rt ??= CreateRuntime();
+
+    private RuntimeState CreateRuntime()
+    {
+        var rt = new RuntimeState();
+        rt.CellLines.IsGrid = _narrow;
+        rt.StepFrameAction = StepFrame;
+        rt.OnThemeChanged = HandleThemeChanged;
+        rt.OnSimChanged = OnDataChanged;
+
+        rt.MeasureCardHead = ctx => rt.Header.MeasureCardHead(ctx.AvailableWidth);
+        rt.PaintCardHead = PaintCardHeadSurface;
+        rt.MeasureInlineModel = ctx => rt.Header.MeasureInlineModel(ctx.TextEngine);
+        rt.PaintInlineModel = PaintInlineModelSurface;
+        rt.MeasureInlineStatus = ctx => rt.Header.MeasureInlineStatus(ctx.TextEngine);
+        rt.PaintInlineStatus = PaintInlineStatusSurface;
+        rt.MeasureDetailsBtn = ctx => rt.DetailsBtn.Measure(ctx.TextEngine);
+        rt.PaintDetailsBtn = PaintDetailsBtnSurface;
+        rt.PaintCellLines = PaintCellLinesSurface;
+
+        rt.MeasureTtftCell = MeasureCardCell;
+        rt.PaintTtftCell = PaintTtftCellSurface;
+        rt.MeasureSpeedCell = MeasureCardCell;
+        rt.PaintSpeedCell = PaintSpeedCellSurface;
+        rt.MeasureOutputCell = MeasureCardCell;
+        rt.PaintOutputCell = PaintOutputCellSurface;
+        rt.MeasureCostCell = MeasureCardCell;
+        rt.PaintCostCell = PaintCostCellSurface;
+        rt.PaintSparkline = PaintSparklineSurface;
+
+        rt.MeasureInlineTtft = ctx => MeasureInlineMetric(ctx.TextEngine, rt.Ttft, EffectiveLabels.ToFirstToken);
+        rt.PaintInlineTtft = ctx => PaintInlineMetric(ctx, rt.Ttft, EffectiveLabels.ToFirstToken);
+        rt.MeasureInlineSpeed = ctx => MeasureInlineMetric(ctx.TextEngine, rt.Speed, null);
+        rt.PaintInlineSpeed = ctx => PaintInlineMetric(ctx, rt.Speed, null);
+        rt.MeasureInlineOutput = ctx => MeasureInlineMetric(ctx.TextEngine, rt.Output, EffectiveLabels.TokensUnit);
+        rt.PaintInlineOutput = ctx => PaintInlineMetric(ctx, rt.Output, EffectiveLabels.TokensUnit);
+        rt.MeasureInlineCost = ctx => MeasureInlineMetric(ctx.TextEngine, rt.Cost, null);
+        rt.PaintInlineCost = ctx => PaintInlineMetric(ctx, rt.Cost, null);
+
+        rt.MeasureBreakdown = ctx => rt.Breakdown.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        rt.PaintBreakdown = PaintBreakdownSurface;
+        rt.PaintCopyIcon = PaintCopyIconSurface;
+        return rt;
+    }
+
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _headSurfaceRef => Rt.HeadSurfaceRef;
+    private Ref<Element> _inlineModelSurfaceRef => Rt.InlineModelSurfaceRef;
+    private Ref<Element> _inlineStatusSurfaceRef => Rt.InlineStatusSurfaceRef;
+    private Ref<Element> _detailsBtnRef => Rt.DetailsBtnRef;
+    private Ref<Element> _detailsSurfaceRef => Rt.DetailsSurfaceRef;
+    private Ref<Element> _cellLinesSurfaceRef => Rt.CellLinesSurfaceRef;
+    private Ref<Element> _ttftCellRef => Rt.TtftCellRef;
+    private Ref<Element> _speedCellRef => Rt.SpeedCellRef;
+    private Ref<Element> _outputCellRef => Rt.OutputCellRef;
+    private Ref<Element> _costCellRef => Rt.CostCellRef;
+    private Ref<Element> _ttftSurfaceRef => Rt.TtftSurfaceRef;
+    private Ref<Element> _speedSurfaceRef => Rt.SpeedSurfaceRef;
+    private Ref<Element> _outputSurfaceRef => Rt.OutputSurfaceRef;
+    private Ref<Element> _costSurfaceRef => Rt.CostSurfaceRef;
+    private Ref<Element> _sparklineSurfaceRef => Rt.SparklineSurfaceRef;
+    private Ref<Element> _breakdownSurfaceRef => Rt.BreakdownSurfaceRef;
+    private Ref<Element> _copyBtnRef => Rt.CopyBtnRef;
+    private Ref<Element> _copySurfaceRef => Rt.CopySurfaceRef;
+    private Ref<Element> _retryBtnRef => Rt.RetryBtnRef;
+    private Ref<Element> _errorTextRef => Rt.ErrorTextRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+
+    private GenerationStatsHeaderEngine _header => Rt.Header;
+    private GenerationStatsNumberEngine _ttft => Rt.Ttft;
+    private GenerationStatsNumberEngine _speed => Rt.Speed;
+    private GenerationStatsNumberEngine _output => Rt.Output;
+    private GenerationStatsNumberEngine _cost => Rt.Cost;
+    private GenerationStatsSparklineEngine _sparkline => Rt.Sparkline;
+    private GenerationStatsCellLinesEngine _cellLines => Rt.CellLines;
+    private GenerationStatsBreakdownEngine _breakdown => Rt.Breakdown;
+    private GenerationStatsDetailsButtonEngine _detailsBtn => Rt.DetailsBtn;
+    private GenerationStatsCopyIconEngine _copyIcon => Rt.CopyIcon;
+
     private TextEngine? _cellLabelEngine;
-    private readonly Dictionary<(string Text, float Size, float MaxW), TextLayout> _cellTextCache = new(24);
+    private Dictionary<(string Text, float Size, float MaxW), TextLayout> _cellTextCache => Rt.CellTextCache;
 
-    // Speed sampling & telemetry state
-    private readonly List<double> _samples = new(GenerationStatsFormat.MaxSpeedSamples);
-    private readonly List<string> _announcements = [];
+    private List<double> _samples => Rt.Samples;
+    private List<string> _announcements => Rt.Announcements;
 
-    // Cached delegates (zero per-build closures)
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
-    private readonly Action _onSimChanged;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureCardHead;
-    private readonly Action<DrawingSurfacePaintContext> _paintCardHead;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureInlineModel;
-    private readonly Action<DrawingSurfacePaintContext> _paintInlineModel;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureInlineStatus;
-    private readonly Action<DrawingSurfacePaintContext> _paintInlineStatus;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureDetailsBtn;
-    private readonly Action<DrawingSurfacePaintContext> _paintDetailsBtn;
-    private readonly Action<DrawingSurfacePaintContext> _paintCellLines;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureTtftCell;
-    private readonly Action<DrawingSurfacePaintContext> _paintTtftCell;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureSpeedCell;
-    private readonly Action<DrawingSurfacePaintContext> _paintSpeedCell;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureOutputCell;
-    private readonly Action<DrawingSurfacePaintContext> _paintOutputCell;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureCostCell;
-    private readonly Action<DrawingSurfacePaintContext> _paintCostCell;
-    private readonly Action<DrawingSurfacePaintContext> _paintSparkline;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureInlineTtft;
-    private readonly Action<DrawingSurfacePaintContext> _paintInlineTtft;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureInlineSpeed;
-    private readonly Action<DrawingSurfacePaintContext> _paintInlineSpeed;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureInlineOutput;
-    private readonly Action<DrawingSurfacePaintContext> _paintInlineOutput;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureInlineCost;
-    private readonly Action<DrawingSurfacePaintContext> _paintInlineCost;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureBreakdown;
-    private readonly Action<DrawingSurfacePaintContext> _paintBreakdown;
-    private readonly Action<DrawingSurfacePaintContext> _paintCopyIcon;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
+    private Action _onSimChanged => Rt.OnSimChanged;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureCardHead => Rt.MeasureCardHead;
+    private Action<DrawingSurfacePaintContext> _paintCardHead => Rt.PaintCardHead;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureInlineModel => Rt.MeasureInlineModel;
+    private Action<DrawingSurfacePaintContext> _paintInlineModel => Rt.PaintInlineModel;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureInlineStatus => Rt.MeasureInlineStatus;
+    private Action<DrawingSurfacePaintContext> _paintInlineStatus => Rt.PaintInlineStatus;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureDetailsBtn => Rt.MeasureDetailsBtn;
+    private Action<DrawingSurfacePaintContext> _paintDetailsBtn => Rt.PaintDetailsBtn;
+    private Action<DrawingSurfacePaintContext> _paintCellLines => Rt.PaintCellLines;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureTtftCell => Rt.MeasureTtftCell;
+    private Action<DrawingSurfacePaintContext> _paintTtftCell => Rt.PaintTtftCell;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureSpeedCell => Rt.MeasureSpeedCell;
+    private Action<DrawingSurfacePaintContext> _paintSpeedCell => Rt.PaintSpeedCell;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureOutputCell => Rt.MeasureOutputCell;
+    private Action<DrawingSurfacePaintContext> _paintOutputCell => Rt.PaintOutputCell;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureCostCell => Rt.MeasureCostCell;
+    private Action<DrawingSurfacePaintContext> _paintCostCell => Rt.PaintCostCell;
+    private Action<DrawingSurfacePaintContext> _paintSparkline => Rt.PaintSparkline;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureInlineTtft => Rt.MeasureInlineTtft;
+    private Action<DrawingSurfacePaintContext> _paintInlineTtft => Rt.PaintInlineTtft;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureInlineSpeed => Rt.MeasureInlineSpeed;
+    private Action<DrawingSurfacePaintContext> _paintInlineSpeed => Rt.PaintInlineSpeed;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureInlineOutput => Rt.MeasureInlineOutput;
+    private Action<DrawingSurfacePaintContext> _paintInlineOutput => Rt.PaintInlineOutput;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureInlineCost => Rt.MeasureInlineCost;
+    private Action<DrawingSurfacePaintContext> _paintInlineCost => Rt.PaintInlineCost;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureBreakdown => Rt.MeasureBreakdown;
+    private Action<DrawingSurfacePaintContext> _paintBreakdown => Rt.PaintBreakdown;
+    private Action<DrawingSurfacePaintContext> _paintCopyIcon => Rt.PaintCopyIcon;
 
     // Backing fields for public properties
     private GenerationStatus? _status;
@@ -177,42 +292,99 @@ public sealed partial class GenerationStats : Component
 
     public GenerationStats()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = HandleThemeChanged;
-        _onSimChanged = OnDataChanged;
+    }
 
-        _measureCardHead = ctx => _header.MeasureCardHead(ctx.AvailableWidth);
-        _paintCardHead = PaintCardHeadSurface;
-        _measureInlineModel = ctx => _header.MeasureInlineModel(ctx.TextEngine);
-        _paintInlineModel = PaintInlineModelSurface;
-        _measureInlineStatus = ctx => _header.MeasureInlineStatus(ctx.TextEngine);
-        _paintInlineStatus = PaintInlineStatusSurface;
-        _measureDetailsBtn = ctx => _detailsBtn.Measure(ctx.TextEngine);
-        _paintDetailsBtn = PaintDetailsBtnSurface;
-        _paintCellLines = PaintCellLinesSurface;
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not GenerationStats o) return false;
+        return _status == o._status
+            && _variant == o._variant
+            && ModelEquals(_model, o._model)
+            && _modelNameExplicit == o._modelNameExplicit
+            && string.Equals(_modelName, o._modelName, StringComparison.Ordinal)
+            && _startedAt == o._startedAt
+            && Equals(_usage, o._usage)
+            && Equals(_pricing, o._pricing)
+            && DoublesEqual(_speedSamples, o._speedSamples)
+            && string.Equals(_errorText, o._errorText, StringComparison.Ordinal)
+            && _allowsRetry == o._allowsRetry
+            && _isExpanded == o._isExpanded
+            && Equals(_note, o._note)
+            && _simulationExplicit == o._simulationExplicit
+            && (!_simulationExplicit || ReferenceEquals(_simulation, o._simulation))
+            && ReferenceEquals(_customLabels, o._customLabels)
+            && _autoPlay == o._autoPlay
+            && _isPaused == o._isPaused
+            && _motionLevelOverride == o._motionLevelOverride
+            && _containerWidthOverride == o._containerWidthOverride
+            && Equals(Clock, o.Clock)
+            && Equals(OnDetailsToggled, o.OnDetailsToggled)
+            && Equals(OnRetry, o.OnRetry)
+            && Equals(OnCopyJson, o.OnCopyJson)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+    }
 
-        _measureTtftCell = MeasureCardCell;
-        _paintTtftCell = PaintTtftCellSurface;
-        _measureSpeedCell = MeasureCardCell;
-        _paintSpeedCell = PaintSpeedCellSurface;
-        _measureOutputCell = MeasureCardCell;
-        _paintOutputCell = PaintOutputCellSurface;
-        _measureCostCell = MeasureCardCell;
-        _paintCostCell = PaintCostCellSurface;
-        _paintSparkline = PaintSparklineSurface;
+    protected override void AdoptProps(Component other)
+    {
+        var o = (GenerationStats)other;
+        Status = o._status;
+        Variant = o._variant;
+        if (!ModelEquals(_model, o._model)) Model = o._model;
+        if (o._modelNameExplicit) ModelName = o._modelName;
+        else { _modelName = "Claude Sonnet 4"; _modelNameExplicit = false; }
+        StartedAt = o._startedAt;
+        Usage = o._usage;
+        Pricing = o._pricing;
+        if (!DoublesEqual(_speedSamples, o._speedSamples)) SpeedSamples = o._speedSamples;
+        ErrorText = o._errorText;
+        AllowsRetry = o._allowsRetry;
+        IsExpanded = o._isExpanded;
+        Note = o._note;
+        if (o._simulationExplicit)
+        {
+            if (!_simulationExplicit || !ReferenceEquals(_simulation, o._simulation)) Simulation = o._simulation;
+        }
+        else if (_simulationExplicit)
+        {
+            _simulationExplicit = false;
+            _simulation = null;
+        }
+        if (!ReferenceEquals(_customLabels, o._customLabels)) Labels = o._customLabels;
+        AutoPlay = o._autoPlay;
+        IsPaused = o._isPaused;
+        MotionLevelOverride = o._motionLevelOverride;
+        ContainerWidthOverride = o._containerWidthOverride;
+        Clock = o.Clock;
+        OnDetailsToggled = o.OnDetailsToggled;
+        OnRetry = o.OnRetry;
+        OnCopyJson = o.OnCopyJson;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
 
-        _measureInlineTtft = ctx => MeasureInlineMetric(ctx.TextEngine, _ttft, EffectiveLabels.ToFirstToken);
-        _paintInlineTtft = ctx => PaintInlineMetric(ctx, _ttft, EffectiveLabels.ToFirstToken);
-        _measureInlineSpeed = ctx => MeasureInlineMetric(ctx.TextEngine, _speed, null);
-        _paintInlineSpeed = ctx => PaintInlineMetric(ctx, _speed, null);
-        _measureInlineOutput = ctx => MeasureInlineMetric(ctx.TextEngine, _output, EffectiveLabels.TokensUnit);
-        _paintInlineOutput = ctx => PaintInlineMetric(ctx, _output, EffectiveLabels.TokensUnit);
-        _measureInlineCost = ctx => MeasureInlineMetric(ctx.TextEngine, _cost, null);
-        _paintInlineCost = ctx => PaintInlineMetric(ctx, _cost, null);
+    private static bool ModelEquals(GenerationModel? a, GenerationModel? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return string.Equals(a.Name, b.Name, StringComparison.Ordinal)
+            && string.Equals(a.Provider, b.Provider, StringComparison.Ordinal)
+            && string.Equals(a.Id, b.Id, StringComparison.Ordinal)
+            && ReferenceEquals(a.Mark, b.Mark)
+            && a.MarkColor == b.MarkColor;
+    }
 
-        _measureBreakdown = ctx => _breakdown.Measure(ctx.TextEngine, ctx.AvailableWidth);
-        _paintBreakdown = PaintBreakdownSurface;
-        _paintCopyIcon = PaintCopyIconSurface;
+    private static bool DoublesEqual(IReadOnlyList<double>? a, IReadOnlyList<double>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (a[i] != b[i]) return false;
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------ Public API (100% backward-compatible + 1:1 TKCode.Arc)
@@ -246,7 +418,7 @@ public sealed partial class GenerationStats : Component
         {
             if (_variant == value) return;
             _variant = value;
-            _header.ResetStatusKey();
+            if (_rt is not null) _rt.Header.ResetStatusKey();
             if (IsMounted)
             {
                 Refresh(instant: true);
@@ -1171,7 +1343,7 @@ public sealed partial class GenerationStats : Component
         }
         _narrow = narrow;
         _compact = compact;
-        _cellLines.IsGrid = narrow;
+        if (_rt is not null) _rt.CellLines.IsGrid = narrow;
         if (IsMounted)
         {
             Refresh(instant: true);

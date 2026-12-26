@@ -1318,6 +1318,8 @@ public sealed partial class FunnelChart : Component
         || _tipPresence.IsAnimating
         || EffectiveFlowActive;
 
+    private Action? _onTickDelegate;
+
     private void EnsureLoop()
     {
         if (_loopTimer is not null || !IsMounted || Root?.Clock is not { } clock)
@@ -1326,7 +1328,8 @@ public sealed partial class FunnelChart : Component
         }
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        _loopTimer = clock.Schedule(FunnelMotionSpecs.FrameInterval, OnTick);
+        _onTickDelegate ??= OnTick;
+        _loopTimer = clock.Schedule(FunnelMotionSpecs.FrameInterval, _onTickDelegate);
     }
 
     private void StopLoop()
@@ -1380,7 +1383,8 @@ public sealed partial class FunnelChart : Component
 
         if (any && NeedsAnimationLoop() && Root?.Clock is { } nextClock)
         {
-            _loopTimer = nextClock.Schedule(FunnelMotionSpecs.FrameInterval, OnTick);
+            _onTickDelegate ??= OnTick;
+            _loopTimer = nextClock.Schedule(FunnelMotionSpecs.FrameInterval, _onTickDelegate);
         }
     }
 

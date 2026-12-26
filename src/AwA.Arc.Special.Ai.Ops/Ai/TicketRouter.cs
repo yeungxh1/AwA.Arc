@@ -49,30 +49,70 @@ public sealed partial class TicketRouter : Component
         public required List<RowSlotController> RowSlots { get; init; }
     }
 
-    // ---- Refs for zero-DOM-rebuild imperative updates ----
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _statusSurfaceRef = new();
-    private readonly Ref<Element> _pauseBtnRef = new();
-    private readonly Ref<Element> _pauseSurfaceRef = new();
-    private readonly Ref<Element> _stepBtnRef = new();
-    private readonly Ref<Element> _stageSurfaceRef = new();
-    private readonly Ref<Element> _stripSurfaceRef = new();
-    private readonly Ref<Element> _errorOverlayRef = new();
-    private readonly Ref<Element> _connectorSurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class RuntimeState
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> StatusSurfaceRef = new();
+        public readonly Ref<Element> PauseBtnRef = new();
+        public readonly Ref<Element> PauseSurfaceRef = new();
+        public readonly Ref<Element> StepBtnRef = new();
+        public readonly Ref<Element> StageSurfaceRef = new();
+        public readonly Ref<Element> StripSurfaceRef = new();
+        public readonly Ref<Element> ErrorOverlayRef = new();
+        public readonly Ref<Element> ConnectorSurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
 
-    // ---- Retained engines & caches ----
-    private readonly TicketRouterIconCache _iconCache = new();
-    private readonly TicketRouterStatusEngine _statusEngine = new();
-    private readonly TicketRouterPauseButtonEngine _pauseBtnEngine = new();
-    private readonly TicketRouterStageCardEngine _stageEngine = new();
-    private readonly TicketRouterStripEngine _stripEngine = new();
-    private readonly TicketRouterConnectorEngine _connectorEngine = new();
+        public readonly TicketRouterIconCache IconCache = new();
+        public readonly TicketRouterStatusEngine StatusEngine = new();
+        public readonly TicketRouterPauseButtonEngine PauseBtnEngine = new();
+        public readonly TicketRouterStageCardEngine StageEngine = new();
+        public readonly TicketRouterStripEngine StripEngine = new();
+        public readonly TicketRouterConnectorEngine ConnectorEngine = new();
 
-    private readonly List<LaneController> _laneControllers = [];
-    private readonly List<RoutedTicket> _history = [];
-    private readonly Dictionary<string, int> _turns = new(StringComparer.Ordinal);
-    private readonly List<string> _announcementHistory = [];
+        public readonly List<LaneController> LaneControllers = [];
+        public readonly List<RoutedTicket> History = [];
+        public readonly Dictionary<string, int> Turns = new(StringComparer.Ordinal);
+        public readonly List<string> AnnouncementHistory = [];
+
+        public readonly State<int> StructuralRevision = new(0);
+
+        public Action StepFrameAction = null!;
+        public Action<ArcThemeState> OnThemeChanged = null!;
+    }
+
+    private RuntimeState? _rt;
+    private RuntimeState Rt => _rt ??= CreateRuntime();
+
+    private RuntimeState CreateRuntime()
+    {
+        var rt = new RuntimeState();
+        rt.StepFrameAction = StepFrame;
+        rt.OnThemeChanged = OnThemeChanged;
+        return rt;
+    }
+
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
+    private Ref<Element> _pauseBtnRef => Rt.PauseBtnRef;
+    private Ref<Element> _pauseSurfaceRef => Rt.PauseSurfaceRef;
+    private Ref<Element> _stepBtnRef => Rt.StepBtnRef;
+    private Ref<Element> _stageSurfaceRef => Rt.StageSurfaceRef;
+    private Ref<Element> _stripSurfaceRef => Rt.StripSurfaceRef;
+    private Ref<Element> _errorOverlayRef => Rt.ErrorOverlayRef;
+    private Ref<Element> _connectorSurfaceRef => Rt.ConnectorSurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+
+    private TicketRouterIconCache _iconCache => Rt.IconCache;
+    private TicketRouterStatusEngine _statusEngine => Rt.StatusEngine;
+    private TicketRouterPauseButtonEngine _pauseBtnEngine => Rt.PauseBtnEngine;
+    private TicketRouterStageCardEngine _stageEngine => Rt.StageEngine;
+    private TicketRouterStripEngine _stripEngine => Rt.StripEngine;
+    private TicketRouterConnectorEngine _connectorEngine => Rt.ConnectorEngine;
+
+    private List<LaneController> _laneControllers => Rt.LaneControllers;
+    private List<RoutedTicket> _history => Rt.History;
+    private Dictionary<string, int> _turns => Rt.Turns;
+    private List<string> _announcementHistory => Rt.AnnouncementHistory;
 
     // ---- Backing fields for backward compat + simulation fallback ----
     private string _title = "Ticket routing";
@@ -89,7 +129,7 @@ public sealed partial class TicketRouter : Component
     private double _reviewThreshold = 0.70;
 
     // ---- Flow state (never stored in per-frame State<T>!) ----
-    private readonly State<int> _structuralRevision = new(0);
+    private State<int> _structuralRevision => Rt.StructuralRevision;
     private TicketRouterPhase _phase = TicketRouterPhase.Empty;
     private double _phaseTime;
     private int _nextIndex;
@@ -105,8 +145,8 @@ public sealed partial class TicketRouter : Component
     private int _buildCount;
 
     // ---- Unified UIClock animation loop ----
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
     private IDisposable? _animLoop;
     private TimeSpan _lastFrameTime;
     private bool _hasLastFrameTime;
@@ -115,8 +155,75 @@ public sealed partial class TicketRouter : Component
 
     public TicketRouter()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = OnThemeChanged;
+    }
+
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not TicketRouter o) return false;
+        return string.Equals(_title, o._title, StringComparison.Ordinal)
+            && _modelExplicit == o._modelExplicit
+            && string.Equals(_model, o._model, StringComparison.Ordinal)
+            && ReferenceEquals(ModelMark, o.ModelMark)
+            && ReferenceEquals(Lanes, o.Lanes)
+            && ReferenceEquals(Tickets, o.Tickets)
+            && ReferenceEquals(InitialRouted, o.InitialRouted)
+            && _simulationExplicit == o._simulationExplicit
+            && (!_simulationExplicit || TicketRouterSimulation.ContentEquals(_simulation, o._simulation))
+            && _reviewThreshold == o._reviewThreshold
+            && _autoPlay == o._autoPlay
+            && (!_pausedExplicit && !o._pausedExplicit ? true : (_pausedExplicit == o._pausedExplicit && _isPaused == o._isPaused))
+            && Loop == o.Loop
+            && _maxVisible == o._maxVisible
+            && _speed == o._speed
+            && ReferenceEquals(_labelsOverride, o._labelsOverride)
+            && ReferenceEquals(Classifier, o.Classifier)
+            && ReferenceEquals(Route, o.Route)
+            && LayoutModeOverride == o.LayoutModeOverride
+            && MotionLevelOverride == o.MotionLevelOverride
+            && Equals(OnTicketRouted, o.OnTicketRouted)
+            && Equals(OnReviewApproved, o.OnReviewApproved)
+            && Equals(OnReviewConfirmed, o.OnReviewConfirmed)
+            && Equals(OnClassificationFailed, o.OnClassificationFailed)
+            && Equals(OnPausedChanged, o.OnPausedChanged)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (TicketRouter)other;
+        _title = o._title;
+        _model = o._model;
+        _modelExplicit = o._modelExplicit;
+        ModelMark = o.ModelMark;
+        Lanes = o.Lanes;
+        Tickets = o.Tickets;
+        InitialRouted = o.InitialRouted;
+        _simulation = o._simulation;
+        _simulationExplicit = o._simulationExplicit;
+        _reviewThreshold = o._reviewThreshold;
+        AutoPlay = o._autoPlay;
+        if (o._pausedExplicit)
+        {
+            IsPaused = o._isPaused;
+        }
+        Loop = o.Loop;
+        _maxVisible = o._maxVisible;
+        _speed = o._speed;
+        _labelsOverride = o._labelsOverride;
+        Classifier = o.Classifier;
+        Route = o.Route;
+        LayoutModeOverride = o.LayoutModeOverride;
+        MotionLevelOverride = o.MotionLevelOverride;
+        OnTicketRouted = o.OnTicketRouted;
+        OnReviewApproved = o.OnReviewApproved;
+        OnReviewConfirmed = o.OnReviewConfirmed;
+        OnClassificationFailed = o.OnClassificationFailed;
+        OnPausedChanged = o.OnPausedChanged;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ---- Public API (100% backward compatible + 1:1 TKCode.Arc parity) ----
@@ -1506,11 +1613,11 @@ public sealed partial class TicketRouter : Component
 
         StepFlow(dt);
 
-        if (NeedsAnimationLoop())
+        if (_animLoop is null && NeedsAnimationLoop())
         {
             _animLoop = clock.Schedule(s_frameInterval, _stepFrameAction);
         }
-        else
+        else if (_animLoop is null)
         {
             _hasLastFrameTime = false;
         }

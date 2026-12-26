@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
@@ -105,12 +106,45 @@ internal sealed class TicketRouterStatusEngine
             TicketRouterTokens.MetaFontSize, FontWeight.Normal, tokens.TextSecondary);
     }
 
-    internal static float MeasureSingleLine(TextEngine? engine, string text, float fontSize, FontWeight weight)
+    private readonly record struct LineCacheKey(
+        string Text,
+        int FontSizeTenths,
+        FontWeight Weight,
+        int MaxWidthPx,
+        TextAlign Align,
+        bool Ellipsis);
+
+    [ThreadStatic] private static TextEngine? t_lineCacheEngine;
+    [ThreadStatic] private static Dictionary<LineCacheKey, TextLayout>? t_lineCache;
+
+    private static TextLayout GetCachedSingleLine(
+        TextEngine engine,
+        string text,
+        float fontSize,
+        FontWeight weight,
+        float maxWidth,
+        TextAlign align,
+        bool ellipsis)
     {
-        if (engine is null || string.IsNullOrEmpty(text))
+        var cache = t_lineCache;
+        if (cache is null || !ReferenceEquals(t_lineCacheEngine, engine))
         {
-            return text.Length * fontSize * 0.56f;
+            t_lineCacheEngine = engine;
+            cache = new Dictionary<LineCacheKey, TextLayout>(128);
+            t_lineCache = cache;
         }
+        else if (cache.Count > 512)
+        {
+            cache.Clear();
+        }
+
+        int widthPx = (int)MathF.Floor(MathF.Max(1f, maxWidth));
+        var key = new LineCacheKey(text, (int)MathF.Round(fontSize * 10f), weight, widthPx, align, ellipsis);
+        if (cache.TryGetValue(key, out var existing))
+        {
+            return existing;
+        }
+
         var para = new ParagraphStyle
         {
             TextStyle = new TextStyle
@@ -118,10 +152,25 @@ internal sealed class TicketRouterStatusEngine
                 FontFamilies = TicketRouterTokens.UiFonts,
                 FontSize = fontSize,
                 FontWeight = weight,
+                Color = Color.Black,
             },
             WhiteSpace = WhiteSpace.NoWrap,
+            Ellipsis = ellipsis ? "…" : null,
+            MaxLines = ellipsis ? 1 : 0,
+            TextAlign = align,
         };
-        var layout = engine.CreateLayout(text, para, 2000f);
+        var layout = engine.CreateLayout(text, para, widthPx);
+        cache[key] = layout;
+        return layout;
+    }
+
+    internal static float MeasureSingleLine(TextEngine? engine, string text, float fontSize, FontWeight weight)
+    {
+        if (engine is null || string.IsNullOrEmpty(text))
+        {
+            return text.Length * fontSize * 0.56f;
+        }
+        var layout = GetCachedSingleLine(engine, text, fontSize, weight, 2000f, TextAlign.Left, ellipsis: false);
         return layout.Width;
     }
 
@@ -141,21 +190,7 @@ internal sealed class TicketRouterStatusEngine
         {
             return;
         }
-        var para = new ParagraphStyle
-        {
-            TextStyle = new TextStyle
-            {
-                FontFamilies = TicketRouterTokens.UiFonts,
-                FontSize = fontSize,
-                FontWeight = weight,
-                Color = color,
-            },
-            WhiteSpace = WhiteSpace.NoWrap,
-            Ellipsis = "…",
-            MaxLines = 1,
-            TextAlign = align,
-        };
-        var layout = engine.CreateLayout(text, para, maxWidth);
+        var layout = GetCachedSingleLine(engine, text, fontSize, weight, maxWidth, align, ellipsis: true);
         float y = centerY - layout.Height * 0.5f;
         layout.Paint(dc, new Point(x, y), new Paint(color));
     }

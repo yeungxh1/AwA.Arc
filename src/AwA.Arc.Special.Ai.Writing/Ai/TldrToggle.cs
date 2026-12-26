@@ -48,44 +48,108 @@ public sealed partial class TldrToggle : Component
 
     private const int MaxJumpButtons = 7;
 
-    // Structural refs (0 DOM rebuilds across all interactions and animation frames)
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _controlsRef = new();
-    private readonly Ref<Element> _modeTrackRef = new();
-    private readonly Ref<Element> _modeGlideSurfaceRef = new();
-    private readonly Ref<Element>[] _modeBtnRefs = [new(), new(), new()];
-    private readonly Ref<Element> _lengthWrapRef = new();
-    private readonly Ref<Element> _lengthSurfaceRef = new();
-    private readonly Ref<Element> _bodyBoxRef = new();
-    private readonly Ref<Element> _bodySurfaceRef = new();
-    private readonly Ref<Element> _alertWrapRef = new();
-    private readonly Ref<Element> _alertTextSurfaceRef = new();
-    private readonly Ref<Element> _statusSurfaceRef = new();
-    private readonly Ref<Element> _reductionSurfaceRef = new();
-    private readonly Ref<Element> _stopBtnRef = new();
-    private readonly Ref<Element> _regenBtnRef = new();
-    private readonly Ref<Element> _copyBtnRef = new();
-    private readonly Ref<Element> _copySurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
-    private readonly Ref<Element>[] _jumpBtnRefs =
-    [
-        new(), new(), new(), new(), new(), new(), new(),
-    ];
+    private sealed class Runtime
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> ControlsRef = new();
+        public readonly Ref<Element> ModeTrackRef = new();
+        public readonly Ref<Element> ModeGlideSurfaceRef = new();
+        public readonly Ref<Element>[] ModeBtnRefs = [new(), new(), new()];
+        public readonly Ref<Element> LengthWrapRef = new();
+        public readonly Ref<Element> LengthSurfaceRef = new();
+        public readonly Ref<Element> BodyBoxRef = new();
+        public readonly Ref<Element> BodySurfaceRef = new();
+        public readonly Ref<Element> AlertWrapRef = new();
+        public readonly Ref<Element> AlertTextSurfaceRef = new();
+        public readonly Ref<Element> StatusSurfaceRef = new();
+        public readonly Ref<Element> ReductionSurfaceRef = new();
+        public readonly Ref<Element> StopBtnRef = new();
+        public readonly Ref<Element> RegenBtnRef = new();
+        public readonly Ref<Element> CopyBtnRef = new();
+        public readonly Ref<Element> CopySurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
+        public readonly Ref<Element>[] JumpBtnRefs = [new(), new(), new(), new(), new(), new(), new()];
+
+        public readonly TldrToggleModeGlideEngine ModeGlide = new();
+        public readonly TldrToggleLengthEngine LengthEngine = new();
+        public readonly TldrToggleBodyEngine BodyEngine = new();
+        public readonly TldrToggleStatusEngine StatusEngine = new();
+        public readonly TldrToggleReductionEngine ReductionEngine = new();
+        public readonly TldrToggleCopyEngine CopyEngine = new();
+        public readonly TldrToggleAlertTextEngine AlertTextEngine = new();
+
+        public readonly Dictionary<(TldrMode Mode, int Length), TldrToggleResult> Cache = [];
+        public readonly StringBuilder StreamSummary = new();
+        public readonly List<(string? SourceId, StringBuilder Text)> StreamPoints = [];
+        public readonly List<TldrStreamEvent> DrainBuffer = new(16);
+
+        public readonly Action OnFrameTickAction;
+        public readonly Action<DrawingSurfacePaintContext> PaintLength;
+        public readonly Action<DrawingSurfacePaintContext> PaintBody;
+        public readonly Action<DrawingSurfacePaintContext> PaintAlertText;
+        public readonly Action<DrawingSurfacePaintContext> PaintStatus;
+        public readonly Action<DrawingSurfacePaintContext> PaintReduction;
+        public readonly Action<DrawingSurfacePaintContext> PaintCopy;
+
+        public Runtime(TldrToggle owner)
+        {
+            OnFrameTickAction = owner.OnFrameTick;
+            PaintLength = ctx => LengthEngine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), owner.Root?.TextEngine);
+            PaintBody = ctx =>
+            {
+                var tokens = ArcThemeManager.PeekTokens();
+                BodyEngine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), tokens, owner.Root?.TextEngine, owner.EffectiveMotionLevel);
+                if (BodyEngine.RowBoundsDirty)
+                {
+                    BodyEngine.RowBoundsDirty = false;
+                    owner.SyncJumpButtons();
+                }
+            };
+            PaintAlertText = ctx => AlertTextEngine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), owner.Root?.TextEngine);
+            PaintStatus = ctx => StatusEngine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), owner.Root?.TextEngine, owner.EffectiveMotionLevel);
+            PaintReduction = ctx => ReductionEngine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), owner.Root?.TextEngine);
+            PaintCopy = ctx => CopyEngine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), owner.Root?.TextEngine);
+        }
+    }
+
+    private Runtime? _rt;
+    private Runtime Rt => _rt ??= new Runtime(this);
+
+    // Structural refs (lazily allocated so discarded parent-rebuild carriers allocate zero refs/engines)
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _controlsRef => Rt.ControlsRef;
+    private Ref<Element> _modeTrackRef => Rt.ModeTrackRef;
+    private Ref<Element> _modeGlideSurfaceRef => Rt.ModeGlideSurfaceRef;
+    private Ref<Element>[] _modeBtnRefs => Rt.ModeBtnRefs;
+    private Ref<Element> _lengthWrapRef => Rt.LengthWrapRef;
+    private Ref<Element> _lengthSurfaceRef => Rt.LengthSurfaceRef;
+    private Ref<Element> _bodyBoxRef => Rt.BodyBoxRef;
+    private Ref<Element> _bodySurfaceRef => Rt.BodySurfaceRef;
+    private Ref<Element> _alertWrapRef => Rt.AlertWrapRef;
+    private Ref<Element> _alertTextSurfaceRef => Rt.AlertTextSurfaceRef;
+    private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
+    private Ref<Element> _reductionSurfaceRef => Rt.ReductionSurfaceRef;
+    private Ref<Element> _stopBtnRef => Rt.StopBtnRef;
+    private Ref<Element> _regenBtnRef => Rt.RegenBtnRef;
+    private Ref<Element> _copyBtnRef => Rt.CopyBtnRef;
+    private Ref<Element> _copySurfaceRef => Rt.CopySurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+    private Ref<Element>[] _jumpBtnRefs => Rt.JumpBtnRefs;
 
     // Retained visual engines
-    private readonly TldrToggleModeGlideEngine _modeGlide = new();
-    private readonly TldrToggleLengthEngine _lengthEngine = new();
-    private readonly TldrToggleBodyEngine _bodyEngine = new();
-    private readonly TldrToggleStatusEngine _statusEngine = new();
-    private readonly TldrToggleReductionEngine _reductionEngine = new();
-    private readonly TldrToggleCopyEngine _copyEngine = new();
-    private readonly TldrToggleAlertTextEngine _alertTextEngine = new();
+    private TldrToggleModeGlideEngine _modeGlide => Rt.ModeGlide;
+    private TldrToggleLengthEngine _lengthEngine => Rt.LengthEngine;
+    private TldrToggleBodyEngine _bodyEngine => Rt.BodyEngine;
+    private TldrToggleStatusEngine _statusEngine => Rt.StatusEngine;
+    private TldrToggleReductionEngine _reductionEngine => Rt.ReductionEngine;
+    private TldrToggleCopyEngine _copyEngine => Rt.CopyEngine;
+    private TldrToggleAlertTextEngine _alertTextEngine => Rt.AlertTextEngine;
 
     // Runtime state (no State<T> fields -> strictly 0 per-frame DOM rebuilds)
-    private readonly Dictionary<(TldrMode Mode, int Length), TldrToggleResult> _cache = [];
-    private readonly StringBuilder _streamSummary = new();
-    private readonly List<(string? SourceId, StringBuilder Text)> _streamPoints = [];
-    private readonly List<TldrStreamEvent> _drainBuffer = new(16);
+    private Dictionary<(TldrMode Mode, int Length), TldrToggleResult> _cache => Rt.Cache;
+    private StringBuilder _streamSummary => Rt.StreamSummary;
+    private List<(string? SourceId, StringBuilder Text)> _streamPoints => Rt.StreamPoints;
+    private List<TldrStreamEvent> _drainBuffer => Rt.DrainBuffer;
 
     private TldrMode _mode = TldrMode.Full;
     private int _length = TldrToggleToken.DefaultLength;
@@ -588,11 +652,7 @@ public sealed partial class TldrToggle : Component
             Children = [modeGlideSurface, modeButtons],
         };
 
-        var lengthSurface = new DrawingSurface(ctx => _lengthEngine.Paint(
-            ctx.DrawingContext,
-            new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
-            Root?.TextEngine))
+        var lengthSurface = new DrawingSurface(Rt.PaintLength)
         {
             Ref = _lengthSurfaceRef,
             Class = "h-[36px] w-full cursor-pointer select-none",
@@ -624,21 +684,7 @@ public sealed partial class TldrToggle : Component
         };
 
         // 3. Body box: spring-interpolated height container + retained DrawingSurface + pre-allocated jump buttons + error alert
-        var bodySurface = new DrawingSurface(ctx =>
-        {
-            var tokens = ArcThemeManager.PeekTokens();
-            _bodyEngine.Paint(
-                ctx.DrawingContext,
-                new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-                tokens,
-                Root?.TextEngine,
-                EffectiveMotionLevel);
-            if (_bodyEngine.RowBoundsDirty)
-            {
-                _bodyEngine.RowBoundsDirty = false;
-                SyncJumpButtons();
-            }
-        })
+        var bodySurface = new DrawingSurface(Rt.PaintBody)
         {
             Ref = _bodySurfaceRef,
             Class = "h-full w-full",
@@ -676,11 +722,7 @@ public sealed partial class TldrToggle : Component
         }
 
         // Failure alert overlay (shown imperatively when Phase == Failed)
-        var alertMsgSurface = new DrawingSurface(ctx => _alertTextEngine.Paint(
-            ctx.DrawingContext,
-            new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
-            Root?.TextEngine))
+        var alertMsgSurface = new DrawingSurface(Rt.PaintAlertText)
         {
             Ref = _alertTextSurfaceRef,
             Class = "min-h-[20px] flex-1",
@@ -722,12 +764,7 @@ public sealed partial class TldrToggle : Component
         bodyBox.Attributes["data-slot"] = "arc-tldr-toggle-body";
 
         // 4. Footer: status surface + reduction pill + model credit + actions (Stop / Regenerate / Copy)
-        var statusSurface = new DrawingSurface(ctx => _statusEngine.Paint(
-            ctx.DrawingContext,
-            new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
-            Root?.TextEngine,
-            EffectiveMotionLevel))
+        var statusSurface = new DrawingSurface(Rt.PaintStatus)
         {
             Ref = _statusSurfaceRef,
             Class = "h-[24px] w-[124px] shrink-0",
@@ -735,11 +772,7 @@ public sealed partial class TldrToggle : Component
             AriaLabel = labels.FullArticle,
         };
 
-        var reductionSurface = new DrawingSurface(ctx => _reductionEngine.Paint(
-            ctx.DrawingContext,
-            new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
-            Root?.TextEngine))
+        var reductionSurface = new DrawingSurface(Rt.PaintReduction)
         {
             Ref = _reductionSurfaceRef,
             Class = "h-[24px] w-[148px] shrink-0",
@@ -790,11 +823,7 @@ public sealed partial class TldrToggle : Component
         regenBtn.Attributes["title"] = labels.Regenerate;
         regenBtn.Attributes["data-slot"] = "arc-tldr-toggle-regenerate";
 
-        var copySurface = new DrawingSurface(ctx => _copyEngine.Paint(
-            ctx.DrawingContext,
-            new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
-            Root?.TextEngine))
+        var copySurface = new DrawingSurface(Rt.PaintCopy)
         {
             Ref = _copySurfaceRef,
             Class = "h-[20px] w-[66px]",
@@ -1558,7 +1587,7 @@ public sealed partial class TldrToggle : Component
 
         _lastTick = clock.Now;
         _hasLastTick = true;
-        _frameTimer = clock.Schedule(s_frameInterval, OnFrameTick);
+        _frameTimer = clock.Schedule(s_frameInterval, Rt.OnFrameTickAction);
     }
 
     private void StopLoop()
@@ -1583,9 +1612,9 @@ public sealed partial class TldrToggle : Component
 
         StepAll(dt);
 
-        if (NeedsAnimationLoop())
+        if (NeedsAnimationLoop() && _frameTimer is null)
         {
-            _frameTimer = clock.Schedule(s_frameInterval, OnFrameTick);
+            _frameTimer = clock.Schedule(s_frameInterval, Rt.OnFrameTickAction);
         }
     }
 

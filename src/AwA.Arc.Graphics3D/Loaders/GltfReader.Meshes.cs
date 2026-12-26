@@ -152,29 +152,64 @@ internal sealed partial class GltfReader
         }
 
         var mode = GetInt(primitive, "mode", ModeTriangles);
-        int[]? indices = null;
         if (GetIntOrNull(primitive, "indices") is { } indexAccessor)
         {
-            indices = ToInts(ReadAccessor(indexAccessor));
-            foreach (var i in indices)
+            var indexData = ReadAccessor(indexAccessor);
+            if (mode is not (ModeLineLoop or ModeTriangleStrip or ModeTriangleFan)
+                && indexData.ComponentType == TypeUShort
+                && vertexCount <= ushort.MaxValue)
             {
-                if ((uint)i >= (uint)vertexCount)
+                var src = MemoryMarshal.Cast<byte, ushort>(indexData.Bytes.Span);
+                var count16 = indexData.Count * indexData.Components;
+                var u16 = new ushort[count16];
+                for (var idx = 0; idx < count16; idx++)
                 {
-                    throw new InvalidDataException($"Mesh '{meshName}' has an index outside its vertices.");
+                    var v = src[idx];
+                    if ((uint)v >= (uint)vertexCount)
+                    {
+                        throw new InvalidDataException($"Mesh '{meshName}' has an index outside its vertices.");
+                    }
+                    u16[idx] = v;
+                }
+                geometry.SetIndex(u16);
+            }
+            else
+            {
+                var indices = ToInts(indexData);
+                foreach (var i in indices)
+                {
+                    if ((uint)i >= (uint)vertexCount)
+                    {
+                        throw new InvalidDataException($"Mesh '{meshName}' has an index outside its vertices.");
+                    }
+                }
+
+                indices = mode switch
+                {
+                    ModeLineLoop => CloseLoop(indices, vertexCount),
+                    ModeTriangleStrip => StripToList(indices, vertexCount),
+                    ModeTriangleFan => FanToList(indices, vertexCount),
+                    _ => indices,
+                };
+                if (indices is not null)
+                {
+                    geometry.SetIndex(indices, vertexCount);
                 }
             }
         }
-
-        indices = mode switch
+        else if (mode is ModeLineLoop or ModeTriangleStrip or ModeTriangleFan)
         {
-            ModeLineLoop => CloseLoop(indices, vertexCount),
-            ModeTriangleStrip => StripToList(indices, vertexCount),
-            ModeTriangleFan => FanToList(indices, vertexCount),
-            _ => indices,
-        };
-        if (indices is not null)
-        {
-            geometry.SetIndex(indices, vertexCount);
+            var indices = mode switch
+            {
+                ModeLineLoop => CloseLoop(null, vertexCount),
+                ModeTriangleStrip => StripToList(null, vertexCount),
+                ModeTriangleFan => FanToList(null, vertexCount),
+                _ => null,
+            };
+            if (indices is not null)
+            {
+                geometry.SetIndex(indices, vertexCount);
+            }
         }
 
         var targets = Elements(primitive, "targets");

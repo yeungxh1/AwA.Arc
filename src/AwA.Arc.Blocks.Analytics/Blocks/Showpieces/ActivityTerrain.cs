@@ -87,19 +87,19 @@ public sealed partial class ActivityTerrain : Component
     private readonly State<string> _announcement = new("");
 
     private readonly Ref<Element> _surfaceRef = new();
-    private readonly ShowpieceCanvasText _text = new();
-    private readonly ShowpieceOrbitCamera _camera;
-    private readonly ActivityTerrainSummaryData _summary = new();
+    private ShowpieceCanvasText _text = null!;
+    private ShowpieceOrbitCamera _camera = null!;
+    private ActivityTerrainSummaryData _summary = null!;
 
-    private readonly ShowpieceSpringChannel[] _height = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
-    private readonly ShowpieceSpringChannel[] _colorL = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
-    private readonly ShowpieceSpringChannel[] _colorA = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
-    private readonly ShowpieceSpringChannel[] _colorB = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
-    private readonly ShowpieceSpringChannel[] _lift = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
-    private readonly ShowpieceSpringChannel[] _dim = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
-    private readonly double[] _delay = new double[ActivityTerrainMath.Cells];
-    private readonly double[] _pendingHeight = new double[ActivityTerrainMath.Cells];
-    private readonly ActivityTerrainOklab[] _pendingColor = new ActivityTerrainOklab[ActivityTerrainMath.Cells];
+    private ShowpieceSpringChannel[] _height = null!;
+    private ShowpieceSpringChannel[] _colorL = null!;
+    private ShowpieceSpringChannel[] _colorA = null!;
+    private ShowpieceSpringChannel[] _colorB = null!;
+    private ShowpieceSpringChannel[] _lift = null!;
+    private ShowpieceSpringChannel[] _dim = null!;
+    private double[] _delay = null!;
+    private double[] _pendingHeight = null!;
+    private ActivityTerrainOklab[] _pendingColor = null!;
     private SpringSpec _pendingSpring = ActivityTerrainMath.BarSpring;
 
     private ShowpieceSpringChannel _fitScale = new(1, 1e-4, 1e-3);
@@ -124,12 +124,12 @@ public sealed partial class ActivityTerrain : Component
     private double _cardFmtDayMax = 1;
 
     // Projected scene buffers
-    private readonly ShowpiecePoint[] _corners = new ShowpiecePoint[ActivityTerrainMath.Cells * 8];
-    private readonly byte[] _mask = new byte[ActivityTerrainMath.Cells];
-    private readonly bool[] _visible = new bool[ActivityTerrainMath.Cells];
-    private readonly int[] _order = new int[ActivityTerrainMath.Cells];
-    private readonly double[] _orderKeys = new double[ActivityTerrainMath.Cells];
-    private readonly ShowpiecePoint[] _floor = new ShowpiecePoint[4];
+    private ShowpiecePoint[] _corners = null!;
+    private byte[] _mask = null!;
+    private bool[] _visible = null!;
+    private int[] _order = null!;
+    private double[] _orderKeys = null!;
+    private ShowpiecePoint[] _floor = null!;
     private double _sortX = double.NaN;
     private double _sortZ = double.NaN;
     private Color _cachedThemeSurface;
@@ -145,11 +145,80 @@ public sealed partial class ActivityTerrain : Component
     private float _terrainCacheW, _terrainCacheH;
     private Color _terrainCacheSurface, _terrainCacheAccent;
     private bool _anyBarMoving;
-    private readonly Color[] _barTopColor = new Color[ActivityTerrainMath.Cells];
-    private readonly Color[] _barLeftColor = new Color[ActivityTerrainMath.Cells];
-    private readonly Color[] _barRightColor = new Color[ActivityTerrainMath.Cells];
+    private Color[] _barTopColor = null!;
+    private Color[] _barLeftColor = null!;
+    private Color[] _barRightColor = null!;
     private bool _barColorsDirty = true;
     private bool _barSideColorsValid;
+
+    // Per-bar cached owned VectorPaths while camera is stationary (avoids ~500 VectorPath allocs/frame during hover!)
+    private VectorPath?[] _barSideXPaths = null!;
+    private VectorPath?[] _barSideZPaths = null!;
+    private VectorPath?[] _barTopPaths = null!;
+    private double[] _barCachedHeight = null!;
+    private double[] _barCachedLift = null!;
+    private byte[] _barCachedMask = null!;
+    private int[] _barPathGen = null!;
+    private int _barPathsValidGen;
+    private (double Yaw, double Pitch, double Dist, double Tx, double Ty, double Tz, double FitScale, double FitX, double FitY, float W, float H) _barPathsViewKey;
+    private PathBuilder _ownedQuadPb = null!;
+    private bool _runtimeInitialized;
+
+    private void EnsureRuntime()
+    {
+        if (_runtimeInitialized) return;
+        _runtimeInitialized = true;
+        _text = new ShowpieceCanvasText();
+        _summary = new ActivityTerrainSummaryData();
+        _height = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
+        _colorL = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
+        _colorA = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
+        _colorB = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
+        _lift = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
+        _dim = new ShowpieceSpringChannel[ActivityTerrainMath.Cells];
+        _delay = new double[ActivityTerrainMath.Cells];
+        _pendingHeight = new double[ActivityTerrainMath.Cells];
+        _pendingColor = new ActivityTerrainOklab[ActivityTerrainMath.Cells];
+        _corners = new ShowpiecePoint[ActivityTerrainMath.Cells * 8];
+        _mask = new byte[ActivityTerrainMath.Cells];
+        _visible = new bool[ActivityTerrainMath.Cells];
+        _order = new int[ActivityTerrainMath.Cells];
+        _orderKeys = new double[ActivityTerrainMath.Cells];
+        _floor = new ShowpiecePoint[4];
+        _barTopColor = new Color[ActivityTerrainMath.Cells];
+        _barLeftColor = new Color[ActivityTerrainMath.Cells];
+        _barRightColor = new Color[ActivityTerrainMath.Cells];
+        _barSideXPaths = new VectorPath?[ActivityTerrainMath.Cells];
+        _barSideZPaths = new VectorPath?[ActivityTerrainMath.Cells];
+        _barTopPaths = new VectorPath?[ActivityTerrainMath.Cells];
+        _barCachedHeight = new double[ActivityTerrainMath.Cells];
+        _barCachedLift = new double[ActivityTerrainMath.Cells];
+        _barCachedMask = new byte[ActivityTerrainMath.Cells];
+        _barPathGen = new int[ActivityTerrainMath.Cells];
+        _ownedQuadPb = new PathBuilder();
+
+        for (int i = 0; i < ActivityTerrainMath.Cells; i++)
+        {
+            _height[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
+            _colorL[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
+            _colorA[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
+            _colorB[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
+            _lift[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
+            _dim[i] = new ShowpieceSpringChannel(0, 1e-3, 1e-2);
+            _order[i] = i;
+        }
+
+        _camera = new ShowpieceOrbitCamera
+        {
+            PitchMin = ActivityTerrainMath.Radians(ActivityTerrainMath.PitchMinDegrees),
+            PitchMax = ActivityTerrainMath.Radians(ActivityTerrainMath.PitchMaxDegrees),
+            ZoomMin = ActivityTerrainMath.ZoomMin,
+            ZoomMax = ActivityTerrainMath.ZoomMax,
+            HasPitchInertia = true,
+            RestPose = ActivityTerrainMath.RestPose(ActivityTerrainViewMode.Perspective, false),
+        };
+        _camera.JumpTo(_camera.RestPose);
+    }
 
     // Interaction state
     private bool _dataInitialized;
@@ -200,7 +269,7 @@ public sealed partial class ActivityTerrain : Component
 
     public string ActiveViewMode => _viewMode.Peek();
     public string ActiveMetricId => _metricId?.Peek() ?? "";
-    public double ActiveOrbitDeg => _camera.Yaw * 180.0 / Math.PI;
+    public double ActiveOrbitDeg => _runtimeInitialized ? _camera.Yaw * 180.0 / Math.PI : (ActivityTerrainMath.RestPose(ActivityTerrainViewMode.Perspective, false).Yaw ?? 0.0) * 180.0 / Math.PI;
     public int ActiveDayIndex => _focused?.Day ?? _highlighted?.Day ?? 2;
     public int ActiveHourIndex => _focused?.Hour ?? _highlighted?.Hour ?? 14;
 
@@ -210,27 +279,6 @@ public sealed partial class ActivityTerrain : Component
 
     public ActivityTerrain()
     {
-        for (int i = 0; i < ActivityTerrainMath.Cells; i++)
-        {
-            _height[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
-            _colorL[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
-            _colorA[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
-            _colorB[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
-            _lift[i] = new ShowpieceSpringChannel(0, 1e-4, 1e-3);
-            _dim[i] = new ShowpieceSpringChannel(0, 1e-3, 1e-2);
-            _order[i] = i;
-        }
-
-        _camera = new ShowpieceOrbitCamera
-        {
-            PitchMin = ActivityTerrainMath.Radians(ActivityTerrainMath.PitchMinDegrees),
-            PitchMax = ActivityTerrainMath.Radians(ActivityTerrainMath.PitchMaxDegrees),
-            ZoomMin = ActivityTerrainMath.ZoomMin,
-            ZoomMax = ActivityTerrainMath.ZoomMax,
-            HasPitchInertia = true,
-            RestPose = ActivityTerrainMath.RestPose(ActivityTerrainViewMode.Perspective, false),
-        };
-        _camera.JumpTo(_camera.RestPose);
     }
 
     private static bool IsTopMode(string? mode) =>
@@ -240,6 +288,7 @@ public sealed partial class ActivityTerrain : Component
     /// <summary>Smoothly springs the 3D terrain camera azimuth to <paramref name="degrees"/>.</summary>
     public void SetOrbit(double degrees)
     {
+        EnsureRuntime();
         _camera.MotionLevel = EffectiveMotionLevel;
         _camera.AnimateTo(new ShowpieceOrbitPose { Yaw = ActivityTerrainMath.Radians(degrees) }, ShowpieceSprings.OrbitStep, shortestYaw: false);
         SyncResetButton();
@@ -249,6 +298,7 @@ public sealed partial class ActivityTerrain : Component
     /// <summary>Switches between <c>"perspective"</c> (or <c>"3d"</c>) and <c>"top"</c> (or <c>"heatmap"</c>).</summary>
     public void SetViewMode(string mode)
     {
+        EnsureRuntime();
         bool top = IsTopMode(mode);
         string norm = top ? "top" : "perspective";
         if (string.Equals(_viewMode.Peek(), norm, StringComparison.Ordinal)) return;
@@ -295,6 +345,7 @@ public sealed partial class ActivityTerrain : Component
     /// <summary>Switches the active metric and triggers the diagonal wave bar morph.</summary>
     public void SetMetric(string metricId)
     {
+        EnsureRuntime();
         if (string.IsNullOrEmpty(metricId) || string.Equals(ActiveMetricId, metricId, StringComparison.Ordinal)) return;
         if (_metricId is null) _metricId = new(metricId);
         else _metricId.Value = metricId;
@@ -305,6 +356,7 @@ public sealed partial class ActivityTerrain : Component
     /// <summary>Replaces the active dataset dynamically (live updates demo) with wave morphing.</summary>
     public void RefreshData()
     {
+        EnsureRuntime();
         _dataVersion++;
         LoadActiveMetric(animate: true, intro: false);
     }
@@ -312,6 +364,7 @@ public sealed partial class ActivityTerrain : Component
     /// <summary>Replays the official camera swoop-in &amp; diagonal bar rise intro.</summary>
     public void ReplayIntro()
     {
+        EnsureRuntime();
         _introPending = false;
         LoadActiveMetric(animate: true, intro: true);
     }
@@ -319,6 +372,7 @@ public sealed partial class ActivityTerrain : Component
     /// <summary>Flies the camera to the specified cell (day 0..6, hour 0..23).</summary>
     public void SelectCell(int day, int hour, bool flyTo = true)
     {
+        EnsureRuntime();
         var cell = new ActivityTerrainCell(Math.Clamp(day, 0, 6), Math.Clamp(hour, 0, 23));
         if (_focused == cell && flyTo)
         {
@@ -350,6 +404,7 @@ public sealed partial class ActivityTerrain : Component
     /// <summary>Returns from a focused bar back to the whole week (keeping yaw/pitch).</summary>
     public void ShowWeek()
     {
+        EnsureRuntime();
         _focused = null;
         SyncFocusedPeak();
         RetargetHighlight();
@@ -366,6 +421,7 @@ public sealed partial class ActivityTerrain : Component
     /// <summary>Resets yaw, pitch, zoom, and target to the rest pose of the current view mode.</summary>
     public void ResetView()
     {
+        EnsureRuntime();
         _focused = null;
         _highlighted = null;
         SyncFocusedPeak();
@@ -380,6 +436,7 @@ public sealed partial class ActivityTerrain : Component
     protected override void OnMount()
     {
         base.OnMount();
+        EnsureRuntime();
         if (IsTopMode(InitialViewMode))
         {
             _viewMode.Value = "top";
@@ -1028,6 +1085,17 @@ public sealed partial class ActivityTerrain : Component
         }
         else
         {
+            bool cameraMoving = _dragging || _camera.IsMoving || _fitScale.IsMoving || _fitX.IsMoving || _fitY.IsMoving;
+            if (!cameraMoving)
+            {
+                var viewKey = (view.Yaw, view.Pitch, view.Distance, view.Target.X, view.Target.Y, view.Target.Z, _fitScale.Value, _fitX.Value, _fitY.Value, bounds.Width, bounds.Height);
+                if (viewKey != _barPathsViewKey)
+                {
+                    _barPathsViewKey = viewKey;
+                    _barPathsValidGen++;
+                }
+            }
+
             var (sin, cos) = Math.SinCos(view.Yaw);
             bool minusXLeft = -cos < 0;
             bool plusXLeft = cos < 0;
@@ -1052,9 +1120,75 @@ public sealed partial class ActivityTerrain : Component
                     FillFloorQuad(dc, view, shadowColor, cx - half, cx + half, cz - half, cz + half, false);
                 }
 
+                double barH = _height[i].Value;
+                double barL = _lift[i].Value;
+                bool useCache = !cameraMoving;
+                if (useCache)
+                {
+                    if (_barPathGen[i] != _barPathsValidGen || _barCachedHeight[i] != barH || _barCachedLift[i] != barL || _barCachedMask[i] != mask)
+                    {
+                        _barPathGen[i] = _barPathsValidGen;
+                        _barCachedHeight[i] = barH;
+                        _barCachedLift[i] = barL;
+                        _barCachedMask[i] = mask;
+                        if (barH > 0.004)
+                        {
+                            _barSideXPaths[i] = (mask & MaskMinusX) != 0 ? BuildOwnedExpandedFace(b, s_faceMinusX)
+                                : (mask & MaskPlusX) != 0 ? BuildOwnedExpandedFace(b, s_facePlusX) : null;
+                            _barSideZPaths[i] = (mask & MaskMinusZ) != 0 ? BuildOwnedExpandedFace(b, s_faceMinusZ)
+                                : (mask & MaskPlusZ) != 0 ? BuildOwnedExpandedFace(b, s_facePlusZ) : null;
+                        }
+                        else
+                        {
+                            _barSideXPaths[i] = null;
+                            _barSideZPaths[i] = null;
+                        }
+                        _barTopPaths[i] = ((mask & MaskTop) != 0 || i == highlightedIdx) ? BuildOwnedFacePath(b, s_faceTop) : null;
+                    }
+                    else if (i == highlightedIdx && _barTopPaths[i] is null)
+                    {
+                        _barTopPaths[i] = BuildOwnedFacePath(b, s_faceTop);
+                    }
+
+                    if (_barSideXPaths[i] is { } sxp)
+                    {
+                        Color col = (mask & MaskMinusX) != 0
+                            ? (minusXLeft ? _barLeftColor[i] : _barRightColor[i])
+                            : (plusXLeft ? _barLeftColor[i] : _barRightColor[i]);
+                        dc.FillPath(sxp, col);
+                    }
+                    if (_barSideZPaths[i] is { } szp)
+                    {
+                        Color col = (mask & MaskMinusZ) != 0
+                            ? (minusZLeft ? _barLeftColor[i] : _barRightColor[i])
+                            : (plusZLeft ? _barLeftColor[i] : _barRightColor[i]);
+                        dc.FillPath(szp, col);
+                    }
+                    if ((mask & MaskTop) != 0)
+                    {
+                        var topPath = _barTopPaths[i]!;
+                        var topColor = _barTopColor[i];
+                        if (i == highlightedIdx)
+                        {
+                            highlightedTopPath = topPath;
+                            dc.FillPath(topPath, topColor);
+                            dc.StrokePath(topPath, outlineColor, ShowpieceCanvasText.StrokeRound125);
+                        }
+                        else
+                        {
+                            dc.FillPath(topPath, topColor);
+                        }
+                    }
+                    else if (i == highlightedIdx)
+                    {
+                        highlightedTopPath = _barTopPaths[i];
+                    }
+                    continue;
+                }
+
                 // Skip degenerate 0-height side quads (e.g. flat/incidents cells & Top View morphs).
                 // For non-zero bars, inflate side quads by 0.28px so adjacent faces meet cleanly with ZERO StrokePath seam calls!
-                if (_height[i].Value > 0.004)
+                if (barH > 0.004)
                 {
                     if ((mask & MaskMinusX) != 0)
                     {
@@ -1332,6 +1466,35 @@ public sealed partial class ActivityTerrain : Component
         return new Point(x + dx * inv, y + dy * inv);
     }
 
+    private VectorPath BuildOwnedExpandedFace(int b, int[] face)
+    {
+        var p0 = _corners[b + face[0]];
+        var p1 = _corners[b + face[1]];
+        var p2 = _corners[b + face[2]];
+        var p3 = _corners[b + face[3]];
+        float cx = (float)((p0.X + p1.X + p2.X + p3.X) * 0.25);
+        float cy = (float)((p0.Y + p1.Y + p2.Y + p3.Y) * 0.25);
+        const float expand = 0.28f;
+        _ownedQuadPb.Clear();
+        _ownedQuadPb.MoveTo(ExpandCorner((float)p0.X, (float)p0.Y, cx, cy, expand));
+        _ownedQuadPb.LineTo(ExpandCorner((float)p1.X, (float)p1.Y, cx, cy, expand));
+        _ownedQuadPb.LineTo(ExpandCorner((float)p2.X, (float)p2.Y, cx, cy, expand));
+        _ownedQuadPb.LineTo(ExpandCorner((float)p3.X, (float)p3.Y, cx, cy, expand));
+        _ownedQuadPb.Close();
+        return _ownedQuadPb.ToPath();
+    }
+
+    private VectorPath BuildOwnedFacePath(int b, int[] face)
+    {
+        _ownedQuadPb.Clear();
+        _ownedQuadPb.MoveTo(_corners[b + face[0]].ToPoint());
+        _ownedQuadPb.LineTo(_corners[b + face[1]].ToPoint());
+        _ownedQuadPb.LineTo(_corners[b + face[2]].ToPoint());
+        _ownedQuadPb.LineTo(_corners[b + face[3]].ToPoint());
+        _ownedQuadPb.Close();
+        return _ownedQuadPb.ToPath();
+    }
+
     private VectorPath BuildFacePath(int b, int[] face)
     {
         return _text.BuildQuadPooled(
@@ -1560,6 +1723,7 @@ public sealed partial class ActivityTerrain : Component
     protected override Node Build()
     {
         BuildCount++;
+        EnsureRuntime();
         var (_, activeMetric) = ResolveActiveData();
         string expectedKey = $"{activeMetric?.Id ?? "custom"}:{_dataVersion}:{Days?.Count ?? 0}";
         if (!_dataInitialized || !string.Equals(_loadedDataKey, expectedKey, StringComparison.Ordinal))

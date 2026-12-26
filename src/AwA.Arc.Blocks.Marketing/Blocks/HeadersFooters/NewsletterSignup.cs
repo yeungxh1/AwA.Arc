@@ -42,13 +42,14 @@ public sealed record NewsletterPublication(string Name, NewsletterIssueData Upco
 public sealed record NewsletterIssue(int Number, string Title, string Date, string Summary, string? AddressedTo = null);
 
 /// <summary>
-/// Faithful newsletter signup block matching official <c>uiarc.dev/components/blocks/newsletter-signup</c>:
-/// <see cref="NewsletterVariant.Inline"/> and <see cref="NewsletterVariant.Card"/> layouts, the <c>"Margins"</c>
-/// 3-card stacked issue deck (<c>Y = -12d</c>, <c>scale = 1 - 0.045d</c> on <c>Smooth 0.40s</c> springs) where
-/// subscribing drops Issue 149 addressed to the subscriber from <c>Y +56px</c> onto the front of the stack,
-/// capsule form with 360ms error shake (<c>0, -6, 5, -3, 1, 0</c>), 4-state pill button, async failure/retry flow,
-/// reader counter increment (<c>12,480 → 12,481, including you</c>), and reset ("Use a different email").
+/// Newsletter signup ported from Arc's newsletter-signup block, as a two-column band (<see cref="NewsletterVariant.Inline"/>) or
+/// a card (<see cref="NewsletterVariant.Card"/>). Subscribing deals the upcoming issue, addressed to the subscriber, onto the
+/// front of the stack. An invalid or failed submission shakes the form and keeps the address.
 /// </summary>
+/// <remarks>
+/// Every issue keeps its own card. The stack moves by changing each card's depth on compositor slots, so contents never swap in
+/// place and nothing is laid out or painted again while it moves.
+/// </remarks>
 public sealed partial class NewsletterSignup : Component
 {
     private readonly State<string> _email = new("");
@@ -58,23 +59,40 @@ public sealed partial class NewsletterSignup : Component
     private readonly State<bool> _hasFailedOnce = new(false);
     private readonly State<bool> _submittedOnce = new(false);
 
-    // Zero-rebuild motion overrides: capsule shake & 3-card issue stack spring drop-in
+    /// <summary>One issue card. Depth 0 is the front of the stack; each level behind sits 12px higher and 4.5% smaller.</summary>
+    private sealed class CardView
+    {
+        public readonly Ref<Element> Root = new();
+        public readonly Ref<Element> Front = new();
+        public SiteSpringChannel Depth = new(0, 0.004, 0.04);
+        public SiteSpringChannel Drop = new(0, 0.1, 1.0);
+        public SiteTween Alpha;
+    }
+
+    private const int StackSize = 3;
+    private const double DropDistance = 56.0;
+
     private readonly Ref<Element> _capsuleRef = new();
-    private readonly Ref<Element>[] _cardRefs = [new(), new(), new()];
+    // Index 0 is the upcoming issue, 1 and up are the recent ones
+    private readonly CardView[] _cards = [new(), new(), new(), new()];
+    private readonly SiteFrameLoop _loop;
+    private readonly Ref<Element> _outlineRef = new();
     private double _shakeElapsed = -1;
+    private SiteTween _outline;
+    private bool _outlineReady;
+    private bool _outlineError;
+    private bool _dealt;
+    private bool _deckReady;
+    private string? _recipient;
 
-    private readonly SiteSpringChannel[] _cardY = [new(0, 0.15, 0.8), new(-12, 0.15, 0.8), new(-24, 0.15, 0.8)];
-    private readonly SiteSpringChannel[] _cardScale = [new(1.0, 0.001, 0.005), new(0.955, 0.001, 0.005), new(0.91, 0.001, 0.005)];
-    private readonly SiteSpringChannel[] _cardAlpha = [new(1.0, 0.01, 0.05), new(1.0, 0.01, 0.05), new(1.0, 0.01, 0.05)];
-
-    private IDisposable? _frameSchedule;
-    private Action? _tickAction;
     private IDisposable? _sendTimer;
     private CancellationTokenSource? _sendCts;
     private bool _readyFired;
 
+    public NewsletterSignup() => _loop = new SiteFrameLoop(Step);
+
     internal int BuildCount { get; private set; }
-    internal bool IsAnimationLoopActive => _frameSchedule is not null;
+    internal bool IsAnimationLoopActive => _loop.IsActive;
 
     public NewsletterVariant Variant { get; set; } = NewsletterVariant.Inline;
     public string? Title { get; set; }
@@ -109,7 +127,7 @@ public sealed partial class NewsletterSignup : Component
 
     private NewsletterPublication EffectivePublication() => Publication ?? DefaultPublication;
 
-    /// <summary>Resets a completed subscription back to Idle ("Use a different email") and glides issues back.</summary>
+    /// <summary>Resets a completed subscription back to Idle ("Use a different email") and takes the dealt issue off the stack.</summary>
     public void Reset()
     {
         _sendTimer?.Dispose();
@@ -121,22 +139,6 @@ public sealed partial class NewsletterSignup : Component
         _error.Value = null;
         _submittedOnce.Value = false;
         _hasFailedOnce.Value = false;
-
-        if (Animates)
-        {
-            // Animate existing deck springing gently back into resting positions
-            _cardY[0].Jump(-12);
-            _cardScale[0].Jump(0.955);
-            _cardAlpha[0].Jump(0.85);
-            _cardY[0].SpringTo(0, SiteMotion.Smooth, true);
-            _cardScale[0].SpringTo(1.0, SiteMotion.Smooth, true);
-            _cardAlpha[0].SpringTo(1.0, SiteMotion.Smooth, true);
-            EnsureAnimationLoop();
-        }
-        else
-        {
-            JumpCardsToRest();
-        }
     }
 
     protected override void OnMount()
@@ -151,7 +153,7 @@ public sealed partial class NewsletterSignup : Component
 
     protected override void OnUnmount()
     {
-        StopAnimationLoop();
+        _loop.Stop();
         _sendTimer?.Dispose();
         _sendTimer = null;
         _sendCts?.Cancel();
@@ -160,124 +162,89 @@ public sealed partial class NewsletterSignup : Component
         base.OnUnmount();
     }
 
-    private void JumpCardsToRest()
-    {
-        for (int d = 0; d < 3; d++)
-        {
-            _cardY[d].Jump(-12.0 * d);
-            _cardScale[d].Jump(1.0 - 0.045 * d);
-            _cardAlpha[d].Jump(1.0);
-        }
-    }
-
     private void TriggerShake()
     {
         if (!Animates) return;
         _shakeElapsed = 0;
-        EnsureAnimationLoop();
+        _loop.Start(Root?.Clock);
     }
 
-    private void TriggerIssueDropIn()
+    /// <summary>Moves every card to its place for the current phase. Cards retarget from where they are.</summary>
+    private void SyncDeck(bool dealt)
     {
-        if (!Animates)
+        bool animate = _deckReady && Animates;
+        if (_deckReady && dealt == _dealt) { ApplyDeck(); return; }
+        _deckReady = true;
+        _dealt = dealt;
+
+        var upcoming = _cards[0];
+        if (dealt)
         {
-            JumpCardsToRest();
-            return;
+            if (animate && upcoming.Alpha.Value <= 0) upcoming.Drop.Jump(DropDistance);
+            upcoming.Drop.SpringTo(0, SiteMotion.Smooth, animate);
+            upcoming.Alpha.To(1, SiteMotion.Standard, SiteEase.Enter, animate);
         }
-        // New upcoming issue drops from Y +56, opacity 0 -> Y 0, opacity 1
-        _cardY[0].Jump(56.0);
-        _cardScale[0].Jump(1.0);
-        _cardAlpha[0].Jump(0.0);
-        _cardY[0].SpringTo(0.0, SiteMotion.Smooth, true);
-        _cardAlpha[0].SpringTo(1.0, SiteMotion.Snappy, true);
-
-        // Previous depth 0 -> depth 1, depth 1 -> depth 2
-        _cardY[1].Jump(0.0);
-        _cardScale[1].Jump(1.0);
-        _cardY[1].SpringTo(-12.0, SiteMotion.Smooth, true);
-        _cardScale[1].SpringTo(0.955, SiteMotion.Smooth, true);
-
-        _cardY[2].Jump(-12.0);
-        _cardScale[2].Jump(0.955);
-        _cardY[2].SpringTo(-24.0, SiteMotion.Smooth, true);
-        _cardScale[2].SpringTo(0.91, SiteMotion.Smooth, true);
-
-        EnsureAnimationLoop();
+        else
+        {
+            upcoming.Drop.SpringTo(DropDistance, SiteMotion.Smooth, animate);
+            upcoming.Alpha.To(0, SiteMotion.Exit, SiteEase.Standard, animate);
+        }
+        for (int i = 1; i < _cards.Length; i++)
+        {
+            int depth = dealt ? i : i - 1;
+            _cards[i].Depth.SpringTo(depth, SiteMotion.Smooth, animate);
+            _cards[i].Alpha.To(depth < StackSize ? 1 : 0, SiteMotion.Standard, SiteEase.Standard, animate);
+        }
+        ApplyDeck();
+        if (animate) _loop.Start(Root?.Clock);
     }
 
-    private void EnsureAnimationLoop()
+    private bool Step(double dt)
     {
-        if (_frameSchedule is not null || !IsMounted) return;
-        var clock = Root?.Clock;
-        if (clock is null) { ApplyOverrides(); return; }
-        _tickAction ??= OnAnimationTick;
-        _frameSchedule = clock.Schedule(SiteMotion.FrameStep, _tickAction);
-    }
-
-    private void StopAnimationLoop()
-    {
-        _frameSchedule?.Dispose();
-        _frameSchedule = null;
-    }
-
-    private void OnAnimationTick()
-    {
-        _frameSchedule = null;
-        if (!IsMounted) return;
-
-        const double dt = 1.0 / 60.0;
-        bool shakeMoved = false;
+        if (!IsMounted) return false;
         bool moving = false;
-
         if (_shakeElapsed >= 0)
         {
             _shakeElapsed += dt;
-            shakeMoved = true;
             if (_shakeElapsed >= 0.36) _shakeElapsed = -1;
             else moving = true;
+            _capsuleRef.Current?.SetVisualOverride(new VisualProps
+            {
+                TranslateX = _shakeElapsed >= 0 ? (float)SiteMotion.EvalShakePx(_shakeElapsed) : 0f,
+            });
         }
-
-        int posMask = 0;
-        int alphaMask = 0;
-        for (int d = 0; d < 3; d++)
+        if (_outline.Step(dt)) ApplyOutline();
+        moving |= _outline.IsMoving;
+        for (int i = 0; i < _cards.Length; i++)
         {
-            bool ym = _cardY[d].Step(dt);
-            bool sm = _cardScale[d].Step(dt);
-            bool am = _cardAlpha[d].Step(dt);
-            if (ym || sm) { posMask |= 1 << d; moving = true; }
-            if (am) { alphaMask |= 1 << d; moving = true; }
+            var card = _cards[i];
+            if (card.Depth.Step(dt) | card.Drop.Step(dt) | card.Alpha.Step(dt)) ApplyCard(card);
+            moving |= card.Depth.IsMoving || card.Drop.IsMoving || card.Alpha.IsMoving;
         }
-
-        if (shakeMoved || posMask != 0 || alphaMask != 0)
-            ApplyOverrides(shakeMoved, posMask, alphaMask);
-        if (moving) EnsureAnimationLoop();
+        return moving;
     }
 
-    private void ApplyOverrides(bool shake = true, int posMask = 0b111, int alphaMask = 0b111)
+    private void ApplyOutline() => _outlineRef.Current?.SetVisualOverride(new VisualProps { Opacity = (float)_outline.Value });
+
+    private void ApplyDeck()
     {
-        if (shake && _capsuleRef.Current is { } cap)
+        for (int i = 0; i < _cards.Length; i++) ApplyCard(_cards[i]);
+    }
+
+    private static void ApplyCard(CardView card)
+    {
+        float depth = (float)card.Depth.Value;
+        float scale = 1f - 0.045f * depth;
+        card.Root.Current?.SetVisualOverride(new VisualProps
         {
-            double sx = _shakeElapsed >= 0 ? SiteMotion.EvalShakePx(_shakeElapsed) : 0;
-            cap.SetStyleOverride("transform", string.Create(CultureInfo.InvariantCulture, $"translate3d({sx:0.##}px, 0, 0)"));
-        }
-        for (int d = 0; d < 3; d++)
-        {
-            bool pm = (posMask & (1 << d)) != 0;
-            bool am = (alphaMask & (1 << d)) != 0;
-            if ((pm || am) && _cardRefs[d].Current is { } card)
-            {
-                if (pm)
-                {
-                    card.SetStyleOverride("transform",
-                        string.Create(CultureInfo.InvariantCulture, $"translate3d(0, {_cardY[d].Value:0.##}px, 0) scale({_cardScale[d].Value:0.####})"));
-                }
-                if (am)
-                {
-                    card.SetStyleOverride("opacity",
-                        string.Create(CultureInfo.InvariantCulture, $"{Math.Clamp(_cardAlpha[d].Value, 0, 1):0.###}"));
-                }
-            }
-        }
+            TranslateY = (float)card.Drop.Value - 12f * depth,
+            ScaleX = scale,
+            ScaleY = scale,
+            OriginY = 0f,
+            Opacity = (float)card.Alpha.Value,
+        });
+        // The bright face and its shadow belong to the front card only
+        card.Front.Current?.SetVisualOverride(new VisualProps { Opacity = Math.Clamp(1f - depth, 0f, 1f) });
     }
 
     private string? Validate(string raw)
@@ -361,102 +328,73 @@ public sealed partial class NewsletterSignup : Component
         _phase.Value = NewsletterPhase.Done;
         _error.Value = null;
         _hasFailedOnce.Value = false;
-        TriggerIssueDropIn();
         OnSubscribed?.Invoke(email);
     }
 
-    private Node BuildIssueCard(string pubName, NewsletterIssueData issue, int depth, string? recipient, bool inCardTray)
+    private Node BuildIssueCard(string pubName, NewsletterIssueData issue, CardView view, string? recipient, bool hidden, bool inCardTray)
     {
-        string bgCls = depth switch
+        int storyCount = Math.Min(3, issue.Stories.Count);
+        var storyRows = new NodeList(storyCount);
+        for (int s = 0; s < storyCount; s++)
         {
-            0 => inCardTray ? "bg-surface border-border" : "bg-surface border-border shadow-raised",
-            1 => "bg-surface-muted border-border",
-            _ => "bg-surface-muted border-border",
-        };
-        int zIdx = 30 - depth * 10;
-
-        var storyRows = new NodeList(Math.Min(3, issue.Stories.Count));
-        for (int s = 0; s < Math.Min(3, issue.Stories.Count); s++)
-        {
-            var st = issue.Stories[s];
-            string tileKey = st.TileKey;
-            storyRows.Add(new Div
+            var story = issue.Stories[s];
+            var cells = new NodeList
             {
-                Class = "flex items-center gap-3 min-h-[44px]",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "size-11 rounded-[10px] overflow-hidden bg-surface-muted shrink-0",
-                        Children =
-                        [
-                            new DrawingSurface(ctx => SiteArtwork.PaintStoryTile(ctx.DrawingContext, ctx.ContentBox, tileKey))
-                            {
-                                Class = "w-full h-full block",
-                            },
-                        ],
-                    },
-                    new UIText(st.Title) { Class = "flex-1 min-w-0 text-[13px] leading-snug text-secondary line-clamp-2" },
-                    CompactLayout
-                        ? new Span()
-                        : new UIText($"{st.Minutes} min") { Class = "text-[11.5px] text-muted tabular-nums shrink-0" },
-                ],
-            });
+                new Div
+                {
+                    Class = "size-11 rounded-[10px] overflow-hidden bg-surface-muted shrink-0",
+                    Children = [new DrawingSurface(SiteArtwork.StoryPainter(story.TileKey)) { Class = "w-full h-full block" }],
+                },
+                new UIText(story.Title) { Class = "flex-1 min-w-0 text-[13px] leading-snug text-secondary line-clamp-2" },
+            };
+            if (!CompactLayout) cells.Add(new UIText($"{story.Minutes} min") { Class = "text-[11.5px] text-muted tabular-nums shrink-0" });
+            storyRows.Add(new Div { Class = "flex items-center gap-3 min-h-[44px]", Children = cells });
         }
 
         var metaKids = new NodeList();
+        if (string.IsNullOrEmpty(recipient) || !CompactLayout) metaKids.Add(new UIText(issue.Date) { Class = "text-xs text-muted shrink-0" });
         if (!string.IsNullOrEmpty(recipient))
         {
-            if (!CompactLayout)
-            {
-                metaKids.Add(new UIText(issue.Date) { Class = "text-xs text-muted" });
-                metaKids.Add(new UIText("·") { Class = "text-xs text-muted" });
-            }
+            if (!CompactLayout) metaKids.Add(new UIText("·") { Class = "text-xs text-muted" });
             metaKids.Add(new UIText("To") { Class = "text-xs text-secondary" });
             metaKids.Add(new UIText(recipient) { Class = "text-xs font-medium text-foreground truncate" });
         }
-        else
-        {
-            metaKids.Add(new UIText(issue.Date) { Class = "text-xs text-muted" });
-        }
-
-        double yVal = _cardY[depth].Value;
-        double sVal = _cardScale[depth].Value;
-        double aVal = _cardAlpha[depth].Value;
 
         var card = new Div
         {
-            Ref = _cardRefs[depth],
-            Class = BlockParts.Cn(
-                depth == 0 ? "relative w-full" : "absolute inset-x-0 top-6",
-                "rounded-[22px] border p-[22px] pb-[18px] flex flex-col transition-colors duration-300",
-                bgCls),
-            Style = string.Create(CultureInfo.InvariantCulture,
-                $"z-index: {zIdx}; transform: translate3d(0, {yVal:0.##}px, 0) scale({sVal:0.####}); opacity: {Math.Clamp(aVal, 0, 1):0.###};"),
+            Key = $"issue-{issue.Number}",
+            Ref = view.Root,
+            // All cards share one grid cell, so the stack is as tall as its tallest issue and never changes height
+            Class = "relative [grid-area:1/1] flex min-w-0 flex-col rounded-[22px] border border-border bg-surface-muted p-[22px] pb-[18px]",
             Children =
             [
-                // Masthead
                 new Div
                 {
-                    Class = "flex items-baseline justify-between gap-2",
+                    Ref = view.Front,
+                    Class = BlockParts.Cn(
+                        "pointer-events-none absolute -inset-px rounded-[22px] border border-border bg-surface",
+                        inCardTray ? null : "shadow-raised"),
+                },
+                new Div
+                {
+                    Class = "relative flex items-baseline justify-between gap-2",
                     Children =
                     [
                         new UIText(pubName) { Class = "text-[20px] font-medium tracking-[-0.02em] text-foreground" },
                         new UIText($"Issue {issue.Number}") { Class = "text-xs text-muted tabular-nums" },
                     ],
                 },
-                new Div { Class = "mt-1 flex items-center gap-1.5 min-w-0", Children = metaKids },
-                // Subject
+                new Div { Class = "relative mt-1 flex items-center gap-1.5 min-w-0", Children = metaKids },
                 new UIText(issue.Subject)
                 {
                     Class = inCardTray || CompactLayout
-                        ? "mt-4 mb-3.5 pt-4 border-t border-border text-[18px] leading-[1.2] font-medium tracking-[-0.02em] text-foreground min-h-[44px]"
-                        : "mt-5 mb-4 pt-5 border-t border-border text-[22px] leading-[1.15] font-medium tracking-[-0.025em] text-foreground min-h-[52px]",
+                        ? "relative mt-4 mb-3.5 pt-4 border-t border-border text-[18px] leading-[1.2] font-medium tracking-[-0.02em] text-foreground min-h-[44px]"
+                        : "relative mt-5 mb-4 pt-5 border-t border-border text-[22px] leading-[1.15] font-medium tracking-[-0.025em] text-foreground min-h-[52px]",
                 },
-                // Stories
-                new Div { Class = "flex flex-col gap-2.5", Children = storyRows },
+                new Div { Class = "relative flex flex-col gap-2.5", Children = storyRows },
             ],
         };
+        if (hidden) card.Attributes["aria-hidden"] = "true";
         return card;
     }
 
@@ -464,25 +402,24 @@ public sealed partial class NewsletterSignup : Component
     {
         var pub = EffectivePublication();
         bool done = _phase.Value == NewsletterPhase.Done;
-        string? subEmail = _subscribedEmail.Value;
+        if (_subscribedEmail.Value is { } email) _recipient = email; // kept while the dealt card leaves after a reset
 
-        var visible = new List<NewsletterIssueData>(3);
-        if (done) visible.Add(pub.Upcoming);
-        for (int i = 0; i < pub.Recent.Count && visible.Count < 3; i++)
-            visible.Add(pub.Recent[i]);
+        // Painted back to front. The order never changes, only the depth of each card does
+        var cards = new NodeList(_cards.Length);
+        for (int i = Math.Min(StackSize, pub.Recent.Count); i >= 1; i--)
+            cards.Add(BuildIssueCard(pub.Name, pub.Recent[i - 1], _cards[i], null, false, inCardTray));
+        cards.Add(BuildIssueCard(pub.Name, pub.Upcoming, _cards[0], _recipient, !done, inCardTray));
 
-        // Render back-to-front so depth 0 is on top
-        var cards = new NodeList(visible.Count);
-        for (int d = visible.Count - 1; d >= 0; d--)
+        UseEffect(() =>
         {
-            string? recip = done && d == 0 ? subEmail : null;
-            cards.Add(BuildIssueCard(pub.Name, visible[d], d, recip, inCardTray));
-        }
+            SyncDeck(done);
+            return null;
+        }, BuildCount);
 
         return new Div
         {
-            Class = "relative w-full max-w-[440px] pt-6",
-            Children = cards,
+            Class = "w-full max-w-[440px] pt-6",
+            Children = [new Div { Class = "grid grid-cols-[minmax(0,1fr)]", Children = cards }],
         };
     }
 
@@ -499,15 +436,20 @@ public sealed partial class NewsletterSignup : Component
                 : "flex items-center justify-center gap-3",
             Children =
             [
-                SiteArtwork.BuildFaceStack(5, 3, 28, 6, inCard ? "ring-surface" : "ring-background"),
-                new Div
+                SiteArtwork.BuildFaceStack(5, 3, 32, 8, inCard ? "border-surface" : "border-background"),
+                new SiteSwap
                 {
-                    Class = "flex flex-wrap items-baseline gap-1 text-[13.5px] text-secondary",
-                    Children =
-                    [
-                        new UIText(formatted) { Class = "font-medium text-foreground tabular-nums" },
-                        new UIText(done ? "readers, including you" : "readers") { Class = "text-secondary" },
-                    ],
+                    ContentKey = done ? "done" : "idle",
+                    MotionLevel = EffectiveMotionLevel,
+                    Content = new Div
+                    {
+                        Class = "flex flex-wrap items-baseline gap-1 text-sm text-secondary",
+                        Children =
+                        [
+                            new UIText(formatted) { Class = "font-medium text-foreground tabular-nums" },
+                            new UIText(done ? "readers, including you" : "readers") { Class = "text-secondary whitespace-nowrap" },
+                        ],
+                    },
                 },
             ],
         };
@@ -521,38 +463,47 @@ public sealed partial class NewsletterSignup : Component
         bool isDone = phase == NewsletterPhase.Done;
         bool isSending = phase == NewsletterPhase.Sending;
 
-        string borderCls = err is not null
-            ? "border-danger"
-            : isDone
-                ? "border-success/50"
-                : "border-border-strong hover:border-foreground/50 focus-within:border-foreground";
+        const string borderCls = "border-border-strong hover:border-foreground/50 focus-within:border-foreground";
 
-        Node btnContent = isDone
-            ? new Div
-            {
-                Class = "inline-flex items-center gap-1.5",
-                Children = [BlockParts.Glyph(ArcIcons.Check, "size-4"), new UIText("Subscribed")],
-            }
-            : isSending
-                ? new UIText("Subscribing…")
-                : new Div
-                {
-                    Class = "inline-flex items-center gap-2",
-                    Children = [new UIText(failed ? "Try again" : ButtonLabel), BlockParts.Glyph(ArcIcons.ArrowRight, "size-4")],
-                };
-
-        var submitBtn = new UIButton
+        // The error and success outline is a layer that fades over the resting border
+        if (err is not null) _outlineError = true;
+        else if (isDone) _outlineError = false;
+        bool outlined = err is not null || isDone;
+        UseEffect(() =>
         {
+            _outline.To(outlined ? 1 : 0, SiteMotion.Fast, SiteEase.Standard, _outlineReady && Animates);
+            _outlineReady = true;
+            ApplyOutline();
+            if (_outline.IsMoving) _loop.Start(Root?.Clock);
+            return null;
+        }, outlined);
+        var outline = new Div
+        {
+            Ref = _outlineRef,
             Class = BlockParts.Cn(
-                "border-0 inline-flex items-center justify-center rounded-full text-[13.5px] font-medium shrink-0 transition-colors",
-                CompactLayout ? "h-12 w-full px-5" : "h-full min-w-[132px] px-5",
-                isDone
-                    ? "bg-success/15 text-success cursor-default"
-                    : "bg-foreground text-background hover:opacity-90 cursor-pointer"),
-            OnClick = _ => Submit(),
-            Children = [btnContent],
+                "pointer-events-none absolute rounded-full border",
+                CompactLayout ? "inset-x-0 top-0 h-[52px]" : "-inset-px",
+                _outlineError ? "border-danger" : "border-success/50"),
         };
-        submitBtn.Attributes["type"] = "button";
+
+        var submitBtn = new Button
+        {
+            Size = ControlSize.Medium,
+            IsLoading = isSending,
+            Class = BlockParts.Cn(
+                "group rounded-full text-sm transition-colors duration-[160ms]",
+                CompactLayout ? "h-12 w-full px-5" : "h-full min-h-0 min-w-[132px] px-5",
+                isDone ? "border-transparent bg-success/15 text-success hover:bg-success/15 cursor-default" : null),
+            OnClick = _ => Submit(),
+            Children = isDone
+                ? [BlockParts.Glyph(ArcIcons.Check, "size-4"), new UIText("Subscribed")]
+                :
+                [
+                    new UIText(failed ? "Try again" : ButtonLabel),
+                    BlockParts.Glyph(ArcIcons.ArrowRight, "size-4 transition-transform duration-[160ms] group-hover:translate-x-[3px]"),
+                ],
+        };
+        if (isDone) (submitBtn.Rest ??= [])["aria-disabled"] = "true";
 
         var emailInput = new Input
         {
@@ -565,24 +516,27 @@ public sealed partial class NewsletterSignup : Component
             },
             Placeholder = Placeholder,
             InputType = "email",
-            Disabled = isSending || isDone,
+            ReadOnly = phase != NewsletterPhase.Idle,
+            OnSubmit = _ => Submit(),
             Class = CompactLayout
                 ? $"h-[52px] w-full rounded-full border {borderCls} bg-surface px-5 text-[15px]"
-                : "flex-1 min-w-0 border-0 bg-transparent shadow-none h-full text-[15px]",
+                : "flex-1 min-w-0 rounded-none border-0 bg-transparent px-0 shadow-none h-full text-[15px]",
         };
+
+        (emailInput.Rest ??= [])["aria-invalid"] = err is not null ? "true" : "false";
 
         Node capsule = CompactLayout
             ? new Div
             {
                 Ref = _capsuleRef,
-                Class = "flex flex-col gap-2.5 w-full",
-                Children = [emailInput, submitBtn],
+                Class = "relative flex flex-col gap-2.5 w-full",
+                Children = [emailInput, submitBtn, outline],
             }
             : new Div
             {
                 Ref = _capsuleRef,
-                Class = $"flex items-center gap-1.5 h-[58px] w-full rounded-full border {borderCls} bg-surface pl-[22px] pr-[5px] py-[5px] transition-colors",
-                Children = [emailInput, submitBtn],
+                Class = $"relative flex items-center gap-1.5 h-[58px] w-full rounded-full border {borderCls} bg-surface pl-[22px] pr-[5px] py-[5px] transition-colors duration-[160ms]",
+                Children = [emailInput, submitBtn, outline],
             };
 
         Node messageLine;
@@ -627,7 +581,11 @@ public sealed partial class NewsletterSignup : Component
             Children =
             [
                 capsule,
-                new Div { Class = CompactLayout ? "min-h-[22px] px-1" : "min-h-[22px] pl-[22px]", Children = [messageLine] },
+                new Div
+                {
+                    Class = CompactLayout ? "min-h-[22px] px-1" : "min-h-[22px] pl-[22px]",
+                    Children = [new SiteSwap { ContentKey = err ?? (isDone ? "done" : "note"), Content = messageLine, MotionLevel = EffectiveMotionLevel }],
+                },
             ],
         };
     }
@@ -696,9 +654,9 @@ public sealed partial class NewsletterSignup : Component
                     {
                         Class = CompactLayout
                             ? "text-[30px] leading-[1.1] font-medium tracking-[-0.03em] text-foreground"
-                            : "text-[42px] leading-[1.1] font-medium tracking-[-0.03em] text-foreground",
+                            : "text-[clamp(1.875rem,calc(1rem+3cqi),2.625rem)] text-balance leading-[1.1] font-medium tracking-[-0.03em] text-foreground",
                     },
-                    new UIText(desc) { Class = "mt-4 text-[16px] leading-relaxed text-secondary" },
+                    new UIText(desc) { Class = "mt-4 text-base leading-relaxed text-secondary" },
                     new Div { Class = CompactLayout ? "mt-8" : "mt-10", Children = [BuildForm()] },
                 ],
             };
@@ -713,7 +671,7 @@ public sealed partial class NewsletterSignup : Component
                 {
                     Class = CompactLayout
                         ? "mx-auto max-w-[1120px] px-4 py-12 flex flex-col gap-10 items-center"
-                        : "mx-auto max-w-[1120px] px-8 py-14 grid grid-cols-[1fr_minmax(0,440px)] gap-14 items-center",
+                        : "mx-auto max-w-[1120px] px-8 py-14 grid grid-cols-[minmax(0,1fr)_minmax(0,440px)] gap-14 items-center @max-[860px]:grid-cols-1 @max-[860px]:justify-items-center @max-[860px]:gap-10 @max-[560px]:px-4",
                     Children =
                     [
                         leftCol,
@@ -733,7 +691,7 @@ public sealed partial class NewsletterSignup : Component
 
         var root = new Div
         {
-            Class = BlockParts.Cn("w-full bg-background", Class),
+            Class = BlockParts.Cn("@container w-full bg-background", Class),
             Children = [body],
         };
         root.Attributes["data-slot"] = "arc-block-newsletter-signup";

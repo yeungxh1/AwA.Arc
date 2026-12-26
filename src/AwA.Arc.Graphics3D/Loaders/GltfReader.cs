@@ -392,7 +392,7 @@ internal sealed partial class GltfReader : IDisposable
     /// <summary>The elements of an accessor, tightly packed in their own component type (little endian).</summary>
     private readonly struct AccessorData
     {
-        public required byte[] Bytes { get; init; }
+        public required ReadOnlyMemory<byte> Bytes { get; init; }
         public required int Count { get; init; }
         public required int Components { get; init; }
         public required int ComponentType { get; init; }
@@ -439,36 +439,57 @@ internal sealed partial class GltfReader : IDisposable
             throw new InvalidDataException($"glTF accessor {index} has an invalid count.");
         }
 
-        var bytes = new byte[count * elementSize];
+        var hasSparse = TryGet(accessor, "sparse", out var sparse);
+        var totalBytes = count * elementSize;
+        ReadOnlyMemory<byte> resultMemory;
+        byte[]? ownedBytes = null;
+
         if (GetIntOrNull(accessor, "bufferView") is { } viewIndex && count > 0)
         {
-            var view = GetBufferView(viewIndex, out var stride).Span;
+            var viewMem = GetBufferView(viewIndex, out var stride);
             var offset = GetInt(accessor, "byteOffset", 0);
             if (stride == 0)
             {
                 stride = elementSize;
             }
 
-            if (offset < 0 || (long)offset + ((long)(count - 1) * stride) + elementSize > view.Length)
+            if (offset < 0 || (long)offset + ((long)(count - 1) * stride) + elementSize > viewMem.Length)
             {
                 throw new InvalidDataException($"glTF accessor {index} reaches outside its buffer view.");
             }
 
-            if (stride == elementSize)
+            if (stride == elementSize && !hasSparse)
             {
-                view.Slice(offset, bytes.Length).CopyTo(bytes);
+                resultMemory = viewMem.Slice(offset, totalBytes);
             }
             else
             {
-                for (var i = 0; i < count; i++)
+                ownedBytes = new byte[totalBytes];
+                var view = viewMem.Span;
+                if (stride == elementSize)
                 {
-                    view.Slice(offset + (i * stride), elementSize).CopyTo(bytes.AsSpan(i * elementSize, elementSize));
+                    view.Slice(offset, totalBytes).CopyTo(ownedBytes);
                 }
+                else
+                {
+                    for (var i = 0; i < count; i++)
+                    {
+                        view.Slice(offset + (i * stride), elementSize).CopyTo(ownedBytes.AsSpan(i * elementSize, elementSize));
+                    }
+                }
+                resultMemory = ownedBytes;
             }
         }
-
-        if (TryGet(accessor, "sparse", out var sparse))
+        else
         {
+            ownedBytes = new byte[totalBytes];
+            resultMemory = ownedBytes;
+        }
+
+        if (hasSparse)
+        {
+            var bytes = ownedBytes ??= resultMemory.ToArray();
+            resultMemory = bytes;
             var sparseCount = GetInt(sparse, "count", 0);
             if (sparseCount > 0 && TryGet(sparse, "indices", out var indices) && TryGet(sparse, "values", out var values))
             {
@@ -505,7 +526,7 @@ internal sealed partial class GltfReader : IDisposable
 
         return new AccessorData
         {
-            Bytes = bytes,
+            Bytes = resultMemory,
             Count = count,
             Components = components,
             ComponentType = componentType,
@@ -518,7 +539,7 @@ internal sealed partial class GltfReader : IDisposable
     {
         var n = a.Count * a.Components;
         var result = new float[n];
-        var bytes = a.Bytes.AsSpan();
+        var bytes = a.Bytes.Span;
         switch (a.ComponentType)
         {
             case TypeFloat:
@@ -581,7 +602,7 @@ internal sealed partial class GltfReader : IDisposable
     {
         var n = a.Count * a.Components;
         var result = new int[n];
-        var bytes = a.Bytes.AsSpan();
+        var bytes = a.Bytes.Span;
         switch (a.ComponentType)
         {
             case TypeUByte:
@@ -643,13 +664,13 @@ internal sealed partial class GltfReader : IDisposable
     private static VertexAttribute ToAttribute(in AccessorData a)
     {
         var size = a.Components;
-        var bytes = a.Bytes.AsSpan();
+        var bytes = a.Bytes.Span;
         if (size is >= 1 and <= 4)
         {
             switch (a.ComponentType)
             {
                 case TypeUByte when (a.Normalized && size >= 2) || (!a.Normalized && size == 4):
-                    return VertexAttribute.UByte(a.Bytes, size, a.Normalized);
+                    return VertexAttribute.UByte(bytes.ToArray(), size, a.Normalized);
                 case TypeByte when a.Normalized && size >= 2:
                     return VertexAttribute.SByte(MemoryMarshal.Cast<byte, sbyte>(bytes).ToArray(), size);
                 case TypeUShort when (a.Normalized && size >= 2) || (!a.Normalized && size is 2 or 4):

@@ -17,18 +17,31 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 public sealed partial class ConnectorMark : Component
 {
-    private readonly Ref<Element> _surfaceRef = new();
-    private readonly ConnectorIconCache _iconCache = new();
-    private readonly Action<DrawingSurfacePaintContext> _paintAction;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
+    private sealed class RuntimeState
+    {
+        public readonly Ref<Element> SurfaceRef = new();
+        public readonly ConnectorIconCache IconCache = new();
+        public Action<DrawingSurfacePaintContext> PaintAction = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureAction = null!;
+        public Action<ArcThemeState> OnThemeChanged = null!;
+    }
+
+    private RuntimeState? _rt;
+    private RuntimeState Rt => _rt ??= CreateRuntime();
+
+    private RuntimeState CreateRuntime()
+    {
+        var rt = new RuntimeState();
+        rt.PaintAction = Paint;
+        rt.MeasureAction = Measure;
+        rt.OnThemeChanged = _ => (rt.SurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        return rt;
+    }
+
     private bool _themeSubscribed;
 
     public ConnectorMark()
     {
-        _paintAction = Paint;
-        _measureAction = Measure;
-        _onThemeChanged = _ => (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     /// <summary>The built-in glyph for the kind of app.</summary>
@@ -88,28 +101,29 @@ public sealed partial class ConnectorMark : Component
     {
         if (!_themeSubscribed)
         {
-            ArcThemeManager.Changed += _onThemeChanged;
+            ArcThemeManager.Changed += Rt.OnThemeChanged;
             _themeSubscribed = true;
         }
     }
 
     protected override void OnUnmount()
     {
-        if (_themeSubscribed)
+        if (_themeSubscribed && _rt is not null)
         {
-            ArcThemeManager.Changed -= _onThemeChanged;
+            ArcThemeManager.Changed -= _rt.OnThemeChanged;
             _themeSubscribed = false;
         }
-        _iconCache.Clear();
+        _rt?.IconCache.Clear();
     }
 
     protected override Node Build()
     {
+        var rt = Rt;
         float tileSize = ComputeTileSize(Size);
-        var surface = new DrawingSurface(_paintAction)
+        var surface = new DrawingSurface(rt.PaintAction)
         {
-            Ref = _surfaceRef,
-            Measure = _measureAction,
+            Ref = rt.SurfaceRef,
+            Measure = rt.MeasureAction,
             ClipToBounds = false,
             Role = Role.Image,
             Class = "block shrink-0 pointer-events-none select-none",
@@ -138,7 +152,7 @@ public sealed partial class ConnectorMark : Component
             MonogramText,
             MathF.Max(1f, Size),
             GlyphColor,
-            _iconCache);
+            Rt.IconCache);
     }
 
     internal static readonly string[] UiFonts =

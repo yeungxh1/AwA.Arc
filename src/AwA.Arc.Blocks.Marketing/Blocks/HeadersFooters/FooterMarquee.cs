@@ -7,6 +7,7 @@ using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
+using AwAUI.Platform;
 using AwAUI.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
@@ -27,15 +28,14 @@ public sealed record FooterMarqueeColumn(string Title, IReadOnlyList<FooterMarqu
 public sealed record FooterMarqueeNavigateEventArgs(FooterMarqueeLink Link, string Section);
 
 /// <summary>
-/// Faithful editorial marketing footer with kinetic wordmark marquee matching official <c>FooterMarquee</c>:
-/// brand intro with concave 4-point star, tagline, and live headquarters local clock (<c>Zurich · HH:mm</c>),
-/// 4 responsive link columns with badges and external arrows, legal &amp; utility bar (Pause/Play + Back to top),
-/// and a full-bleed zero-allocation <see cref="DrawingSurface"/> wordmark strip featuring cached <see cref="TextLayout"/>s,
-/// rotating concave editorial star separators (<c>0.008 rad/px</c>), fine-pointer hover slowdown (<c>0.18×</c>),
-/// 1:1 horizontal pointer drag &amp; momentum fling (<c>τ=0.55s</c>, up to <c>3600 px/s</c>), wheel scroll boost
-/// (<c>k=180, c=26</c>), and velocity-coupled dynamic horizontal skew (<c>k=220, c=26</c>, ±12°).
-/// Below <see cref="ArcMotionLevel.Full"/>, renders one centered upright wordmark with zero idle timers.
+/// Marketing footer that closes with a moving wordmark: brand intro with a local clock, link columns, a legal row, and a strip that
+/// cruises, slows under the pointer, follows drags and flings, speeds up with the page scroll, and leans with its velocity.
+/// Below <see cref="ArcMotionLevel.Full"/> the strip is one still wordmark.
 /// </summary>
+/// <remarks>
+/// The wordmarks are drawn once. Travel, lean and star rotation are compositor slots, so a moving strip runs no layout and paints
+/// nothing, and the loop stops entirely while the strip is off screen.
+/// </remarks>
 public sealed partial class FooterMarquee : Component
 {
     private const double HoverEnterTau = 0.16;
@@ -50,6 +50,7 @@ public sealed partial class FooterMarquee : Component
     private const double StarRotationPerPixel = 0.008;
     private const double MinDisplayFontSize = 56.0;
     private const double MaxDisplayFontSize = 168.0;
+    private const double Overhang = 40.0; // covers the corners of a strip leaning by the largest skew
 
     private static readonly SpringSpec s_scrollSpring = SpringSpec.FromPhysical(180, 26);
     private static readonly SpringSpec s_skewSpring = SpringSpec.FromPhysical(220, 26);
@@ -70,16 +71,30 @@ public sealed partial class FooterMarquee : Component
     }
 
     private readonly State<bool> _isPaused = new(false);
-    private readonly State<string> _clockLabel = new("");
 
     private readonly Ref<Element> _stripRef = new();
-    private Action<DrawingSurfacePaintContext>? _stripPaintDelegate;
+    private readonly Ref<Element> _leanOuterRef = new();
+    private readonly Ref<Element> _leanInnerRef = new();
+    private readonly Ref<Element> _trackRef = new();
+    private readonly Ref<Element> _surfaceRef = new();
+    private readonly List<Ref<Element>> _starRefs = new(6);
+    private readonly SiteFrameLoop _loop;
+    private readonly SiteViewObserver _view;
+    private readonly Action<UIRoot> _onLayout;
+    private readonly Action<ScrollEvent> _onScrolled;
+    private UIRoot? _layoutRoot;
+    private ScrollController? _scroller;
+    private double _lastScrollY;
+    private bool _visible;
+    private int _copies = 1;
 
-    // Cached strip TextLayouts (0 B/frame during 60-120Hz paint!)
+    // Strip text is laid out once per width, font and wordmark
     private TextEngine? _lastTextEngine;
     private string? _cachedWordmark;
     private string? _cachedSeparator;
     private float _cachedFontSize = -1f;
+    private float _cachedWidth = -1f;
+    private bool _cachedStatic;
     private TextLayout? _wordLayout;
     private TextLayout? _sepLayout;
     private double _wordW;
@@ -105,15 +120,21 @@ public sealed partial class FooterMarquee : Component
     private bool _isHovered;
     private bool _isDragging;
     private double _lastDragX;
-    private DateTime _lastDragUtc;
+    private TimeSpan _lastDragAt;
 
-    private IDisposable? _frameSchedule;
-    private Action? _tickAction;
     private bool _readyFired;
+
+    public FooterMarquee()
+    {
+        _loop = new SiteFrameLoop(Step);
+        _view = new SiteViewObserver(_stripRef, OnView);
+        _onLayout = _ => OnLayout();
+        _onScrolled = _ => OnScrolled();
+    }
 
     internal int BuildCount { get; private set; }
     internal int StripPaintCount { get; private set; }
-    internal bool IsAnimationLoopActive => _frameSchedule is not null;
+    internal bool IsAnimationLoopActive => _loop.IsActive;
 
     public string Wordmark { get; set; } = "Northwind";
     public string? Tagline { get; set; } = "Operations software for teams that move physical things.";
@@ -147,10 +168,8 @@ public sealed partial class FooterMarquee : Component
     /// <summary>Toggles strip cruise motion on/off.</summary>
     public void TogglePause()
     {
-        bool next = !_isPaused.Peek();
-        _isPaused.Value = next;
-        if (!next && Animates) EnsureAnimationLoop();
-        else if (next && Math.Abs(_flingVelocity) < 1 && Math.Abs(_skewDegrees) < 0.05) StopAnimationLoop();
+        _isPaused.Value = !_isPaused.Peek();
+        Run();
     }
 
     /// <summary>Applies a vertical scroll delta impulse into marquee speed and dynamic skew.</summary>
@@ -159,14 +178,15 @@ public sealed partial class FooterMarquee : Component
         if (!Animates || ScrollBoost <= 0 || Math.Abs(deltaY) < 0.1) return;
         double impulse = -deltaY * ScrollImpulseGain * ScrollBoost;
         _scrollTargetVelocity = Math.Clamp(_scrollTargetVelocity + impulse, -MaxScrollVelocity, MaxScrollVelocity);
-        EnsureAnimationLoop();
+        Run();
     }
 
     protected override void OnMount()
     {
         base.OnMount();
-        RefreshLocalClock();
-        if (Animates && !_isPaused.Peek()) EnsureAnimationLoop();
+        _layoutRoot = Root;
+        if (_layoutRoot is not null) _layoutRoot.LayoutCompleted += _onLayout;
+        _view.Attach(Root);
         if (!_readyFired && OnReady is not null)
         {
             _readyFired = true;
@@ -176,60 +196,90 @@ public sealed partial class FooterMarquee : Component
 
     protected override void OnUnmount()
     {
-        StopAnimationLoop();
+        _loop.Stop();
+        _view.Detach();
+        AttachScroller(null);
+        if (_layoutRoot is not null) _layoutRoot.LayoutCompleted -= _onLayout;
+        _layoutRoot = null;
         base.OnUnmount();
     }
 
-    private void RefreshLocalClock()
+    /// <summary>Runs only while the strip is on screen and something moves.</summary>
+    private void Run()
     {
-        if (Location is not { } loc)
-        {
-            _clockLabel.Value = "";
-            return;
-        }
-        try
-        {
-            var tz = TimeZoneInfo.FindSystemTimeZoneById(loc.TimeZoneId);
-            var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
-            _clockLabel.Value = $"{loc.City} · {local:HH:mm}";
-        }
-        catch
-        {
-            _clockLabel.Value = $"{loc.City} · {DateTime.UtcNow:HH:mm} UTC";
-        }
+        if (IsMounted && _visible && Animates && NeedsFrames()) _loop.Start(Root?.Clock);
     }
 
-    private void EnsureAnimationLoop()
+    private void OnView(double shown)
     {
-        if (_frameSchedule is not null || !IsMounted) return;
-        var clock = Root?.Clock;
-        if (clock is null) { InvalidateStrip(); return; }
-        _tickAction ??= OnAnimationTick;
-        _frameSchedule = clock.Schedule(SiteMotion.FrameStep, _tickAction);
+        bool visible = shown > 0;
+        if (visible == _visible) return;
+        _visible = visible;
+        if (visible) Run();
+        else _loop.Stop();
     }
 
-    private void StopAnimationLoop()
+    private void OnLayout()
     {
-        _frameSchedule?.Dispose();
-        _frameSchedule = null;
+        if (!IsMounted || _stripRef.Current is not { IsAttached: true } strip) return;
+        AttachScroller(strip.GetScrollContainer());
+        if ((_surfaceRef.Current as DrawingSurfaceElement)?.TextEngine is not { } engine) return;
+
+        float width = strip.BoundingRect.Width;
+        if (width <= 2f) return;
+        bool moving = Animates;
+        if (!EnsureStripLayouts(engine, width, !moving)) return;
+        int copies = moving ? (int)Math.Ceiling((width + Overhang * 2.0 + _unitWidth) / _unitWidth) : 1;
+        double trackWidth = moving ? copies * _unitWidth : width;
+        _surfaceRef.Current.SetStyleOverride("width", string.Create(CultureInfo.InvariantCulture, $"{trackWidth:0.##}px"));
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        if (copies != _copies)
+        {
+            _copies = copies;
+            InvalidateFromLayout();
+        }
+        PlaceStars();
+        ApplyStrip();
     }
 
-    private void OnAnimationTick()
+    private void AttachScroller(ScrollController? scroller)
     {
-        _frameSchedule = null;
-        if (!IsMounted) return;
+        if (ReferenceEquals(scroller, _scroller)) return;
+        if (_scroller is not null) _scroller.Scrolled -= _onScrolled;
+        _scroller = scroller;
+        if (scroller is null) return;
+        _lastScrollY = scroller.OffsetY;
+        scroller.Scrolled += _onScrolled;
+    }
+
+    private void OnScrolled()
+    {
+        if (_scroller is not { } scroller) return;
+        double y = scroller.OffsetY;
+        double delta = y - _lastScrollY;
+        _lastScrollY = y;
+        if (_visible) ApplyScrollDelta(delta);
+    }
+
+    private bool NeedsFrames() =>
+        !_isPaused.Peek() || _isDragging
+        || Math.Abs(_flingVelocity) > 1.0
+        || Math.Abs(_scrollVelocity) > 0.5 || Math.Abs(_scrollTargetVelocity) > 0.5
+        || Math.Abs(_skewDegrees) > 0.02 || Math.Abs(_skewVelocity) > 0.05;
+
+    private bool Step(double dt)
+    {
+        if (!IsMounted) return false;
         if (!Animates)
         {
             _skewDegrees = 0;
             _skewVelocity = 0;
             _flingVelocity = 0;
             _scrollVelocity = 0;
-            InvalidateStrip();
-            return;
+            ApplyStrip();
+            return false;
         }
-
-        const double dt = 1.0 / 60.0;
-        bool paused = _isPaused.Peek();
+        if (!(dt > 0)) return true;
 
         // Smooth hover speed factor
         double targetHover = _isHovered ? Math.Clamp(HoverSpeedFactor, 0.0, 1.0) : 1.0;
@@ -246,23 +296,13 @@ public sealed partial class FooterMarquee : Component
             _scrollAccel = 0;
         }
 
-        // Exponential decay of pointer fling velocity
-        if (!_isDragging)
-        {
-            _flingVelocity = SiteMotion.Approach(_flingVelocity, 0.0, FlingDecayTau, dt, 1.0);
-            _dragVelocity = SiteMotion.Approach(_dragVelocity, 0.0, DragVelocityDecayTau, dt, 1.0);
-        }
+        if (!_isDragging) _flingVelocity = SiteMotion.Approach(_flingVelocity, 0.0, FlingDecayTau, dt, 1.0);
+        // Holding still while dragging lets go of the speed, so releasing after a pause does not fling
+        _dragVelocity = SiteMotion.Approach(_dragVelocity, 0.0, DragVelocityDecayTau, dt, 1.0);
 
-        double cruise = paused || _isDragging ? 0.0 : _cruiseDirection * Math.Max(0, BaseSpeed) * _hoverFactor;
-        double velocity = _isDragging ? _dragVelocity : (cruise + _scrollVelocity + _flingVelocity);
-
-        if (!_isDragging)
-        {
-            double delta = velocity * dt;
-            _position += delta;
-            _starAngle += delta * StarRotationPerPixel;
-            WrapPosition();
-        }
+        double cruise = _isPaused.Peek() || _isDragging ? 0.0 : _cruiseDirection * Math.Max(0, BaseSpeed) * _hoverFactor;
+        double velocity = _isDragging ? _dragVelocity : cruise + _scrollVelocity + _flingVelocity;
+        if (!_isDragging) Travel(velocity * dt);
 
         // Dynamic velocity-coupled horizontal skew
         double targetSkew = Math.Clamp(-velocity * SkewPerPixelPerSecond, -MaxSkewDegrees, MaxSkewDegrees);
@@ -275,14 +315,15 @@ public sealed partial class FooterMarquee : Component
             _skewVelocity = 0;
         }
 
-        InvalidateStrip();
+        ApplyStrip();
+        return NeedsFrames();
+    }
 
-        bool keepRunning = !paused || _isDragging
-            || Math.Abs(_flingVelocity) > 1.0
-            || Math.Abs(_scrollVelocity) > 0.5
-            || Math.Abs(_skewDegrees) > 0.02
-            || Math.Abs(_skewVelocity) > 0.05;
-        if (keepRunning) EnsureAnimationLoop();
+    private void Travel(double delta)
+    {
+        _position += delta;
+        _starAngle = (_starAngle + delta * StarRotationPerPixel) % (Math.PI * 2.0);
+        WrapPosition();
     }
 
     private void WrapPosition()
@@ -292,11 +333,51 @@ public sealed partial class FooterMarquee : Component
         if (_position > 0) _position -= _unitWidth;
     }
 
-    private void InvalidateStrip() => (_stripRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-
-    private void EnsureStripLayouts(TextEngine? te, float width, bool isStatic)
+    private void ApplyStrip()
     {
-        if (te is null) return;
+        bool moving = Animates;
+        _trackRef.Current?.SetVisualOverride(new VisualProps { TranslateX = moving ? (float)(_position - Overhang) : 0f });
+        for (int i = 0; i < _starRefs.Count; i++)
+            _starRefs[i].Current?.SetVisualOverride(new VisualProps { RotationRad = (float)_starAngle });
+
+        // Slots cannot shear. A shear is rotation, stretch, rotation, so two nested slots around the same centre make the lean
+        double shear = moving ? Math.Tan(_skewDegrees * Math.PI / 180.0) : 0.0;
+        if (Math.Abs(shear) < 1e-4)
+        {
+            _leanInnerRef.Current?.SetVisualOverride(VisualProps.Identity);
+            _leanOuterRef.Current?.SetVisualOverride(VisualProps.Identity);
+            return;
+        }
+        double half = shear * 0.5;
+        double mean = Math.Sqrt(1.0 + half * half);
+        double sum = Math.Atan(-half);
+        _leanInnerRef.Current?.SetVisualOverride(new VisualProps { RotationRad = (float)((sum - Math.PI * 0.5) * 0.5) });
+        _leanOuterRef.Current?.SetVisualOverride(new VisualProps
+        {
+            ScaleX = (float)(mean + half),
+            ScaleY = (float)(mean - half),
+            RotationRad = (float)((sum + Math.PI * 0.5) * 0.5),
+        });
+    }
+
+    /// <summary>Puts each star in the gap after its wordmark.</summary>
+    private void PlaceStars()
+    {
+        string size = string.Create(CultureInfo.InvariantCulture, $"{_starRadius * 2.0:0.##}px");
+        string margin = string.Create(CultureInfo.InvariantCulture, $"{-_starRadius:0.##}px");
+        for (int i = 0; i < _starRefs.Count; i++)
+        {
+            if (_starRefs[i].Current is not { } star) continue;
+            star.SetStyleOverride("left", string.Create(CultureInfo.InvariantCulture, $"{i * _unitWidth + _wordW + _sepGap:0.##}px"));
+            star.SetStyleOverride("width", size);
+            star.SetStyleOverride("height", size);
+            star.SetStyleOverride("margin-top", margin);
+        }
+    }
+
+    /// <summary>Lays the strip text out again when its inputs changed. Returns whether it did.</summary>
+    private bool EnsureStripLayouts(TextEngine te, float width, bool isStatic)
+    {
         string word = string.IsNullOrWhiteSpace(Wordmark) ? "Northwind" : Wordmark;
         string sep = SeparatorText ?? "✦";
         float fontSize = (float)Math.Clamp(width * 0.145, MinDisplayFontSize, MaxDisplayFontSize);
@@ -307,10 +388,14 @@ public sealed partial class FooterMarquee : Component
             && string.Equals(_cachedWordmark, word, StringComparison.Ordinal)
             && string.Equals(_cachedSeparator, sep, StringComparison.Ordinal)
             && MathF.Abs(_cachedFontSize - fontSize) < 0.5f
-            && _wordLayout is not null)
+            && _wordLayout is not null
+            && _cachedStatic == isStatic
+            && MathF.Abs(_cachedWidth - width) < 0.5f)
         {
-            return;
+            return false;
         }
+        _cachedStatic = isStatic;
+        _cachedWidth = width;
 
         _lastTextEngine = te;
         _cachedWordmark = word;
@@ -349,97 +434,44 @@ public sealed partial class FooterMarquee : Component
             _sepLayout = te.CreateLayout(sep, new ParagraphStyle { TextStyle = sepStyle, MaxLines = 1 }, float.PositiveInfinity);
             _unitWidth = _wordW + _sepGap * 2.0 + _sepLayout.Width;
         }
+        _unitWidth = Math.Max(40.0, _unitWidth);
         WrapPosition();
+        return true;
     }
 
-    private void PaintStrip(DrawingSurfacePaintContext ctx)
+    /// <summary>Draws the whole track: every wordmark copy, plus text separators. Stars are elements of their own.</summary>
+    private void PaintTrack(DrawingSurfacePaintContext ctx, Color wordColor, Color separatorColor)
     {
         StripPaintCount++;
-        var dc = ctx.DrawingContext;
         var bounds = ctx.ContentBox;
-        if (bounds.Width <= 2f || bounds.Height <= 2f) return;
+        if (_wordLayout is null || bounds.Width <= 2f || bounds.Height <= 2f) return;
 
-        var tokens = ArcThemeManager.PeekTokens();
-        bool isStatic = !Animates;
-        EnsureStripLayouts(ctx.TextEngine, bounds.Width, isStatic);
-        if (_wordLayout is null) return;
-
-        var wordPaint = new Paint(tokens.Foreground);
-        var sepColor = tokens.TextMuted;
-
-        if (isStatic)
+        var dc = ctx.DrawingContext;
+        var wordPaint = new Paint(wordColor);
+        float textY = bounds.Top + (bounds.Height - (float)_wordH) * 0.5f;
+        if (_cachedStatic)
         {
-            float sx = bounds.Left + (bounds.Width - (float)_wordW) * 0.5f;
-            float sy = bounds.Top + (bounds.Height - (float)_wordH) * 0.5f;
-            _wordLayout.Paint(dc, new Point(sx, sy), wordPaint);
+            _wordLayout.Paint(dc, new Point(bounds.Left + (bounds.Width - (float)_wordW) * 0.5f, textY), wordPaint);
             return;
         }
+        var separatorPaint = new Paint(separatorColor);
+        for (int i = 0; i < _copies; i++)
+        {
+            float x = (float)(bounds.Left + i * _unitWidth);
+            _wordLayout.Paint(dc, new Point(x, textY), wordPaint);
+            _sepLayout?.Paint(dc, new Point(x + (float)(_wordW + _sepGap), bounds.Top + (bounds.Height - _sepLayout.Height) * 0.5f), separatorPaint);
+        }
+    }
 
+    private static void PaintStar(DrawingSurfacePaintContext ctx, Color color)
+    {
+        var bounds = ctx.ContentBox;
+        float radius = MathF.Min(bounds.Width, bounds.Height) * 0.5f;
+        if (radius <= 0.5f) return;
+        var dc = ctx.DrawingContext;
         dc.Save();
-        dc.ClipRect(bounds);
-
-        float skewMargin = 4f;
-        if (Math.Abs(_skewDegrees) > 0.02)
-        {
-            float skewRad = (float)(_skewDegrees * Math.PI / 180.0);
-            var center = new Vector2(bounds.Left + bounds.Width * 0.5f, bounds.Top + bounds.Height * 0.5f);
-            dc.Transform(Matrix3x2.CreateSkew(skewRad, 0f, center));
-            skewMargin = MathF.Abs(MathF.Tan(skewRad)) * bounds.Height * 0.5f + 4f;
-        }
-
-        float textY = bounds.Top + (bounds.Height - (float)_wordH) * 0.5f;
-        float midY = bounds.Top + bounds.Height * 0.5f;
-        double unit = Math.Max(40.0, _unitWidth);
-        double visLeft = bounds.Left - skewMargin;
-        double visRight = bounds.Right + skewMargin;
-        double startX = bounds.Left + _position;
-        while (startX > visLeft) startX -= unit;
-        while (startX + unit < visLeft) startX += unit;
-
-        if (_useStarSep)
-        {
-            float r = (float)_starRadius;
-            float cosR = MathF.Cos((float)_starAngle) * r;
-            float sinR = MathF.Sin((float)_starAngle) * r;
-            var starXf = new Matrix3x2(cosR, sinR, -sinR, cosR, 0f, midY);
-            double starOffset = _wordW + _sepGap + _starRadius;
-
-            for (double x = startX; x < visRight; x += unit)
-            {
-                if (x + _wordW > visLeft)
-                    _wordLayout.Paint(dc, new Point((float)x, textY), wordPaint);
-
-                float starCx = (float)(x + starOffset);
-                if (starCx + r > visLeft && starCx - r < visRight)
-                {
-                    starXf.M31 = starCx;
-                    dc.Save();
-                    dc.Transform(starXf);
-                    dc.FillPath(s_unitStarPath, sepColor);
-                    dc.Restore();
-                }
-            }
-        }
-        else if (_sepLayout is not null)
-        {
-            var sepPaint = new Paint(sepColor);
-            float sepY = bounds.Top + (bounds.Height - _sepLayout.Height) * 0.5f;
-            double sepOffset = _wordW + _sepGap;
-            for (double x = startX; x < visRight; x += unit)
-            {
-                if (x + _wordW > visLeft)
-                    _wordLayout.Paint(dc, new Point((float)x, textY), wordPaint);
-                float sepX = (float)(x + sepOffset);
-                if (sepX + _sepLayout.Width > visLeft && sepX < visRight)
-                    _sepLayout.Paint(dc, new Point(sepX, sepY), sepPaint);
-            }
-        }
-        else
-        {
-            for (double x = startX; x < visRight; x += unit)
-                _wordLayout.Paint(dc, new Point((float)x, textY), wordPaint);
-        }
-
+        dc.Transform(new Matrix3x2(radius, 0f, 0f, radius, bounds.Left + bounds.Width * 0.5f, bounds.Top + bounds.Height * 0.5f));
+        dc.FillPath(s_unitStarPath, color);
         dc.Restore();
     }
 
@@ -447,65 +479,59 @@ public sealed partial class FooterMarquee : Component
 
     private void OnStripPointerEnter(PointerEvent e)
     {
-        _isHovered = true;
-        if (Animates && !_isPaused.Peek()) EnsureAnimationLoop();
+        _isHovered = e.PointerType == PointerType.Mouse;
+        Run();
     }
 
     private void OnStripPointerLeave(PointerEvent e)
     {
         _isHovered = false;
-        if (_isDragging) EndDrag();
-        if (Animates && !_isPaused.Peek()) EnsureAnimationLoop();
+        Run();
     }
 
     private void OnStripPointerDown(PointerEvent e)
     {
-        if (!IsDraggable || !Animates) return;
+        if (!IsDraggable || !Animates || e.Button != PointerButtons.Left) return;
         _isDragging = true;
         _lastDragX = e.Position.X;
-        _lastDragUtc = DateTime.UtcNow;
+        _lastDragAt = e.Timestamp;
         _dragVelocity = 0;
         _flingVelocity = 0;
-        EnsureAnimationLoop();
+        // Captured, so a drag keeps going when the pointer slips off the strip
+        _stripRef.Current?.SetPointerCapture(e.PointerId);
+        Run();
     }
 
     private void OnStripPointerMove(PointerEvent e)
     {
         if (!_isDragging) return;
-        var now = DateTime.UtcNow;
-        double dt = Math.Clamp((now - _lastDragUtc).TotalSeconds, 0.004, 0.05);
+        double dt = Math.Clamp((e.Timestamp - _lastDragAt).TotalSeconds, 0.004, 0.05);
         double dx = e.Position.X - _lastDragX;
         _lastDragX = e.Position.X;
-        _lastDragUtc = now;
-
-        _position += dx;
-        _starAngle += dx * StarRotationPerPixel;
-        WrapPosition();
+        _lastDragAt = e.Timestamp;
+        Travel(dx);
         _dragVelocity = _dragVelocity * 0.45 + (dx / dt) * 0.55;
-        InvalidateStrip();
+        ApplyStrip();
     }
 
-    private void OnStripPointerUp(PointerEvent e)
+    private void EndDrag(PointerEvent e)
     {
         if (!_isDragging) return;
-        EndDrag();
-    }
-
-    private void EndDrag()
-    {
         _isDragging = false;
+        _stripRef.Current?.ReleasePointerCapture(e.PointerId);
         double v = Math.Clamp(_dragVelocity, -MaxFlingVelocity, MaxFlingVelocity);
         if (Math.Abs(v) > 40.0)
         {
             _flingVelocity = v;
             _cruiseDirection = v >= 0 ? 1.0 : -1.0;
         }
-        EnsureAnimationLoop();
+        Run();
     }
 
     private void OnStripWheel(WheelEvent e)
     {
-        if (!Animates || ScrollBoost <= 0) return;
+        // When the page around the strip can scroll, its scroll offset already carries this
+        if (_scroller is { } scroller && scroller.MaxOffset.Y > 0.5f) return;
         ApplyScrollDelta(e.DeltaY);
     }
 
@@ -516,6 +542,12 @@ public sealed partial class FooterMarquee : Component
 
     private IReadOnlyList<FooterMarqueeLink> EffectiveLegal() =>
         LegalLinks is { Count: > 0 } custom ? custom : DefaultLegalLinks;
+
+    private bool UsesStars => string.IsNullOrWhiteSpace(SeparatorText) || SeparatorText.Trim() == "✦";
+
+    /// <summary>Joins the wide classes with the ones for narrow containers; <see cref="CompactLayout"/> forces the narrow ones.</summary>
+    private string Responsive(string wide, string narrow, string container) =>
+        CompactLayout ? narrow : $"{wide} {container}";
 
     private Node BuildLinkButton(FooterMarqueeLink link, string section)
     {
@@ -530,12 +562,12 @@ public sealed partial class FooterMarquee : Component
         }
         if (link.IsExternal)
         {
-            kids.Add(BlockParts.Glyph(SiteArtwork.ArrowUpRightSvg, "size-[13px] text-muted ml-0.5 shrink-0"));
+            kids.Add(BlockParts.Glyph(SiteArtwork.ArrowUpRightSvg, "size-[13px] text-muted ml-0.5 shrink-0 transition-transform duration-[160ms] group-hover:translate-x-px group-hover:-translate-y-px"));
         }
 
         var btn = new UIButton
         {
-            Class = "border-0 bg-transparent inline-flex items-center gap-0.5 py-0.5 text-[13.5px] text-secondary hover:text-foreground cursor-pointer transition-colors",
+            Class = "group border-0 bg-transparent inline-flex items-center gap-0.5 px-0 py-0.5 text-sm text-secondary hover:text-foreground focus-visible:text-foreground cursor-pointer transition-colors duration-[160ms]",
             OnClick = _ => OnNavigate?.Invoke(new FooterMarqueeNavigateEventArgs(link, section)),
             Children = kids,
         };
@@ -547,7 +579,8 @@ public sealed partial class FooterMarquee : Component
     {
         BuildCount++;
         bool paused = _isPaused.Value;
-        string clockText = _clockLabel.Value;
+        var tokens = ArcThemeManager.Tokens;
+        bool animates = Animates;
         int year = Year ?? DateTime.Now.Year;
         string copyright = $"© {year} {Company}";
 
@@ -556,7 +589,7 @@ public sealed partial class FooterMarquee : Component
         {
             new Div
             {
-                Class = "inline-flex items-center gap-2 text-[15px] font-medium text-foreground",
+                Class = "inline-flex items-center gap-2 text-base font-medium text-foreground",
                 Children =
                 [
                     BlockParts.Glyph(SiteArtwork.EditorialStarSvg, "size-4 text-foreground shrink-0"),
@@ -565,19 +598,8 @@ public sealed partial class FooterMarquee : Component
             },
         };
         if (!string.IsNullOrEmpty(Tagline))
-            introKids.Add(new UIText(Tagline) { Class = "max-w-[290px] text-[13.5px] leading-relaxed text-secondary" });
-        if (!string.IsNullOrEmpty(clockText))
-        {
-            introKids.Add(new Div
-            {
-                Class = "mt-1 inline-flex items-center gap-2 text-xs text-muted tabular-nums",
-                Children =
-                [
-                    new Div { Class = "size-1.5 rounded-full bg-success" },
-                    new UIText(clockText),
-                ],
-            });
-        }
+            introKids.Add(new UIText(Tagline) { Class = "max-w-[290px] text-sm leading-relaxed text-secondary" });
+        if (Location is { } location) introKids.Add(new LocalClock { Location = location });
 
         // Top-right 4 columns
         var cols = EffectiveColumns();
@@ -594,7 +616,7 @@ public sealed partial class FooterMarquee : Component
                 Class = "flex flex-col",
                 Children =
                 [
-                    new UIText(col.Title) { Class = "text-[13.5px] font-medium text-foreground mb-3" },
+                    new UIText(col.Title) { Class = "text-sm font-medium text-foreground mb-3" },
                     new Div { Class = "flex flex-col gap-2 items-start", Children = linkNodes },
                 ],
             });
@@ -607,7 +629,7 @@ public sealed partial class FooterMarquee : Component
             legalNodes.Add(BuildLinkButton(legal[i], "Legal"));
 
         var utilityKids = new NodeList();
-        if (Animates)
+        if (animates)
         {
             var pauseBtn = new UIButton
             {
@@ -638,27 +660,70 @@ public sealed partial class FooterMarquee : Component
             utilityKids.Add(topBtn);
         }
 
-        // Full-bleed kinetic wordmark strip
-        _stripPaintDelegate ??= PaintStrip;
-        var stripSurface = new DrawingSurface(_stripPaintDelegate)
+        // Rebuilding repaints the track: the theme colors are captured here
+        Color wordColor = tokens.Foreground, separatorColor = tokens.TextMuted;
+        var track = new NodeList
+        {
+            new DrawingSurface(ctx => PaintTrack(ctx, wordColor, separatorColor)) { Key = "words", Ref = _surfaceRef, Class = "block h-full w-full" },
+        };
+        int stars = animates && UsesStars ? _copies : 0;
+        while (_starRefs.Count < stars) _starRefs.Add(new Ref<Element>());
+        if (_starRefs.Count > stars) _starRefs.RemoveRange(stars, _starRefs.Count - stars);
+        for (int i = 0; i < stars; i++)
+        {
+            track.Add(new DrawingSurface(ctx => PaintStar(ctx, separatorColor))
+            {
+                Key = $"star-{i}",
+                Ref = _starRefs[i],
+                Class = "absolute top-1/2 block",
+            });
+        }
+        UseEffect(() =>
+        {
+            _cachedWidth = -1f; // place the track again after a rebuild
+            ApplyStrip();
+            Run();
+            return null;
+        }, animates, SeparatorText, Wordmark, stars);
+
+        var strip = new Div
         {
             Ref = _stripRef,
-            ClipToBounds = true,
-            Class = IsDraggable && Animates
-                ? "w-full h-full block cursor-grab active:cursor-grabbing select-none"
-                : "w-full h-full block select-none",
+            Class = BlockParts.Cn(
+                "relative h-full w-full overflow-hidden select-none",
+                IsDraggable && animates ? "cursor-grab active:cursor-grabbing" : null),
             OnPointerEnter = OnStripPointerEnter,
             OnPointerLeave = OnStripPointerLeave,
             OnPointerDown = OnStripPointerDown,
             OnPointerMove = OnStripPointerMove,
-            OnPointerUp = OnStripPointerUp,
+            OnPointerUp = EndDrag,
+            OnPointerCancel = EndDrag,
             OnWheel = OnStripWheel,
+            Children =
+            [
+                new Div
+                {
+                    Ref = _leanOuterRef,
+                    Class = "pointer-events-none absolute inset-0",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Ref = _leanInnerRef,
+                            Class = "absolute inset-0",
+                            Children = [new Div { Ref = _trackRef, Class = "absolute inset-0", Children = track }],
+                        },
+                    ],
+                },
+            ],
         };
+        strip.Attributes["aria-label"] = Wordmark;
+        strip.Attributes["role"] = "img";
 
         var root = new Div
         {
             Class = BlockParts.Cn(
-                "w-full bg-background flex flex-col overflow-hidden",
+                "@container w-full bg-background flex flex-col overflow-hidden",
                 ShowTopBorder ? "border-t border-border" : "",
                 Class),
             Children =
@@ -666,15 +731,16 @@ public sealed partial class FooterMarquee : Component
                 // Editorial top grid
                 new Div
                 {
-                    Class = CompactLayout
-                        ? "px-4 pt-10 pb-8 flex flex-col gap-10"
-                        : "px-6 pt-12 pb-10 grid grid-cols-[minmax(0,260px)_1fr] gap-12 items-start",
+                    Class = Responsive(
+                        "px-6 pt-12 pb-10 grid grid-cols-[minmax(0,260px)_minmax(0,1fr)] gap-12 items-start",
+                        "px-4 pt-10 pb-8 grid grid-cols-1 gap-10",
+                        "@max-[860px]:grid-cols-1 @max-[860px]:gap-10 @max-[560px]:px-4"),
                     Children =
                     [
                         new Div { Class = "flex flex-col gap-3", Children = introKids },
                         new Div
                         {
-                            Class = CompactLayout ? "grid grid-cols-2 gap-x-4 gap-y-8" : "grid grid-cols-4 gap-6",
+                            Class = Responsive("grid grid-cols-4 gap-6", "grid grid-cols-2 gap-x-4 gap-y-8", "@max-[560px]:grid-cols-2 @max-[560px]:gap-x-4 @max-[560px]:gap-y-8"),
                             Children = colNodes,
                         },
                     ],
@@ -702,16 +768,73 @@ public sealed partial class FooterMarquee : Component
                 // Full-bleed kinetic wordmark strip
                 new Div
                 {
-                    Class = CompactLayout
-                        ? "w-full h-[108px] border-t border-border-subtle bg-background overflow-hidden"
-                        : "w-full h-[172px] border-t border-border-subtle bg-background overflow-hidden",
-                    Children = [stripSurface],
+                    Class = Responsive(
+                        "w-full h-[172px] border-t border-border-subtle bg-background",
+                        "w-full h-[108px] border-t border-border-subtle bg-background",
+                        "@max-[560px]:h-[108px]"),
+                    Children = [strip],
                 },
             ],
         };
         root.Attributes["data-slot"] = "arc-block-footer-marquee";
         if (Rest is not null) foreach (var kv in Rest) root.Attributes[kv.Key] = kv.Value?.ToString() ?? "";
         return root;
+    }
+
+    /// <summary>The headquarters clock. It is its own component, so a new minute rebuilds one line of text.</summary>
+    private sealed partial class LocalClock : Component
+    {
+        private readonly State<int> _tick = new(0);
+        private IDisposable? _timer;
+
+        public FooterMarqueeLocation Location { get; set; } = DefaultLocation;
+
+        protected override void OnMount()
+        {
+            base.OnMount();
+            ScheduleNextMinute();
+        }
+
+        protected override void OnUnmount()
+        {
+            _timer?.Dispose();
+            _timer = null;
+            base.OnUnmount();
+        }
+
+        private void ScheduleNextMinute()
+        {
+            var now = DateTime.UtcNow;
+            var untilNext = TimeSpan.FromMilliseconds(60_050 - now.Second * 1000 - now.Millisecond);
+            _timer = Root?.Clock?.Schedule(untilNext, () =>
+            {
+                _tick.Value++;
+                ScheduleNextMinute();
+            });
+        }
+
+        private string Label()
+        {
+            try
+            {
+                var zone = TimeZoneInfo.FindSystemTimeZoneById(Location.TimeZoneId);
+                return string.Create(CultureInfo.InvariantCulture, $"{Location.City} · {TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone):HH:mm}");
+            }
+            catch (Exception e) when (e is TimeZoneNotFoundException or InvalidTimeZoneException)
+            {
+                return string.Create(CultureInfo.InvariantCulture, $"{Location.City} · {DateTime.UtcNow:HH:mm} UTC");
+            }
+        }
+
+        protected override Node Build()
+        {
+            _ = _tick.Value;
+            return new Div
+            {
+                Class = "mt-1 inline-flex items-center gap-2 text-xs text-muted tabular-nums",
+                Children = [new Div { Class = "size-1.5 rounded-full bg-success" }, new UIText(Label())],
+            };
+        }
     }
 
     public static FooterMarqueeLocation DefaultLocation { get; } = new("Zurich", "Europe/Zurich");

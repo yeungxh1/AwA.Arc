@@ -66,6 +66,8 @@ public sealed partial class InkFluid : Component
     private readonly InkFluidSolver _solver = new();
     private readonly InkFluidPacer _pacer = new();
     private readonly double _ambientSeed = Random.Shared.NextDouble() * 100.0;
+    private Action<DrawingSurfacePaintContext>? _paintFluid;
+    private Action? _onFrameTick;
 
     private Bitmap? _front;
     private Bitmap? _back;
@@ -226,7 +228,7 @@ public sealed partial class InkFluid : Component
             }
         }
 
-        var surface = new DrawingSurface(PaintFluid)
+        var surface = new DrawingSurface(_paintFluid ??= PaintFluid)
         {
             Ref = _surfaceRef,
             AlwaysRepaint = false,
@@ -381,7 +383,7 @@ public sealed partial class InkFluid : Component
         _builtQuality = Quality;
         var (cells, inkCells) = CellsFor(Quality);
         _solver.Resize(size.Width / (double)size.Height, cells, inkCells);
-        _pixels = new int[_solver.InkColumns * _solver.InkRows];
+        _pixels = BitConverter.IsLittleEndian ? [] : new int[_solver.InkColumns * _solver.InkRows];
         DisposeBitmaps();
         _hasPointer = false;
         _stroked = false;
@@ -477,7 +479,7 @@ public sealed partial class InkFluid : Component
         _lastTickClock = Root.Clock.Now;
         _hasLastTickClock = true;
         _pacer.Reset();
-        _frameTimer = Root.Clock.Schedule(s_frameInterval, OnFrameTick);
+        _frameTimer = Root.Clock.Schedule(s_frameInterval, _onFrameTick ??= OnFrameTick);
     }
 
     private void StopFrameTimer()
@@ -534,7 +536,7 @@ public sealed partial class InkFluid : Component
 
         if (keepRunning && clock is not null)
         {
-            _frameTimer = clock.Schedule(s_frameInterval, OnFrameTick);
+            _frameTimer = clock.Schedule(s_frameInterval, _onFrameTick ??= OnFrameTick);
         }
     }
 
@@ -627,7 +629,7 @@ public sealed partial class InkFluid : Component
         int h = _solver.InkRows;
         Color ink = _inkColor;
         Color accent = _accentColor;
-        _solver.Compose(_pixels, ink, accent, Strength(ink));
+        double strength = Strength(ink);
         _lastComposedInk = ink;
         _lastComposedAccent = accent;
         _lastComposedIntensity = Intensity;
@@ -638,7 +640,19 @@ public sealed partial class InkFluid : Component
             _back = new Bitmap(new PixelSize(w, h), PixelFormat.Bgra8888);
         }
 
-        CopyPixelsToBitmap(_pixels, w, h, _back);
+        if (BitConverter.IsLittleEndian)
+        {
+            _solver.Compose(_back, ink, accent, strength);
+        }
+        else
+        {
+            if (_pixels.Length < w * h)
+            {
+                _pixels = new int[w * h];
+            }
+            _solver.Compose(_pixels, ink, accent, strength);
+            CopyPixelsToBitmap(_pixels, w, h, _back);
+        }
         _back.Invalidate();
         (_front, _back) = (_back, _front);
 

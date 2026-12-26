@@ -77,8 +77,10 @@ public sealed partial class WalletStack : Component
         public WalletStackPose LastPose;
 
         // Cached last-committed DOM state to avoid redundant CSS parsing & style invalidations.
-        public string? LastSlotTransform;
-        public string? LastSlotOpacity;
+        public bool HasCommittedVisual;
+        public float LastSlotY;
+        public float LastSlotScale;
+        public float LastSlotOpacity;
         public string? LastSlotPointerEvents;
         public string? LastViewTransform;
         public double LastPaintedTiltX = double.NaN;
@@ -181,6 +183,7 @@ public sealed partial class WalletStack : Component
     private WalletStackGeometry _geometry = new(WalletStackGeometry.DefaultWalletWidth);
     private IDisposable? _animTimer;
     private TimeSpan? _lastTickTime;
+    private int _buildVersion;
 
     // Last-committed DOM overrides to skip no-op style/attribute updates during 60fps animation.
     private string? _lastDetailTransform;
@@ -492,11 +495,8 @@ public sealed partial class WalletStack : Component
             cardView.Attributes["aria-label"] = labels.CardName(card, idx + 1, cards.Count, _format.Money(card.Balance));
 
             double clampedOpacity = Math.Clamp(pose.Opacity, 0.0, 1.0);
-            string slotStyle = clampedOpacity < 0.999
-                ? FormattableString.Invariant(
-                    $"left: {cardLeftInSpill:0.##}px; top: {cardTopInSpill:0.##}px; width: {cardWidth:0.##}px; height: {cardHeight:0.##}px; transform-origin: 50% 0%; transform: translateY({pose.Y:0.###}px) scale({pose.Scale:0.####}); opacity: {clampedOpacity:0.###}; pointer-events: {(clampedOpacity > 0.01 ? "auto" : "none")};")
-                : FormattableString.Invariant(
-                    $"left: {cardLeftInSpill:0.##}px; top: {cardTopInSpill:0.##}px; width: {cardWidth:0.##}px; height: {cardHeight:0.##}px; transform-origin: 50% 0%; transform: translateY({pose.Y:0.###}px) scale({pose.Scale:0.####}); pointer-events: auto;");
+            string slotStyle = FormattableString.Invariant(
+                $"left: {cardLeftInSpill:0.##}px; top: {cardTopInSpill:0.##}px; width: {cardWidth:0.##}px; height: {cardHeight:0.##}px; transform-origin: 50% 0%; pointer-events: {(clampedOpacity > 0.01 ? "auto" : "none")};");
 
             var slotWrap = new Div
             {
@@ -638,8 +638,14 @@ public sealed partial class WalletStack : Component
         styled.Attributes["data-position"] = front.ToString(CultureInfo.InvariantCulture);
         _ = isDark;
 
+        _buildVersion++;
         UseEffect(() =>
         {
+            // Visual overrides survive rebuilds and stay on reused elements, so re-apply slot poses after every build.
+            for (int i = 0; i < _slots.Count; i++)
+            {
+                ApplySlotVisual(_slots[i], _slots[i].LastPose, force: true);
+            }
             if (_countWrapRef.Current is { } wrap)
             {
                 int total = _activeCards.Count;
@@ -650,7 +656,7 @@ public sealed partial class WalletStack : Component
                 SyncDetailAttributes(detailCard);
             }
             return null;
-        }, labels);
+        }, labels, _buildVersion);
 
         return styled;
     }
@@ -2133,31 +2139,12 @@ public sealed partial class WalletStack : Component
             bool poseChanged = Math.Abs(prevPose.Y - pose.Y) > 1e-3
                 || Math.Abs(prevPose.Scale - pose.Scale) > 1e-4
                 || Math.Abs(prevPose.Opacity - pose.Opacity) > 1e-3
-                || slot.LastSlotTransform is null;
+                || !slot.HasCommittedVisual;
             slot.LastPose = pose;
 
-            if (poseChanged && slot.SlotRef.Current is { } el)
+            if (poseChanged)
             {
-                string transform = FormattableString.Invariant($"translateY({pose.Y:0.##}px) scale({pose.Scale:0.####})");
-                double opacity = Math.Clamp(pose.Opacity, 0.0, 1.0);
-                string? opacityStr = opacity < 0.999 ? FormattableString.Invariant($"{opacity:0.###}") : null;
-                string pe = opacity > 0.01 ? "auto" : "none";
-
-                if (!string.Equals(slot.LastSlotTransform, transform, StringComparison.Ordinal))
-                {
-                    slot.LastSlotTransform = transform;
-                    el.SetStyleOverride("transform", transform);
-                }
-                if (!string.Equals(slot.LastSlotOpacity, opacityStr, StringComparison.Ordinal))
-                {
-                    slot.LastSlotOpacity = opacityStr;
-                    el.SetStyleOverride("opacity", opacityStr);
-                }
-                if (!string.Equals(slot.LastSlotPointerEvents, pe, StringComparison.Ordinal))
-                {
-                    slot.LastSlotPointerEvents = pe;
-                    el.SetStyleOverride("pointer-events", pe);
-                }
+                ApplySlotVisual(slot, pose, force: false);
             }
 
             if (shadowChanged && slot.ShadowSurfaceRef.Current is DrawingSurfaceElement shadowEl)
@@ -2232,6 +2219,51 @@ public sealed partial class WalletStack : Component
                 _lastRootPosition = frontIdx;
                 rootEl.SetAttributeOverride("data-position", frontIdx.ToString(CultureInfo.InvariantCulture));
             }
+        }
+    }
+
+    private static void ApplySlotVisual(CardSlotState slot, in WalletStackPose pose, bool force)
+    {
+        if (slot.SlotRef.Current is not { } el)
+        {
+            return;
+        }
+
+        float y = (float)Math.Round(pose.Y, 2);
+        float scale = (float)Math.Round(pose.Scale, 4);
+        float opacity = (float)Math.Clamp(pose.Opacity, 0.0, 1.0);
+        if (opacity >= 0.999f) opacity = 1f;
+
+        if (force || !slot.HasCommittedVisual || slot.LastSlotY != y || slot.LastSlotScale != scale || slot.LastSlotOpacity != opacity)
+        {
+            slot.HasCommittedVisual = true;
+            slot.LastSlotY = y;
+            slot.LastSlotScale = scale;
+            slot.LastSlotOpacity = opacity;
+
+            if (MathF.Abs(y) < 0.001f && MathF.Abs(scale - 1f) < 0.0001f && opacity >= 1f)
+            {
+                el.ClearVisualOverride();
+            }
+            else
+            {
+                el.SetVisualOverride(new VisualProps
+                {
+                    TranslateY = y,
+                    ScaleX = scale,
+                    ScaleY = scale,
+                    Opacity = opacity,
+                    OriginX = 0.5f,
+                    OriginY = 0f,
+                });
+            }
+        }
+
+        string pe = opacity > 0.01f ? "auto" : "none";
+        if (!string.Equals(slot.LastSlotPointerEvents, pe, StringComparison.Ordinal))
+        {
+            slot.LastSlotPointerEvents = pe;
+            el.SetStyleOverride("pointer-events", pe);
         }
     }
 

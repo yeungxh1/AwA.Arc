@@ -86,11 +86,14 @@ public sealed partial class RaceBarChart : Component
     private RaceBarPlayingChangedEventArgs? _pendingPlayingEvent;
     private int _pendingCallbackVersion;
 
-    // Cached delegates (zero per-Build closure churn)
+    // Cached delegates (zero per-Build / per-frame closure churn)
     private Action<DrawingSurfacePaintContext>? _paintStageDelegate;
     private Action<DrawingSurfacePaintContext>? _paintTimelineDelegate;
     private Action<Rect, float>? _stageBoxChangedDelegate;
     private Action<Rect, float>? _timelineBoxChangedDelegate;
+    private Action? _onFrameDelegate;
+    private Func<double, string>? _formatEntryValueDelegate;
+    private Func<double, string>? _formatAxisTickDelegate;
 
     // ---- Public API (100% backwards-compatible + full official TKCode.Arc API) ---------------------------------
 
@@ -1144,44 +1147,40 @@ public sealed partial class RaceBarChart : Component
 
         _lastTickTime = clock.Now;
         _hasLastTick = true;
+        _onFrameDelegate ??= OnLoopFrame;
+        _loopTimer = clock.Schedule(FrameInterval, _onFrameDelegate);
+    }
 
-        void ScheduleNext()
+    private void OnLoopFrame()
+    {
+        _loopTimer = null;
+        if (!IsMounted || Root?.Clock is not { } clk)
         {
-            _loopTimer = clock.Schedule(FrameInterval, OnFrame);
+            return;
         }
 
-        void OnFrame()
+        double dt = _hasLastTick ? (clk.Now - _lastTickTime).TotalSeconds : FrameDtSec;
+        _lastTickTime = clk.Now;
+        _hasLastTick = true;
+        if (dt <= 0.0001) dt = FrameDtSec;
+        if (dt > 0.1) dt = 0.1;
+
+        _inFrame = true;
+        bool keepRunning;
+        try
         {
-            _loopTimer = null;
-            if (!IsMounted || Root?.Clock is not { } clk)
-            {
-                return;
-            }
-
-            double dt = _hasLastTick ? (clk.Now - _lastTickTime).TotalSeconds : FrameDtSec;
-            _lastTickTime = clk.Now;
-            _hasLastTick = true;
-            if (dt <= 0.0001) dt = FrameDtSec;
-            if (dt > 0.1) dt = 0.1;
-
-            _inFrame = true;
-            bool keepRunning;
-            try
-            {
-                keepRunning = Tick(dt);
-            }
-            finally
-            {
-                _inFrame = false;
-            }
-
-            if (keepRunning && _loopTimer is null)
-            {
-                ScheduleNext();
-            }
+            keepRunning = Tick(dt);
+        }
+        finally
+        {
+            _inFrame = false;
         }
 
-        ScheduleNext();
+        if (keepRunning && _loopTimer is null && IsMounted && Root?.Clock is { } nextClk)
+        {
+            _onFrameDelegate ??= OnLoopFrame;
+            _loopTimer = nextClk.Schedule(FrameInterval, _onFrameDelegate);
+        }
     }
 
     /// <summary>Advances playback clock, springs, tooltip, and repaints via InvalidatePaint (ZERO DOM rebuilds).</summary>
@@ -1466,6 +1465,8 @@ public sealed partial class RaceBarChart : Component
         double h = ctx.ContentBox.Height > 1f ? ctx.ContentBox.Height : _stageHeight;
 
         var tokens = ArcThemeManager.PeekTokens();
+        _formatEntryValueDelegate ??= FormatEntryValue;
+        _formatAxisTickDelegate ??= FormatAxisTick;
         var state = new RaceBarRenderer.StagePaintState
         {
             Tokens = tokens,
@@ -1484,8 +1485,8 @@ public sealed partial class RaceBarChart : Component
             FullMotion = MotionLevel == ArcMotionLevel.Full,
             MotionLevel = MotionLevel,
             HasCustomValueFormatter = ValueFormatter is not null || FormatValue is not null,
-            FormatValue = FormatEntryValue,
-            FormatTick = FormatAxisTick,
+            FormatValue = _formatEntryValueDelegate,
+            FormatTick = _formatAxisTickDelegate,
             EmptyLabel = EmptyLabel,
             ShowFocusRing = _stageFocused && _keyboardFocus,
             TooltipRows = _tooltipRows,

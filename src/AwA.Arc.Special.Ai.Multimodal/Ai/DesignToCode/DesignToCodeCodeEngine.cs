@@ -42,10 +42,10 @@ internal sealed class DesignToCodeCodeEngine
 
     private readonly record struct ChunkFade(int Start, int End, double Born);
 
-    private readonly List<CodeLine> _lines = new(64);
-    private readonly List<ChunkFade> _fades = new(16);
-    private readonly List<Rect> _fadeRectsScratch = new(8);
-    private readonly Dictionary<int, TextLayout> _numberLayouts = new(64);
+    private readonly List<CodeLine> _lines = new();
+    private readonly List<ChunkFade> _fades = new();
+    private readonly List<Rect> _fadeRectsScratch = new();
+    private Dictionary<int, TextLayout>? _numberLayouts;
     private TextEngine? _engine;
     private uint _numberPaletteStamp;
     private float _charWidth = float.NaN;
@@ -677,7 +677,7 @@ internal sealed class DesignToCodeCodeEngine
         {
             _engine = engine;
             _charWidth = float.NaN;
-            _numberLayouts.Clear();
+            _numberLayouts?.Clear();
             for (int i = 0; i < _lines.Count; i++) _lines[i].Layout = null;
         }
 
@@ -800,12 +800,13 @@ internal sealed class DesignToCodeCodeEngine
     private TextLayout GetNumberLayout(TextEngine engine, int number, ArcDesignTokens tokens)
     {
         uint colorStamp = DesignToCodeToken.PackRgba(tokens.TextMuted);
+        var layouts = _numberLayouts ??= new Dictionary<int, TextLayout>(64);
         if (_numberPaletteStamp != colorStamp)
         {
             _numberPaletteStamp = colorStamp;
-            _numberLayouts.Clear();
+            layouts.Clear();
         }
-        if (!_numberLayouts.TryGetValue(number, out var layout))
+        if (!layouts.TryGetValue(number, out var layout))
         {
             var style = new TextStyle
             {
@@ -820,7 +821,7 @@ internal sealed class DesignToCodeCodeEngine
                 number.ToString(CultureInfo.InvariantCulture),
                 new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
                 float.PositiveInfinity);
-            _numberLayouts[number] = layout;
+            layouts[number] = layout;
         }
         return layout;
     }

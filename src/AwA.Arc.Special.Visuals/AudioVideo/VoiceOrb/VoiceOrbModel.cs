@@ -55,6 +55,24 @@ internal sealed class VoiceOrbModel
     private static readonly double[] s_lobes = [0.0, 0.0, 0.56 / 200.0, 0.13 / 200.0, 0.39 / 200.0];
     private static readonly double[] s_drift = [0.35, -0.5, 0.8, -0.62, 1.1];
     private static readonly double[] s_phase0 = [0.4, 2.1, 4.0, 1.3, 5.2];
+    private static readonly (double[] Sin, double[] Cos)[] s_harmonicTables = BuildHarmonicTables();
+
+    private static (double[] Sin, double[] Cos)[] BuildHarmonicTables()
+    {
+        var tables = new (double[], double[])[s_orders.Length];
+        for (int i = 0; i < s_orders.Length; i++)
+        {
+            int order = s_orders[i];
+            var sin = new double[Points];
+            var cos = new double[Points];
+            for (int p = 0; p < Points; p++)
+            {
+                (sin[p], cos[p]) = Math.SinCos(order * 2.0 * Math.PI * p / Points);
+            }
+            tables[i] = (sin, cos);
+        }
+        return tables;
+    }
 
     private readonly double[] _value = new double[Count];
     private readonly double[] _velocity = new double[Count];
@@ -224,6 +242,37 @@ internal sealed class VoiceOrbModel
         double mean = MeanRadius(size);
         double wobble = _value[Wobble];
         double lobes = _value[Lobes] * (1.0 + 0.6 * Envelope);
+        if (radii.Length == Points)
+        {
+            Span<double> ampCos = stackalloc double[5];
+            Span<double> ampSin = stackalloc double[5];
+            for (int i = 0; i < s_orders.Length; i++)
+            {
+                double amplitude = (wobble * s_wobble[i] + lobes * s_lobes[i]) * size;
+                if (amplitude != 0.0)
+                {
+                    var (sp, cp) = Math.SinCos(_harmonicPhase[i]);
+                    ampCos[i] = amplitude * cp;
+                    ampSin[i] = amplitude * sp;
+                }
+            }
+            for (int p = 0; p < Points; p++)
+            {
+                double r = mean;
+                for (int i = 0; i < s_orders.Length; i++)
+                {
+                    double ac = ampCos[i];
+                    double aS = ampSin[i];
+                    if (ac != 0.0 || aS != 0.0)
+                    {
+                        var (sinKt, cosKt) = s_harmonicTables[i];
+                        r += ac * sinKt[p] + aS * cosKt[p];
+                    }
+                }
+                radii[p] = r;
+            }
+            return;
+        }
         for (int p = 0; p < radii.Length; p++)
         {
             double theta = 2.0 * Math.PI * p / radii.Length;

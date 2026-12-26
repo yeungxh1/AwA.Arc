@@ -162,6 +162,11 @@ public sealed partial class DataFlow : Illustration
     private long _updatesDelta;
     private long _lastProcessedSlot = -1;
 
+    // Cached formatted core count string
+    private long _cachedCountValue = long.MinValue;
+    private string? _cachedCountWord;
+    private string _cachedCountText = "";
+
     // Hover state: 0=none, 1=source, 2=core, 3=dest
     private int _hoverKind;
     private int _hoverIndex = -1;
@@ -263,12 +268,26 @@ public sealed partial class DataFlow : Illustration
     private IReadOnlyList<DataFlowDestination> EffectiveDestinations
         => Destinations is { Count: > 0 } d ? d : DefaultDestinations;
 
+    private static bool ListsEqual<T>(IReadOnlyList<T> a, IReadOnlyList<T> b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a.Count != b.Count) return false;
+        var eq = EqualityComparer<T>.Default;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!eq.Equals(a[i], b[i])) return false;
+        }
+        return true;
+    }
+
     private void EnsureLayout()
     {
         var srcs = EffectiveSources;
         var dsts = EffectiveDestinations;
-        if (_layoutReady && ReferenceEquals(srcs, _activeSources) && ReferenceEquals(dsts, _activeDestinations))
+        if (_layoutReady && ListsEqual(srcs, _activeSources) && ListsEqual(dsts, _activeDestinations))
         {
+            _activeSources = srcs;
+            _activeDestinations = dsts;
             return;
         }
 
@@ -332,11 +351,18 @@ public sealed partial class DataFlow : Illustration
     protected override void SyncSubclassProps()
     {
         _ = _labels is null ? DataFlowLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
-        if (!ReferenceEquals(EffectiveSources, _activeSources) || !ReferenceEquals(EffectiveDestinations, _activeDestinations))
+        var srcs = EffectiveSources;
+        var dsts = EffectiveDestinations;
+        if (!_layoutReady || !ListsEqual(srcs, _activeSources) || !ListsEqual(dsts, _activeDestinations))
         {
             _layoutReady = false;
             EnsureLayout();
             MarkStageDirty();
+        }
+        else
+        {
+            _activeSources = srcs;
+            _activeDestinations = dsts;
         }
     }
 
@@ -407,14 +433,17 @@ public sealed partial class DataFlow : Illustration
         double cycleT = _flowTime % CycleDuration;
         SetOfficialPhase((float)(cycleT / CycleDuration));
         int step = cycleT < 2.2 ? 0 : cycleT < 4.4 ? 1 : 2;
-        var labels = EffectiveLabels;
-        string caption = step switch
+        if (step != Step)
         {
-            0 => labels.Ingest(_sourceRects.Length),
-            1 => labels.TransformStep,
-            _ => labels.StoreStep,
-        };
-        SetOfficialStep(step, caption);
+            var labels = EffectiveLabels;
+            string caption = step switch
+            {
+                0 => labels.Ingest(_sourceRects.Length),
+                1 => labels.TransformStep,
+                _ => labels.StoreStep,
+            };
+            SetOfficialStep(step, caption);
+        }
     }
 
     private bool DestinationTakesRecord(int destIdx, long recordIdx)
@@ -550,8 +579,9 @@ public sealed partial class DataFlow : Illustration
         }
 
         // ---- 1. Curved cubic paths (base + hover highlight) ----
-        var baseStroke = new Stroke(1.25f, StrokeCap.Round, StrokeJoin.Round);
-        var activeStroke = new Stroke(1.6f, StrokeCap.Round, StrokeJoin.Round);
+        var baseStroke = IllustrationArcDrawing.GetRoundStroke(1.25f);
+        var activeStroke = IllustrationArcDrawing.GetRoundStroke(1.6f);
+        var dotStroke = IllustrationArcDrawing.GetPlainStroke(1.8f);
 
         for (int i = 0; i < _inPaths.Length; i++)
         {
@@ -584,7 +614,7 @@ public sealed partial class DataFlow : Illustration
                 _inCurves[i].DrawSubTrail(dc, u - 0.16f, u, IllustrationArcDrawing.ScaleAlpha(fg, 0.55f), 1.8f);
                 var pt = _inCurves[i].SampleByFraction(u);
                 dc.FillCircle(pt, 4.4f, surface);
-                dc.StrokeCircle(pt, 4.4f, fg, new Stroke(1.8f));
+                dc.StrokeCircle(pt, 4.4f, fg, dotStroke);
             }
             for (int i = 0; i < _outCurves.Length; i++)
             {
@@ -619,7 +649,7 @@ public sealed partial class DataFlow : Illustration
                     if (dotAlpha > 0.02f)
                     {
                         dc.FillCircle(pt, 4.4f, IllustrationArcDrawing.ScaleAlpha(surface, dotAlpha));
-                        dc.StrokeCircle(pt, 4.4f, IllustrationArcDrawing.ScaleAlpha(fg, dotAlpha), new Stroke(1.8f));
+                        dc.StrokeCircle(pt, 4.4f, IllustrationArcDrawing.ScaleAlpha(fg, dotAlpha), dotStroke);
                     }
                 }
                 // Leg 2: solid accent squares fanning out from core to destinations
@@ -763,7 +793,7 @@ public sealed partial class DataFlow : Illustration
             dc.DrawBoxShadow(rr, pal.RestingShadow);
         }
         dc.FillRoundRect(rr, IllustrationArcDrawing.ScaleAlpha(surface, opacity));
-        dc.StrokeRoundRect(rr, borderColor, new Stroke(isHovered ? 1.4f : 1f));
+        dc.StrokeRoundRect(rr, borderColor, IllustrationArcDrawing.GetPlainStroke(isHovered ? 1.4f : 1f));
 
         // Left icon (18x18 centered vertically)
         var iconRect = new Rect(rect.X + 16f, rect.Center.Y - 9f, 18f, 18f);
@@ -795,7 +825,7 @@ public sealed partial class DataFlow : Illustration
         var portCenter = new Point(portOnRight ? rect.Right : rect.X, rect.Center.Y);
         dc.FillCircle(portCenter, 3.6f, IllustrationArcDrawing.ScaleAlpha(surface, opacity));
         Color portStroke = IllustrationArcDrawing.BlendColor(strong, accent, borderHighlight);
-        dc.StrokeCircle(portCenter, 3.6f, IllustrationArcDrawing.ScaleAlpha(portStroke, opacity), new Stroke(1.25f));
+        dc.StrokeCircle(portCenter, 3.6f, IllustrationArcDrawing.ScaleAlpha(portStroke, opacity), IllustrationArcDrawing.GetPlainStroke(1.25f));
         if (pulse > 0.1f)
         {
             dc.FillCircle(portCenter, 2.2f, IllustrationArcDrawing.ScaleAlpha(accent, pulse * opacity));
@@ -824,7 +854,7 @@ public sealed partial class DataFlow : Illustration
             float expand = IllustrationArcDrawing.EaseOutCubic(ripple) * 12f;
             float alpha = (1f - ripple) * 0.45f;
             var rippleRect = _coreRect.Inflate(expand);
-            dc.StrokeRoundRect(new RoundRect(rippleRect, 18f + expand * 0.6f), IllustrationArcDrawing.ScaleAlpha(accent, alpha), new Stroke(1.3f));
+            dc.StrokeRoundRect(new RoundRect(rippleRect, 18f + expand * 0.6f), IllustrationArcDrawing.ScaleAlpha(accent, alpha), IllustrationArcDrawing.GetPlainStroke(1.3f));
         }
 
         // Core double-bordered rounded square
@@ -834,8 +864,8 @@ public sealed partial class DataFlow : Illustration
         dc.StrokeRoundRect(
             outerRr,
             isHovered ? accent : IllustrationArcDrawing.BlendColor(strong, accent, morph * 0.4f),
-            new Stroke(isHovered ? 1.5f : 1.25f));
-        dc.StrokeRoundRect(new RoundRect(_coreRect.Inflate(-3f), 15f), line, new Stroke(1f));
+            IllustrationArcDrawing.GetPlainStroke(isHovered ? 1.5f : 1.25f));
+        dc.StrokeRoundRect(new RoundRect(_coreRect.Inflate(-3f), 15f), line, IllustrationArcDrawing.GetPlainStroke(1f));
 
         // Rotating dashed inner ring
         float ringRadius = 21f;
@@ -855,6 +885,7 @@ public sealed partial class DataFlow : Illustration
         // Center morphing mark: hollow ring swelling into solid accent square
         float swell = 1f + morph * 0.24f;
         float r = 5.2f * swell;
+        var markStroke = IllustrationArcDrawing.GetPlainStroke(2.2f);
         if (morph > 0.35f)
         {
             float sqMix = IllustrationArcDrawing.Clamp01((morph - 0.35f) / 0.65f);
@@ -862,12 +893,12 @@ public sealed partial class DataFlow : Illustration
             float corner = IllustrationArcDrawing.Lerp(half, 2.2f, sqMix);
             var rr = new RoundRect(new Rect(_coreRect.Center.X - half, _coreRect.Center.Y - half, half * 2f, half * 2f), corner);
             dc.FillRoundRect(rr, IllustrationArcDrawing.ScaleAlpha(accent, sqMix));
-            dc.StrokeRoundRect(rr, IllustrationArcDrawing.BlendColor(secondary, accent, sqMix), new Stroke(2.2f));
+            dc.StrokeRoundRect(rr, IllustrationArcDrawing.BlendColor(secondary, accent, sqMix), markStroke);
         }
         else
         {
             dc.FillCircle(_coreRect.Center, r, surface);
-            dc.StrokeCircle(_coreRect.Center, r, secondary, new Stroke(2.2f));
+            dc.StrokeCircle(_coreRect.Center, r, secondary, markStroke);
         }
 
         // Labels below core: "Transform" + live "12,483 processed"
@@ -884,8 +915,14 @@ public sealed partial class DataFlow : Illustration
         }
 
         string countWord = !string.IsNullOrEmpty(_core.CountLabel) ? _core.CountLabel : labels.ProcessedWord;
-        string countText = string.Create(CultureInfo.InvariantCulture, $"{ProcessedCount:N0} {countWord}");
-        var countLayout = pal.GetTextSized(textEngine, countText, 12.5f, FontWeight.Normal, tabular: true);
+        long countVal = ProcessedCount;
+        if (countVal != _cachedCountValue || !string.Equals(countWord, _cachedCountWord, StringComparison.Ordinal))
+        {
+            _cachedCountValue = countVal;
+            _cachedCountWord = countWord;
+            _cachedCountText = string.Create(CultureInfo.InvariantCulture, $"{countVal:N0} {countWord}");
+        }
+        var countLayout = pal.GetTextSized(textEngine, _cachedCountText, 12.5f, FontWeight.Normal, tabular: true);
         if (countLayout is not null)
         {
             IllustrationRendererPalette.DrawTextColor(

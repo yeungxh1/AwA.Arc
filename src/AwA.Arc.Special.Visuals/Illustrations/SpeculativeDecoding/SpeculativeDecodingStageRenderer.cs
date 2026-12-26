@@ -154,20 +154,35 @@ internal sealed class SpeculativeDecodingTextCache
 /// <summary>Crisp 24x24 Lucide icon vector helpers rendered directly onto <see cref="DrawingContext"/>.</summary>
 internal static class SpeculativeDecodingIcons
 {
+    private static readonly Stroke s_stroke2 = new(2f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_stroke1_8 = new(1.8f, StrokeCap.Round);
+    private static readonly Stroke s_stroke1_75 = new(1.75f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_stroke1_5 = new(1.5f, StrokeCap.Round, StrokeJoin.Round);
+
+    private static Stroke GetStroke(float w)
+    {
+        if (w == 2f) return s_stroke2;
+        if (w == 1.75f) return s_stroke1_75;
+        if (w == 1.5f) return s_stroke1_5;
+        return new Stroke(w, StrokeCap.Round, StrokeJoin.Round);
+    }
+
     public static void DrawCheck(DrawingContext dc, float x, float y, float size, Color color, float strokeWidth = 2f)
     {
         float s = size / 24f;
-        var pb = new PathBuilder();
-        pb.MoveTo(x + 4f * s, y + 12f * s);
-        pb.LineTo(x + 9f * s, y + 17f * s);
-        pb.LineTo(x + 20f * s, y + 6f * s);
-        dc.StrokePath(pb.ToPath(), color, new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round));
+        Span<Point> pts =
+        [
+            new Point(x + 4f * s, y + 12f * s),
+            new Point(x + 9f * s, y + 17f * s),
+            new Point(x + 20f * s, y + 6f * s),
+        ];
+        dc.DrawPolyline(pts, new Paint(color), GetStroke(strokeWidth));
     }
 
     public static void DrawX(DrawingContext dc, float x, float y, float size, Color color, float strokeWidth = 2f)
     {
         float s = size / 24f;
-        var stroke = new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round);
+        var stroke = GetStroke(strokeWidth);
         dc.DrawLine(new Point(x + 18f * s, y + 6f * s), new Point(x + 6f * s, y + 18f * s), color, stroke);
         dc.DrawLine(new Point(x + 6f * s, y + 6f * s), new Point(x + 18f * s, y + 18f * s), color, stroke);
     }
@@ -175,7 +190,7 @@ internal static class SpeculativeDecodingIcons
     public static void DrawPlus(DrawingContext dc, float x, float y, float size, Color color, float strokeWidth = 2f)
     {
         float s = size / 24f;
-        var stroke = new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round);
+        var stroke = GetStroke(strokeWidth);
         dc.DrawLine(new Point(x + 5f * s, y + 12f * s), new Point(x + 19f * s, y + 12f * s), color, stroke);
         dc.DrawLine(new Point(x + 12f * s, y + 5f * s), new Point(x + 12f * s, y + 19f * s), color, stroke);
     }
@@ -183,7 +198,7 @@ internal static class SpeculativeDecodingIcons
     public static void DrawCircleAlert(DrawingContext dc, float x, float y, float size, Color color, float strokeWidth = 2f)
     {
         float s = size / 24f;
-        var stroke = new Stroke(strokeWidth, StrokeCap.Round, StrokeJoin.Round);
+        var stroke = GetStroke(strokeWidth);
         float cx = x + 12f * s;
         float cy = y + 12f * s;
         float r = 10f * s;
@@ -198,10 +213,15 @@ internal static class SpeculativeDecodingIcons
         float cy = y + size * 0.5f;
         float r = size * 0.42f;
         double start = animate ? (wallTime / 0.85) * Math.PI * 2.0 : -Math.PI * 0.5;
-        var track = ArcSpecialParts.BuildArcPath(cx, cy, r, 0.0, Math.PI * 2.0, 28);
-        dc.StrokePath(track, ArcSpecialParts.WithAlpha(color, color.A * 0.22f), new Stroke(1.8f, StrokeCap.Round));
-        var arc = ArcSpecialParts.BuildArcPath(cx, cy, r, start, Math.PI * 1.45, 24);
-        dc.StrokePath(arc, color, new Stroke(1.8f, StrokeCap.Round));
+        ArcSpecialParts.StrokeCircle(dc, cx, cy, r, ArcSpecialParts.WithAlpha(color, color.A * 0.22f), s_stroke1_8);
+        const int segments = 24;
+        Span<Point> pts = stackalloc Point[segments + 1];
+        for (int i = 0; i <= segments; i++)
+        {
+            double a = start + Math.PI * 1.45 * (i / (double)segments);
+            pts[i] = new Point(cx + r * (float)Math.Cos(a), cy + r * (float)Math.Sin(a));
+        }
+        dc.DrawPolyline(pts, new Paint(color), s_stroke1_8);
     }
 }
 

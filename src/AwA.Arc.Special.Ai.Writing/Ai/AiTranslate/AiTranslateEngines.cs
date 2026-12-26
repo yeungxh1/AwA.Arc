@@ -322,8 +322,8 @@ internal sealed class AiTranslateParagraphEngine
             float outAlpha = (float)(1.0 - AiTranslateToken.StandardEase(leftT));
             if (outAlpha > 0.01f)
             {
-                var leaveLayout = BuildPlainLayout(textEngine, _leavingText, fg, outAlpha, w);
-                leaveLayout.Paint(dc, new Point(0f, 0f));
+                var leaveLayout = GetCachedPlainLayout(textEngine, _leavingText, w, ref _leaveCacheLayout, ref _leaveCacheText, ref _leaveCacheWidth);
+                leaveLayout.Paint(dc, new Point(0f, 0f), new Paint(ArcSpecialAiParts.WithAlpha(fg, outAlpha)));
             }
         }
 
@@ -346,8 +346,8 @@ internal sealed class AiTranslateParagraphEngine
                 float riseY = AiTranslateToken.Rise * (float)(1.0 - eased);
                 if (alpha > 0.01f)
                 {
-                    var enterLayout = BuildPlainLayout(textEngine, _composite, fg, alpha, w);
-                    enterLayout.Paint(dc, new Point(0f, riseY));
+                    var enterLayout = GetCachedPlainLayout(textEngine, _composite, w, ref _enterCacheLayout, ref _enterCacheText, ref _enterCacheWidth);
+                    enterLayout.Paint(dc, new Point(0f, riseY), new Paint(ArcSpecialAiParts.WithAlpha(fg, alpha)));
                 }
             }
         }
@@ -444,14 +444,40 @@ internal sealed class AiTranslateParagraphEngine
         return _builder;
     }
 
-    private TextLayout BuildPlainLayout(TextEngine engine, string text, Color fg, float alpha, float width)
+    private TextEngine? _plainCacheEngine;
+    private TextLayout? _leaveCacheLayout;
+    private string? _leaveCacheText;
+    private float _leaveCacheWidth = float.NaN;
+    private TextLayout? _enterCacheLayout;
+    private string? _enterCacheText;
+    private float _enterCacheWidth = float.NaN;
+
+    private TextLayout GetCachedPlainLayout(
+        TextEngine engine,
+        string text,
+        float width,
+        ref TextLayout? slot,
+        ref string? cachedText,
+        ref float cachedWidth)
     {
-        var style = StyleAt(fg, alpha);
-        var builder = GetBuilder(engine, style);
-        builder.AddText(text);
-        var layout = builder.Build();
-        layout.Layout(width);
-        return layout;
+        if (!ReferenceEquals(_plainCacheEngine, engine))
+        {
+            _plainCacheEngine = engine;
+            _leaveCacheLayout = null;
+            _enterCacheLayout = null;
+        }
+        if (slot is null || !string.Equals(cachedText, text, StringComparison.Ordinal) || MathF.Abs(cachedWidth - width) >= 0.5f)
+        {
+            var style = StyleAt(Color.Black, 1.0);
+            var builder = GetBuilder(engine, style);
+            builder.AddText(text);
+            var layout = builder.Build();
+            layout.Layout(width);
+            slot = layout;
+            cachedText = text;
+            cachedWidth = width;
+        }
+        return slot;
     }
 
     private void EnsureLayout(TextEngine engine, Color fg, float width, ArcMotionLevel level)
@@ -674,7 +700,6 @@ internal sealed class AiTranslateSlotEngine
     private TextEngine? _engine;
     private TextLayout? _layout;
     private string? _cachedText;
-    private uint _cachedColor;
     private float _cachedRoom = float.NaN;
 
     public AiTranslateSlotEngine(float fontSize, FontWeight fontWeight, bool alignRight = false)
@@ -802,12 +827,11 @@ internal sealed class AiTranslateSlotEngine
             : 1f;
 
         TextLayout? curLayout = null;
+        Color curColor = textColor;
         if (_text.Length > 0 && inAlpha > 0.01f)
         {
-            Color col = ArcSpecialAiParts.WithAlpha(textColor, inAlpha);
-            curLayout = _fading
-                ? CreateLayout(textEngine, _text, col, room)
-                : GetCachedLayout(textEngine, _text, col, room);
+            curColor = ArcSpecialAiParts.WithAlpha(textColor, inAlpha);
+            curLayout = GetCachedLayout(textEngine, _text, room);
         }
 
         float contentWidth = lead + (curLayout?.Width ?? 0f);
@@ -825,57 +849,82 @@ internal sealed class AiTranslateSlotEngine
             float outAlpha = (float)(1.0 - AiTranslateToken.StandardEase(Math.Clamp(_elapsed / AiTranslateToken.LeaveDuration, 0.0, 1.0)));
             if (outAlpha > 0.01f)
             {
-                var outLayout = CreateLayout(textEngine, _leavingText, ArcSpecialAiParts.WithAlpha(tokens.TextMuted, outAlpha), room);
+                var outLayout = GetCachedLeaveLayout(textEngine, _leavingText, room);
                 float outX = _alignRight ? MathF.Max(lead, bounds.Width - outLayout.Width) : lead;
-                outLayout.Paint(dc, new Point(outX, (h - outLayout.Height) * 0.5f));
+                outLayout.Paint(dc, new Point(outX, (h - outLayout.Height) * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, outAlpha)));
             }
         }
 
         if (curLayout is not null)
         {
             float textX = startX + lead;
-            curLayout.Paint(dc, new Point(textX, (h - curLayout.Height) * 0.5f));
+            curLayout.Paint(dc, new Point(textX, (h - curLayout.Height) * 0.5f), new Paint(curColor));
         }
     }
 
-    private TextLayout GetCachedLayout(TextEngine engine, string text, Color color, float room)
+    private static readonly Stroke s_glyphStroke = new(1.35f);
+    private static readonly Stroke s_glyphThinStroke = new(1.1f);
+    private TextLayout? _leaveLayout;
+    private string? _cachedLeaveText;
+    private float _cachedLeaveRoom;
+    private ParagraphStyle? _slotPara;
+
+    private TextLayout GetCachedLayout(TextEngine engine, string text, float room)
     {
-        uint stamp = AiTranslateToken.PackRgba(color);
-        if (ReferenceEquals(_engine, engine)
-            && _layout is not null
-            && string.Equals(_cachedText, text, StringComparison.Ordinal)
-            && _cachedColor == stamp
-            && MathF.Abs(_cachedRoom - room) < 0.5f)
+        if (!ReferenceEquals(_engine, engine))
         {
-            return _layout;
+            _engine = engine;
+            _layout = null;
+            _leaveLayout = null;
         }
-        _layout = CreateLayout(engine, text, color, room);
-        _engine = engine;
-        _cachedText = text;
-        _cachedColor = stamp;
-        _cachedRoom = room;
+        if (_layout is null || !string.Equals(_cachedText, text, StringComparison.Ordinal) || MathF.Abs(_cachedRoom - room) >= 0.5f)
+        {
+            _layout = CreateLayout(engine, text, Color.Black, room);
+            _cachedText = text;
+            _cachedRoom = room;
+        }
         return _layout;
+    }
+
+    private TextLayout GetCachedLeaveLayout(TextEngine engine, string text, float room)
+    {
+        if (!ReferenceEquals(_engine, engine))
+        {
+            _engine = engine;
+            _layout = null;
+            _leaveLayout = null;
+        }
+        if (_leaveLayout is null || !string.Equals(_cachedLeaveText, text, StringComparison.Ordinal) || MathF.Abs(_cachedLeaveRoom - room) >= 0.5f)
+        {
+            _leaveLayout = CreateLayout(engine, text, Color.Black, room);
+            _cachedLeaveText = text;
+            _cachedLeaveRoom = room;
+        }
+        return _leaveLayout;
     }
 
     private TextLayout CreateLayout(TextEngine engine, string text, Color color, float room)
     {
-        var style = new TextStyle
+        _slotPara ??= new ParagraphStyle
         {
-            FontFamilies = AiTranslateToken.UiFonts,
-            FontSize = _fontSize,
-            FontWeight = _fontWeight,
-            Color = color,
+            TextStyle = new TextStyle
+            {
+                FontFamilies = AiTranslateToken.UiFonts,
+                FontSize = _fontSize,
+                FontWeight = _fontWeight,
+                Color = color,
+            },
+            MaxLines = 1,
+            Ellipsis = "\u2026",
+            WhiteSpace = WhiteSpace.NoWrap,
         };
-        return engine.CreateLayout(
-            text,
-            new ParagraphStyle { TextStyle = style, MaxLines = 1, Ellipsis = "\u2026", WhiteSpace = WhiteSpace.NoWrap },
-            room);
+        return engine.CreateLayout(text, _slotPara, room);
     }
 
     private static void DrawGlyph(DrawingContext dc, AiTranslateSlotGlyph glyph, float cx, float cy, float size, Color color)
     {
         float r = size * 0.42f;
-        var stroke = new Stroke(1.35f);
+        var stroke = s_glyphStroke;
         switch (glyph)
         {
             case AiTranslateSlotGlyph.Sparkles:
@@ -884,8 +933,8 @@ internal sealed class AiTranslateSlotEngine
                 dc.DrawLine(new Point(cx, cy - r), new Point(cx, cy + r), color, stroke);
                 dc.DrawLine(new Point(cx - r, cy), new Point(cx + r, cy), color, stroke);
                 float d = r * 0.48f;
-                dc.DrawLine(new Point(cx - d, cy - d), new Point(cx + d, cy + d), color, new Stroke(1.1f));
-                dc.DrawLine(new Point(cx + d, cy - d), new Point(cx - d, cy + d), color, new Stroke(1.1f));
+                dc.DrawLine(new Point(cx - d, cy - d), new Point(cx + d, cy + d), color, s_glyphThinStroke);
+                dc.DrawLine(new Point(cx + d, cy - d), new Point(cx - d, cy + d), color, s_glyphThinStroke);
                 ArcSpecialAiParts.DrawCircle(dc, cx + r * 0.72f, cy - r * 0.72f, 1.1f, color);
                 break;
             }

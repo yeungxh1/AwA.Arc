@@ -116,6 +116,127 @@ public sealed partial class DataGrid
     private bool _hasMountedRecycledSlots;
     private bool _pendingSlotSync;
     private bool _pendingDataVersionBump;
+    private int _lastBodyStructHash = int.MinValue;
+    private int _bodyStructVersion;
+    private List<DisplayItem>? _bodyDisplayItems;
+    private List<DataGridColumn>? _bodyVisibleCols;
+    private Dictionary<string, float>? _bodyColWidths;
+    private float[]? _bodyStickyLefts;
+    private int _bodyLastPinnedIdx;
+    private Dictionary<string, Dictionary<string, string>>? _bodyEdits;
+    private HashSet<string>? _bodySelected;
+    private (string RowId, string ColKey)? _bodyEditingCell;
+    private string _bodyEditDraft = "";
+    private bool _bodyEditInvalid;
+    private HashSet<string>? _bodyFlashedKeys;
+    private int _bodySelMinR = -1;
+    private int _bodySelMaxR = -1;
+    private float _bodyRowH = 40f;
+
+    private sealed partial class DataGridRecycledRows : Component
+    {
+        public required DataGrid Owner { get; set; }
+        public int BodyVersion { get; set; }
+
+        protected override Node Build()
+        {
+            var o = Owner;
+            if (o._bodyDisplayItems is null || o._bodyVisibleCols is null || o._bodyColWidths is null
+                || o._bodyStickyLefts is null || o._bodyEdits is null || o._bodySelected is null || o._bodyFlashedKeys is null)
+            {
+                return new Fragment();
+            }
+            var nodes = o.BuildRecycledBodyNodes(
+                o._bodyDisplayItems, o._bodyVisibleCols, o._bodyColWidths, o._bodyStickyLefts, o._bodyLastPinnedIdx,
+                o._bodyEdits, o._bodySelected, o._bodyEditingCell, o._bodyEditDraft, o._bodyEditInvalid, o._bodyFlashedKeys,
+                o._bodySelMinR, o._bodySelMaxR, o._bodyRowH);
+            return new Fragment(nodes);
+        }
+    }
+
+    private int PrepareRecycledBodyComponent(
+        List<DisplayItem> displayItems,
+        List<DataGridColumn> visibleCols,
+        Dictionary<string, float> colWidths,
+        float[] stickyLefts,
+        int lastPinnedIdx,
+        Dictionary<string, Dictionary<string, string>> edits,
+        HashSet<string> selected,
+        (string RowId, string ColKey)? editingCell,
+        string editDraft,
+        bool editInvalid,
+        HashSet<string> flashedKeys,
+        int selMinR,
+        int selMaxR,
+        float rowH)
+    {
+        _bodyDisplayItems = displayItems;
+        _bodyVisibleCols = visibleCols;
+        _bodyColWidths = colWidths;
+        _bodyStickyLefts = stickyLefts;
+        _bodyLastPinnedIdx = lastPinnedIdx;
+        _bodyEdits = edits;
+        _bodySelected = selected;
+        _bodyEditingCell = editingCell;
+        _bodyEditDraft = editDraft;
+        _bodyEditInvalid = editInvalid;
+        _bodyFlashedKeys = flashedKeys;
+        _bodySelMinR = selMinR;
+        _bodySelMaxR = selMaxR;
+        _bodyRowH = rowH;
+
+        var hc = new HashCode();
+        hc.Add(_rowSlots.Count);
+        hc.Add(lastPinnedIdx);
+        hc.Add(rowH);
+        hc.Add(Selectable);
+        hc.Add(ShowRowNumbers);
+        hc.Add(selMinR);
+        hc.Add(selMaxR);
+        hc.Add(visibleCols.Count);
+        for (int c = 0; c < visibleCols.Count; c++)
+        {
+            var col = visibleCols[c];
+            hc.Add(col.Key);
+            hc.Add(col.Align);
+            hc.Add(col.IsBadge);
+            hc.Add(col.Numeric);
+            hc.Add(col.Type);
+            hc.Add(GetColWidth(col, colWidths));
+            hc.Add(stickyLefts[c]);
+        }
+        hc.Add(selected.Count);
+        if (selected.Count > 0)
+        {
+            hc.Add(RuntimeHelpers.GetHashCode(selected));
+            hc.Add(RuntimeHelpers.GetHashCode(displayItems));
+            hc.Add(_slotVisStart);
+            hc.Add(_slotVisEnd);
+        }
+        hc.Add(editingCell.HasValue);
+        if (editingCell.HasValue)
+        {
+            hc.Add(editingCell.Value.RowId);
+            hc.Add(editingCell.Value.ColKey);
+            hc.Add(editDraft);
+            hc.Add(editInvalid);
+            hc.Add(RuntimeHelpers.GetHashCode(edits));
+        }
+        hc.Add(flashedKeys.Count);
+        if (flashedKeys.Count > 0)
+        {
+            hc.Add(RuntimeHelpers.GetHashCode(flashedKeys));
+            hc.Add(RuntimeHelpers.GetHashCode(displayItems));
+        }
+
+        int hash = hc.ToHashCode();
+        if (hash != _lastBodyStructHash)
+        {
+            _lastBodyStructHash = hash;
+            _bodyStructVersion++;
+        }
+        return _bodyStructVersion;
+    }
 
     private void ClearVirtualSlotCaches()
     {
@@ -136,6 +257,14 @@ public sealed partial class DataGrid
         _hasMountedRecycledSlots = false;
         _pendingSlotSync = false;
         _pendingDataVersionBump = false;
+        _lastBodyStructHash = int.MinValue;
+        _bodyDisplayItems = null;
+        _bodyVisibleCols = null;
+        _bodyColWidths = null;
+        _bodyStickyLefts = null;
+        _bodyEdits = null;
+        _bodySelected = null;
+        _bodyFlashedKeys = null;
         _forceResetSlots = true;
         _lastScrollTop = 0f;
         _slotVisStart = 0;

@@ -186,7 +186,8 @@ public sealed class NumericAndDateInputsTests
         DateRange? applied = null;
         var today = DateOnly.FromDateTime(DateTime.Today);
         var monthStart = new DateOnly(today.Year, today.Month, 1);
-        var closedDay = monthStart.AddDays(1);
+        var closedStart = monthStart.AddDays(6);
+        var closedDay = monthStart.AddDays(7);
         var disabledDay = monthStart.AddDays(3);
 
         host.Mount(new DateRangePicker
@@ -194,7 +195,7 @@ public sealed class NumericAndDateInputsTests
             MaxRangeDays = 5,
             DisabledDates = new HashSet<DateOnly> { disabledDay },
             IsDateDisabled = d => d == monthStart.AddDays(4),
-            ClosedPeriods = [new ClosedDatePeriod(monthStart, closedDay, "Closed Jan")],
+            ClosedPeriods = [new ClosedDatePeriod(closedStart, closedDay, "Closed Jan")],
             SelectedRangeChanged = r => applied = r,
         });
 

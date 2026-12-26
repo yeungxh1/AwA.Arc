@@ -75,8 +75,15 @@ public sealed partial class TreeTable : Component
     private readonly State<TreeTableSortDirection> _uncontrolledSortDir = new(TreeTableSortDirection.None);
     private readonly State<string> _uncontrolledFilter = new("");
     private readonly State<string?> _focusedId = new((string?)null);
-    private readonly State<string?> _hoveredId = new((string?)null);
     private readonly State<double> _scrollTop = new(0.0);
+
+    private string? _hoveredId;
+    private readonly Dictionary<string, (Ref<Element> RowRef, bool IsSelected, bool IsOddStripe)> _rowHoverMeta = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<Ref<Element>>> _guideRefsByBranch = new(StringComparer.Ordinal);
+    private readonly List<List<Ref<Element>>> _guideRefListPool = new();
+    private readonly HashSet<Element> _overriddenRowEls = new();
+    private readonly HashSet<Element> _overriddenGuideEls = new();
+    private Action<string, Ref<Element>>? _registerGuideRefDelegate;
 
     private bool _readyNotified;
     private TreeTableViewportWindow _lastWindow;
@@ -402,11 +409,18 @@ public sealed partial class TreeTable : Component
         _projection.InvalidateCache();
         _hasSortSignature = false;
         _lastSortSignature = null;
+        _hoveredId = null;
+        _rowHoverMeta.Clear();
+        _guideRefsByBranch.Clear();
+        _guideRefListPool.Clear();
+        _overriddenRowEls.Clear();
+        _overriddenGuideEls.Clear();
     }
 
     protected override Node Build()
     {
         BuildCount++;
+        ClearHoverOverrides();
 
         var tokens = ArcThemeManager.Tokens;
         var effectiveDensity = Density ?? (tokens.Density == ArcDensity.Compact ? TreeTableDensity.Compact : TreeTableDensity.Regular);
@@ -426,7 +440,7 @@ public sealed partial class TreeTable : Component
         var activeSortDir = SortDirection ?? _uncontrolledSortDir.Value;
         string activeFilter = FilterQuery ?? _uncontrolledFilter.Value;
         string? focusedId = _focusedId.Value;
-        string? hoveredId = _hoveredId.Value;
+        string? hoveredId = _hoveredId;
         double scrollTop = _scrollTop.Value;
 
         // 1. Cached O(N) projection (skipped entirely on scroll/hover/focus!)
@@ -524,6 +538,10 @@ public sealed partial class TreeTable : Component
 
         // 6. Realized rows inside virtualized (or natural) body host
         var bodyNodes = new NodeList(Math.Max(1, window.RealizedCount + 2));
+        ResetHoverRefMaps();
+        Action<string, Ref<Element>>? registerGuideRef = ShowGuides
+            ? (_registerGuideRefDelegate ??= RegisterGuideRef)
+            : null;
         if (lines.Count == 0)
         {
             var emptyNode = new Div
@@ -559,6 +577,10 @@ public sealed partial class TreeTable : Component
                 bool isHovered = string.Equals(hoveredId, line.Row.Id, StringComparison.Ordinal);
 
                 _flipAnimator.RegisterRow(line.Row.Id, i * palette.RowHeight);
+                var rowRef = _flipAnimator.GetRowRef(line.Row.Id);
+                bool isSelected = checkState == TreeTableCheckState.Checked;
+                bool isOddStripe = Striped && (line.VisibleIndex & 1) == 1;
+                _rowHoverMeta[line.Row.Id] = (rowRef, isSelected, isOddStripe);
 
                 var rowNode = TreeTableRowRenderer.BuildRow(
                     line: line,
@@ -578,9 +600,9 @@ public sealed partial class TreeTable : Component
                     onSetExpanded: SetExpanded,
                     onToggleSelection: rowId => ToggleSelection(rowId, selectedSet),
                     onRowClick: clickedRow => HandleRowClick(clickedRow, selectedSet),
-                    onRowHover: HandleRowHover,
                     onRowKeyDown: (e, idx) => HandleRowKeyDown(e, idx, selectedSet),
-                    rowRef: _flipAnimator.GetRowRef(line.Row.Id));
+                    rowRef: rowRef,
+                    onRegisterGuideRef: registerGuideRef);
                 bodyNodes.Add(window.IsVirtualized ? rowNode : _accordion.WrapIfAnimating(line.Row.Id, rowNode));
 
                 if (line.Expanded && (loadState == TreeNodeLoadState.Loading || loadState == TreeNodeLoadState.Error))
@@ -619,7 +641,6 @@ public sealed partial class TreeTable : Component
                             onSetExpanded: SetExpanded,
                             onToggleSelection: _ => { },
                             onRowClick: _ => { },
-                            onRowHover: (_, _) => { },
                             onRowKeyDown: (_, _) => { },
                             isExiting: true);
                         bodyNodes.Add(_accordion.WrapIfAnimating(exLine.Row.Id, exNode, isExiting: true));
@@ -646,6 +667,8 @@ public sealed partial class TreeTable : Component
         {
             Ref = _rowsHostRef,
             Class = "relative flex flex-col w-full",
+            OnPointerMove = (ShowGuides || Striped) ? HandleBodyPointerMove : null,
+            OnPointerLeave = (ShowGuides || Striped) ? HandleBodyPointerLeave : null,
             Children = bodyNodes,
         };
         rowsContainer.Attributes["data-slot"] = "arc-tree-table-body";
@@ -1032,23 +1055,162 @@ public sealed partial class TreeTable : Component
         OnRowActivated?.Invoke(clickedRow);
     }
 
-    private void HandleRowHover(string rowId, bool entered)
+    private void HandleBodyPointerMove(PointerEvent e)
     {
         if (!ShowGuides && !Striped)
         {
             return;
         }
-        string? current = _hoveredId.Peek();
-        if (entered)
+        var hostEl = _rowsHostRef.Current;
+        string? rowId = null;
+        for (var cur = e.Target; cur is not null && !ReferenceEquals(cur, hostEl); cur = cur.Parent)
         {
-            if (!string.Equals(current, rowId, StringComparison.Ordinal))
+            if (string.Equals(cur.GetAttribute("data-slot"), "arc-tree-table-row", StringComparison.Ordinal))
             {
-                _hoveredId.Value = rowId;
+                rowId = cur.GetAttribute("data-row-id");
+                break;
             }
         }
-        else if (string.Equals(current, rowId, StringComparison.Ordinal))
+        SetHoveredRow(rowId);
+    }
+
+    private void HandleBodyPointerLeave(PointerEvent _) => SetHoveredRow(null);
+
+    private void SetHoveredRow(string? nextHover)
+    {
+        if (!ShowGuides && !Striped)
         {
-            _hoveredId.Value = null;
+            return;
+        }
+        if (string.Equals(nextHover, _hoveredId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        string? prevHover = _hoveredId;
+        _hoveredId = nextHover;
+        if (_lastPalette is not { } palette)
+        {
+            return;
+        }
+
+        if (prevHover is not null)
+        {
+            ApplyRowHoverVisual(prevHover, isHovered: false, palette);
+        }
+        if (nextHover is not null)
+        {
+            ApplyRowHoverVisual(nextHover, isHovered: true, palette);
+        }
+
+        if (ShowGuides)
+        {
+            string? nextBranchId = _projection.ComputeActiveBranch(_hoveredId, _focusedId.Peek());
+            if (!string.Equals(nextBranchId, _lastActiveBranchId, StringComparison.Ordinal))
+            {
+                if (_lastActiveBranchId is not null)
+                {
+                    ApplyGuideBranchVisual(_lastActiveBranchId, isActive: false, palette);
+                }
+                if (nextBranchId is not null)
+                {
+                    ApplyGuideBranchVisual(nextBranchId, isActive: true, palette);
+                }
+                _lastActiveBranchId = nextBranchId;
+            }
+        }
+    }
+
+    private void ApplyRowHoverVisual(string rowId, bool isHovered, TreeTablePalette palette)
+    {
+        if (!_rowHoverMeta.TryGetValue(rowId, out var meta) || meta.IsSelected)
+        {
+            return;
+        }
+        if (meta.RowRef.Current is not { IsAttached: true } rowEl)
+        {
+            return;
+        }
+        string bg = isHovered
+            ? (meta.IsOddStripe ? palette.StripeHoverBgCss : palette.RowHoverBgCss)
+            : (meta.IsOddStripe ? palette.StripeBgCss : "transparent");
+        rowEl.SetStyleOverride("background-color", bg);
+        _overriddenRowEls.Add(rowEl);
+    }
+
+    private void ApplyGuideBranchVisual(string branchId, bool isActive, TreeTablePalette palette)
+    {
+        if (!_guideRefsByBranch.TryGetValue(branchId, out var list))
+        {
+            return;
+        }
+        string bg = isActive ? palette.GuideActiveColorCss : palette.GuideColorCss;
+        string? attr = isActive ? "true" : null;
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i].Current is { IsAttached: true } guideEl)
+            {
+                guideEl.SetStyleOverride("background-color", bg);
+                guideEl.SetAttributeOverride("data-active", attr);
+                _overriddenGuideEls.Add(guideEl);
+            }
+        }
+    }
+
+    private void RegisterGuideRef(string branchId, Ref<Element> guideRef)
+    {
+        if (!_guideRefsByBranch.TryGetValue(branchId, out var list))
+        {
+            if (_guideRefListPool.Count > 0)
+            {
+                int last = _guideRefListPool.Count - 1;
+                list = _guideRefListPool[last];
+                _guideRefListPool.RemoveAt(last);
+            }
+            else
+            {
+                list = new List<Ref<Element>>(4);
+            }
+            _guideRefsByBranch[branchId] = list;
+        }
+        list.Add(guideRef);
+    }
+
+    private void ResetHoverRefMaps()
+    {
+        _rowHoverMeta.Clear();
+        foreach (var list in _guideRefsByBranch.Values)
+        {
+            list.Clear();
+            _guideRefListPool.Add(list);
+        }
+        _guideRefsByBranch.Clear();
+    }
+
+    private void ClearHoverOverrides()
+    {
+        if (_overriddenRowEls.Count > 0)
+        {
+            foreach (var el in _overriddenRowEls)
+            {
+                if (el.IsAttached)
+                {
+                    el.SetStyleOverride("background-color", null);
+                }
+            }
+            _overriddenRowEls.Clear();
+        }
+        if (_overriddenGuideEls.Count > 0)
+        {
+            foreach (var el in _overriddenGuideEls)
+            {
+                if (el.IsAttached)
+                {
+                    el.SetStyleOverride("background-color", null);
+                    el.SetAttributeOverride("data-active", null);
+                }
+            }
+            _overriddenGuideEls.Clear();
         }
     }
 

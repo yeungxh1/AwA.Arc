@@ -41,53 +41,118 @@ public sealed partial class ToneTuner : Component
     private static readonly ToneVoice[] s_voices =
         [ToneVoice.Neutral, ToneVoice.Friendly, ToneVoice.Confident, ToneVoice.Empathetic];
 
-    // Structural refs (zero DOM rebuilds on interaction or animation frames)
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _countWrapRef = new();
-    private readonly Ref<Element> _countSurfaceRef = new();
-    private readonly Ref<Element> _presetsRowRef = new();
-    private readonly List<Ref<Element>> _chipRefs = [];
-    private readonly List<Ref<Element>> _chipIconRefs = [];
-    private readonly Ref<Element> _slidersRowRef = new();
-    private readonly Ref<Element> _formalityWrapRef = new();
-    private readonly Ref<Element> _formalitySurfaceRef = new();
-    private readonly Ref<Element> _detailWrapRef = new();
-    private readonly Ref<Element> _detailSurfaceRef = new();
-    private readonly Ref<Element> _messageBoxRef = new();
-    private readonly Ref<Element> _messageSurfaceRef = new();
-    private readonly Ref<Element> _statusSurfaceRef = new();
-    private readonly Ref<Element> _retryBtnRef = new();
-    private readonly Ref<Element> _changesBtnRef = new();
-    private readonly Ref<Element> _changesSurfaceRef = new();
-    private readonly Ref<Element> _resetBtnRef = new();
-    private readonly Ref<Element> _copyBtnRef = new();
-    private readonly Ref<Element> _copySurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class Runtime
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> CountWrapRef = new();
+        public readonly Ref<Element> CountSurfaceRef = new();
+        public readonly Ref<Element> PresetsRowRef = new();
+        public readonly List<Ref<Element>> ChipRefs = [];
+        public readonly List<Ref<Element>> ChipIconRefs = [];
+        public readonly Ref<Element> SlidersRowRef = new();
+        public readonly Ref<Element> FormalityWrapRef = new();
+        public readonly Ref<Element> FormalitySurfaceRef = new();
+        public readonly Ref<Element> DetailWrapRef = new();
+        public readonly Ref<Element> DetailSurfaceRef = new();
+        public readonly Ref<Element> MessageBoxRef = new();
+        public readonly Ref<Element> MessageSurfaceRef = new();
+        public readonly Ref<Element> StatusSurfaceRef = new();
+        public readonly Ref<Element> RetryBtnRef = new();
+        public readonly Ref<Element> ChangesBtnRef = new();
+        public readonly Ref<Element> ChangesSurfaceRef = new();
+        public readonly Ref<Element> ResetBtnRef = new();
+        public readonly Ref<Element> CopyBtnRef = new();
+        public readonly Ref<Element> CopySurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
+
+        public readonly ToneTunerMessageEngine MessageEngine = new();
+        public readonly ToneTunerSliderEngine FormalityEngine = new();
+        public readonly ToneTunerSliderEngine DetailEngine = new();
+        public readonly ToneTunerStatusEngine StatusEngine = new();
+        public readonly ToneTunerCountEngine CountEngine = new();
+        public readonly ToneTunerSwitchEngine SwitchEngine = new();
+        public readonly ToneTunerCopyEngine CopyEngine = new();
+
+        public readonly Dictionary<ToneSettings, string> Landed = [];
+
+        public readonly Action StepFrameAction;
+        public readonly Action<ArcThemeState> OnThemeChanged;
+        public readonly Action<DrawingSurfacePaintContext> PaintMessage;
+        public readonly Action<DrawingSurfacePaintContext> PaintFormality;
+        public readonly Action<DrawingSurfacePaintContext> PaintDetail;
+        public readonly Action<DrawingSurfacePaintContext> PaintStatus;
+        public readonly Action<DrawingSurfacePaintContext> PaintCount;
+        public readonly Action<DrawingSurfacePaintContext> PaintSwitch;
+        public readonly Action<DrawingSurfacePaintContext> PaintCopy;
+
+        public Runtime(ToneTuner owner)
+        {
+            StepFrameAction = owner.StepFrame;
+            OnThemeChanged = owner.HandleThemeChanged;
+            PaintMessage = owner.PaintMessage;
+            PaintFormality = owner.PaintFormality;
+            PaintDetail = owner.PaintDetail;
+            PaintStatus = owner.PaintStatus;
+            PaintCount = owner.PaintCount;
+            PaintSwitch = owner.PaintSwitch;
+            PaintCopy = owner.PaintCopy;
+        }
+    }
+
+    private Runtime? _rt;
+    private Runtime Rt => _rt ??= new Runtime(this);
+
+    // Structural refs (lazily allocated on mount/build so discarded parent-rebuild carriers allocate zero refs/engines)
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _countWrapRef => Rt.CountWrapRef;
+    private Ref<Element> _countSurfaceRef => Rt.CountSurfaceRef;
+    private Ref<Element> _presetsRowRef => Rt.PresetsRowRef;
+    private List<Ref<Element>> _chipRefs => Rt.ChipRefs;
+    private List<Ref<Element>> _chipIconRefs => Rt.ChipIconRefs;
+    private Ref<Element> _slidersRowRef => Rt.SlidersRowRef;
+    private Ref<Element> _formalityWrapRef => Rt.FormalityWrapRef;
+    private Ref<Element> _formalitySurfaceRef => Rt.FormalitySurfaceRef;
+    private Ref<Element> _detailWrapRef => Rt.DetailWrapRef;
+    private Ref<Element> _detailSurfaceRef => Rt.DetailSurfaceRef;
+    private Ref<Element> _messageBoxRef => Rt.MessageBoxRef;
+    private Ref<Element> _messageSurfaceRef => Rt.MessageSurfaceRef;
+    private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
+    private Ref<Element> _retryBtnRef => Rt.RetryBtnRef;
+    private Ref<Element> _changesBtnRef => Rt.ChangesBtnRef;
+    private Ref<Element> _changesSurfaceRef => Rt.ChangesSurfaceRef;
+    private Ref<Element> _resetBtnRef => Rt.ResetBtnRef;
+    private Ref<Element> _copyBtnRef => Rt.CopyBtnRef;
+    private Ref<Element> _copySurfaceRef => Rt.CopySurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
 
     // Retained visual engines
-    private readonly ToneTunerMessageEngine _messageEngine = new();
-    private readonly ToneTunerSliderEngine _formalityEngine = new();
-    private readonly ToneTunerSliderEngine _detailEngine = new();
-    private readonly ToneTunerStatusEngine _statusEngine = new();
-    private readonly ToneTunerCountEngine _countEngine = new();
-    private readonly ToneTunerSwitchEngine _switchEngine = new();
-    private readonly ToneTunerCopyEngine _copyEngine = new();
+    private ToneTunerMessageEngine _messageEngine => Rt.MessageEngine;
+    private ToneTunerSliderEngine _formalityEngine => Rt.FormalityEngine;
+    private ToneTunerSliderEngine _detailEngine => Rt.DetailEngine;
+    private ToneTunerStatusEngine _statusEngine => Rt.StatusEngine;
+    private ToneTunerCountEngine _countEngine => Rt.CountEngine;
+    private ToneTunerSwitchEngine _switchEngine => Rt.SwitchEngine;
+    private ToneTunerCopyEngine _copyEngine => Rt.CopyEngine;
 
     // Cached delegates (zero per-frame allocations)
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
-    private readonly Action<DrawingSurfacePaintContext> _paintMessage;
-    private readonly Action<DrawingSurfacePaintContext> _paintFormality;
-    private readonly Action<DrawingSurfacePaintContext> _paintDetail;
-    private readonly Action<DrawingSurfacePaintContext> _paintStatus;
-    private readonly Action<DrawingSurfacePaintContext> _paintCount;
-    private readonly Action<DrawingSurfacePaintContext> _paintSwitch;
-    private readonly Action<DrawingSurfacePaintContext> _paintCopy;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
+    private Action<DrawingSurfacePaintContext> _paintMessage => Rt.PaintMessage;
+    private Action<DrawingSurfacePaintContext> _paintFormality => Rt.PaintFormality;
+    private Action<DrawingSurfacePaintContext> _paintDetail => Rt.PaintDetail;
+    private Action<DrawingSurfacePaintContext> _paintStatus => Rt.PaintStatus;
+    private Action<DrawingSurfacePaintContext> _paintCount => Rt.PaintCount;
+    private Action<DrawingSurfacePaintContext> _paintSwitch => Rt.PaintSwitch;
+    private Action<DrawingSurfacePaintContext> _paintCopy => Rt.PaintCopy;
 
     // Runtime state (zero State<T> fields -> 0 DOM rebuilds)
-    private readonly Dictionary<ToneSettings, string> _landed = [];
+    private Dictionary<ToneSettings, string> _landed => Rt.Landed;
     private ToneSettings _value = ToneSettings.Default;
+    private ToneSettings _valueProp = ToneSettings.Default;
+    private bool _valueExplicitlySet;
     private bool _showChanges = true;
+    private bool _showChangesProp = true;
+    private bool _showChangesExplicitlySet;
     private ToneTunerStatus _status = ToneTunerStatus.Original;
     private string _displayedText = string.Empty;
     private int _changedWords;
@@ -141,15 +206,90 @@ public sealed partial class ToneTuner : Component
 
     public ToneTuner()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = HandleThemeChanged;
-        _paintMessage = PaintMessage;
-        _paintFormality = PaintFormality;
-        _paintDetail = PaintDetail;
-        _paintStatus = PaintStatus;
-        _paintCount = PaintCount;
-        _paintSwitch = PaintSwitch;
-        _paintCopy = PaintCopy;
+    }
+
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not ToneTuner o) return false;
+        return string.Equals(_text, o._text, StringComparison.Ordinal)
+            && _textExplicitlySet == o._textExplicitlySet
+            && string.Equals(_originalText, o._originalText, StringComparison.Ordinal)
+            && _originalTextExplicitlySet == o._originalTextExplicitlySet
+            && string.Equals(_recipientName, o._recipientName, StringComparison.Ordinal)
+            && _recipientNameExplicitlySet == o._recipientNameExplicitlySet
+            && string.Equals(_subject, o._subject, StringComparison.Ordinal)
+            && _subjectExplicitlySet == o._subjectExplicitlySet
+            && string.Equals(_recipientSubject, o._recipientSubject, StringComparison.Ordinal)
+            && string.Equals(_model, o._model, StringComparison.Ordinal)
+            && _valueExplicitlySet == o._valueExplicitlySet
+            && (!_valueExplicitlySet || _valueProp == o._valueProp)
+            && _showChangesExplicitlySet == o._showChangesExplicitlySet
+            && (!_showChangesExplicitlySet || _showChangesProp == o._showChangesProp)
+            && ReferenceEquals(_presets, o._presets)
+            && ReferenceEquals(_rewrite, o._rewrite)
+            && ReferenceEquals(_rewriter, o._rewriter)
+            && _debounce == o._debounce
+            && _simulatedLatency == o._simulatedLatency
+            && _autoPlay == o._autoPlay
+            && Equals(_simulation, o._simulation)
+            && ReferenceEquals(_labels, o._labels)
+            && _motionLevelOverride == o._motionLevelOverride
+            && _containerWidthOverride == o._containerWidthOverride
+            && Equals(OnToneChanged, o.OnToneChanged)
+            && Equals(OnValueChanged, o.OnValueChanged)
+            && Equals(OnRewritten, o.OnRewritten)
+            && Equals(OnCopy, o.OnCopy)
+            && Equals(OnCopied, o.OnCopied)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (ToneTuner)other;
+        if (o._textExplicitlySet || _textExplicitlySet) Text = o._text;
+        if (o._originalTextExplicitlySet || _originalTextExplicitlySet) OriginalText = o._originalText;
+        if (o._recipientNameExplicitlySet || _recipientNameExplicitlySet) RecipientName = o._recipientName;
+        if (o._subjectExplicitlySet || _subjectExplicitlySet) Subject = o._subject;
+        RecipientSubject = o._recipientSubject;
+        Model = o._model;
+        if (o._valueExplicitlySet)
+        {
+            Value = o._valueProp;
+        }
+        else if (_valueExplicitlySet)
+        {
+            _valueExplicitlySet = false;
+            _valueProp = ToneSettings.Default;
+        }
+        if (o._showChangesExplicitlySet)
+        {
+            ShowChanges = o._showChangesProp;
+        }
+        else if (_showChangesExplicitlySet)
+        {
+            _showChangesExplicitlySet = false;
+            _showChangesProp = true;
+        }
+        Presets = o._presets;
+        Rewrite = o._rewrite;
+        Rewriter = o._rewriter;
+        Debounce = o._debounce;
+        SimulatedLatency = o._simulatedLatency;
+        AutoPlay = o._autoPlay;
+        Simulation = o._simulation;
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels;
+        MotionLevelOverride = o._motionLevelOverride;
+        ContainerWidthOverride = o._containerWidthOverride;
+        OnToneChanged = o.OnToneChanged;
+        OnValueChanged = o.OnValueChanged;
+        OnRewritten = o.OnRewritten;
+        OnCopy = o.OnCopy;
+        OnCopied = o.OnCopied;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ---- Public Properties (100% backward compatible + 1:1 official TKCode.Arc) ----
@@ -243,7 +383,14 @@ public sealed partial class ToneTuner : Component
         set
         {
             var next = (value ?? ToneSettings.Default).Clamped();
+            _valueProp = next;
+            _valueExplicitlySet = true;
             if (_value == next) return;
+            if (!IsMounted)
+            {
+                _value = next;
+                return;
+            }
             ApplyValueChange(next, fromUser: false);
         }
     }
@@ -254,6 +401,8 @@ public sealed partial class ToneTuner : Component
         get => _showChanges;
         set
         {
+            _showChangesProp = value;
+            _showChangesExplicitlySet = true;
             if (_showChanges == value) return;
             _showChanges = value;
             if (IsMounted) ApplyShowChanges();
@@ -331,7 +480,7 @@ public sealed partial class ToneTuner : Component
         get => _simulation;
         set
         {
-            if (ReferenceEquals(_simulation, value)) return;
+            if (Equals(_simulation, value)) return;
             _simulation = value;
             if (IsMounted) ResetForSourceChange();
         }
@@ -1542,9 +1691,18 @@ public sealed partial class ToneTuner : Component
 
     private void ApplyMessageHeightImperative()
     {
-        double cardWidth = ResolveCardWidth();
-        float msgWidth = MathF.Max(120f, (float)cardWidth - ToneTunerToken.CardPaddingX * 2f - ToneTunerToken.MessagePaddingX * 2f);
-        _messageEngine.Measure(msgWidth, null, ArcThemeManager.Tokens, EffectiveMotion);
+        float lastPaintW = _messageEngine.LastPaintWidth;
+        float msgWidth;
+        if (float.IsFinite(lastPaintW) && lastPaintW > 1f)
+        {
+            msgWidth = lastPaintW;
+        }
+        else
+        {
+            double cardWidth = ResolveCardWidth();
+            msgWidth = MathF.Max(120f, (float)cardWidth - ToneTunerToken.CardPaddingX * 2f - ToneTunerToken.MessagePaddingX * 2f);
+        }
+        _messageEngine.Measure(msgWidth, _messageEngine.LastTextEngine, ArcThemeManager.Tokens, EffectiveMotion);
 
         double h = Math.Max(ToneTunerToken.MessageLineHeight, _messageEngine.DisplayedHeight);
         if (double.IsNaN(_lastAppliedMsgHeight) || Math.Abs(h - _lastAppliedMsgHeight) > 0.2)

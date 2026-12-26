@@ -131,6 +131,7 @@ public sealed partial class OrbitLogos : Component
     private IDisposable? _timer;
     private TimeSpan _lastClock;
     private bool _hasLastClock;
+    private Action? _onFrameDelegate;
 
     // Center label tracking (preserves official 4-point sparkle star by default while remaining backwards-compatible)
     private string _centerLabel = "Arc";
@@ -293,7 +294,8 @@ public sealed partial class OrbitLogos : Component
         }
         _lastClock = clock.Now;
         _hasLastClock = true;
-        _timer = clock.Schedule(FrameInterval, OnFrame);
+        _onFrameDelegate ??= OnFrame;
+        _timer = clock.Schedule(FrameInterval, _onFrameDelegate);
     }
 
     private bool NeedsAnimation()
@@ -566,7 +568,8 @@ public sealed partial class OrbitLogos : Component
         }
         if (keepGoing || NeedsAnimation())
         {
-            _timer = clock.Schedule(FrameInterval, OnFrame);
+            _onFrameDelegate ??= OnFrame;
+        _timer = clock.Schedule(FrameInterval, _onFrameDelegate);
         }
     }
 

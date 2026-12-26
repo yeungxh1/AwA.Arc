@@ -17,6 +17,109 @@ internal enum PiiFlowActiveNode
     Model = 3,
 }
 
+internal struct PiiCachedTextLayout
+{
+    private TextEngine? _engine;
+    private string? _text;
+    private float _maxWidth;
+    private float _fontSize;
+    private FontWeight _weight;
+    private bool _mono;
+    private WhiteSpace _whiteSpace;
+    private int _maxLines;
+    private TextLayout? _layout;
+
+    public TextLayout Get(
+        TextEngine engine,
+        string text,
+        float fontSize,
+        FontWeight weight,
+        float maxWidth,
+        bool mono = false,
+        WhiteSpace whiteSpace = WhiteSpace.NoWrap,
+        int maxLines = 1)
+    {
+        float qw = float.IsFinite(maxWidth) ? MathF.Max(1f, maxWidth) : float.PositiveInfinity;
+        if (_layout is not null
+            && ReferenceEquals(_engine, engine)
+            && string.Equals(_text, text, StringComparison.Ordinal)
+            && MathF.Abs(_fontSize - fontSize) < 0.05f
+            && _weight == weight
+            && _mono == mono
+            && _whiteSpace == whiteSpace
+            && _maxLines == maxLines
+            && (float.IsPositiveInfinity(qw) ? float.IsPositiveInfinity(_maxWidth) : MathF.Abs(_maxWidth - qw) <= 0.5f))
+        {
+            return _layout;
+        }
+
+        var style = new TextStyle
+        {
+            FontFamilies = mono ? PiiRedactionToken.MonoFonts : PiiRedactionToken.UiFonts,
+            FontSize = fontSize,
+            FontWeight = weight,
+            Color = Color.Black,
+        };
+        var para = new ParagraphStyle
+        {
+            TextStyle = style,
+            MaxLines = maxLines,
+            WhiteSpace = whiteSpace,
+        };
+        _layout = engine.CreateLayout(text, para, qw);
+        _engine = engine;
+        _text = text;
+        _maxWidth = qw;
+        _fontSize = fontSize;
+        _weight = weight;
+        _mono = mono;
+        _whiteSpace = whiteSpace;
+        _maxLines = maxLines;
+        return _layout;
+    }
+}
+
+internal sealed class PiiRunLayoutCache
+{
+    private readonly record struct RunKey(string Text, float FontSize, FontWeight Weight, bool Mono, WhiteSpace WhiteSpace);
+
+    private TextEngine? _engine;
+    private readonly Dictionary<RunKey, TextLayout> _cache = new(64);
+
+    public TextLayout Get(TextEngine engine, string text, float fontSize, FontWeight weight, bool mono, WhiteSpace whiteSpace)
+    {
+        if (!ReferenceEquals(_engine, engine))
+        {
+            _engine = engine;
+            _cache.Clear();
+        }
+        else if (_cache.Count > 256)
+        {
+            _cache.Clear();
+        }
+
+        var key = new RunKey(text, fontSize, weight, mono, whiteSpace);
+        if (_cache.TryGetValue(key, out var existing))
+        {
+            return existing;
+        }
+
+        var style = new TextStyle
+        {
+            FontFamilies = mono ? PiiRedactionToken.MonoFonts : PiiRedactionToken.UiFonts,
+            FontSize = fontSize,
+            FontWeight = weight,
+            Color = Color.Black,
+        };
+        var layout = engine.CreateLayout(
+            text,
+            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = whiteSpace },
+            10000f);
+        _cache[key] = layout;
+        return layout;
+    }
+}
+
 /// <summary>
 /// Retained zero-DOM-rebuild rolling redacted-count badge renderer (e.g. <c>4 masked</c>).
 /// Rolls smoothly when the count changes under <c>Full</c> motion; snaps under <c>Reduced</c>/<c>Off</c>.
@@ -28,6 +131,9 @@ internal sealed class PiiRedactionCountBadgeEngine
     private double _vel;
     private string _text = "0 masked";
     private Func<int, string> _formatter = PiiRedactionLabels.Default.MaskedBadge;
+    private int _lastFormattedRounded = -1;
+    private string _lastFormattedText = "0 masked";
+    private PiiCachedTextLayout _textLayout;
 
     public int Count => _count;
     public double DisplayCount => _displayCount;
@@ -40,8 +146,14 @@ internal sealed class PiiRedactionCountBadgeEngine
     public void Update(int count, Func<int, string> formatter, ArcMotionLevel level, bool animate)
     {
         _count = Math.Max(0, count);
-        _formatter = formatter;
-        _text = formatter(_count);
+        if (!ReferenceEquals(_formatter, formatter))
+        {
+            _formatter = formatter;
+            _lastFormattedRounded = -1;
+        }
+        _text = _count == _lastFormattedRounded ? _lastFormattedText : formatter(_count);
+        _lastFormattedRounded = _count;
+        _lastFormattedText = _text;
         if (!animate || level != ArcMotionLevel.Full)
         {
             _displayCount = _count;
@@ -78,25 +190,25 @@ internal sealed class PiiRedactionCountBadgeEngine
 
         int rounded = Math.Max(0, (int)Math.Round(_displayCount));
         double frac = _displayCount - Math.Floor(_displayCount);
-        string shown = _formatter(rounded);
+        string shown;
+        if (rounded == _lastFormattedRounded)
+        {
+            shown = _lastFormattedText;
+        }
+        else
+        {
+            shown = _formatter(rounded);
+            _lastFormattedRounded = rounded;
+            _lastFormattedText = shown;
+        }
         float rollOffset = IsAnimating ? (float)((frac - 0.5) * 4.0) : 0f;
 
-        var style = new TextStyle
-        {
-            FontFamilies = PiiRedactionToken.UiFonts,
-            FontSize = 11f,
-            FontWeight = FontWeight.Medium,
-            Color = fg,
-        };
-        var layout = textEngine.CreateLayout(
-            shown,
-            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-            MathF.Max(1f, bounds.Width - 12f));
+        var layout = _textLayout.Get(textEngine, shown, 11f, FontWeight.Medium, MathF.Max(1f, bounds.Width - 12f));
         float x = (bounds.Width - layout.Width) * 0.5f;
         float y = (bounds.Height - layout.Height) * 0.5f + rollOffset;
         dc.Save();
         dc.ClipRoundRect(new RoundRect(bounds, radius));
-        layout.Paint(dc, new Point(x, y));
+        layout.Paint(dc, new Point(x, y), new Paint(fg));
         dc.Restore();
     }
 }
@@ -109,6 +221,8 @@ internal sealed class PiiRedactionLabelEngine
     private string _current = "Message";
     private string? _previous;
     private double _fade = 1.0;
+    private PiiCachedTextLayout _currentLayout;
+    private PiiCachedTextLayout _previousLayout;
 
     public string Text => _current;
     public int PaintCount { get; private set; }
@@ -151,25 +265,15 @@ internal sealed class PiiRedactionLabelEngine
         float aCur = (float)Math.Clamp(_fade, 0.0, 1.0);
         if (_previous is not null && aCur < 0.99f)
         {
-            PaintText(dc, bounds, _previous, ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, 1f - aCur), textEngine);
+            PaintText(dc, bounds, _previous, ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, 1f - aCur), textEngine, ref _previousLayout);
         }
-        PaintText(dc, bounds, _current, ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, aCur), textEngine);
+        PaintText(dc, bounds, _current, ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, aCur), textEngine, ref _currentLayout);
     }
 
-    private static void PaintText(DrawingContext dc, Rect bounds, string text, Color color, TextEngine textEngine)
+    private static void PaintText(DrawingContext dc, Rect bounds, string text, Color color, TextEngine textEngine, ref PiiCachedTextLayout cache)
     {
-        var style = new TextStyle
-        {
-            FontFamilies = PiiRedactionToken.UiFonts,
-            FontSize = 12f,
-            FontWeight = FontWeight.Medium,
-            Color = color,
-        };
-        var layout = textEngine.CreateLayout(
-            text,
-            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-            bounds.Width);
-        layout.Paint(dc, new Point(0f, (bounds.Height - layout.Height) * 0.5f));
+        var layout = cache.Get(textEngine, text, 12f, FontWeight.Medium, bounds.Width);
+        layout.Paint(dc, new Point(0f, (bounds.Height - layout.Height) * 0.5f), new Paint(color));
     }
 }
 
@@ -183,6 +287,7 @@ internal sealed class PiiRedactionSwitchEngine
     private double _pos;
     private double _vel;
     private string _label = "Show original";
+    private PiiCachedTextLayout _labelLayout;
 
     public bool IsChecked => _checked;
     public bool IsEnabled => _enabled;
@@ -232,19 +337,9 @@ internal sealed class PiiRedactionSwitchEngine
 
         if (textEngine is not null)
         {
-            var style = new TextStyle
-            {
-                FontFamilies = PiiRedactionToken.UiFonts,
-                FontSize = 12f,
-                FontWeight = FontWeight.Medium,
-                Color = ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, alpha),
-            };
-            var layout = textEngine.CreateLayout(
-                _label,
-                new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-                MathF.Max(1f, trackX - 8f));
+            var layout = _labelLayout.Get(textEngine, _label, 12f, FontWeight.Medium, MathF.Max(1f, trackX - 8f));
             float tx = MathF.Max(0f, trackX - 8f - layout.Width);
-            layout.Paint(dc, new Point(tx, (bounds.Height - layout.Height) * 0.5f));
+            layout.Paint(dc, new Point(tx, (bounds.Height - layout.Height) * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, alpha)));
         }
 
         float t = (float)Math.Clamp(_pos, 0.0, 1.0);
@@ -290,6 +385,7 @@ internal sealed class PiiRedactionMessageEngine
     private double _lastWidth = 560.0;
     private double _naturalHeight = PiiRedactionToken.MessageMinHeight;
     private readonly List<EntityHitRect> _entityHitRects = new(8);
+    private readonly PiiRunLayoutCache _runCache = new();
 
     public double OriginalOpacity => _originalOpacity;
     public double RedactedOpacity => _redactedOpacity;
@@ -582,13 +678,7 @@ internal sealed class PiiRedactionMessageEngine
         float lineHeight = PiiRedactionToken.TextLineHeight;
         bool dark = PiiRedactionToken.IsDarkPalette(tokens);
 
-        var bodyStyle = new TextStyle
-        {
-            FontFamilies = PiiRedactionToken.UiFonts,
-            FontSize = PiiRedactionToken.TextFontSize,
-            FontWeight = FontWeight.Normal,
-            Color = ArcSpecialAiParts.WithAlpha(tokens.Foreground, layerAlpha),
-        };
+        var bodyPaint = new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, layerAlpha));
 
         void DrawPlainSegment(string text)
         {
@@ -609,7 +699,10 @@ internal sealed class PiiRedactionMessageEngine
                 while (idx < text.Length && text[idx] != '\n' && !char.IsWhiteSpace(text[idx])) idx++;
                 while (idx < text.Length && text[idx] != '\n' && char.IsWhiteSpace(text[idx])) idx++;
                 string word = text.Substring(start, idx - start);
-                float w = MeasureRun(word, bodyStyle, textEngine);
+                TextLayout? layout = textEngine is not null
+                    ? _runCache.Get(textEngine, word, PiiRedactionToken.TextFontSize, FontWeight.Normal, mono: false, WhiteSpace.Pre)
+                    : null;
+                float w = layout?.Width ?? (word.Length * PiiRedactionToken.TextFontSize * 0.54f);
 
                 if (x > 0.5f && x + w > maxWidth)
                 {
@@ -617,16 +710,15 @@ internal sealed class PiiRedactionMessageEngine
                     y += lineHeight;
                     word = word.TrimStart(' ');
                     if (word.Length == 0) continue;
-                    w = MeasureRun(word, bodyStyle, textEngine);
+                    layout = textEngine is not null
+                        ? _runCache.Get(textEngine, word, PiiRedactionToken.TextFontSize, FontWeight.Normal, mono: false, WhiteSpace.Pre)
+                        : null;
+                    w = layout?.Width ?? (word.Length * PiiRedactionToken.TextFontSize * 0.54f);
                 }
 
-                if (textEngine is not null)
+                if (layout is not null)
                 {
-                    var layout = textEngine.CreateLayout(
-                        word,
-                        new ParagraphStyle { TextStyle = bodyStyle, MaxLines = 1, WhiteSpace = WhiteSpace.Pre },
-                        MathF.Max(w + 4f, maxWidth));
-                    layout.Paint(dc, new Point(x, y + (lineHeight - layout.Height) * 0.5f));
+                    layout.Paint(dc, new Point(x, y + (lineHeight - layout.Height) * 0.5f), bodyPaint);
                 }
                 x += w;
             }
@@ -658,22 +750,21 @@ internal sealed class PiiRedactionMessageEngine
                     : e.Placeholder;
 
             bool useMono = isRedactedLayer && !isPeeked;
-            var spanStyle = new TextStyle
-            {
-                FontFamilies = useMono ? PiiRedactionToken.MonoFonts : PiiRedactionToken.UiFonts,
-                FontSize = useMono ? PiiRedactionToken.TextFontSize - 1.5f : PiiRedactionToken.TextFontSize,
-                FontWeight = isRedactedLayer ? FontWeight.Medium : FontWeight.Normal,
-                Color = isRedactedLayer
-                    ? (isPeeked
-                        ? ArcSpecialAiParts.WithAlpha(tokens.Foreground, layerAlpha)
-                        : useBlackBar
-                            ? ArcSpecialAiParts.WithAlpha(dark ? tokens.Background : Color.White, layerAlpha)
-                            : ArcSpecialAiParts.WithAlpha(typeColor, layerAlpha))
-                    : ArcSpecialAiParts.WithAlpha(tokens.Foreground, layerAlpha),
-            };
+            float spanFontSize = useMono ? PiiRedactionToken.TextFontSize - 1.5f : PiiRedactionToken.TextFontSize;
+            FontWeight spanWeight = isRedactedLayer ? FontWeight.Medium : FontWeight.Normal;
+            Color spanColor = isRedactedLayer
+                ? (isPeeked
+                    ? ArcSpecialAiParts.WithAlpha(tokens.Foreground, layerAlpha)
+                    : useBlackBar
+                        ? ArcSpecialAiParts.WithAlpha(dark ? tokens.Background : Color.White, layerAlpha)
+                        : ArcSpecialAiParts.WithAlpha(typeColor, layerAlpha))
+                : ArcSpecialAiParts.WithAlpha(tokens.Foreground, layerAlpha);
 
             float padX = isRedactedLayer ? 5f : PiiRedactionToken.MarkOutsetX;
-            float textW = MeasureRun(displayText, spanStyle, textEngine);
+            TextLayout? spanLayout = textEngine is not null
+                ? _runCache.Get(textEngine, displayText, spanFontSize, spanWeight, useMono, WhiteSpace.NoWrap)
+                : null;
+            float textW = spanLayout?.Width ?? (displayText.Length * spanFontSize * 0.54f);
             float pillW = textW + padX * 2f;
 
             if (x > 0.5f && x + pillW > maxWidth)
@@ -725,13 +816,9 @@ internal sealed class PiiRedactionMessageEngine
                 }
             }
 
-            if (textEngine is not null)
+            if (spanLayout is not null)
             {
-                var layout = textEngine.CreateLayout(
-                    displayText,
-                    new ParagraphStyle { TextStyle = spanStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-                    MathF.Max(textW + 4f, maxWidth));
-                layout.Paint(dc, new Point(x + padX, y + (lineHeight - layout.Height) * 0.5f));
+                spanLayout.Paint(dc, new Point(x + padX, y + (lineHeight - spanLayout.Height) * 0.5f), new Paint(spanColor));
             }
 
             x += pillW + 1f;
@@ -744,20 +831,6 @@ internal sealed class PiiRedactionMessageEngine
         }
 
         return y + lineHeight;
-    }
-
-    private static float MeasureRun(string text, TextStyle style, TextEngine? textEngine)
-    {
-        if (string.IsNullOrEmpty(text)) return 0f;
-        if (textEngine is null)
-        {
-            return text.Length * style.FontSize * 0.54f;
-        }
-        var layout = textEngine.CreateLayout(
-            text,
-            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.Pre },
-            10000f);
-        return layout.Width;
     }
 }
 
@@ -773,6 +846,8 @@ internal sealed class PiiRedactionCellEngine
     private PiiRedactionCellKind _kind = PiiRedactionCellKind.NotChecked;
     private double _tintOpacity;
     private double _shimmerPhase;
+    private PiiCachedTextLayout _nameLayout;
+    private PiiCachedTextLayout _valLayout;
 
     public string Value => _value;
     public PiiRedactionCellKind Kind => _kind;
@@ -870,18 +945,8 @@ internal sealed class PiiRedactionCellEngine
         if (textEngine is null) return;
 
         // Type name
-        var nameStyle = new TextStyle
-        {
-            FontFamilies = PiiRedactionToken.UiFonts,
-            FontSize = PiiRedactionToken.CellFontSize,
-            FontWeight = FontWeight.Normal,
-            Color = ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, cellAlpha),
-        };
-        var nameLayout = textEngine.CreateLayout(
-            _typeName,
-            new ParagraphStyle { TextStyle = nameStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-            MathF.Max(1f, bounds.Width - padX * 2f - 12f));
-        nameLayout.Paint(dc, new Point(padX + 12f, topY - 1f));
+        var nameLayout = _nameLayout.Get(textEngine, _typeName, PiiRedactionToken.CellFontSize, FontWeight.Normal, MathF.Max(1f, bounds.Width - padX * 2f - 12f));
+        nameLayout.Paint(dc, new Point(padX + 12f, topY - 1f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, cellAlpha)));
 
         // Monospace value
         Color valColor = _kind switch
@@ -894,18 +959,8 @@ internal sealed class PiiRedactionCellEngine
             _ => ArcSpecialAiParts.WithAlpha(tokens.TextMuted, cellAlpha),
         };
 
-        var valStyle = new TextStyle
-        {
-            FontFamilies = PiiRedactionToken.MonoFonts,
-            FontSize = PiiRedactionToken.CellFontSize,
-            FontWeight = FontWeight.Medium,
-            Color = valColor,
-        };
-        var valLayout = textEngine.CreateLayout(
-            _value,
-            new ParagraphStyle { TextStyle = valStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-            MathF.Max(1f, bounds.Width - padX * 2f));
-        valLayout.Paint(dc, new Point(padX, topY + 18f));
+        var valLayout = _valLayout.Get(textEngine, _value, PiiRedactionToken.CellFontSize, FontWeight.Medium, MathF.Max(1f, bounds.Width - padX * 2f), mono: true);
+        valLayout.Paint(dc, new Point(padX, topY + 18f), new Paint(valColor));
     }
 }
 
@@ -931,6 +986,17 @@ internal sealed class PiiRedactionFlowEngine
     private double _inProgress;
     private bool _inDotVisible;
     private bool _inReversed;
+
+    private static readonly Stroke s_nodeStroke = new(1.4f);
+    private static readonly Stroke s_sparkleDiagStroke = new(1.1f);
+    private static readonly Stroke s_connectorStroke = new(PiiRedactionToken.FlowLineWidth);
+
+    private PiiCachedTextLayout _youMeasureLayout;
+    private PiiCachedTextLayout _youPaintLayout;
+    private PiiCachedTextLayout _guardMeasureLayout;
+    private PiiCachedTextLayout _guardPaintLayout;
+    private PiiCachedTextLayout _modelMeasureLayout;
+    private PiiCachedTextLayout _modelPaintLayout;
 
     public PiiFlowActiveNode ActiveNode => _activeNode;
     public double OutProgress => _outProgress;
@@ -995,9 +1061,9 @@ internal sealed class PiiRedactionFlowEngine
         float glyphSize = PiiRedactionToken.FlowGlyphSize;
         float gap = 8f;
 
-        float youW = MeasureNodeWidth(_youLabel, glyphSize, textEngine);
-        float guardW = MeasureNodeWidth(_guardLabel, glyphSize, textEngine);
-        float rawModelW = MeasureNodeWidth(_modelLabel, glyphSize, textEngine);
+        float youW = MeasureNodeWidth(_youLabel, glyphSize, textEngine, ref _youMeasureLayout);
+        float guardW = MeasureNodeWidth(_guardLabel, glyphSize, textEngine, ref _guardMeasureLayout);
+        float rawModelW = MeasureNodeWidth(_modelLabel, glyphSize, textEngine, ref _modelMeasureLayout);
 
         float fixedW = youW + guardW + 4f * gap + 48f;
         float modelRoom = MathF.Max(40f, bounds.Width - fixedW);
@@ -1007,7 +1073,7 @@ internal sealed class PiiRedactionFlowEngine
         float x = 0f;
 
         // 1. You node
-        PaintNode(dc, x, cy, youW, PiiFlowActiveNode.You, _youLabel, tokens, textEngine);
+        PaintNode(dc, x, cy, youW, PiiFlowActiveNode.You, _youLabel, tokens, textEngine, ref _youPaintLayout);
         x += youW + gap;
 
         // 2. Connector Out (You <-> Guard)
@@ -1015,7 +1081,7 @@ internal sealed class PiiRedactionFlowEngine
         x += connW + gap;
 
         // 3. Guard node
-        PaintNode(dc, x, cy, guardW, PiiFlowActiveNode.Guard, _guardLabel, tokens, textEngine);
+        PaintNode(dc, x, cy, guardW, PiiFlowActiveNode.Guard, _guardLabel, tokens, textEngine, ref _guardPaintLayout);
         x += guardW + gap;
 
         // 4. Connector In (Guard <-> Model)
@@ -1023,25 +1089,15 @@ internal sealed class PiiRedactionFlowEngine
         x += connW + gap;
 
         // 5. Model node
-        PaintNode(dc, x, cy, MathF.Max(20f, bounds.Width - x), PiiFlowActiveNode.Model, _modelLabel, tokens, textEngine);
+        PaintNode(dc, x, cy, MathF.Max(20f, bounds.Width - x), PiiFlowActiveNode.Model, _modelLabel, tokens, textEngine, ref _modelPaintLayout);
     }
 
-    private float MeasureNodeWidth(string label, float glyphSize, TextEngine? textEngine)
+    private static float MeasureNodeWidth(string label, float glyphSize, TextEngine? textEngine, ref PiiCachedTextLayout cache)
     {
         float textW = label.Length * 6.8f;
         if (textEngine is not null)
         {
-            var style = new TextStyle
-            {
-                FontFamilies = PiiRedactionToken.UiFonts,
-                FontSize = PiiRedactionToken.CellFontSize,
-                FontWeight = FontWeight.Medium,
-                Color = Color.Black,
-            };
-            var layout = textEngine.CreateLayout(
-                label,
-                new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-                300f);
+            var layout = cache.Get(textEngine, label, PiiRedactionToken.CellFontSize, FontWeight.Medium, 300f);
             textW = layout.Width;
         }
         return glyphSize + 6f + textW;
@@ -1055,7 +1111,8 @@ internal sealed class PiiRedactionFlowEngine
         PiiFlowActiveNode node,
         string label,
         ArcDesignTokens tokens,
-        TextEngine? textEngine)
+        TextEngine? textEngine,
+        ref PiiCachedTextLayout cache)
     {
         bool active = _activeNode == node;
         Color glyphColor = active ? tokens.Accent : tokens.TextMuted;
@@ -1069,23 +1126,13 @@ internal sealed class PiiRedactionFlowEngine
         if (textEngine is null) return;
         float tx = x + PiiRedactionToken.FlowGlyphSize + 6f;
         float room = MathF.Max(1f, width - PiiRedactionToken.FlowGlyphSize - 6f);
-        var style = new TextStyle
-        {
-            FontFamilies = PiiRedactionToken.UiFonts,
-            FontSize = PiiRedactionToken.CellFontSize,
-            FontWeight = FontWeight.Medium,
-            Color = labelColor,
-        };
-        var layout = textEngine.CreateLayout(
-            label,
-            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-            room);
-        layout.Paint(dc, new Point(tx, cy - layout.Height * 0.5f));
+        var layout = cache.Get(textEngine, label, PiiRedactionToken.CellFontSize, FontWeight.Medium, room);
+        layout.Paint(dc, new Point(tx, cy - layout.Height * 0.5f), new Paint(labelColor));
     }
 
     private static void DrawNodeGlyph(DrawingContext dc, PiiFlowActiveNode node, float cx, float cy, Color color)
     {
-        var stroke = new Stroke(1.4f);
+        var stroke = s_nodeStroke;
         switch (node)
         {
             case PiiFlowActiveNode.You:
@@ -1111,8 +1158,8 @@ internal sealed class PiiRedactionFlowEngine
                 // 4-point sparkle star
                 dc.DrawLine(new Point(cx, cy - 5.2f), new Point(cx, cy + 5.2f), color, stroke);
                 dc.DrawLine(new Point(cx - 5.2f, cy), new Point(cx + 5.2f, cy), color, stroke);
-                dc.DrawLine(new Point(cx - 2.8f, cy - 2.8f), new Point(cx + 2.8f, cy + 2.8f), color, new Stroke(1.1f));
-                dc.DrawLine(new Point(cx + 2.8f, cy - 2.8f), new Point(cx - 2.8f, cy + 2.8f), color, new Stroke(1.1f));
+                dc.DrawLine(new Point(cx - 2.8f, cy - 2.8f), new Point(cx + 2.8f, cy + 2.8f), color, s_sparkleDiagStroke);
+                dc.DrawLine(new Point(cx + 2.8f, cy - 2.8f), new Point(cx - 2.8f, cy + 2.8f), color, s_sparkleDiagStroke);
                 break;
         }
     }
@@ -1131,7 +1178,7 @@ internal sealed class PiiRedactionFlowEngine
             new Point(x, cy),
             new Point(x + width, cy),
             tokens.Border,
-            new Stroke(PiiRedactionToken.FlowLineWidth));
+            s_connectorStroke);
 
         if (dotVisible)
         {
@@ -1170,6 +1217,9 @@ internal sealed class PiiRedactionReplyEngine
     private double _restoredOpacity;
     private double _restoredTarget;
     private double _naturalHeight = PiiRedactionToken.TextLineHeight * 2.5;
+    private PiiCachedTextLayout _reserveLayout;
+    private PiiCachedTextLayout _placeholderLayout;
+    private readonly PiiRunLayoutCache _runCache = new();
 
     public double PlaceholderOpacity => _placeholderOpacity;
     public double StreamOpacity => _streamOpacity;
@@ -1327,18 +1377,16 @@ internal sealed class PiiRedactionReplyEngine
 
         if (_placeholderOpacity > 0.01 && textEngine is not null)
         {
-            var style = new TextStyle
-            {
-                FontFamilies = PiiRedactionToken.UiFonts,
-                FontSize = PiiRedactionToken.TextFontSize,
-                FontWeight = FontWeight.Normal,
-                Color = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, (float)_placeholderOpacity),
-            };
-            var layout = textEngine.CreateLayout(
+            var layout = _placeholderLayout.Get(
+                textEngine,
                 _placeholder,
-                new ParagraphStyle { TextStyle = style, WhiteSpace = WhiteSpace.Normal },
-                bounds.Width);
-            layout.Paint(dc, new Point(0f, 0f));
+                PiiRedactionToken.TextFontSize,
+                FontWeight.Normal,
+                bounds.Width,
+                mono: false,
+                whiteSpace: WhiteSpace.Normal,
+                maxLines: 0);
+            layout.Paint(dc, new Point(0f, 0f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, (float)_placeholderOpacity)));
             if (layout.Height > maxH) maxH = layout.Height;
         }
 
@@ -1376,15 +1424,8 @@ internal sealed class PiiRedactionReplyEngine
             string segment = _rawReply.Substring(prevEnd, end - prevEnd);
             prevEnd = end;
 
-            var style = new TextStyle
-            {
-                FontFamilies = PiiRedactionToken.UiFonts,
-                FontSize = PiiRedactionToken.TextFontSize,
-                FontWeight = FontWeight.Normal,
-                Color = ArcSpecialAiParts.WithAlpha(tokens.Foreground, chunkAlpha),
-            };
-
-            DrawWrappedWords(dc, segment, style, textEngine, maxWidth, lineHeight, ref x, ref y);
+            var paint = new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, chunkAlpha));
+            DrawWrappedWords(dc, segment, paint, textEngine, maxWidth, lineHeight, ref x, ref y);
         }
 
         return y + lineHeight;
@@ -1403,13 +1444,7 @@ internal sealed class PiiRedactionReplyEngine
         float lineHeight = PiiRedactionToken.TextLineHeight;
         float tintAlpha = PiiRedactionToken.MarkTintOpacity(tokens);
 
-        var bodyStyle = new TextStyle
-        {
-            FontFamilies = PiiRedactionToken.UiFonts,
-            FontSize = PiiRedactionToken.TextFontSize,
-            FontWeight = FontWeight.Normal,
-            Color = ArcSpecialAiParts.WithAlpha(tokens.Foreground, layerAlpha),
-        };
+        var bodyPaint = new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, layerAlpha));
 
         int cursor = 0;
         for (int i = 0; i < _restoredRanges.Count; i++)
@@ -1417,12 +1452,15 @@ internal sealed class PiiRedactionReplyEngine
             var r = _restoredRanges[i];
             if (r.Start > cursor)
             {
-                DrawWrappedWords(dc, _restoredText.Substring(cursor, r.Start - cursor), bodyStyle, textEngine, maxWidth, lineHeight, ref x, ref y);
+                DrawWrappedWords(dc, _restoredText.Substring(cursor, r.Start - cursor), bodyPaint, textEngine, maxWidth, lineHeight, ref x, ref y);
             }
 
             string val = _restoredText.Substring(r.Start, r.Length);
             float padX = PiiRedactionToken.MarkOutsetX;
-            float w = MeasureRun(val, bodyStyle, textEngine);
+            TextLayout? valLayout = textEngine is not null
+                ? _runCache.Get(textEngine, val, PiiRedactionToken.TextFontSize, FontWeight.Normal, mono: false, WhiteSpace.NoWrap)
+                : null;
+            float w = valLayout?.Width ?? (val.Length * PiiRedactionToken.TextFontSize * 0.54f);
             float pillW = w + padX * 2f;
             if (x > 0.5f && x + pillW > maxWidth)
             {
@@ -1435,13 +1473,9 @@ internal sealed class PiiRedactionReplyEngine
                 new RoundRect(new Rect(x, y + 1.5f, pillW, lineHeight - 3f), PiiRedactionToken.MarkCornerRadius),
                 ArcSpecialAiParts.WithAlpha(col, tintAlpha * layerAlpha));
 
-            if (textEngine is not null)
+            if (valLayout is not null)
             {
-                var layout = textEngine.CreateLayout(
-                    val,
-                    new ParagraphStyle { TextStyle = bodyStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-                    MathF.Max(w + 4f, maxWidth));
-                layout.Paint(dc, new Point(x + padX, y + (lineHeight - layout.Height) * 0.5f));
+                valLayout.Paint(dc, new Point(x + padX, y + (lineHeight - valLayout.Height) * 0.5f), bodyPaint);
             }
 
             x += pillW;
@@ -1450,16 +1484,16 @@ internal sealed class PiiRedactionReplyEngine
 
         if (cursor < _restoredText.Length)
         {
-            DrawWrappedWords(dc, _restoredText.Substring(cursor), bodyStyle, textEngine, maxWidth, lineHeight, ref x, ref y);
+            DrawWrappedWords(dc, _restoredText.Substring(cursor), bodyPaint, textEngine, maxWidth, lineHeight, ref x, ref y);
         }
 
         return y + lineHeight;
     }
 
-    private static void DrawWrappedWords(
+    private void DrawWrappedWords(
         DrawingContext dc,
         string text,
-        TextStyle style,
+        Paint paint,
         TextEngine? textEngine,
         float maxWidth,
         float lineHeight,
@@ -1480,57 +1514,46 @@ internal sealed class PiiRedactionReplyEngine
             while (idx < text.Length && text[idx] != '\n' && !char.IsWhiteSpace(text[idx])) idx++;
             while (idx < text.Length && text[idx] != '\n' && char.IsWhiteSpace(text[idx])) idx++;
             string word = text.Substring(start, idx - start);
-            float w = MeasureRun(word, style, textEngine);
+            TextLayout? layout = textEngine is not null
+                ? _runCache.Get(textEngine, word, PiiRedactionToken.TextFontSize, FontWeight.Normal, mono: false, WhiteSpace.Pre)
+                : null;
+            float w = layout?.Width ?? (word.Length * PiiRedactionToken.TextFontSize * 0.54f);
             if (x > 0.5f && x + w > maxWidth)
             {
                 x = 0f;
                 y += lineHeight;
                 word = word.TrimStart(' ');
                 if (word.Length == 0) continue;
-                w = MeasureRun(word, style, textEngine);
+                layout = textEngine is not null
+                    ? _runCache.Get(textEngine, word, PiiRedactionToken.TextFontSize, FontWeight.Normal, mono: false, WhiteSpace.Pre)
+                    : null;
+                w = layout?.Width ?? (word.Length * PiiRedactionToken.TextFontSize * 0.54f);
             }
-            if (textEngine is not null)
+            if (layout is not null)
             {
-                var layout = textEngine.CreateLayout(
-                    word,
-                    new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.Pre },
-                    MathF.Max(w + 4f, maxWidth));
-                layout.Paint(dc, new Point(x, y + (lineHeight - layout.Height) * 0.5f));
+                layout.Paint(dc, new Point(x, y + (lineHeight - layout.Height) * 0.5f), paint);
             }
             x += w;
         }
     }
 
-    private static float MeasureWrappedHeight(string text, float maxWidth, TextEngine? textEngine)
+    private float MeasureWrappedHeight(string text, float maxWidth, TextEngine? textEngine)
     {
         if (textEngine is null)
         {
             int approxLines = Math.Max(1, (int)Math.Ceiling(text.Length * 7.5f / MathF.Max(80f, maxWidth)));
             return approxLines * PiiRedactionToken.TextLineHeight;
         }
-        var style = new TextStyle
-        {
-            FontFamilies = PiiRedactionToken.UiFonts,
-            FontSize = PiiRedactionToken.TextFontSize,
-            FontWeight = FontWeight.Normal,
-            Color = Color.Black,
-        };
-        var layout = textEngine.CreateLayout(
+        var layout = _reserveLayout.Get(
+            textEngine,
             text,
-            new ParagraphStyle { TextStyle = style, WhiteSpace = WhiteSpace.Normal },
-            MathF.Max(40f, maxWidth));
+            PiiRedactionToken.TextFontSize,
+            FontWeight.Normal,
+            MathF.Max(40f, maxWidth),
+            mono: false,
+            whiteSpace: WhiteSpace.Normal,
+            maxLines: 0);
         return MathF.Max(PiiRedactionToken.TextLineHeight, layout.Height);
-    }
-
-    private static float MeasureRun(string text, TextStyle style, TextEngine? textEngine)
-    {
-        if (string.IsNullOrEmpty(text)) return 0f;
-        if (textEngine is null) return text.Length * style.FontSize * 0.54f;
-        var layout = textEngine.CreateLayout(
-            text,
-            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.Pre },
-            10000f);
-        return layout.Width;
     }
 }
 
@@ -1545,6 +1568,8 @@ internal sealed class PiiRedactionStatusEngine
     private string? _previousText;
     private double _fade = 1.0;
     private double _shimmerPhase;
+    private PiiCachedTextLayout _currentLayout;
+    private PiiCachedTextLayout _previousLayout;
 
     public string Text => _text;
     public int PaintCount { get; private set; }
@@ -1626,30 +1651,22 @@ internal sealed class PiiRedactionStatusEngine
         float aCur = (float)Math.Clamp(_fade, 0.0, 1.0);
         if (_previousText is not null && aCur < 0.99f)
         {
-            PaintLabel(dc, tx, cy, room, _previousText, ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, 1f - aCur), textEngine);
+            PaintLabel(dc, tx, cy, room, _previousText, ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, 1f - aCur), textEngine, ref _previousLayout);
         }
-        PaintLabel(dc, tx, cy, room, _text, ArcSpecialAiParts.WithAlpha(baseTextColor, aCur), textEngine);
+        PaintLabel(dc, tx, cy, room, _text, ArcSpecialAiParts.WithAlpha(baseTextColor, aCur), textEngine, ref _currentLayout);
     }
 
-    private static void PaintLabel(DrawingContext dc, float x, float cy, float room, string text, Color color, TextEngine textEngine)
+    private static void PaintLabel(DrawingContext dc, float x, float cy, float room, string text, Color color, TextEngine textEngine, ref PiiCachedTextLayout cache)
     {
-        var style = new TextStyle
-        {
-            FontFamilies = PiiRedactionToken.UiFonts,
-            FontSize = PiiRedactionToken.StatusFontSize,
-            FontWeight = FontWeight.Medium,
-            Color = color,
-        };
-        var layout = textEngine.CreateLayout(
-            text,
-            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-            room);
-        layout.Paint(dc, new Point(x, cy - layout.Height * 0.5f));
+        var layout = cache.Get(textEngine, text, PiiRedactionToken.StatusFontSize, FontWeight.Medium, room);
+        layout.Paint(dc, new Point(x, cy - layout.Height * 0.5f), new Paint(color));
     }
+
+    private static readonly Stroke s_phaseStroke = new(1.5f);
 
     private static void DrawPhaseGlyph(DrawingContext dc, PiiRedactionPhase phase, bool stopped, float cx, float cy, Color color)
     {
-        var stroke = new Stroke(1.5f);
+        var stroke = s_phaseStroke;
         if (phase == PiiRedactionPhase.Error)
         {
             ArcSpecialAiParts.StrokeCircle(dc, cx, cy, 5.5f, color, stroke);
@@ -1687,6 +1704,7 @@ internal sealed class PiiRedactionCopyEngine
     private double _morphVel;
     private string _copyLabel = "Copy";
     private string _copiedLabel = "Copied";
+    private PiiCachedTextLayout _labelLayout;
 
     public bool IsCopied => _copied;
     public double MorphProgress => _morph;
@@ -1795,18 +1813,8 @@ internal sealed class PiiRedactionCopyEngine
         float room = MathF.Max(1f, bounds.Width - textX);
         string activeLabel = m >= 0.5f ? _copiedLabel : _copyLabel;
         Color textCol = m >= 0.5f ? checkCol : copyCol;
-        var style = new TextStyle
-        {
-            FontFamilies = PiiRedactionToken.UiFonts,
-            FontSize = PiiRedactionToken.ActionFontSize,
-            FontWeight = FontWeight.Medium,
-            Color = textCol,
-        };
-        var layout = textEngine.CreateLayout(
-            activeLabel,
-            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-            room);
-        layout.Paint(dc, new Point(textX, (bounds.Height - layout.Height) * 0.5f));
+        var layout = _labelLayout.Get(textEngine, activeLabel, PiiRedactionToken.ActionFontSize, FontWeight.Medium, room);
+        layout.Paint(dc, new Point(textX, (bounds.Height - layout.Height) * 0.5f), new Paint(textCol));
     }
 }
 
@@ -1818,6 +1826,7 @@ internal sealed class PiiRedactionPrimaryButtonEngine
 {
     private string _label = "Send";
     private bool _enabled = true;
+    private PiiCachedTextLayout _labelLayout;
 
     public string Label => _label;
     public int PaintCount { get; private set; }
@@ -1833,17 +1842,7 @@ internal sealed class PiiRedactionPrimaryButtonEngine
         PaintCount++;
         if (textEngine is null || bounds.Width <= 1f || bounds.Height <= 1f) return;
 
-        var style = new TextStyle
-        {
-            FontFamilies = PiiRedactionToken.UiFonts,
-            FontSize = PiiRedactionToken.ActionFontSize,
-            FontWeight = FontWeight.Medium,
-            Color = ArcSpecialAiParts.WithAlpha(tokens.AccentForeground, _enabled ? 1f : 0.6f),
-        };
-        var layout = textEngine.CreateLayout(
-            _label,
-            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-            bounds.Width);
-        layout.Paint(dc, new Point((bounds.Width - layout.Width) * 0.5f, (bounds.Height - layout.Height) * 0.5f));
+        var layout = _labelLayout.Get(textEngine, _label, PiiRedactionToken.ActionFontSize, FontWeight.Medium, bounds.Width);
+        layout.Paint(dc, new Point((bounds.Width - layout.Width) * 0.5f, (bounds.Height - layout.Height) * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.AccentForeground, _enabled ? 1f : 0.6f)));
     }
 }

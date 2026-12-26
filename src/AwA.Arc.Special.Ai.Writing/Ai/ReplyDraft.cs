@@ -119,58 +119,115 @@ public sealed partial class ReplyDraft : Component
         new("agenda", "Confirm agenda"),
     ];
 
-    // Structural refs (zero DOM rebuilds on interaction or animation frames)
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _bodyRef = new();
-    private readonly Ref<Element> _statusSurfaceRef = new();
-    private readonly Ref<Element> _draftBoxRef = new();
-    private readonly Ref<Element> _streamWrapRef = new();
-    private readonly Ref<Element> _streamSurfaceRef = new();
-    private readonly Ref<Element> _editorWrapRef = new();
-    private readonly Ref<Element> _emptyWrapRef = new();
-    private readonly Ref<Element> _alertWrapRef = new();
-    private readonly Ref<Element> _alertMsgRef = new();
-    private readonly Ref<Element> _controlsRef = new();
-    private readonly Ref<Element> _controlsDividerRef = new();
-    private readonly Ref<Element> _toneStripRef = new();
-    private readonly Ref<Element> _toneGlideSurfaceRef = new();
-    private readonly Ref<Element> _lengthStripRef = new();
-    private readonly Ref<Element> _lengthGlideSurfaceRef = new();
-    private readonly Ref<Element> _regenBtnRef = new();
-    private readonly Ref<Element> _copyBtnRef = new();
-    private readonly Ref<Element> _copySurfaceRef = new();
-    private readonly Ref<Element> _insertBtnRef = new();
-    private readonly Ref<Element> _insertLabelReadyRef = new();
-    private readonly Ref<Element> _insertLabelInsertedRef = new();
-    private readonly Ref<Element> _insertLabelBusyRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class Runtime
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> BodyRef = new();
+        public readonly Ref<Element> StatusSurfaceRef = new();
+        public readonly Ref<Element> DraftBoxRef = new();
+        public readonly Ref<Element> StreamWrapRef = new();
+        public readonly Ref<Element> StreamSurfaceRef = new();
+        public readonly Ref<Element> EditorWrapRef = new();
+        public readonly Ref<Element> EmptyWrapRef = new();
+        public readonly Ref<Element> AlertWrapRef = new();
+        public readonly Ref<Element> AlertMsgRef = new();
+        public readonly Ref<Element> ControlsRef = new();
+        public readonly Ref<Element> ControlsDividerRef = new();
+        public readonly Ref<Element> ToneStripRef = new();
+        public readonly Ref<Element> ToneGlideSurfaceRef = new();
+        public readonly Ref<Element> LengthStripRef = new();
+        public readonly Ref<Element> LengthGlideSurfaceRef = new();
+        public readonly Ref<Element> RegenBtnRef = new();
+        public readonly Ref<Element> CopyBtnRef = new();
+        public readonly Ref<Element> CopySurfaceRef = new();
+        public readonly Ref<Element> InsertBtnRef = new();
+        public readonly Ref<Element> InsertLabelReadyRef = new();
+        public readonly Ref<Element> InsertLabelInsertedRef = new();
+        public readonly Ref<Element> InsertLabelBusyRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
 
-    private readonly List<Ref<Element>> _chipRefs = [];
-    private readonly Ref<Element>[] _toneBtnRefs = [new(), new(), new()];
-    private readonly Ref<Element>[] _lengthBtnRefs = [new(), new(), new()];
+        public readonly List<Ref<Element>> ChipRefs = [];
+        public readonly Ref<Element>[] ToneBtnRefs = [new(), new(), new()];
+        public readonly Ref<Element>[] LengthBtnRefs = [new(), new(), new()];
+
+        public readonly ReplyDraftOptionGlideEngine ToneGlide = new();
+        public readonly ReplyDraftOptionGlideEngine LengthGlide = new();
+        public readonly ReplyDraftStatusEngine StatusEngine = new();
+        public readonly ReplyDraftStreamEngine StreamEngine = new();
+        public readonly ReplyDraftCopyEngine CopyEngine = new();
+        public readonly List<string> Announcements = [];
+
+        public readonly Action StepFrameAction;
+        public readonly Action<ArcThemeState> OnThemeChanged;
+
+        public Runtime(ReplyDraft owner)
+        {
+            StepFrameAction = owner.StepFrame;
+            OnThemeChanged = owner.HandleThemeChanged;
+        }
+    }
+
+    private Runtime? _rt;
+    private Runtime Rt => _rt ??= new Runtime(this);
+
+    // Structural refs (lazily allocated so discarded parent-rebuild carriers allocate zero refs/engines)
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _bodyRef => Rt.BodyRef;
+    private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
+    private Ref<Element> _draftBoxRef => Rt.DraftBoxRef;
+    private Ref<Element> _streamWrapRef => Rt.StreamWrapRef;
+    private Ref<Element> _streamSurfaceRef => Rt.StreamSurfaceRef;
+    private Ref<Element> _editorWrapRef => Rt.EditorWrapRef;
+    private Ref<Element> _emptyWrapRef => Rt.EmptyWrapRef;
+    private Ref<Element> _alertWrapRef => Rt.AlertWrapRef;
+    private Ref<Element> _alertMsgRef => Rt.AlertMsgRef;
+    private Ref<Element> _controlsRef => Rt.ControlsRef;
+    private Ref<Element> _controlsDividerRef => Rt.ControlsDividerRef;
+    private Ref<Element> _toneStripRef => Rt.ToneStripRef;
+    private Ref<Element> _toneGlideSurfaceRef => Rt.ToneGlideSurfaceRef;
+    private Ref<Element> _lengthStripRef => Rt.LengthStripRef;
+    private Ref<Element> _lengthGlideSurfaceRef => Rt.LengthGlideSurfaceRef;
+    private Ref<Element> _regenBtnRef => Rt.RegenBtnRef;
+    private Ref<Element> _copyBtnRef => Rt.CopyBtnRef;
+    private Ref<Element> _copySurfaceRef => Rt.CopySurfaceRef;
+    private Ref<Element> _insertBtnRef => Rt.InsertBtnRef;
+    private Ref<Element> _insertLabelReadyRef => Rt.InsertLabelReadyRef;
+    private Ref<Element> _insertLabelInsertedRef => Rt.InsertLabelInsertedRef;
+    private Ref<Element> _insertLabelBusyRef => Rt.InsertLabelBusyRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+
+    private List<Ref<Element>> _chipRefs => Rt.ChipRefs;
+    private Ref<Element>[] _toneBtnRefs => Rt.ToneBtnRefs;
+    private Ref<Element>[] _lengthBtnRefs => Rt.LengthBtnRefs;
 
     // Retained visual engines
-    private readonly ReplyDraftOptionGlideEngine _toneGlide = new();
-    private readonly ReplyDraftOptionGlideEngine _lengthGlide = new();
-    private readonly ReplyDraftStatusEngine _statusEngine = new();
-    private readonly ReplyDraftStreamEngine _streamEngine = new();
-    private readonly ReplyDraftCopyEngine _copyEngine = new();
+    private ReplyDraftOptionGlideEngine _toneGlide => Rt.ToneGlide;
+    private ReplyDraftOptionGlideEngine _lengthGlide => Rt.LengthGlide;
+    private ReplyDraftStatusEngine _statusEngine => Rt.StatusEngine;
+    private ReplyDraftStreamEngine _streamEngine => Rt.StreamEngine;
+    private ReplyDraftCopyEngine _copyEngine => Rt.CopyEngine;
 
     // Isolated editor host
     private ReplyDraftEditorHost? _editorHost;
 
     // Cached delegates
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
 
     // Backing fields for public properties
     private ReplyDraftMessage? _message;
     private IReadOnlyList<ReplyDraftSuggestion>? _suggestions;
     private string? _selectedSuggestionId;
+    private string? _selectedSuggestionIdProp;
+    private bool _selectedSuggestionIdExplicit;
     private ReplyDraftModel? _model;
     private string _modelName = "Arc Writer";
     private ReplyDraftTone _tone = ReplyDraftTone.Friendly;
+    private ReplyDraftTone _toneProp = ReplyDraftTone.Friendly;
+    private bool _toneExplicit;
     private ReplyDraftLength _length = ReplyDraftLength.Medium;
+    private ReplyDraftLength _lengthProp = ReplyDraftLength.Medium;
+    private bool _lengthExplicit;
     private ReplyDraftSimulation? _simulation;
     private ReplyDraftLabels? _labels;
     private ReplyDraftLabels EffectiveLabels =>
@@ -189,6 +246,7 @@ public sealed partial class ReplyDraft : Component
     private bool _compact;
     private bool _narrow;
     private int _buildCount;
+    private int _lastStreamMinHeight = -1;
 
     // Single UIClock loop
     private IDisposable? _timer;
@@ -197,12 +255,105 @@ public sealed partial class ReplyDraft : Component
     private bool _inStepFrame;
     private bool _themeSubscribed;
     private string _lastAnnouncement = string.Empty;
-    private readonly List<string> _announcements = [];
+    private List<string> _announcements => Rt.Announcements;
 
     public ReplyDraft()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = HandleThemeChanged;
+    }
+
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not ReplyDraft o) return false;
+        return Equals(_message, o._message)
+            && ReferenceEquals(_suggestions, o._suggestions)
+            && _selectedSuggestionIdExplicit == o._selectedSuggestionIdExplicit
+            && (!_selectedSuggestionIdExplicit || string.Equals(_selectedSuggestionIdProp, o._selectedSuggestionIdProp, StringComparison.Ordinal))
+            && Equals(_model, o._model)
+            && string.Equals(_modelName, o._modelName, StringComparison.Ordinal)
+            && _toneExplicit == o._toneExplicit
+            && (!_toneExplicit || _toneProp == o._toneProp)
+            && _lengthExplicit == o._lengthExplicit
+            && (!_lengthExplicit || _lengthProp == o._lengthProp)
+            && ReferenceEquals(DraftBuilder, o.DraftBuilder)
+            && ReferenceEquals(Generator, o.Generator)
+            && ReferenceEquals(InsertHandler, o.InsertHandler)
+            && Equals(_simulation, o._simulation)
+            && _autoStart == o._autoStart
+            && _autoPlay == o._autoPlay
+            && _isSimulated == o._isSimulated
+            && ReferenceEquals(_sourceMark, o._sourceMark)
+            && ReferenceEquals(_labels, o._labels)
+            && _showCopyButton == o._showCopyButton
+            && _motionLevelOverride == o._motionLevelOverride
+            && _containerWidthOverride == o._containerWidthOverride
+            && Equals(OnInsert, o.OnInsert)
+            && Equals(OnCopy, o.OnCopy)
+            && Equals(OnToneChanged, o.OnToneChanged)
+            && Equals(OnLengthChanged, o.OnLengthChanged)
+            && Equals(OnSuggestionSelected, o.OnSuggestionSelected)
+            && Equals(OnDraftCompleted, o.OnDraftCompleted)
+            && Equals(OnInsertRequested, o.OnInsertRequested)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (ReplyDraft)other;
+        Message = o._message;
+        Suggestions = o._suggestions;
+        if (o._selectedSuggestionIdExplicit)
+        {
+            SelectedSuggestionId = o._selectedSuggestionIdProp;
+        }
+        else if (_selectedSuggestionIdExplicit)
+        {
+            _selectedSuggestionIdExplicit = false;
+            _selectedSuggestionIdProp = null;
+        }
+        Model = o._model;
+        ModelName = o._modelName;
+        if (o._toneExplicit)
+        {
+            Tone = o._toneProp;
+        }
+        else if (_toneExplicit)
+        {
+            _toneExplicit = false;
+            _toneProp = ReplyDraftTone.Friendly;
+        }
+        if (o._lengthExplicit)
+        {
+            Length = o._lengthProp;
+        }
+        else if (_lengthExplicit)
+        {
+            _lengthExplicit = false;
+            _lengthProp = ReplyDraftLength.Medium;
+        }
+        DraftBuilder = o.DraftBuilder;
+        Generator = o.Generator;
+        InsertHandler = o.InsertHandler;
+        Simulation = o._simulation;
+        AutoStart = o._autoStart;
+        AutoPlay = o._autoPlay;
+        IsSimulated = o._isSimulated;
+        SourceMark = o._sourceMark;
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels;
+        ShowCopyButton = o._showCopyButton;
+        MotionLevelOverride = o._motionLevelOverride;
+        ContainerWidthOverride = o._containerWidthOverride;
+        OnInsert = o.OnInsert;
+        OnCopy = o.OnCopy;
+        OnToneChanged = o.OnToneChanged;
+        OnLengthChanged = o.OnLengthChanged;
+        OnSuggestionSelected = o.OnSuggestionSelected;
+        OnDraftCompleted = o.OnDraftCompleted;
+        OnInsertRequested = o.OnInsertRequested;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
@@ -241,6 +392,8 @@ public sealed partial class ReplyDraft : Component
         get => _selectedSuggestionId;
         set
         {
+            _selectedSuggestionIdProp = value;
+            _selectedSuggestionIdExplicit = true;
             if (string.Equals(_selectedSuggestionId, value, StringComparison.Ordinal)) return;
             _selectedSuggestionId = value;
             if (IsMounted)
@@ -285,6 +438,8 @@ public sealed partial class ReplyDraft : Component
         get => _tone;
         set
         {
+            _toneProp = value;
+            _toneExplicit = true;
             if (_tone == value) return;
             SetToneInternal(value, fromReader: false);
         }
@@ -296,6 +451,8 @@ public sealed partial class ReplyDraft : Component
         get => _length;
         set
         {
+            _lengthProp = value;
+            _lengthExplicit = true;
             if (_length == value) return;
             SetLengthInternal(value, fromReader: false);
         }
@@ -316,7 +473,7 @@ public sealed partial class ReplyDraft : Component
         get => _simulation;
         set
         {
-            if (ReferenceEquals(_simulation, value)) return;
+            if (Equals(_simulation, value)) return;
             _simulation = value;
             if (IsMounted)
             {
@@ -814,7 +971,11 @@ public sealed partial class ReplyDraft : Component
         if (_streamWrapRef.Current is { } wrap)
         {
             int h = Math.Max((int)ReplyDraftToken.DraftMinHeight, (int)Math.Ceiling(_streamEngine.CurrentHeight));
-            wrap.SetStyleOverride("min-height", h.ToString(CultureInfo.InvariantCulture) + "px");
+            if (h != _lastStreamMinHeight)
+            {
+                _lastStreamMinHeight = h;
+                wrap.SetStyleOverride("min-height", h.ToString(CultureInfo.InvariantCulture) + "px");
+            }
         }
     }
 

@@ -93,6 +93,8 @@ internal sealed class TldrToggleModeGlideEngine
         _vw = 0.0;
     }
 
+    private static readonly Stroke s_pillStroke = new(1f);
+
     public void Paint(DrawingContext dc, Rect bounds, ArcDesignTokens tokens)
     {
         PaintCount++;
@@ -113,7 +115,7 @@ internal sealed class TldrToggleModeGlideEngine
             dc.StrokeRoundRect(
                 new RoundRect(strokeRect, MathF.Max(0f, radius - 0.5f)),
                 ArcSpecialAiParts.WithAlpha(tokens.Border, dark ? 0.85f : 0.95f),
-                new Stroke(1f));
+                s_pillStroke);
         }
     }
 }
@@ -125,12 +127,45 @@ internal sealed class TldrToggleModeGlideEngine
 /// </summary>
 internal sealed class TldrToggleLengthEngine
 {
+    private static readonly Stroke s_thumbStroke = new(1.6f);
+    private static readonly ParagraphStyle s_labelPara = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = TldrToggleToken.UiFonts,
+            FontSize = 12f,
+            FontWeight = FontWeight.Medium,
+            Color = Color.Black,
+        },
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
+    private static readonly ParagraphStyle s_valuePara = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = TldrToggleToken.UiFonts,
+            FontSize = 12f,
+            FontWeight = FontWeight.Normal,
+            Color = Color.Black,
+        },
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
+
     private double _normalized = (TldrToggleToken.DefaultLength - 1) / 4.0;
     private double _vel;
     private double _target = (TldrToggleToken.DefaultLength - 1) / 4.0;
     private string _label = "Length";
     private string _valueText = "~60 words";
     private bool _enabled;
+    private TextEngine? _cachedEngine;
+    private TextLayout? _leftLayout;
+    private string? _cachedLeftText;
+    private float _cachedLeftW;
+    private TextLayout? _rightLayout;
+    private string? _cachedRightText;
+    private float _cachedRightW;
 
     public int PaintCount { get; private set; }
     public string ValueText => _valueText;
@@ -194,27 +229,30 @@ internal sealed class TldrToggleLengthEngine
         // Top row: label left, value right
         if (textEngine is not null)
         {
-            var labelStyle = new TextStyle
+            if (!ReferenceEquals(_cachedEngine, textEngine))
             {
-                FontFamilies = TldrToggleToken.UiFonts,
-                FontSize = 12f,
-                FontWeight = FontWeight.Medium,
-                Color = ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, alpha),
-            };
-            var valueStyle = new TextStyle
+                _cachedEngine = textEngine;
+                _leftLayout = null;
+                _rightLayout = null;
+            }
+            float leftMax = w * 0.5f;
+            if (_leftLayout is null || !string.Equals(_cachedLeftText, _label, StringComparison.Ordinal) || MathF.Abs(_cachedLeftW - leftMax) >= 0.5f)
             {
-                FontFamilies = TldrToggleToken.UiFonts,
-                FontSize = 12f,
-                FontWeight = FontWeight.Normal,
-                Color = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha),
-            };
+                _leftLayout = textEngine.CreateLayout(_label, s_labelPara, leftMax);
+                _cachedLeftText = _label;
+                _cachedLeftW = leftMax;
+            }
+            _leftLayout.Paint(dc, new Point(0f, 0f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, alpha)));
 
-            var leftLayout = textEngine.CreateLayout(_label, new ParagraphStyle { TextStyle = labelStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap }, w * 0.5f);
-            leftLayout.Paint(dc, new Point(0f, 0f));
-
-            var rightLayout = textEngine.CreateLayout(_valueText, new ParagraphStyle { TextStyle = valueStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap }, w * 0.65f);
-            float rw = rightLayout.MaxIntrinsicWidth > 0f ? MathF.Min(w * 0.65f, rightLayout.MaxIntrinsicWidth) : rightLayout.Width;
-            rightLayout.Paint(dc, new Point(MathF.Max(0f, w - rw), 0f));
+            float rightMax = w * 0.65f;
+            if (_rightLayout is null || !string.Equals(_cachedRightText, _valueText, StringComparison.Ordinal) || MathF.Abs(_cachedRightW - rightMax) >= 0.5f)
+            {
+                _rightLayout = textEngine.CreateLayout(_valueText, s_valuePara, rightMax);
+                _cachedRightText = _valueText;
+                _cachedRightW = rightMax;
+            }
+            float rw = _rightLayout.MaxIntrinsicWidth > 0f ? MathF.Min(rightMax, _rightLayout.MaxIntrinsicWidth) : _rightLayout.Width;
+            _rightLayout.Paint(dc, new Point(MathF.Max(0f, w - rw), 0f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha)));
         }
 
         // Bottom row: slider track, ticks, active fill, thumb
@@ -257,7 +295,7 @@ internal sealed class TldrToggleLengthEngine
             trackY,
             thumbR,
             ArcSpecialAiParts.WithAlpha(_enabled ? tokens.Accent : tokens.Border, alpha),
-            new Stroke(1.6f));
+            s_thumbStroke);
     }
 }
 
@@ -1097,12 +1135,29 @@ internal sealed class TldrToggleBodyEngine
 /// </summary>
 internal sealed class TldrToggleStatusEngine
 {
+    private static readonly Stroke s_stroke14 = new(1.4f);
+    private static readonly Stroke s_stroke16 = new(1.6f);
+    private static readonly Stroke s_stroke11 = new(1.1f);
+    private static readonly ParagraphStyle s_statusPara = new()
+    {
+        TextStyle = CreateStatusStyle(Color.Black),
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
+
     private TldrTogglePhase _phase = TldrTogglePhase.Idle;
     private string _text = "Full article";
     private string? _leavingText;
     private double _fade = 1.0;
     private bool _fading;
     private double _shimmerPhase;
+    private TextEngine? _cachedEngine;
+    private TextLayout? _curLayout;
+    private string? _cachedCurText;
+    private float _cachedCurW;
+    private TextLayout? _leaveLayout;
+    private string? _cachedLeaveText;
+    private float _cachedLeaveW;
 
     public TldrTogglePhase Phase => _phase;
     public string Text => _text;
@@ -1203,14 +1258,25 @@ internal sealed class TldrToggleStatusEngine
         float textX = glyphSize + TldrToggleToken.FooterGap;
         float maxRoom = MathF.Max(1f, bounds.Width - textX);
 
+        if (!ReferenceEquals(_cachedEngine, textEngine))
+        {
+            _cachedEngine = textEngine;
+            _curLayout = null;
+            _leaveLayout = null;
+        }
+
         if (_leavingText is not null && _fade < 0.999)
         {
             float outA = (float)(1.0 - TldrToggleToken.StandardEase(_fade));
             if (outA > 0.01f)
             {
-                var outStyle = CreateStatusStyle(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, outA));
-                var outLayout = textEngine.CreateLayout(_leavingText, new ParagraphStyle { TextStyle = outStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap }, maxRoom);
-                outLayout.Paint(dc, new Point(textX, (h - outLayout.Height) * 0.5f));
+                if (_leaveLayout is null || !string.Equals(_cachedLeaveText, _leavingText, StringComparison.Ordinal) || MathF.Abs(_cachedLeaveW - maxRoom) >= 0.5f)
+                {
+                    _leaveLayout = textEngine.CreateLayout(_leavingText, s_statusPara, maxRoom);
+                    _cachedLeaveText = _leavingText;
+                    _cachedLeaveW = maxRoom;
+                }
+                _leaveLayout.Paint(dc, new Point(textX, (h - _leaveLayout.Height) * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, outA)));
             }
         }
 
@@ -1236,15 +1302,19 @@ internal sealed class TldrToggleStatusEngine
                 textCol = tokens.TextMuted;
             }
 
-            var style = CreateStatusStyle(ArcSpecialAiParts.WithAlpha(textCol, inA));
-            var layout = textEngine.CreateLayout(_text, new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap }, maxRoom);
-            layout.Paint(dc, new Point(textX, (h - layout.Height) * 0.5f));
+            if (_curLayout is null || !string.Equals(_cachedCurText, _text, StringComparison.Ordinal) || MathF.Abs(_cachedCurW - maxRoom) >= 0.5f)
+            {
+                _curLayout = textEngine.CreateLayout(_text, s_statusPara, maxRoom);
+                _cachedCurText = _text;
+                _cachedCurW = maxRoom;
+            }
+            _curLayout.Paint(dc, new Point(textX, (h - _curLayout.Height) * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(textCol, inA)));
         }
     }
 
     private static void DrawStatusGlyph(DrawingContext dc, float cx, float cy, TldrTogglePhase phase, Color color, double phaseTime)
     {
-        var stroke = new Stroke(1.4f);
+        var stroke = s_stroke14;
         switch (phase)
         {
             case TldrTogglePhase.Thinking:
@@ -1268,8 +1338,8 @@ internal sealed class TldrToggleStatusEngine
             }
             case TldrTogglePhase.Done:
             {
-                dc.DrawLine(new Point(cx - 4.2f, cy + 0.4f), new Point(cx - 1.2f, cy + 3.4f), color, new Stroke(1.6f));
-                dc.DrawLine(new Point(cx - 1.2f, cy + 3.4f), new Point(cx + 4.4f, cy - 3.0f), color, new Stroke(1.6f));
+                dc.DrawLine(new Point(cx - 4.2f, cy + 0.4f), new Point(cx - 1.2f, cy + 3.4f), color, s_stroke16);
+                dc.DrawLine(new Point(cx - 1.2f, cy + 3.4f), new Point(cx + 4.4f, cy - 3.0f), color, s_stroke16);
                 break;
             }
             case TldrTogglePhase.Stopped:
@@ -1288,8 +1358,8 @@ internal sealed class TldrToggleStatusEngine
             {
                 // FileText glyph
                 dc.StrokeRoundRect(new RoundRect(new Rect(cx - 4.2f, cy - 5.2f, 8.4f, 10.4f), 1.5f), color, stroke);
-                dc.DrawLine(new Point(cx - 2.2f, cy - 1.6f), new Point(cx + 2.2f, cy - 1.6f), color, new Stroke(1.1f));
-                dc.DrawLine(new Point(cx - 2.2f, cy + 1.4f), new Point(cx + 1.4f, cy + 1.4f), color, new Stroke(1.1f));
+                dc.DrawLine(new Point(cx - 2.2f, cy - 1.6f), new Point(cx + 2.2f, cy - 1.6f), color, s_stroke11);
+                dc.DrawLine(new Point(cx - 2.2f, cy + 1.4f), new Point(cx + 1.4f, cy + 1.4f), color, s_stroke11);
                 break;
             }
         }
@@ -1310,9 +1380,27 @@ internal sealed class TldrToggleStatusEngine
 /// </summary>
 internal sealed class TldrToggleReductionEngine
 {
+    private static readonly Stroke s_borderStroke = new(1f);
+    private static readonly ParagraphStyle s_pillPara = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = TldrToggleToken.UiFonts,
+            FontSize = 11f,
+            FontWeight = FontWeight.Medium,
+            Color = Color.Black,
+        },
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
+
     private string _text = string.Empty;
     private double _opacity;
     private double _targetOpacity;
+    private TextEngine? _cachedEngine;
+    private TextLayout? _cachedLayout;
+    private string? _cachedText;
+    private float _cachedRoom;
 
     public string Text => _text;
     public double Opacity => _opacity;
@@ -1358,24 +1446,26 @@ internal sealed class TldrToggleReductionEngine
 
         float a = (float)TldrToggleToken.StandardEase(_opacity);
         var (fill, border, fg) = TldrToggleToken.ReductionPillPalette(tokens);
-        var style = new TextStyle
+        float room = MathF.Max(1f, bounds.Width - 16f);
+        if (_cachedLayout is null || !ReferenceEquals(_cachedEngine, textEngine)
+            || !string.Equals(_cachedText, _text, StringComparison.Ordinal)
+            || MathF.Abs(_cachedRoom - room) >= 0.5f)
         {
-            FontFamilies = TldrToggleToken.UiFonts,
-            FontSize = 11f,
-            FontWeight = FontWeight.Medium,
-            Color = ArcSpecialAiParts.WithAlpha(fg, a),
-        };
-
-        var layout = textEngine.CreateLayout(_text, new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap }, MathF.Max(1f, bounds.Width - 16f));
-        float textW = layout.MaxIntrinsicWidth > 0f ? MathF.Min(bounds.Width - 16f, layout.MaxIntrinsicWidth) : layout.Width;
+            _cachedEngine = textEngine;
+            _cachedLayout = textEngine.CreateLayout(_text, s_pillPara, room);
+            _cachedText = _text;
+            _cachedRoom = room;
+        }
+        var layout = _cachedLayout;
+        float textW = layout.MaxIntrinsicWidth > 0f ? MathF.Min(room, layout.MaxIntrinsicWidth) : layout.Width;
         float pillW = MathF.Min(bounds.Width, textW + 16f);
         float pillH = MathF.Min(bounds.Height, 22f);
         float py = (bounds.Height - pillH) * 0.5f;
         var rect = new Rect(0f, py, pillW, pillH);
 
         dc.FillRoundRect(new RoundRect(rect, pillH * 0.5f), ArcSpecialAiParts.WithAlpha(fill, fill.A * a));
-        dc.StrokeRoundRect(new RoundRect(rect, pillH * 0.5f), ArcSpecialAiParts.WithAlpha(border, border.A * a), new Stroke(1f));
-        layout.Paint(dc, new Point(8f, py + (pillH - layout.Height) * 0.5f));
+        dc.StrokeRoundRect(new RoundRect(rect, pillH * 0.5f), ArcSpecialAiParts.WithAlpha(border, border.A * a), s_borderStroke);
+        layout.Paint(dc, new Point(8f, py + (pillH - layout.Height) * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(fg, a)));
     }
 }
 
@@ -1384,12 +1474,31 @@ internal sealed class TldrToggleReductionEngine
 /// </summary>
 internal sealed class TldrToggleCopyEngine
 {
+    private static readonly Stroke s_copyStroke = new(1.3f);
+    private static readonly Stroke s_checkStroke = new(1.6f);
+    private static readonly ParagraphStyle s_copyPara = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = TldrToggleToken.UiFonts,
+            FontSize = TldrToggleToken.ActionFontSize,
+            FontWeight = FontWeight.Medium,
+            Color = Color.Black,
+        },
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
+
     private bool _copied;
     private double _holdElapsed;
     private double _morph;
     private double _morphVel;
     private string _copyLabel = "Copy";
     private string _copiedLabel = "Copied";
+    private TextEngine? _cachedEngine;
+    private TextLayout? _cachedLayout;
+    private string? _cachedText;
+    private float _cachedRoom;
 
     public bool IsCopied => _copied;
     public double MorphProgress => _morph;
@@ -1479,23 +1588,21 @@ internal sealed class TldrToggleCopyEngine
         if (copyA > 0.02f)
         {
             float s = 0.72f + 0.28f * copyA;
-            var stroke = new Stroke(1.3f);
             Color c = ArcSpecialAiParts.WithAlpha(copyCol, copyA);
             float rw = 6.8f * s;
             float rh = 7.4f * s;
-            dc.StrokeRoundRect(new RoundRect(new Rect(cx - 1.4f * s, cy - 1.8f * s, rw, rh), 1.6f * s), c, stroke);
-            dc.DrawLine(new Point(cx - 4.4f * s, cy + 2.2f * s), new Point(cx - 4.4f * s, cy - 4.6f * s), c, stroke);
-            dc.DrawLine(new Point(cx - 4.4f * s, cy - 4.6f * s), new Point(cx + 1.8f * s, cy - 4.6f * s), c, stroke);
+            dc.StrokeRoundRect(new RoundRect(new Rect(cx - 1.4f * s, cy - 1.8f * s, rw, rh), 1.6f * s), c, s_copyStroke);
+            dc.DrawLine(new Point(cx - 4.4f * s, cy + 2.2f * s), new Point(cx - 4.4f * s, cy - 4.6f * s), c, s_copyStroke);
+            dc.DrawLine(new Point(cx - 4.4f * s, cy - 4.6f * s), new Point(cx + 1.8f * s, cy - 4.6f * s), c, s_copyStroke);
         }
 
         // Morph Check icon in
         if (m > 0.02f)
         {
             float s = 0.72f + 0.28f * m;
-            var stroke = new Stroke(1.6f);
             Color c = ArcSpecialAiParts.WithAlpha(checkCol, m);
-            dc.DrawLine(new Point(cx - 3.6f * s, cy + 0.2f * s), new Point(cx - 1.0f * s, cy + 2.8f * s), c, stroke);
-            dc.DrawLine(new Point(cx - 1.0f * s, cy + 2.8f * s), new Point(cx + 4.0f * s, cy - 2.6f * s), c, stroke);
+            dc.DrawLine(new Point(cx - 3.6f * s, cy + 0.2f * s), new Point(cx - 1.0f * s, cy + 2.8f * s), c, s_checkStroke);
+            dc.DrawLine(new Point(cx - 1.0f * s, cy + 2.8f * s), new Point(cx + 4.0f * s, cy - 2.6f * s), c, s_checkStroke);
         }
 
         if (textEngine is null) return;
@@ -1503,18 +1610,16 @@ internal sealed class TldrToggleCopyEngine
         float room = MathF.Max(1f, bounds.Width - textX);
         string activeLabel = m >= 0.5f ? _copiedLabel : _copyLabel;
         Color textCol = m >= 0.5f ? checkCol : copyCol;
-        var style = new TextStyle
+        if (_cachedLayout is null || !ReferenceEquals(_cachedEngine, textEngine)
+            || !string.Equals(_cachedText, activeLabel, StringComparison.Ordinal)
+            || MathF.Abs(_cachedRoom - room) >= 0.5f)
         {
-            FontFamilies = TldrToggleToken.UiFonts,
-            FontSize = TldrToggleToken.ActionFontSize,
-            FontWeight = FontWeight.Medium,
-            Color = textCol,
-        };
-        var layout = textEngine.CreateLayout(
-            activeLabel,
-            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-            room);
-        layout.Paint(dc, new Point(textX, (h - layout.Height) * 0.5f));
+            _cachedEngine = textEngine;
+            _cachedLayout = textEngine.CreateLayout(activeLabel, s_copyPara, room);
+            _cachedText = activeLabel;
+            _cachedRoom = room;
+        }
+        _cachedLayout.Paint(dc, new Point(textX, (h - _cachedLayout.Height) * 0.5f), new Paint(textCol));
     }
 }
 

@@ -25,40 +25,101 @@ public sealed partial class ReferralCard : Component
     private static readonly ReferralMilestone s_defaultMilestone =
         new(5, "3 months free Pro", "Applied automatically to your next invoice");
 
-    // Retained element refs (updated imperatively with 0 DOM rebuilds)
-    private readonly Ref<Element> _copyBtnRef = new();
-    private readonly Ref<Element> _copySurfaceRef = new();
-    private readonly Ref<Element>[] _shareSurfaceRefs = [new(), new(), new()];
-    private readonly Ref<Element> _emailFrameRef = new();
-    private readonly Ref<Element> _chipSurfaceRef = new();
-    private readonly Ref<Element> _emailInputRef = new();
-    private readonly Ref<Element> _sendBtnRef = new();
-    private readonly Ref<Element> _sendSurfaceRef = new();
-    private readonly Ref<Element> _hintSurfaceRef = new();
-    private readonly Ref<Element> _funnelSurfaceRef = new();
-    private readonly Ref<Element> _milestoneSurfaceRef = new();
-    private readonly Ref<Element> _listSurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class RuntimeState
+    {
+        public readonly Ref<Element> CopyBtnRef = new();
+        public readonly Ref<Element> CopySurfaceRef = new();
+        public readonly Ref<Element>[] ShareSurfaceRefs = [new(), new(), new()];
+        public readonly Ref<Element> EmailFrameRef = new();
+        public readonly Ref<Element> ChipSurfaceRef = new();
+        public readonly Ref<Element> EmailInputRef = new();
+        public readonly Ref<Element> SendBtnRef = new();
+        public readonly Ref<Element> SendSurfaceRef = new();
+        public readonly Ref<Element> HintSurfaceRef = new();
+        public readonly Ref<Element> FunnelSurfaceRef = new();
+        public readonly Ref<Element> MilestoneSurfaceRef = new();
+        public readonly Ref<Element> ListSurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
 
-    // Retained painting engines
-    private readonly ReferralGlyphCache _glyphs = new();
-    private readonly ReferralCopyMorphEngine _copyEngine = new();
-    private readonly ReferralShareButtonEngine[] _shareEngines =
-    [
-        new(ReferralShareChannel.Post),
-        new(ReferralShareChannel.Network),
-        new(ReferralShareChannel.Email),
-    ];
-    private readonly ReferralSendButtonEngine _sendEngine = new();
-    private readonly ReferralChipStripEngine _chipEngine = new();
-    private readonly ReferralHintEngine _hintEngine = new();
-    private readonly ReferralFunnelEngine _funnelEngine = new();
-    private readonly ReferralMilestoneEngine _milestoneEngine = new();
-    private readonly ReferralListEngine _listEngine = new();
+        public readonly ReferralGlyphCache Glyphs = new();
+        public readonly ReferralCopyMorphEngine CopyEngine = new();
+        public readonly ReferralShareButtonEngine[] ShareEngines =
+        [
+            new(ReferralShareChannel.Post),
+            new(ReferralShareChannel.Network),
+            new(ReferralShareChannel.Email),
+        ];
+        public readonly ReferralSendButtonEngine SendEngine = new();
+        public readonly ReferralChipStripEngine ChipEngine = new();
+        public readonly ReferralHintEngine HintEngine = new();
+        public readonly ReferralFunnelEngine FunnelEngine = new();
+        public readonly ReferralMilestoneEngine MilestoneEngine = new();
+        public readonly ReferralListEngine ListEngine = new();
 
-    // Live referral & invite state (no State<T> -> 0 per-frame DOM rebuilds)
-    private readonly List<ReferralEntry> _items = new(16);
-    private readonly List<ReferralChipItem> _chips = new(12);
+        public readonly List<ReferralEntry> Items = new(16);
+        public readonly List<ReferralChipItem> Chips = new(12);
+        public readonly List<PendingStageStep> PendingStages = new(4);
+
+        // Cached DrawingSurface delegates (zero spurious repaints on parent rebuild!)
+        public Action<DrawingSurfacePaintContext> PaintCopy = null!;
+        public readonly Action<DrawingSurfacePaintContext>[] PaintShare = new Action<DrawingSurfacePaintContext>[3];
+        public Action<DrawingSurfacePaintContext> PaintChip = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureChip = null!;
+        public Action<DrawingSurfacePaintContext> PaintSend = null!;
+        public Action<DrawingSurfacePaintContext> PaintHint = null!;
+        public Action<DrawingSurfacePaintContext> PaintFunnel = null!;
+        public Action<DrawingSurfacePaintContext> PaintMilestone = null!;
+        public Action<DrawingSurfacePaintContext> PaintList = null!;
+    }
+
+    private RuntimeState? _rt;
+    private RuntimeState Rt => _rt ??= CreateRuntime();
+
+    private RuntimeState CreateRuntime()
+    {
+        var rt = new RuntimeState();
+        rt.PaintCopy = ctx => rt.CopyEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, rt.Glyphs);
+        for (int i = 0; i < 3; i++)
+        {
+            int idx = i;
+            rt.PaintShare[i] = ctx => rt.ShareEngines[idx].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, rt.Glyphs);
+        }
+        rt.PaintChip = ctx => rt.ChipEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), rt.Chips, CurrentTokens, rt.Glyphs);
+        rt.MeasureChip = ctx => rt.ChipEngine.Measure(ctx.TextEngine, ctx.AvailableWidth, rt.Chips);
+        rt.PaintSend = ctx => rt.SendEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens);
+        rt.PaintHint = ctx => rt.HintEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, rt.Glyphs, EffectiveMotionLevel);
+        rt.PaintFunnel = ctx => rt.FunnelEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens);
+        rt.PaintMilestone = ctx => rt.MilestoneEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, rt.Glyphs, EffectiveMotionLevel);
+        rt.PaintList = ctx => rt.ListEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, rt.Glyphs, EffectiveMotionLevel);
+        return rt;
+    }
+
+    private Ref<Element> _copyBtnRef => Rt.CopyBtnRef;
+    private Ref<Element> _copySurfaceRef => Rt.CopySurfaceRef;
+    private Ref<Element>[] _shareSurfaceRefs => Rt.ShareSurfaceRefs;
+    private Ref<Element> _emailFrameRef => Rt.EmailFrameRef;
+    private Ref<Element> _chipSurfaceRef => Rt.ChipSurfaceRef;
+    private Ref<Element> _emailInputRef => Rt.EmailInputRef;
+    private Ref<Element> _sendBtnRef => Rt.SendBtnRef;
+    private Ref<Element> _sendSurfaceRef => Rt.SendSurfaceRef;
+    private Ref<Element> _hintSurfaceRef => Rt.HintSurfaceRef;
+    private Ref<Element> _funnelSurfaceRef => Rt.FunnelSurfaceRef;
+    private Ref<Element> _milestoneSurfaceRef => Rt.MilestoneSurfaceRef;
+    private Ref<Element> _listSurfaceRef => Rt.ListSurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+
+    private ReferralGlyphCache _glyphs => Rt.Glyphs;
+    private ReferralCopyMorphEngine _copyEngine => Rt.CopyEngine;
+    private ReferralShareButtonEngine[] _shareEngines => Rt.ShareEngines;
+    private ReferralSendButtonEngine _sendEngine => Rt.SendEngine;
+    private ReferralChipStripEngine _chipEngine => Rt.ChipEngine;
+    private ReferralHintEngine _hintEngine => Rt.HintEngine;
+    private ReferralFunnelEngine _funnelEngine => Rt.FunnelEngine;
+    private ReferralMilestoneEngine _milestoneEngine => Rt.MilestoneEngine;
+    private ReferralListEngine _listEngine => Rt.ListEngine;
+
+    private List<ReferralEntry> _items => Rt.Items;
+    private List<ReferralChipItem> _chips => Rt.Chips;
     private string _emailDraft = string.Empty;
     private bool _itemsReady;
     private bool _sending;
@@ -92,7 +153,7 @@ public sealed partial class ReferralCard : Component
         public TaskCompletionSource Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private readonly List<PendingStageStep> _pendingStages = new(4);
+    private List<PendingStageStep> _pendingStages => Rt.PendingStages;
     private PendingSimulatedSend? _pendingSimSend;
     private int _simBeatIndex;
     private double _simBeatRemaining;
@@ -101,9 +162,80 @@ public sealed partial class ReferralCard : Component
 
     // Backing fields for properties with default values
     private string _inviteLink = "https://arc.app/r/maya-84k2";
-    private ReferralCardSimulation? _simulation = ReferralCardSimulation.CreateDefault();
+    private ReferralCardSimulation? _simulation;
+    private bool _simulationExplicit;
+    private ReferralCardSimulation? _defaultSimulation;
     private int _reward = 20;
     private int _maxInvites = 10;
+
+    private ReferralCardSimulation? EffectiveSimulation =>
+        _simulationExplicit ? _simulation : (_defaultSimulation ??= ReferralCardSimulation.CreateDefault());
+
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not ReferralCard o) return false;
+        return string.Equals(Title, o.Title, StringComparison.Ordinal)
+            && string.Equals(Description, o.Description, StringComparison.Ordinal)
+            && string.Equals(_inviteLink, o._inviteLink, StringComparison.Ordinal)
+            && ReferenceEquals(Referrals, o.Referrals)
+            && Equals(Milestone, o.Milestone)
+            && Equals(OnCopyLink, o.OnCopyLink)
+            && Equals(OnShare, o.OnShare)
+            && Equals(OnInvite, o.OnInvite)
+            && Equals(OnMilestoneReached, o.OnMilestoneReached)
+            && _reward == o._reward
+            && string.Equals(Currency, o.Currency, StringComparison.Ordinal)
+            && string.Equals(ShareMessage, o.ShareMessage, StringComparison.Ordinal)
+            && string.Equals(EmailSubject, o.EmailSubject, StringComparison.Ordinal)
+            && string.Equals(PostShareUrlFormat, o.PostShareUrlFormat, StringComparison.Ordinal)
+            && string.Equals(NetworkShareUrlFormat, o.NetworkShareUrlFormat, StringComparison.Ordinal)
+            && _maxInvites == o._maxInvites
+            && Simulate == o.Simulate
+            && _simulationExplicit == o._simulationExplicit
+            && (!_simulationExplicit || ReferralCardSimulation.ContentEquals(_simulation, o._simulation))
+            && Equals(InviteHandler, o.InviteHandler)
+            && ReferenceEquals(_labelsOverride, o._labelsOverride)
+            && ShowMilestone == o.ShowMilestone
+            && MotionLevelOverride == o.MotionLevelOverride
+            && Equals(OnShareRequested, o.OnShareRequested)
+            && Equals(OnInvitesSent, o.OnInvitesSent)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (ReferralCard)other;
+        Title = o.Title;
+        Description = o.Description;
+        _inviteLink = o._inviteLink;
+        Referrals = o.Referrals;
+        Milestone = o.Milestone;
+        OnCopyLink = o.OnCopyLink;
+        OnShare = o.OnShare;
+        OnInvite = o.OnInvite;
+        OnMilestoneReached = o.OnMilestoneReached;
+        _reward = o._reward;
+        Currency = o.Currency;
+        ShareMessage = o.ShareMessage;
+        EmailSubject = o.EmailSubject;
+        PostShareUrlFormat = o.PostShareUrlFormat;
+        NetworkShareUrlFormat = o.NetworkShareUrlFormat;
+        _maxInvites = o._maxInvites;
+        Simulate = o.Simulate;
+        _simulation = o._simulation;
+        _simulationExplicit = o._simulationExplicit;
+        InviteHandler = o.InviteHandler;
+        _labelsOverride = o._labelsOverride;
+        ShowMilestone = o.ShowMilestone;
+        MotionLevelOverride = o.MotionLevelOverride;
+        OnShareRequested = o.OnShareRequested;
+        OnInvitesSent = o.OnInvitesSent;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
 
     // ---- Backward-compatible public API ----
 
@@ -187,8 +319,12 @@ public sealed partial class ReferralCard : Component
     /// <summary>Simulation program shown while <see cref="Referrals"/> is null. Set explicitly to null for an empty card.</summary>
     public ReferralCardSimulation? Simulation
     {
-        get => _simulation;
-        set => _simulation = value;
+        get => EffectiveSimulation;
+        set
+        {
+            _simulation = value;
+            _simulationExplicit = true;
+        }
     }
 
     /// <summary>Async invite handler. When null, sends are simulated on the <see cref="UIClock"/>.</summary>
@@ -234,7 +370,7 @@ public sealed partial class ReferralCard : Component
     internal bool IsCopied => _copyEngine.IsCopied;
     internal bool IsSending => _sending;
     internal string? LastAnnouncement => _lastAnnouncement;
-    internal ReferralCardSimulation? ShownSimulation => Referrals is null ? _simulation : null;
+    internal ReferralCardSimulation? ShownSimulation => Referrals is null ? EffectiveSimulation : null;
     internal bool Simulates => Simulate ?? ShownSimulation is not null;
     internal string RewardText => ReferralCardFormat.Money(Reward, Currency);
     internal string DisplayedTitle => Title ?? (Reward > 0 ? EffectiveLabels.Title(RewardText) : EffectiveLabels.TitleWithoutReward);
@@ -349,8 +485,7 @@ public sealed partial class ReferralCard : Component
             ],
         };
 
-        var copySurface = new DrawingSurface(ctx =>
-            _copyEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, _glyphs))
+        var copySurface = new DrawingSurface(Rt.PaintCopy)
         {
             Ref = _copySurfaceRef,
             Class = "h-9 w-[86px] pointer-events-none",
@@ -401,11 +536,10 @@ public sealed partial class ReferralCard : Component
         };
 
         // 3. Invite by email composer: retained chip strip + real UIInput + retained Send button + crossfading Hint
-        var chipSurface = new DrawingSurface(ctx =>
-            _chipEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), _chips, CurrentTokens, _glyphs))
+        var chipSurface = new DrawingSurface(Rt.PaintChip)
         {
             Ref = _chipSurfaceRef,
-            Measure = ctx => _chipEngine.Measure(ctx.TextEngine, ctx.AvailableWidth, _chips),
+            Measure = Rt.MeasureChip,
             Class = "w-full cursor-pointer",
             Role = Role.Image,
             OnPointerDown = e =>
@@ -449,8 +583,7 @@ public sealed partial class ReferralCard : Component
             Children = [chipSurface, emailInput],
         };
 
-        var sendSurface = new DrawingSurface(ctx =>
-            _sendEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens))
+        var sendSurface = new DrawingSurface(Rt.PaintSend)
         {
             Ref = _sendSurfaceRef,
             Class = "h-11 w-[78px] pointer-events-none",
@@ -471,8 +604,7 @@ public sealed partial class ReferralCard : Component
         sendBtn.Attributes["aria-label"] = labels.Send;
         sendBtn.Attributes["data-slot"] = "arc-referral-card-send";
 
-        var hintSurface = new DrawingSurface(ctx =>
-            _hintEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, _glyphs, EffectiveMotionLevel))
+        var hintSurface = new DrawingSurface(Rt.PaintHint)
         {
             Ref = _hintSurfaceRef,
             Class = "h-5 w-full pointer-events-none",
@@ -495,8 +627,7 @@ public sealed partial class ReferralCard : Component
         var hairline = new Div { Class = "h-px w-full bg-border-subtle" };
 
         // 5. Rolling odometer funnel (Invited / Signed up / Earned)
-        var funnelSurface = new DrawingSurface(ctx =>
-            _funnelEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens))
+        var funnelSurface = new DrawingSurface(Rt.PaintFunnel)
         {
             Ref = _funnelSurfaceRef,
             Class = "h-[48px] w-full pointer-events-none",
@@ -508,8 +639,7 @@ public sealed partial class ReferralCard : Component
         Node? milestoneNode = null;
         if (EffectiveMilestone is not null)
         {
-            var milestoneSurface = new DrawingSurface(ctx =>
-                _milestoneEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, _glyphs, EffectiveMotionLevel))
+            var milestoneSurface = new DrawingSurface(Rt.PaintMilestone)
             {
                 Ref = _milestoneSurfaceRef,
                 Class = "h-[46px] w-full pointer-events-none",
@@ -521,8 +651,7 @@ public sealed partial class ReferralCard : Component
         }
 
         // 7. Fixed-height friends status list (214px)
-        var listSurface = new DrawingSurface(ctx =>
-            _listEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, _glyphs, EffectiveMotionLevel))
+        var listSurface = new DrawingSurface(Rt.PaintList)
         {
             Ref = _listSurfaceRef,
             Class = "h-[214px] w-full",
@@ -573,8 +702,7 @@ public sealed partial class ReferralCard : Component
 
     private UIButton BuildShareButton(int index, ReferralShareChannel channel, string label)
     {
-        var surface = new DrawingSurface(ctx =>
-            _shareEngines[index].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens, _glyphs))
+        var surface = new DrawingSurface(Rt.PaintShare[index])
         {
             Ref = _shareSurfaceRefs[index],
             Class = "size-11 pointer-events-none",
@@ -947,7 +1075,7 @@ public sealed partial class ReferralCard : Component
                 if (explicitList[i] is { } item) _items.Add(item);
             }
         }
-        else if (_simulation is { } sim)
+        else if (EffectiveSimulation is { } sim)
         {
             for (int i = 0; i < sim.Referrals.Count; i++)
             {

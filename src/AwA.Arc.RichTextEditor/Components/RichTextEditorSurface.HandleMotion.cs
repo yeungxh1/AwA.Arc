@@ -53,13 +53,19 @@ internal sealed partial class RichTextEditorSurface
     private TimeSpan _lastHandleTickTime;
     private IDisposable? _handleAnimTimer;
     private IDisposable? _handleHideTimer;
+    private bool? _lastHandleInteractive;
 
     public int ActiveHandleBlockIndex => _handleTargetBlock;
 
     public void AttachHandleElement(Element? el)
     {
-        if (ReferenceEquals(_handleElement, el)) return;
+        if (ReferenceEquals(_handleElement, el))
+        {
+            ApplyHandleStyleImmediate();
+            return;
+        }
         _handleElement = el;
+        _lastHandleInteractive = null;
         ApplyHandleStyleImmediate();
     }
 
@@ -330,6 +336,19 @@ internal sealed partial class RichTextEditorSurface
     {
         CancelHideTimer();
         CancelAimHoldTimer();
+        if (_aimFrom is null
+            && _aimOlder is null
+            && _hoveredBlockIndex == -1
+            && !_handleVisibleTarget
+            && _handleOpacity == 0.0
+            && _handleOpacityTarget == 0.0
+            && _handleOpacityVel == 0.0
+            && _handleYVel == 0.0
+            && _bandTopVel == 0.0
+            && _bandHeightVel == 0.0)
+        {
+            return;
+        }
         _aimFrom = _aimOlder = null;
         _hoveredBlockIndex = -1;
         _handleVisibleTarget = false;
@@ -374,6 +393,10 @@ internal sealed partial class RichTextEditorSurface
         if (dt <= 0.0005) dt = SpringFrameStepMs / 1000.0;
         else if (dt > 0.05) dt = 0.05; // Clamp after background pauses
 
+        double prevOp = _handleOpacity;
+        double prevTop = _bandTop;
+        double prevH = _bandHeight;
+
         bool settledY = StepSpring(s_handleGlideSpring, ref _handleY, ref _handleYVel, _handleYTarget, dt, 0.12, 0.4);
         bool settledOp = StepSpring(s_handleFadeSpring, ref _handleOpacity, ref _handleOpacityVel, _handleOpacityTarget, dt, 0.004, 0.02);
         bool settledTop = StepSpring(s_handleGlideSpring, ref _bandTop, ref _bandTopVel, _bandTopTarget, dt, 0.12, 0.4);
@@ -381,7 +404,11 @@ internal sealed partial class RichTextEditorSurface
 
         _handleOpacity = Math.Clamp(_handleOpacity, 0.0, 1.0);
         ApplyHandleStyleImmediate();
-        InvalidatePaint();
+        if (!_owner.ReadOnly && _activeTableCell is null
+            && (_handleOpacity != prevOp || _bandTop != prevTop || _bandHeight != prevH))
+        {
+            InvalidatePaint();
+        }
 
         if (settledY && settledOp && settledTop && settledH)
         {
@@ -425,12 +452,22 @@ internal sealed partial class RichTextEditorSurface
     {
         if (_handleElement is null) return;
         bool interactive = _handleOpacity > 0.05 && !_owner.ReadOnly && _owner.ShowBlockHandles;
-        double scale = 0.90 + 0.10 * _handleOpacity;
-        _handleElement.SetStyleOverride(
-            "transform",
-            string.Create(CultureInfo.InvariantCulture, $"translate3d(0, {_handleY:0.##}px, 0) scale({scale:0.###})"));
-        _handleElement.SetStyleOverride("opacity", string.Create(CultureInfo.InvariantCulture, $"{_handleOpacity:0.###}"));
-        _handleElement.SetStyleOverride("pointer-events", interactive ? "auto" : "none");
+        float y = MathF.Round((float)_handleY * 100f) / 100f;
+        float op = MathF.Round((float)_handleOpacity * 1000f) / 1000f;
+        float scale = MathF.Round((float)(0.90 + 0.10 * _handleOpacity) * 1000f) / 1000f;
+        var visual = new VisualProps
+        {
+            TranslateY = y,
+            ScaleX = scale,
+            ScaleY = scale,
+            Opacity = op,
+        };
+        _handleElement.SetVisualOverride(in visual);
+        if (_lastHandleInteractive != interactive)
+        {
+            _lastHandleInteractive = interactive;
+            _handleElement.SetStyleOverride("pointer-events", interactive ? "auto" : "none");
+        }
     }
 
     private static float ComputeHandleAnchorY(BlockView view)

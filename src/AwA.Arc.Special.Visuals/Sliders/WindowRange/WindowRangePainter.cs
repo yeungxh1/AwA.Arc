@@ -21,6 +21,8 @@ internal sealed class WindowRangePainter
     private static readonly Stroke s_ringStroke = new(WindowRangeTokens.RingThickness, StrokeCap.Round, StrokeJoin.Round);
 
     private readonly Dictionary<string, TextLayout> _tickLayouts = new(StringComparer.Ordinal);
+    private readonly PathBuilder _lineBuilder = new();
+    private readonly PathBuilder _areaBuilder = new();
     private TextEngine? _cachedTickEngine;
     private VectorPath? _cachedLine;
     private VectorPath? _cachedArea;
@@ -184,7 +186,9 @@ internal sealed class WindowRangePainter
             chartLeft,
             chartRight,
             chartTop,
-            chartBottom);
+            chartBottom,
+            _lineBuilder,
+            _areaBuilder);
     }
 
     private static void DrawFrame(

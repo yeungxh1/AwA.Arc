@@ -269,7 +269,7 @@ public sealed partial class WorkflowNodeCard : Component
 
         var (doc, badgeClass, iconClass, label) = state switch
         {
-            WorkflowNodeState.Running => (ArcIcons.LoaderCircle, "bg-accent-subtle text-accent border-accent/35", "size-3 arc-wf-spin pointer-events-none", "Running"),
+            WorkflowNodeState.Running => (ArcIcons.LoaderCircle, "bg-accent-subtle text-accent border-accent/35", "size-3 pointer-events-none", "Running"),
             WorkflowNodeState.Succeeded => (ArcIcons.CircleCheck, "bg-success-subtle text-success border-success/35", "size-3 pointer-events-none", "Succeeded"),
             WorkflowNodeState.Failed => (ArcIcons.CircleX, "bg-danger-subtle text-danger border-danger/35", "size-3 pointer-events-none", "Failed"),
             WorkflowNodeState.Warning => (ArcIcons.TriangleAlert, "bg-warning-subtle text-warning border-warning/35", "size-3 pointer-events-none", "Warning"),
@@ -277,10 +277,14 @@ public sealed partial class WorkflowNodeCard : Component
             _ => (ArcIcons.CircleDot, "bg-surface-muted text-muted border-border-subtle", "size-3 pointer-events-none", "Idle"),
         };
 
+        Node glyph = state == WorkflowNodeState.Running
+            ? new WorkflowRunningSpinner { Icon = doc, Class = iconClass }
+            : WorkflowParts.Glyph(doc, iconClass);
+
         var badge = new Div
         {
             Class = WorkflowParts.Cn("inline-flex items-center gap-1 rounded-pill border px-1.5 py-0.5 text-[10px] font-medium", badgeClass),
-            Children = [WorkflowParts.Glyph(doc, iconClass)],
+            Children = [glyph],
         };
         badge.Attributes["data-slot"] = "arc-workflow-state";
         badge.Attributes["title"] = label;
@@ -314,5 +318,118 @@ public sealed partial class WorkflowNodeCard : Component
             return ArcIcons.Sparkles;
         }
         return ArcIcons.Box;
+    }
+}
+
+/// <summary>
+/// Compositor-driven spinner icon matching <c>arc-workflow-spin</c> (1.1s linear 360° rotation)
+/// via <see cref="Element.SetVisualOverride(in VisualProps)"/> so idle running nodes never repaint.
+/// </summary>
+internal sealed partial class WorkflowRunningSpinner : Component
+{
+    private const double PeriodSeconds = 1.1;
+    private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(1000.0 / 60.0);
+
+    private readonly Ref<Element> _svgRef = new();
+    private IDisposable? _timer;
+    private TimeSpan _startTime;
+    private bool _hasStart;
+
+    public SvgDocument? Icon { get; set; }
+    public string? Class { get; set; }
+
+    protected override void OnMount()
+    {
+        StartLoop();
+    }
+
+    protected override void OnUnmount()
+    {
+        StopLoop();
+    }
+
+    private void StartLoop()
+    {
+        if (ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+        {
+            ApplyRotation(0f);
+            return;
+        }
+        if (_timer is not null || Root?.Clock is not { } clock) return;
+        if (!_hasStart)
+        {
+            _startTime = clock.Now;
+            _hasStart = true;
+        }
+        ApplyRotation(CurrentAngle(clock.Now));
+
+        void ScheduleNext() => _timer = clock.Schedule(FrameStep, OnTick);
+
+        void OnTick()
+        {
+            _timer = null;
+            if (!IsMounted || ArcThemeManager.Peek().MotionLevel != ArcMotionLevel.Full)
+            {
+                ApplyRotation(0f);
+                return;
+            }
+            ApplyRotation(CurrentAngle(clock.Now));
+            ScheduleNext();
+        }
+
+        ScheduleNext();
+    }
+
+    private void StopLoop()
+    {
+        _timer?.Dispose();
+        _timer = null;
+    }
+
+    private float CurrentAngle(TimeSpan now)
+    {
+        double elapsed = Math.Max(0.0, (now - _startTime).TotalSeconds);
+        float frac = (float)((elapsed % PeriodSeconds) / PeriodSeconds);
+        return (frac * 360f) * (MathF.PI / 180f);
+    }
+
+    private void ApplyRotation(float angleRad)
+    {
+        if (_svgRef.Current is { IsAttached: true } el)
+        {
+            var visual = new VisualProps { RotationRad = angleRad };
+            el.SetVisualOverride(in visual);
+        }
+    }
+
+    protected override Node Build()
+    {
+        UseEffect(() =>
+        {
+            if (ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full && Root?.Clock is { } clock)
+            {
+                if (!_hasStart)
+                {
+                    _startTime = clock.Now;
+                    _hasStart = true;
+                }
+                ApplyRotation(CurrentAngle(clock.Now));
+                StartLoop();
+            }
+            else
+            {
+                StopLoop();
+                ApplyRotation(0f);
+            }
+            return null;
+        });
+
+        var svg = new AwAUI.UI.Svg(Icon ?? ArcIcons.LoaderCircle)
+        {
+            Ref = _svgRef,
+            Class = Class ?? "size-3 pointer-events-none",
+        };
+        svg.Attributes["aria-hidden"] = "true";
+        return svg;
     }
 }

@@ -11,7 +11,7 @@ summary: "配备多列链接与内联邮箱订阅、极简两行布局，以及�
 
 - **带发布说明订阅的产品网站**：`SiteFooterVariant.Columns` 将品牌标志、标语与实时校验的订阅表单放置在三列导航与底部法律/状态栏旁。
 - **文档站或帮助中心**：`SiteFooterVariant.Minimal` 将导航浓缩为一行轻量链接，下方紧接版权、标语、状态与社交链接。
-- **以品牌标志收尾的旗舰落地页**：`SiteFooterVariant.Logo` 省略订阅区，并在底部以 `DrawingSurface` 绘制一个高度 `270 px`、垂直渐隐且缓缓升起的超大 Arc 品牌拱形。
+- **以品牌标志收尾的旗舰落地页**：`SiteFooterVariant.Logo` 省略订阅区，并在底部以 `DrawingSurface` 绘制一个按 `64/30` 比例裁切、垂直渐隐并在进入视口时缓缓升起的超大 Arc 品牌拱形。
 
 ## 何时不用
 
@@ -82,7 +82,7 @@ var footer = new SiteFooter
 
 ### 窄容器布局
 
-开启 `CompactLayout = true` 后，品牌导语堆叠在双列链接网格上方，订阅输入胶囊扩展为全宽，版权、法律、状态与社交栏转为纵向排列。
+组件通过容器查询在窄容器内自动响应折叠（`760 px` / `520 px`），也可开启 `CompactLayout = true` 强制启用：品牌导语堆叠在双列链接网格上方，订阅输入胶囊扩展为全宽，版权、法律、状态与社交栏转为纵向排列。
 
 <Demo name="Narrow container" />
 
@@ -94,7 +94,7 @@ var footer = new SiteFooter
 | --- | --- |
 | `Columns` | 左侧品牌导语（`ArcMarkSvg` + `BrandName` + `Tagline` + 内联订阅），右侧 3 列链接，底部为法律/状态/社交栏。 |
 | `Minimal` | 安静的两行布局：首行显示品牌与单行链接（使用 `Links`，为 `null` 时自动抽取各列首项与前两项法律链接），次行显示版权、标语、状态与社交链接。 |
-| `Logo` | 与 `Columns` 共享顶部导航与底部法律栏（不含订阅框），结尾追加 `270 px` 高的渐隐 Arc 品牌拱形。 |
+| `Logo` | 与 `Columns` 共享顶部导航与底部法律栏（不含订阅框），结尾追加 `64/30` 比例的渐隐 Arc 品牌拱形。 |
 
 ### 导航事件（`OnNavigate`）
 
@@ -122,14 +122,14 @@ var footer = new SiteFooter
 
 ## 动效
 
-- **Logo 拱形浮现**：在 `SiteFooterVariant.Logo` 模式下，`DrawingSurface` 在 `900 ms` 内按 `SiteMotion.EaseEnter` 缓动将拱形透明度从 `0` 升至 `1`，同时向上浮入 `40 px`（`SiteArtwork.PaintFooterLogoArch`）。
+- **Logo 拱形浮现**：在 `SiteFooterVariant.Logo` 模式下，当拱形至少 `30%` 进入视口时，在 `900 ms` 内按 `SiteEase.Enter` 缓动在合成层上将透明度从 `0` 升至 `1` 并向上浮入 `40 px`。
 - **状态颜色过渡**：链接文本、按钮背景与输入框边框在悬停、聚焦和校验错误时具备平滑颜色过渡。
 - **减弱 / 关闭动效**：当 `MotionLevel` 或 `ArcThemeManager.MotionLevel` 低于 `Full` 时，`Logo` 拱形直接以完整透明度与静止位置绘制，不启动帧循环。
 
 ## 无障碍与键盘
 
 - **原生按钮语义**：品牌入口、所有链接、状态徽章及订阅提交按钮均使用 `<button type="button">`，确保一致的键盘导航与触发体验。
-- **输入框状态**：内联邮箱 `Input` 使用 `InputType = "email"`，并在 `Sending` 与 `Done` 阶段设为禁用防止重复提交。
+- **输入框状态**：内联邮箱 `Input` 使用 `InputType = "email"`，支持按回车提交，并在 `Sending` 与 `Done` 阶段设为只读（`ReadOnly = true`）防止重复提交。
 - **地标扩展**：可通过 `Rest` 为根容器补充 `role="contentinfo"` 或自定义 `aria-label`。
 
 ### 键盘交互

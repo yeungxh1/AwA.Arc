@@ -37,6 +37,19 @@ public sealed partial class MetricExplorer : Component
     private readonly State<bool> _comparePrior = new(true);
     private readonly State<int> _scrubIndex = new(11);
     private readonly State<string> _announcement = new("");
+    private int _currentMaxIdx = 11;
+    private Action<int?>? _onLineActiveIndexChanged;
+
+    private static readonly Dictionary<(string Metric, string Range), (string[] Labels, double[] Current, double[] Prior, string Prefix, string Suffix, string Headline, double DeltaPct, bool PositiveGood)> s_seriesCache = new();
+
+    private void OnLineActiveIndexChanged(int? idx)
+    {
+        if (idx.HasValue)
+        {
+            int clamped = Math.Clamp(idx.Value, 0, _currentMaxIdx);
+            if (_scrubIndex.Peek() != clamped) _scrubIndex.Value = clamped;
+        }
+    }
 
     public string Title { get; set; } = "Metric explorer";
     public string Subtitle { get; set; } = "Switch metrics, move the range window, and compare against the preceding period.";
@@ -52,7 +65,8 @@ public sealed partial class MetricExplorer : Component
 
         var (labels, current, prior, unitPrefix, unitSuffix, headline, deltaPct, positiveGood) = GenerateSeries(metric, range);
         int maxIdx = Math.Max(0, current.Length - 1);
-        int scrub = Math.Clamp(_scrubIndex.Value, 0, maxIdx);
+        _currentMaxIdx = maxIdx;
+        _onLineActiveIndexChanged ??= OnLineActiveIndexChanged;
 
         var headerTrailing = new SegmentedControl
         {
@@ -113,10 +127,6 @@ public sealed partial class MetricExplorer : Component
             series.Add(new("Prior " + range.ToUpperInvariant(), prior, tokens.Series3));
         }
 
-        double curVal = current[scrub];
-        double priorVal = prior[scrub];
-        double diffPct = Math.Abs(priorVal) > 1e-6 ? ((curVal - priorVal) / priorVal) * 100.0 : 0;
-
         var toolbar = new Div
         {
             Class = "flex items-center justify-between gap-3 flex-wrap",
@@ -142,54 +152,14 @@ public sealed partial class MetricExplorer : Component
             ],
         };
 
-        var scrubberRow = new Div
+        var scrubberRow = new MetricExplorerScrubber
         {
-            Class = "flex items-center justify-between gap-3 flex-wrap rounded-control border border-border bg-surface px-3.5 py-2.5",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex items-center gap-2 flex-wrap text-xs",
-                    Children =
-                    [
-                        new Badge
-                        {
-                            Variant = BadgeVariant.Secondary,
-                            Children = [new UIText(labels[scrub])],
-                        },
-                        new UIText(string.Format(
-                            CultureInfo.InvariantCulture,
-                            "{0}{1:N1}{2}",
-                            unitPrefix,
-                            curVal,
-                            unitSuffix))
-                        { Class = "font-semibold text-foreground tabular-nums" },
-                        new UIText(string.Format(
-                            CultureInfo.InvariantCulture,
-                            "prior {0}{1:N1}{2} ({3})",
-                            unitPrefix,
-                            priorVal,
-                            unitSuffix,
-                            BlockParts.FormatSignedPercent(diffPct)))
-                        { Class = "text-secondary tabular-nums" },
-                    ],
-                },
-                new Div
-                {
-                    Class = "flex items-center gap-2 min-w-[180px] flex-1 max-w-[280px]",
-                    Children =
-                    [
-                        new Slider
-                        {
-                            Min = 0,
-                            Max = maxIdx,
-                            Step = 1,
-                            Value = scrub,
-                            ValueChanged = v => _scrubIndex.Value = Math.Clamp((int)Math.Round(v), 0, maxIdx),
-                        },
-                    ],
-                },
-            ],
+            ScrubIndex = _scrubIndex,
+            Labels = labels,
+            Current = current,
+            Prior = prior,
+            UnitPrefix = unitPrefix,
+            UnitSuffix = unitSuffix,
         };
 
         return BlockParts.Shell(
@@ -224,14 +194,7 @@ public sealed partial class MetricExplorer : Component
                                             ShowArea = true,
                                             ShowDots = true,
                                             ShowLegend = true,
-                                            OnActiveIndexChanged = idx =>
-                                            {
-                                                if (idx.HasValue)
-                                                {
-                                                    int clamped = Math.Clamp(idx.Value, 0, maxIdx);
-                                                    if (_scrubIndex.Peek() != clamped) _scrubIndex.Value = clamped;
-                                                }
-                                            },
+                                            OnActiveIndexChanged = _onLineActiveIndexChanged,
                                         },
                                     ],
                                 },
@@ -255,6 +218,11 @@ public sealed partial class MetricExplorer : Component
     private static (string[] Labels, double[] Current, double[] Prior, string Prefix, string Suffix, string Headline, double DeltaPct, bool PositiveGood)
         GenerateSeries(string metric, string range)
     {
+        var key = (metric, range);
+        if (s_seriesCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
         int count = range switch
         {
             "7d" => 7,
@@ -307,12 +275,83 @@ public sealed partial class MetricExplorer : Component
         double avgCur = cur.Average();
         double avgPrev = prev.Average();
 
-        return metric switch
+        var result = metric switch
         {
             "signups" => (labels, cur, prev, "", "", BlockParts.FormatCompact(totalCur), ((totalCur - totalPrev) / totalPrev) * 100.0, true),
             "revenue" => (labels, cur, prev, "$", "K", "$" + totalCur.ToString("0.#", CultureInfo.InvariantCulture) + "K", ((totalCur - totalPrev) / totalPrev) * 100.0, true),
             "latency" => (labels, cur, prev, "", " ms", avgCur.ToString("0", CultureInfo.InvariantCulture) + " ms", ((avgCur - avgPrev) / avgPrev) * 100.0, false),
             _ => (labels, cur, prev, "", "K", totalCur.ToString("0.#", CultureInfo.InvariantCulture) + "K", ((totalCur - totalPrev) / totalPrev) * 100.0, true),
         };
+        s_seriesCache[key] = result;
+        return result;
+    }
+
+    private sealed partial class MetricExplorerScrubber : Component
+    {
+        public required State<int> ScrubIndex { get; set; }
+        public required string[] Labels { get; set; }
+        public required double[] Current { get; set; }
+        public required double[] Prior { get; set; }
+        public required string UnitPrefix { get; set; }
+        public required string UnitSuffix { get; set; }
+
+        protected override Node Build()
+        {
+            int maxIdx = Math.Max(0, Current.Length - 1);
+            int scrub = Math.Clamp(ScrubIndex.Value, 0, maxIdx);
+            double curVal = Current[scrub];
+            double priorVal = Prior[scrub];
+            double diffPct = Math.Abs(priorVal) > 1e-6 ? ((curVal - priorVal) / priorVal) * 100.0 : 0;
+
+            return new Div
+            {
+                Class = "flex items-center justify-between gap-3 flex-wrap rounded-control border border-border bg-surface px-3.5 py-2.5",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "flex items-center gap-2 flex-wrap text-xs",
+                        Children =
+                        [
+                            new Badge
+                            {
+                                Variant = BadgeVariant.Secondary,
+                                Children = [new UIText(Labels[scrub])],
+                            },
+                            new UIText(string.Format(
+                                CultureInfo.InvariantCulture,
+                                "{0}{1:N1}{2}",
+                                UnitPrefix,
+                                curVal,
+                                UnitSuffix))
+                            { Class = "font-semibold text-foreground tabular-nums" },
+                            new UIText(string.Format(
+                                CultureInfo.InvariantCulture,
+                                "prior {0}{1:N1}{2} ({3})",
+                                UnitPrefix,
+                                priorVal,
+                                UnitSuffix,
+                                BlockParts.FormatSignedPercent(diffPct)))
+                            { Class = "text-secondary tabular-nums" },
+                        ],
+                    },
+                    new Div
+                    {
+                        Class = "flex items-center gap-2 min-w-[180px] flex-1 max-w-[280px]",
+                        Children =
+                        [
+                            new Slider
+                            {
+                                Min = 0,
+                                Max = maxIdx,
+                                Step = 1,
+                                Value = scrub,
+                                ValueChanged = v => ScrubIndex.Value = Math.Clamp((int)Math.Round(v), 0, maxIdx),
+                            },
+                        ],
+                    },
+                ],
+            };
+        }
     }
 }

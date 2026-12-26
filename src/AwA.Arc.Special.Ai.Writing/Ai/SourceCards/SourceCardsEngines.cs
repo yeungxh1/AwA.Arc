@@ -19,6 +19,7 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal sealed class SourceCardsCountEngine
 {
+    private static readonly string[] s_digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
     private readonly Dictionary<string, TextLayout> _runs = new(StringComparer.Ordinal);
     private TextEngine? _cachedEngine;
     private float _cachedFontSize = -1f;
@@ -180,11 +181,13 @@ internal sealed class SourceCardsCountEngine
         _digitWidth = -1f;
     }
 
-    private TextLayout GetRun(TextEngine engine, string runText)
+    private TextLayout GetRun(TextEngine engine, ReadOnlySpan<char> runSpan)
     {
-        if (!_runs.TryGetValue(runText, out var layout))
+        var lookup = _runs.GetAlternateLookup<ReadOnlySpan<char>>();
+        if (!lookup.TryGetValue(runSpan, out var layout))
         {
             if (_runs.Count > 128) _runs.Clear();
+            string runText = runSpan.ToString();
             var para = new ParagraphStyle
             {
                 TextStyle = new TextStyle
@@ -211,8 +214,7 @@ internal sealed class SourceCardsCountEngine
             float max = 0f;
             for (int d = 0; d <= 9; d++)
             {
-                string s = ((char)('0' + d)).ToString();
-                max = MathF.Max(max, GetRun(engine, s).Width);
+                max = MathF.Max(max, GetRun(engine, s_digits[d]).Width);
             }
             _digitWidth = max;
         }
@@ -233,7 +235,7 @@ internal sealed class SourceCardsCountEngine
 
             if (i > start)
             {
-                var run = GetRun(engine, text[start..i]);
+                var run = GetRun(engine, text.AsSpan(start, i - start));
                 dc?.Save();
                 if (dc is not null)
                 {
@@ -244,7 +246,7 @@ internal sealed class SourceCardsCountEngine
             }
             if (isDigit)
             {
-                var glyph = GetRun(engine, text[i].ToString());
+                var glyph = GetRun(engine, s_digits[text[i] - '0']);
                 if (dc is not null)
                 {
                     float gx = originX + x + (dw - glyph.Width) * 0.5f;
@@ -1437,13 +1439,15 @@ internal sealed class SourceCardsStackEngine
 /// <summary>Paints a reserved skeleton slot (1:1 port of <c>TKCode.Arc.SourceCardsSkeleton</c>).</summary>
 internal static class SourceCardsSkeletonPainter
 {
+    private static readonly Stroke s_cardBorderStroke = new(1f);
+
     public static void Paint(DrawingContext dc, Size bounds, ArcDesignTokens tokens, double phaseSeconds, ArcMotionLevel level)
     {
         if (bounds.Width <= 1f || bounds.Height <= 1f) return;
 
         var cardRr = new RoundRect(new Rect(0.5f, 0.5f, bounds.Width - 1f, bounds.Height - 1f), SourceCardsTokens.CardCornerRadius);
         dc.FillRoundRect(cardRr, tokens.Surface);
-        dc.StrokeRoundRect(cardRr, tokens.BorderSubtle, new Stroke(1f));
+        dc.StrokeRoundRect(cardRr, tokens.BorderSubtle, s_cardBorderStroke);
 
         float pad = SourceCardsTokens.CardPadding;
         float innerW = MathF.Max(0f, bounds.Width - pad * 2f);

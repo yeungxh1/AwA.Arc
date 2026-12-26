@@ -47,8 +47,8 @@ internal sealed class IllustrationRendererPalette
         int SizeTenths);
 
     private readonly Color[] _colors = new Color[15];
-    private readonly Dictionary<TextCacheKey, TextLayout> _texts = new(128);
-    private readonly Dictionary<IconCacheKey, DisplayList> _icons = new(64);
+    private readonly Dictionary<TextCacheKey, TextLayout> _texts = new();
+    private readonly Dictionary<IconCacheKey, DisplayList> _icons = new();
 
     private ArcDesignTokens? _lastTokens;
     private TextEngine? _lastTextEngine;

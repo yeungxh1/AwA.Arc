@@ -40,6 +40,7 @@ internal sealed class TraceLayout
     public Rect MapRect;
     public float CellW;
     public Point[] NodeCenters = [];
+    public string[] NodeInitials = [];
     public Point[][] EdgeSamples = [];
     public float[][] EdgeLengths = [];
     public VectorPath?[] EdgePaths = [];
@@ -108,6 +109,7 @@ internal sealed class TraceLayout
         for (int i = 0; i < model.Services.Count; i++) perLayer[Math.Min(layers - 1, model.Services[i].Layer)]++;
 
         l.NodeCenters = new Point[model.Services.Count];
+        l.NodeInitials = new string[model.Services.Count];
         float midY = area.Y + area.Height * 0.5f - 7f;
         for (int i = 0; i < model.Services.Count; i++)
         {
@@ -117,6 +119,7 @@ internal sealed class TraceLayout
             float x = area.X + (layer + 0.5f) * l.CellW;
             float y = midY + (s.IndexInLayer - (m - 1) * 0.5f) * NodePitch;
             l.NodeCenters[i] = new Point(x, y);
+            l.NodeInitials[i] = s.Label.Length > 0 ? s.Label.Substring(0, 1).ToUpperInvariant() : "?";
         }
 
         int edgeCount = model.Edges.Count;
@@ -200,15 +203,16 @@ internal sealed class TraceLayout
         return path;
     }
 
-    public VectorPath PartialPath(int e, float u)
+    public void DrawPartial(DrawingContext dc, int e, float u, Color color, Stroke stroke)
     {
         var samples = EdgeSamples[e];
         Point head = PointAt(e, u, out int segment);
-        var pb = new PathBuilder();
-        pb.MoveTo(samples[0]);
-        for (int k = 1; k <= segment; k++) pb.LineTo(samples[k]);
-        pb.LineTo(head);
-        return pb.ToPath();
+        Span<Point> pts = stackalloc Point[EdgeSegments + 2];
+        int count = 0;
+        pts[count++] = samples[0];
+        for (int k = 1; k <= segment; k++) pts[count++] = samples[k];
+        pts[count++] = head;
+        dc.DrawPolyline(pts[..count], new Paint(color), stroke);
     }
 
     public Rect RowRect(int i) => new(WfLeft - 6f, RowsTop + i * RowH, WfWidth + 12f, RowH);
@@ -252,7 +256,17 @@ public sealed partial class ObservabilityTrace
 {
     private static readonly string[] s_digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
     private static readonly Stroke s_hairline = new(1f);
+    private static readonly Stroke s_nodeBoldStroke = new(1.5f);
     private static readonly Stroke s_playheadStroke = new(1.25f, StrokeCap.Round);
+    private static readonly Stroke s_edgeStroke1 = new(1f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_edgeStroke16 = new(1.6f, StrokeCap.Round, StrokeJoin.Round);
+
+    private static Stroke GetEdgeStroke(float width)
+    {
+        if (width == 1f) return s_edgeStroke1;
+        if (width == 1.6f) return s_edgeStroke16;
+        return new Stroke(width, StrokeCap.Round, StrokeJoin.Round);
+    }
 
     private TraceLayout? _layoutCache;
     private int _layoutModelVersion = -1;
@@ -341,20 +355,18 @@ public sealed partial class ObservabilityTrace
         double settled = SettledAmount(t);
         double exitSec = ExitSeconds(t);
 
-        var palette = new Palette
-        {
-            Accent = Accent ?? tokens.Accent,
-            Danger = tokens.Danger,
-            Fg = tokens.Foreground,
-            Secondary = tokens.TextSecondary,
-            Muted = tokens.TextMuted,
-            Border = tokens.Border,
-            BorderSubtle = tokens.BorderSubtle,
-            BorderStrong = tokens.BorderStrong,
-            Surface = tokens.Surface,
-            SurfaceMuted = tokens.SurfaceMuted,
-            Background = tokens.Background,
-        };
+        var palette = new Palette(
+            Accent ?? tokens.Accent,
+            tokens.Danger,
+            tokens.Foreground,
+            tokens.TextSecondary,
+            tokens.TextMuted,
+            tokens.Border,
+            tokens.BorderSubtle,
+            tokens.BorderStrong,
+            tokens.Surface,
+            tokens.SurfaceMuted,
+            tokens.Background);
 
         int hoverService = _hoveredService >= 0 && _hoveredService < model.Services.Count
             ? _hoveredService
@@ -363,8 +375,8 @@ public sealed partial class ObservabilityTrace
         dc.Save();
         dc.Translate(box.X, box.Y);
 
-        PaintHeader(dc, te, model, layout, labels, palette, t, inSweep, currentMs, exitSec);
-        PaintAxis(dc, te, model, layout, palette);
+        PaintHeader(dc, te, model, layout, labels, in palette, t, inSweep, currentMs, exitSec);
+        PaintAxis(dc, te, model, layout, in palette);
 
         // Playhead: runs at trace speed, eases only at both ends, fades once the trace completes.
         double playheadAlpha = inSweep ? 1.0 : Clamp01(1.0 - (t - ObservabilityTraceModel.SweepSec) / 0.3);
@@ -377,35 +389,48 @@ public sealed partial class ObservabilityTrace
 
         for (int i = 0; i < model.Rows.Count; i++)
         {
-            PaintRow(dc, te, model, layout, labels, palette, i, t, inSweep, currentMs, settled, exitSec, hoverService);
+            PaintRow(dc, te, model, layout, labels, in palette, i, t, inSweep, currentMs, settled, exitSec, hoverService);
         }
 
         if (layout.ShowMap)
         {
-            PaintMap(dc, te, model, layout, palette, t, inSweep, currentMs, settled, hoverService);
+            PaintMap(dc, te, model, layout, in palette, t, inSweep, currentMs, settled, hoverService);
         }
 
-        PaintHoverTag(dc, te, model, layout, labels, palette);
+        PaintHoverTag(dc, te, model, layout, labels, in palette);
         dc.Restore();
     }
 
-    private sealed class Palette
+    private readonly struct Palette(
+        Color accent, Color danger, Color fg, Color secondary, Color muted,
+        Color border, Color borderSubtle, Color borderStrong, Color surface, Color surfaceMuted, Color background)
     {
-        public Color Accent, Danger, Fg, Secondary, Muted, Border, BorderSubtle, BorderStrong, Surface, SurfaceMuted, Background;
+        public readonly Color Accent = accent;
+        public readonly Color Danger = danger;
+        public readonly Color Fg = fg;
+        public readonly Color Secondary = secondary;
+        public readonly Color Muted = muted;
+        public readonly Color Border = border;
+        public readonly Color BorderSubtle = borderSubtle;
+        public readonly Color BorderStrong = borderStrong;
+        public readonly Color Surface = surface;
+        public readonly Color SurfaceMuted = surfaceMuted;
+        public readonly Color Background = background;
     }
 
     private void PaintHeader(
         DrawingContext dc, TextEngine te, ObservabilityTraceModel model, TraceLayout layout, ObservabilityTraceLabels labels,
-        Palette p, double t, bool inSweep, double currentMs, double exitSec)
+        in Palette p, double t, bool inSweep, double currentMs, double exitSec)
     {
         float pad = layout.Pad;
         float right = layout.Width - pad;
+        var textCache = TextCache;
 
         // Live trace duration (counts up with the playhead), drawn from cached tabular digit layouts.
         double countAlpha = 1.0 - Clamp01((exitSec - 0.9) / 0.4);
         int value = (int)Math.Round(currentMs);
-        var suffix = _textCache.Get(te, " ms", 14f, medium: true);
-        var digit0 = _textCache.Get(te, s_digits[0], 14f, medium: true, tabular: true);
+        var suffix = textCache.Get(te, " ms", 14f, medium: true);
+        var digit0 = textCache.Get(te, s_digits[0], 14f, medium: true, tabular: true);
         int digits = 1;
         for (int v = value; v >= 10; v /= 10) digits++;
         float countW = digits * digit0.Width + suffix.Width;
@@ -418,31 +443,32 @@ public sealed partial class ObservabilityTrace
         {
             int digit = value / div % 10;
             div = Math.Max(1, div / 10);
-            ServerRackTextCache.Paint(dc, _textCache.Get(te, s_digits[digit], 14f, medium: true, tabular: true), x, 15f, countColor, (float)countAlpha);
+            ServerRackTextCache.Paint(dc, textCache.Get(te, s_digits[digit], 14f, medium: true, tabular: true), x, 15f, countColor, (float)countAlpha);
             x += digit0.Width;
         }
         ServerRackTextCache.Paint(dc, suffix, x, 15f, countColor, (float)countAlpha);
 
-        var title = _textCache.Get(te, HeaderTitle(model), 14f, medium: true, maxWidth: MathF.Max(40f, countX - pad - 16f));
+        var title = textCache.Get(te, HeaderTitle(model), 14f, medium: true, maxWidth: MathF.Max(40f, countX - pad - 16f));
         ServerRackTextCache.Paint(dc, title, pad, 15f, p.Fg);
 
-        var metaLayout = _textCache.Get(te, model.MetaText, 12f, maxWidth: MathF.Max(40f, layout.Width - pad * 2f));
+        var metaLayout = textCache.Get(te, model.MetaText, 12f, maxWidth: MathF.Max(40f, layout.Width - pad * 2f));
         ServerRackTextCache.Paint(dc, metaLayout, pad, 36f, p.Muted);
 
         dc.DrawLine(new Point(0f, layout.HeaderBottom), new Point(layout.Width, layout.HeaderBottom), p.BorderSubtle, s_hairline);
     }
 
-    private void PaintAxis(DrawingContext dc, TextEngine te, ObservabilityTraceModel model, TraceLayout layout, Palette p)
+    private void PaintAxis(DrawingContext dc, TextEngine te, ObservabilityTraceModel model, TraceLayout layout, in Palette p)
     {
         if (layout.RowCount == 0) return;
+        var textCache = TextCache;
         for (int g = 0; g <= 4; g++)
         {
             float gx = layout.BarLeft + layout.BarWidth * (g / 4f);
             dc.DrawLine(new Point(gx, layout.AxisTop + 16f), new Point(gx, layout.RowsBottom), Fade(p.BorderSubtle, 0.7), s_hairline);
         }
-        var zero = _textCache.Get(te, "0 ms", 10.5f, tabular: true);
-        var mid = _textCache.Get(te, model.MidText, 10.5f, tabular: true);
-        var end = _textCache.Get(te, model.TotalText, 10.5f, tabular: true);
+        var zero = textCache.Get(te, "0 ms", 10.5f, tabular: true);
+        var mid = textCache.Get(te, model.MidText, 10.5f, tabular: true);
+        var end = textCache.Get(te, model.TotalText, 10.5f, tabular: true);
         float y = layout.AxisTop;
         ServerRackTextCache.Paint(dc, zero, layout.BarLeft, y, p.Muted);
         ServerRackTextCache.Paint(dc, mid, layout.BarLeft + layout.BarWidth * 0.5f - mid.Width * 0.5f, y, p.Muted);
@@ -451,8 +477,9 @@ public sealed partial class ObservabilityTrace
 
     private void PaintRow(
         DrawingContext dc, TextEngine te, ObservabilityTraceModel model, TraceLayout layout, ObservabilityTraceLabels labels,
-        Palette p, int i, double t, bool inSweep, double currentMs, double settled, double exitSec, int hoverService)
+        in Palette p, int i, double t, bool inSweep, double currentMs, double settled, double exitSec, int hoverService)
     {
+        var textCache = TextCache;
         var row = model.Rows[i];
         int n = model.Rows.Count;
 
@@ -511,9 +538,9 @@ public sealed partial class ObservabilityTrace
         // Duration / slow chip / error badge ("every span shows its duration").
         double endAlpha = t >= row.TEnd ? Clamp01((t - row.TEnd) / 0.25) : 0.0;
         if (!inSweep) endAlpha = 1.0;
-        var durLayout = _textCache.Get(te, row.DurationText, 11f, tabular: true);
-        TextLayout? slowLayout = row.SlowChipText is { } chipText ? _textCache.Get(te, chipText, 11f, medium: true, tabular: true) : null;
-        TextLayout? badgeLayout = row.Failed ? _textCache.Get(te, row.Badge ?? labels.Error, 10.5f, medium: true) : null;
+        var durLayout = textCache.Get(te, row.DurationText, 11f, tabular: true);
+        TextLayout? slowLayout = row.SlowChipText is { } chipText ? textCache.Get(te, chipText, 11f, medium: true, tabular: true) : null;
+        TextLayout? badgeLayout = row.Failed ? textCache.Get(te, row.Badge ?? labels.Error, 10.5f, medium: true) : null;
         float chipW = slowLayout is null ? 0f : slowLayout.Width + 12f;
         float badgeW = badgeLayout is null ? 0f : badgeLayout.Width + 10f;
         float plainW = durLayout.Width + (badgeLayout is null ? 0f : 6f + badgeW);
@@ -579,7 +606,7 @@ public sealed partial class ObservabilityTrace
         }
 
         bool emphasize = hovered || slowAmt > 0.5;
-        var nameLayout = _textCache.Get(te, row.Span.Name, 12.5f, medium: emphasize, maxWidth: nameMax);
+        var nameLayout = textCache.Get(te, row.Span.Name, 12.5f, medium: emphasize, maxWidth: nameMax);
         ServerRackTextCache.Paint(dc, nameLayout, nameX, lineMid - nameLayout.Height * 0.5f, emphasize ? p.Fg : p.Secondary, a);
 
         if (endAlpha <= 0.005) return;
@@ -610,9 +637,10 @@ public sealed partial class ObservabilityTrace
     }
 
     private void PaintMap(
-        DrawingContext dc, TextEngine te, ObservabilityTraceModel model, TraceLayout layout, Palette p,
+        DrawingContext dc, TextEngine te, ObservabilityTraceModel model, TraceLayout layout, in Palette p,
         double t, bool inSweep, double currentMs, double settled, int hoverService)
     {
+        var textCache = TextCache;
         Rect area = layout.MapRect;
         double mapLit = 1.0 - MapFade(t);
 
@@ -649,9 +677,16 @@ public sealed partial class ObservabilityTrace
             Color c = Lerp(Fade(p.BorderStrong, 0.9), p.Accent, Math.Max(activity, slowAmt));
             c = Lerp(c, p.Danger, errAmt * (1.0 - slowAmt));
             float width = 1f + 0.6f * (float)Math.Max(activity, slowAmt);
-            var stroke = new Stroke(width, StrokeCap.Round, StrokeJoin.Round);
-            var path = drawn >= 0.999 ? layout.FullPath(e) : layout.PartialPath(e, (float)drawn);
-            dc.StrokePath(path, Fade(c, mapLit), stroke);
+            var stroke = GetEdgeStroke(width);
+            Color edgeCol = Fade(c, mapLit);
+            if (drawn >= 0.999)
+            {
+                dc.StrokePath(layout.FullPath(e), edgeCol, stroke);
+            }
+            else
+            {
+                layout.DrawPartial(dc, e, (float)drawn, edgeCol, stroke);
+            }
         }
 
         // Packets travel on the eased curve.
@@ -711,7 +746,7 @@ public sealed partial class ObservabilityTrace
             Color fill = Lerp(p.Surface, Lerp(p.Surface, p.Accent, 0.12), running ? 1.0 : slowAmt);
             fill = Lerp(fill, Lerp(p.Surface, p.Danger, 0.1), errAmt);
             dc.FillCircle(c, R, fill);
-            ArcSpecialParts.StrokeCircle(dc, c.X, c.Y, R, ring, new Stroke(running || slowAmt > 0.5 || errAmt > 0.5 || hovered ? 1.5f : 1f));
+            ArcSpecialParts.StrokeCircle(dc, c.X, c.Y, R, ring, running || slowAmt > 0.5 || errAmt > 0.5 || hovered ? s_nodeBoldStroke : s_hairline);
 
             double markAlpha = 0.45 + 0.55 * lit;
             Color markColor = svc.Color ?? Lerp(p.Muted, p.Fg, lit);
@@ -726,8 +761,8 @@ public sealed partial class ObservabilityTrace
                     });
                     break;
                 case ObservabilityTraceIconKind.Initial:
-                    string letter = svc.Label.Length > 0 ? svc.Label.Substring(0, 1).ToUpperInvariant() : "?";
-                    var letterLayout = _textCache.Get(te, letter, 11.5f, medium: true);
+                    string letter = layout.NodeInitials[i];
+                    var letterLayout = textCache.Get(te, letter, 11.5f, medium: true);
                     ServerRackTextCache.Paint(dc, letterLayout, c.X - letterLayout.Width * 0.5f, c.Y - letterLayout.Height * 0.5f, markColor, (float)markAlpha);
                     break;
                 default:
@@ -742,14 +777,14 @@ public sealed partial class ObservabilityTrace
                 dc.FillCircle(dotC, 3.5f, Fade(p.Danger, errAmt));
             }
 
-            var label = _textCache.Get(te, svc.Label, 11f, medium: hovered || slowAmt > 0.5, maxWidth: MathF.Max(24f, layout.CellW - 6f));
+            var label = textCache.Get(te, svc.Label, 11f, medium: hovered || slowAmt > 0.5, maxWidth: MathF.Max(24f, layout.CellW - 6f));
             Color labelColor = Lerp(p.Muted, p.Secondary, lit);
             if (hovered || slowAmt > 0.5) labelColor = p.Fg;
             ServerRackTextCache.Paint(dc, label, c.X - label.Width * 0.5f, c.Y + R + 4f, labelColor);
         }
     }
 
-    private void PaintHoverTag(DrawingContext dc, TextEngine te, ObservabilityTraceModel model, TraceLayout layout, ObservabilityTraceLabels labels, Palette p)
+    private void PaintHoverTag(DrawingContext dc, TextEngine te, ObservabilityTraceModel model, TraceLayout layout, ObservabilityTraceLabels labels, in Palette p)
     {
         string? text = null;
         float anchorX = 0f, anchorTop = 0f, anchorBottom = 0f;
@@ -782,7 +817,7 @@ public sealed partial class ObservabilityTrace
         }
         if (string.IsNullOrEmpty(text)) return;
 
-        var tl = _textCache.Get(te, text, 11.5f, medium: true, maxWidth: MathF.Max(60f, layout.Width - 40f));
+        var tl = TextCache.Get(te, text, 11.5f, medium: true, maxWidth: MathF.Max(60f, layout.Width - 40f));
         float w = tl.Width + 16f;
         float h = 24f;
         float x = Math.Clamp(anchorX - w * 0.5f, 6f, MathF.Max(6f, layout.Width - w - 6f));

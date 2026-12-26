@@ -12,7 +12,7 @@ summary: "A sticky website header that turns solid on scroll, with a gliding act
 - **A multi-product marketing site**: Use `SiteHeaderVariant.Mega` so items with child `Links` open a two-column panel beside an optional `SiteHeaderFeature` facade card while flat items act as direct destinations.
 - **A documentation or guide portal**: Use `SiteHeaderVariant.Simple` for flat top-level links with a gliding hover pill and a bottom accent underline on the active section.
 - **A minimal site with centered pill navigation**: Use `SiteHeaderVariant.Centered` for a balanced three-column grid with a raised capsule indicator around the current item.
-- **A narrow viewport or sidebar host**: Enable `CompactLayout` to replace the desktop link row and secondary action with a `40 × 40` menu toggle that drops down an accordion sheet.
+- **A narrow viewport or sidebar host**: Automatically folds below `CollapseBelow` (`760 px` by default), or force it at any width with `CompactLayout = true`, replacing the desktop link row and secondary action with a `40 × 40` menu toggle and floating accordion sheet.
 
 ## When not to use
 
@@ -89,7 +89,7 @@ Attach `OnNavigate` to receive `SiteHeaderNavigateEventArgs` (`Label`, `Href`, `
 
 ### Narrow container
 
-With `CompactLayout = true`, top-level items collapse behind a `40 × 40` menu toggle (`aria-label="Open menu"` / `"Close menu"`) that reveals an accordion sheet with expandable link groups and equal-width action buttons.
+Containers narrower than `CollapseBelow` (`760 px` by default) automatically switch to the mobile layout, or you can force it with `CompactLayout = true`: top-level items collapse behind a `40 × 40` menu toggle (`aria-label="Open menu"` / `"Close menu"`) that reveals an accordion sheet with expandable link groups and equal-width action buttons.
 
 <Demo name="Narrow container" />
 
@@ -99,21 +99,21 @@ With `CompactLayout = true`, top-level items collapse behind a `40 × 40` menu t
 
 | `SiteHeaderVariant` | Navigation bar appearance |
 | --- | --- |
-| `Mega` | Left brand, navigation items with chevron triggers that open spring-height mega panels and a `236 px` feature card, plus right-aligned actions. |
+| `Mega` | Left brand, navigation items with chevron triggers that open floating spring-height mega panels and an optional feature card, plus right-aligned actions. |
 | `Simple` | Left brand, flat navigation links with a gliding hover pill and a `2 px` bottom accent underline on the active link, plus right-aligned actions. |
 | `Centered` | Three-column grid placing links inside a pill capsule in the center with a raised active pill indicator. |
 
-### Scroll hysteresis (`UpdateScrollOffset`)
+### Scroll hysteresis (`IsSticky`, `Scroller`, and `UpdateScrollOffset`)
 
-Call `UpdateScrollOffset(scrollY)` from your scroll container or host callback to transition the header between transparent and solid:
+When `IsSticky` is `true`, the header sticks to the top (`sticky top-0`) and automatically follows the nearest ancestor scroll container (or an explicit `Scroller`), and you can also call `UpdateScrollOffset(scrollY)` directly:
 
 - Transitions to solid (`IsScrolled == true`, showing `bg-background`, bottom border, and optional `shadow-resting`) when `scrollY > ScrollThreshold` (`8.0` by default).
 - Returns to transparent only when `scrollY <= ScrollThreshold * 0.5`, preventing border flicker near the threshold. The bar also stays solid while a mega panel or the mobile sheet is open.
 
 ### Mega panel hover intent & programmatic control
 
-- Hovering a trigger with `Links` opens its panel after `70 ms` (`HoverIntentSeconds`); moving across adjacent triggers switches immediately with a `36 px` directional slide.
-- Leaving the header schedules panel closure after `180 ms` (`LeaveGraceSeconds`); clicking a trigger toggles its panel immediately.
+- Hovering a trigger with `Links` opens its floating panel after `70 ms` without pushing page content down; moving across adjacent triggers cross-fades immediately with a `36 px` directional slide and reverses cleanly if you move back mid-flight.
+- Leaving the header schedules panel closure after `180 ms`; clicking a trigger toggles its panel immediately, and pressing outside or hitting `Escape` closes it.
 - Use `OpenPanel(value)`, `ClosePanel()`, `ToggleMenu()`, `CloseMenu()`, and `SetCurrent(value)` for programmatic control, or inspect `Current`, `OpenItemValue`, `IsMenuOpen`, and `IsScrolled`.
 
 ### Composition and shell properties
@@ -142,8 +142,10 @@ Tokens referenced by this component and its package stylesheet:
 | Key | Action |
 | --- | --- |
 | `Tab` / `Shift+Tab` | Moves focus through the brand button, navigation triggers, action buttons, and (when open) mega-panel links or mobile sheet rows. |
+| `ArrowLeft` / `ArrowRight` | Moves focus across top-level triggers; if a mega panel is open, switches to the matching panel or closes it. |
+| `ArrowDown` / `ArrowUp` / `Home` / `End` | `ArrowDown` on a trigger opens its panel and focuses the first link; inside a panel, navigates links and `ArrowUp` from the first link closes and restores focus. |
 | `Enter` / `Space` | Activates the focused link or action, toggles a mega panel, or expands/collapses a group in the mobile sheet. |
-| `Escape` | Closes the open mega panel or mobile menu sheet (`OnKeyDown` calls `ClosePanel()` / `CloseMenu()`). |
+| `Escape` | Closes the open mega panel or mobile menu sheet and restores focus to its trigger. |
 
 ## API reference
 
@@ -162,9 +164,11 @@ Public properties, methods, and callbacks on `SiteHeader`:
 | `SecondaryActionLabel` | `string` | `"Sign in"` | Label for the secondary action button (hidden on narrow wide-bar view, shown in sheet). |
 | `SecondaryActionHref` | `string?` | `null` | Optional destination URI for the secondary action. |
 | `IsSecondaryActionVisible` | `bool` | `true` | Controls visibility of the secondary action button. |
-| `IsSticky` | `bool` | `true` | Indicates sticky header intent for host scroll containers. |
+| `IsSticky` | `bool` | `true` | Sticks the bar to the top (`sticky top-0`) and automatically follows the enclosing scroll container. |
+| `Scroller` | `ScrollController?` | `null` | Explicit `ScrollController` to follow when the scroll container is not an ancestor of the header. |
 | `ScrollThreshold` | `double` | `8.0` | Scroll offset in pixels above which `IsScrolled` becomes `true` (with `0.5×` hysteresis). |
-| `CompactLayout` | `bool` | `false` | Collapses desktop navigation into the mobile menu toggle and accordion sheet. |
+| `CompactLayout` | `bool` | `false` | Forces the mobile menu toggle and accordion sheet regardless of container width. |
+| `CollapseBelow` | `double` | `760.0` | Container width below which navigation automatically folds into the mobile sheet (`0` disables). |
 | `ShowShadowWhenSolid` | `bool` | `true` | Adds `shadow-resting` when the header transitions to its solid background state. |
 | `MotionLevel` | `ArcMotionLevel?` | `null` | Optional per-component override for `ArcThemeManager.MotionLevel`. |
 | `PrimaryCta` | `string?` | `null` | Legacy alias overriding `PrimaryActionLabel` when non-null. |
@@ -197,7 +201,7 @@ Methods on `SiteHeader`: `UpdateScrollOffset(double scrollY)`, `SetCurrent(strin
 | `Title` | `string` | `—` | Headline rendered below the preview artwork inside the feature card. |
 | `Description` | `string` | `—` | Short summary line inside the mega-panel feature card. |
 | `Href` | `string?` | `null` | Optional destination URI passed to `OnNavigate`. |
-| `ShowFacadeArtwork` | `bool` | `true` | Renders the `126 px` procedural `SiteArtwork.PaintFacade` preview when `true`. |
+| `ShowFacadeArtwork` | `bool` | `true` | Renders the `16:10` procedural `SiteArtwork.PaintFacade` preview when `true`. |
 
 ### `SiteHeaderItem` (record)
 

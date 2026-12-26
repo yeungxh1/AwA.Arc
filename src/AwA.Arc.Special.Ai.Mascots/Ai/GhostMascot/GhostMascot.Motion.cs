@@ -13,11 +13,12 @@ public sealed partial class GhostMascot
 {
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    private readonly double[] _pose = new double[GhostMascotPose.Count];
-    private readonly double[] _from = new double[GhostMascotPose.Count];
-    private readonly double[] _fromVelocity = new double[GhostMascotPose.Count];
-    private readonly double[] _to = new double[GhostMascotPose.Count];
-    private readonly double[] _velocity = new double[GhostMascotPose.Count];
+    private double[] _pose = null!;
+    private double[] _from = null!;
+    private double[] _fromVelocity = null!;
+    private double[] _to = null!;
+    private double[] _velocity = null!;
+    private bool _motionReady;
 
     private ArcMotionLevel _level = ArcMotionLevel.Off;
     private GhostMascotStatus _poseStatus = GhostMascotStatus.Idle;
@@ -72,7 +73,14 @@ public sealed partial class GhostMascot
     public bool IsLoopActive => _loopTimer is not null;
     public bool IsBlending => _blending;
     public bool IsStill => _level != ArcMotionLevel.Full;
-    public ReadOnlySpan<double> Pose => _pose;
+    public ReadOnlySpan<double> Pose
+    {
+        get
+        {
+            EnsureMotion();
+            return _pose;
+        }
+    }
     public double Clock => _clock;
     public double FloatPhase => _floatPhase;
     public double HemPhase => _hemPhase;
@@ -81,20 +89,45 @@ public sealed partial class GhostMascot
     public (double X, double Y) Gaze => (_gazeX, _gazeY);
     public double WobbleNow => double.IsNaN(_wobbleStart) ? 0 : GhostMascotPose.Wobble(_clock - _wobbleStart);
     public double SparkleGrowNow => IsStill || double.IsNaN(_sparkleStart) ? 1 : GhostMascotPose.SparkleGrow(_clock - _sparkleStart);
-    public double BlinkNow => IsStill ? 0 : GhostMascotPose.BlinkClosure(_clock - _blinkStart) * _pose[GhostMascotPose.Blink];
+    public double BlinkNow
+    {
+        get
+        {
+            if (IsStill) return 0;
+            EnsureMotion();
+            return GhostMascotPose.BlinkClosure(_clock - _blinkStart) * _pose[GhostMascotPose.Blink];
+        }
+    }
     public (double HopY, double ScaleX, double ScaleY) BounceNow =>
         IsStill || double.IsNaN(_bounceStart) ? (0.0, 1.0, 1.0) : GhostMascotPose.TapBounce(_clock - _bounceStart);
 
     /// <summary>Advances the clocks by <paramref name="seconds"/> as one frame would (tests drive the motion with it).</summary>
-    public bool Advance(double seconds) => Step(seconds);
+    public bool Advance(double seconds)
+    {
+        EnsureMotion();
+        return Step(seconds);
+    }
 
     private bool Animates => _level == ArcMotionLevel.Full && IsMounted;
 
-    private void InitializeMotion()
+    private void EnsureMotion()
     {
-        GhostMascotPose.Write(GhostMascotStatus.Idle, _to);
-        GhostMascotPose.Write(GhostMascotStatus.Idle, _pose);
+        if (_motionReady)
+        {
+            return;
+        }
+        _motionReady = true;
+        _pose = new double[GhostMascotPose.Count];
+        _from = new double[GhostMascotPose.Count];
+        _fromVelocity = new double[GhostMascotPose.Count];
+        _to = new double[GhostMascotPose.Count];
+        _velocity = new double[GhostMascotPose.Count];
+        var initial = _status ?? GhostMascotSamples.StatusAt(0);
+        _effectiveStatus = initial;
+        _poseStatus = initial;
+        GhostMascotPose.Write(initial, _to);
         CreateDrawing();
+        SettleNow();
         SyncOutline();
     }
 
@@ -424,14 +457,26 @@ public sealed partial class GhostMascot
     }
 
     /// <summary>The float's vertical offset now (drawing units, negative is up).</summary>
-    public double FloatOffset => IsStill
-        ? 0.0
-        : -2.6 * _pose[GhostMascotPose.FloatAmp] * Math.Sin(2.0 * Math.PI * _floatPhase);
+    public double FloatOffset
+    {
+        get
+        {
+            if (IsStill) return 0.0;
+            EnsureMotion();
+            return -2.6 * _pose[GhostMascotPose.FloatAmp] * Math.Sin(2.0 * Math.PI * _floatPhase);
+        }
+    }
 
     /// <summary>The float's vertical velocity now (units per second, positive is down).</summary>
-    public double FloatVelocity => IsStill
-        ? 0.0
-        : -2.6 * _pose[GhostMascotPose.FloatAmp] * 2.0 * Math.PI * _pose[GhostMascotPose.FloatRate] * Math.Cos(2.0 * Math.PI * _floatPhase);
+    public double FloatVelocity
+    {
+        get
+        {
+            if (IsStill) return 0.0;
+            EnsureMotion();
+            return -2.6 * _pose[GhostMascotPose.FloatAmp] * 2.0 * Math.PI * _pose[GhostMascotPose.FloatRate] * Math.Cos(2.0 * Math.PI * _floatPhase);
+        }
+    }
 
     /// <summary>The swirl's drawn window (from its outer end) now; a half drawn swirl when still.</summary>
     public (double Tail, double Head) SwirlNow => IsStill ? (0.0, 0.5) : GhostMascotPose.SwirlWindow(_swirlPhase);

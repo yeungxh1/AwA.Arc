@@ -100,7 +100,7 @@ jobs:
       - name: Shallow clone AwAUI for Browser/WebGL source links
         run: |
           rm -rf ../AwAUI
-          git clone --depth 1 --branch v0.3.20 https://github.com/AwAUI/AwAUI.git ../AwAUI
+          git clone --depth 1 --branch v0.3.23 https://github.com/AwAUI/AwAUI.git ../AwAUI
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v6

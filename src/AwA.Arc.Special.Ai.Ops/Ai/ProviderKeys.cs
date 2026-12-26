@@ -122,20 +122,49 @@ public sealed partial class ProviderKeys : Component
         public Action<DrawingSurfacePaintContext>? PaintHelper;
     }
 
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _headerRef = new();
-    private readonly Ref<Element> _titleTextRef = new();
-    private readonly Ref<Element> _descTextRef = new();
-    private readonly Ref<Element> _footerRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class RuntimeState
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> HeaderRef = new();
+        public readonly Ref<Element> TitleTextRef = new();
+        public readonly Ref<Element> DescTextRef = new();
+        public readonly Ref<Element> FooterRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
 
-    private readonly ProviderKeysIconCache _icons = new();
-    private readonly List<RowState> _rows = new(8);
-    private readonly Dictionary<string, ProviderKey> _keys = new(8, StringComparer.OrdinalIgnoreCase);
-    private readonly List<string> _announcements = new(8);
+        public readonly ProviderKeysIconCache Icons = new();
+        public readonly List<RowState> Rows = new(8);
+        public readonly Dictionary<string, ProviderKey> Keys = new(8, StringComparer.OrdinalIgnoreCase);
+        public readonly List<string> Announcements = new(8);
 
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
+        public Action StepFrameAction = null!;
+        public Action<ArcThemeState> OnThemeChanged = null!;
+    }
+
+    private RuntimeState? _rt;
+    private RuntimeState Rt => _rt ??= CreateRuntime();
+
+    private RuntimeState CreateRuntime()
+    {
+        var rt = new RuntimeState();
+        rt.StepFrameAction = StepFrame;
+        rt.OnThemeChanged = HandleThemeChanged;
+        return rt;
+    }
+
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _headerRef => Rt.HeaderRef;
+    private Ref<Element> _titleTextRef => Rt.TitleTextRef;
+    private Ref<Element> _descTextRef => Rt.DescTextRef;
+    private Ref<Element> _footerRef => Rt.FooterRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+
+    private ProviderKeysIconCache _icons => Rt.Icons;
+    private List<RowState> _rows => Rt.Rows;
+    private Dictionary<string, ProviderKey> _keys => Rt.Keys;
+    private List<string> _announcements => Rt.Announcements;
+
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
 
     // Backing fields for public properties
     private string? _title = "Provider API Keys";
@@ -168,8 +197,80 @@ public sealed partial class ProviderKeys : Component
 
     public ProviderKeys()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = HandleThemeChanged;
+    }
+
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not ProviderKeys o) return false;
+        return string.Equals(_title, o._title, StringComparison.Ordinal)
+            && string.Equals(_description, o._description, StringComparison.Ordinal)
+            && string.Equals(_footer, o._footer, StringComparison.Ordinal)
+            && ReferenceEquals(_providers, o._providers)
+            && _keysPropSet == o._keysPropSet
+            && ReferenceEquals(_keysProp, o._keysProp)
+            && ReferenceEquals(_testKey, o._testKey)
+            && _simulationExplicit == o._simulationExplicit
+            && (!_simulationExplicit || ReferenceEquals(_simulation, o._simulation))
+            && _revealDuration == o._revealDuration
+            && _undoDuration == o._undoDuration
+            && _isLoading == o._isLoading
+            && _narrowWidth == o._narrowWidth
+            && ReferenceEquals(_labels, o._labels)
+            && _motionLevelOverride == o._motionLevelOverride
+            && Equals(OnKeySaved, o.OnKeySaved)
+            && Equals(OnKeySavedDetail, o.OnKeySavedDetail)
+            && Equals(OnKeyRemoved, o.OnKeyRemoved)
+            && Equals(OnKeyCopied, o.OnKeyCopied)
+            && Equals(OnKeysChanged, o.OnKeysChanged)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (ProviderKeys)other;
+        Title = o._title;
+        Description = o._description;
+        Footer = o._footer;
+        Providers = o._providers;
+        if (o._keysPropSet)
+        {
+            Keys = o._keysProp;
+        }
+        else if (_keysPropSet)
+        {
+            _keysPropSet = false;
+            _keysProp = null;
+        }
+        TestKey = o._testKey;
+        if (o._simulationExplicit)
+        {
+            Simulation = o._simulation;
+        }
+        else if (_simulationExplicit)
+        {
+            _simulationExplicit = false;
+            _simulation = null;
+        }
+        RevealDuration = o._revealDuration;
+        UndoDuration = o._undoDuration;
+        IsLoading = o._isLoading;
+        NarrowWidth = o._narrowWidth;
+        if (!ReferenceEquals(_labels, o._labels))
+        {
+            _labels = o._labels;
+            if (IsMounted) RefreshAllRows(instant: true);
+        }
+        MotionLevelOverride = o._motionLevelOverride;
+        OnKeySaved = o.OnKeySaved;
+        OnKeySavedDetail = o.OnKeySavedDetail;
+        OnKeyRemoved = o.OnKeyRemoved;
+        OnKeyCopied = o.OnKeyCopied;
+        OnKeysChanged = o.OnKeysChanged;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)

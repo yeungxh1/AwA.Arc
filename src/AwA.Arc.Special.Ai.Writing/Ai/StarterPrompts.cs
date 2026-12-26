@@ -109,38 +109,81 @@ public sealed partial class StarterPrompts : Component
     private const int MinCardCount = 1;
     private const int MaxCardCount = 12;
 
-    // Structural refs (0 per-frame DOM rebuilds across all interactions and animation frames)
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _announcerRef = new();
-    private readonly Ref<Element> _greetingRef = new();
-    private readonly Ref<Element> _tabsTrackRef = new();
-    private readonly Ref<Element> _tabGlideSurfaceRef = new();
-    private readonly List<Ref<Element>> _tabBtnRefs = [];
-    private readonly Ref<Element> _shuffleBtnRef = new();
-    private readonly Ref<Element> _shuffleSurfaceRef = new();
-    private readonly Ref<Element> _shuffleLabelRef = new();
-    private readonly Ref<Element> _gridRef = new();
-    private readonly List<Ref<Element>> _cardBtnRefs = [];
-    private readonly List<Ref<Element>> _cardSurfaceRefs = [];
-    private readonly Ref<Element> _composerRef = new();
-    private readonly Ref<Element> _composerInputWrapRef = new();
-    private readonly Ref<Element> _modelRef = new();
-    private readonly Ref<Element> _statusSurfaceRef = new();
-    private readonly Ref<Element> _retryBtnRef = new();
-    private readonly Ref<Element> _sendBtnRef = new();
-    private readonly Ref<Element> _sendSurfaceRef = new();
+    private sealed class Runtime
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
+        public readonly Ref<Element> GreetingRef = new();
+        public readonly Ref<Element> TabsTrackRef = new();
+        public readonly Ref<Element> TabGlideSurfaceRef = new();
+        public readonly List<Ref<Element>> TabBtnRefs = [];
+        public readonly Ref<Element> ShuffleBtnRef = new();
+        public readonly Ref<Element> ShuffleSurfaceRef = new();
+        public readonly Ref<Element> ShuffleLabelRef = new();
+        public readonly Ref<Element> GridRef = new();
+        public readonly List<Ref<Element>> CardBtnRefs = [];
+        public readonly List<Ref<Element>> CardSurfaceRefs = [];
+        public readonly Ref<Element> ComposerRef = new();
+        public readonly Ref<Element> ComposerInputWrapRef = new();
+        public readonly Ref<Element> ModelRef = new();
+        public readonly Ref<Element> StatusSurfaceRef = new();
+        public readonly Ref<Element> RetryBtnRef = new();
+        public readonly Ref<Element> SendBtnRef = new();
+        public readonly Ref<Element> SendSurfaceRef = new();
+
+        public readonly StarterPromptsDeck Deck;
+        public readonly StarterPromptsIconCache IconCache = new();
+        public readonly StarterPromptsTabGlideEngine TabGlide = new();
+        public readonly StarterPromptsShuffleEngine ShuffleEngine = new();
+        public readonly List<StarterPromptsCardEngine> CardEngines = [];
+        public readonly StarterPromptsStatusEngine StatusEngine = new();
+        public readonly StarterPromptsSendEngine SendEngine = new();
+        public readonly List<string> TabIds = [];
+        public readonly Action OnFrameTickAction;
+
+        public Runtime(StarterPrompts owner, int? seed)
+        {
+            Deck = new StarterPromptsDeck(seed);
+            OnFrameTickAction = owner.OnFrameTick;
+        }
+    }
+
+    private readonly int? _seed;
+    private Runtime? _rt;
+    private Runtime Rt => _rt ??= new Runtime(this, _seed);
+
+    // Structural refs (lazily allocated so discarded parent-rebuild carriers allocate zero refs/engines)
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+    private Ref<Element> _greetingRef => Rt.GreetingRef;
+    private Ref<Element> _tabsTrackRef => Rt.TabsTrackRef;
+    private Ref<Element> _tabGlideSurfaceRef => Rt.TabGlideSurfaceRef;
+    private List<Ref<Element>> _tabBtnRefs => Rt.TabBtnRefs;
+    private Ref<Element> _shuffleBtnRef => Rt.ShuffleBtnRef;
+    private Ref<Element> _shuffleSurfaceRef => Rt.ShuffleSurfaceRef;
+    private Ref<Element> _shuffleLabelRef => Rt.ShuffleLabelRef;
+    private Ref<Element> _gridRef => Rt.GridRef;
+    private List<Ref<Element>> _cardBtnRefs => Rt.CardBtnRefs;
+    private List<Ref<Element>> _cardSurfaceRefs => Rt.CardSurfaceRefs;
+    private Ref<Element> _composerRef => Rt.ComposerRef;
+    private Ref<Element> _composerInputWrapRef => Rt.ComposerInputWrapRef;
+    private Ref<Element> _modelRef => Rt.ModelRef;
+    private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
+    private Ref<Element> _retryBtnRef => Rt.RetryBtnRef;
+    private Ref<Element> _sendBtnRef => Rt.SendBtnRef;
+    private Ref<Element> _sendSurfaceRef => Rt.SendSurfaceRef;
 
     // Retained rendering engines & icon DisplayList cache
-    private readonly StarterPromptsDeck _deck;
-    private readonly StarterPromptsIconCache _iconCache = new();
-    private readonly StarterPromptsTabGlideEngine _tabGlide = new();
-    private readonly StarterPromptsShuffleEngine _shuffleEngine = new();
-    private readonly List<StarterPromptsCardEngine> _cardEngines = [];
-    private readonly StarterPromptsStatusEngine _statusEngine = new();
-    private readonly StarterPromptsSendEngine _sendEngine = new();
+    private StarterPromptsDeck _deck => Rt.Deck;
+    private StarterPromptsIconCache _iconCache => Rt.IconCache;
+    private StarterPromptsTabGlideEngine _tabGlide => Rt.TabGlide;
+    private StarterPromptsShuffleEngine _shuffleEngine => Rt.ShuffleEngine;
+    private List<StarterPromptsCardEngine> _cardEngines => Rt.CardEngines;
+    private StarterPromptsStatusEngine _statusEngine => Rt.StatusEngine;
+    private StarterPromptsSendEngine _sendEngine => Rt.SendEngine;
 
     // Runtime state (no State<T> fields -> BuildCount stays strictly constant)
-    private readonly List<string> _tabIds = [];
+    private List<string> _tabIds => Rt.TabIds;
     private string _activeCategory = StarterPromptsDeck.AllId;
     private int _slotCount = 4;
     private bool _isLoading;
@@ -182,7 +225,7 @@ public sealed partial class StarterPrompts : Component
     /// <summary>Creates a <see cref="StarterPrompts"/> with a deterministic shuffle seed (tests).</summary>
     internal StarterPrompts(int? seed)
     {
-        _deck = new StarterPromptsDeck(seed);
+        _seed = seed;
     }
 
     // ---- Public API (100% backward compatible + 1:1 TKCode.Arc parity) ----
@@ -1413,7 +1456,7 @@ public sealed partial class StarterPrompts : Component
         if (clock is null) return;
 
         _hasLastTick = false;
-        _frameTimer = clock.Schedule(s_frameInterval, OnFrameTick);
+        _frameTimer = clock.Schedule(s_frameInterval, Rt.OnFrameTickAction);
     }
 
     private void StopLoop()
@@ -1452,7 +1495,8 @@ public sealed partial class StarterPrompts : Component
         // Track responsive root width passively
         if (_containerWidthOverride is null && _rootRef.Current is { } rootEl)
         {
-            double w = rootEl.GetBoundingClientRect().Width;
+            var br = rootEl.BoundingRect;
+            double w = br.IsFinite && br.Width > 1f ? br.Width : rootEl.GetBoundingClientRect().Width;
             if (w > 1.0)
             {
                 bool narrow = w < StarterPromptsToken.NarrowWidth;
@@ -1530,9 +1574,12 @@ public sealed partial class StarterPrompts : Component
 
         if (NeedsFrameLoop() && clock is not null)
         {
-            _frameTimer = clock.Schedule(s_frameInterval, OnFrameTick);
+            if (_frameTimer is null)
+            {
+                _frameTimer = clock.Schedule(s_frameInterval, Rt.OnFrameTickAction);
+            }
         }
-        else
+        else if (_frameTimer is null)
         {
             _hasLastTick = false;
         }

@@ -97,6 +97,19 @@ internal sealed class KeycapKeyboardPainter
     private float _cachedPlaceholderSize;
     private Color _cachedPlaceholderColor;
 
+    // Cached static DisplayLists so hover/caret frames avoid re-encoding all 60+ sculpted keycaps
+    private DisplayList? _plateCache;
+    private KeycapKeyboardSkin? _plateCacheSkin;
+    private Rect _plateCacheRect;
+    private double _plateCachePadding;
+
+    private KeycapKeyboardSkin? _keyCacheSkin;
+    private KeycapBoard? _keyCacheBoard;
+    private Rect[]? _keyCacheRects;
+    private bool[] _keyCacheAccent = [];
+    private DisplayList?[] _keyBodyRestCache = [];
+    private DisplayList?[] _keyFullRestCache = [];
+
     // Scratch arrays for arrival split painting
     private int[] _arrivalBreaks = [];
     private int[] _arrivalLabels = [];
@@ -209,6 +222,7 @@ internal sealed class KeycapKeyboardPainter
         {
             _lastTextEngine = engine;
             _legendCache.Clear();
+            Array.Clear(_keyFullRestCache);
             _textLayout = null;
             _placeholderLayout = null;
         }
@@ -484,13 +498,37 @@ internal sealed class KeycapKeyboardPainter
         }
     }
 
-    private static void PaintPlate(DrawingContext dc, KeycapKeyboardSkin skin, in KeycapPaintState state)
+    private void PaintPlate(DrawingContext dc, KeycapKeyboardSkin skin, in KeycapPaintState state)
     {
         var m = state.Metrics;
         Size shown = state.Morphing ? state.PlateShown : new Size((float)m.PlateWidth, (float)m.PlateHeight);
         float rx = (float)(m.PlateX + (m.PlateWidth - shown.Width) * 0.5);
         var rect = new Rect(rx, (float)m.PlateY, shown.Width, shown.Height);
-        float radius = (float)(m.Padding + skin.Radius);
+
+        if (!state.Morphing)
+        {
+            if (_plateCache is null
+                || !ReferenceEquals(_plateCacheSkin, skin)
+                || _plateCacheRect != rect
+                || Math.Abs(_plateCachePadding - m.Padding) > 1e-4)
+            {
+                using var rec = new DrawingContext(256);
+                RecordPlate(rec, skin, rect, m.Padding);
+                _plateCache = rec.Finish();
+                _plateCacheSkin = skin;
+                _plateCacheRect = rect;
+                _plateCachePadding = m.Padding;
+            }
+            dc.DrawDisplayList(_plateCache);
+            return;
+        }
+
+        RecordPlate(dc, skin, rect, m.Padding);
+    }
+
+    private static void RecordPlate(DrawingContext dc, KeycapKeyboardSkin skin, Rect rect, double padding)
+    {
+        float radius = (float)(padding + skin.Radius);
         var rr = new RoundRect(rect, radius);
 
         dc.DrawBoxShadow(rr, skin.PlateShadow);
@@ -551,6 +589,19 @@ internal sealed class KeycapKeyboardPainter
         float fiB = (float)skin.FaceInsetBottom;
         int accentIndex = state.Board.AccentIndex;
 
+        if (!ReferenceEquals(_keyCacheSkin, skin)
+            || !ReferenceEquals(_keyCacheBoard, state.Board)
+            || !ReferenceEquals(_keyCacheRects, rects)
+            || _keyBodyRestCache.Length != count)
+        {
+            _keyCacheSkin = skin;
+            _keyCacheBoard = state.Board;
+            _keyCacheRects = rects;
+            _keyCacheAccent = new bool[count];
+            _keyBodyRestCache = new DisplayList?[count];
+            _keyFullRestCache = new DisplayList?[count];
+        }
+
         for (int i = 0; i < count; i++)
         {
             var entry = keys[i];
@@ -560,54 +611,59 @@ internal sealed class KeycapKeyboardPainter
             double tint = state.Tints[i].Value;
             double lit = state.Legends[i].Value;
             string? bindingLabel = state.Bindings[i]?.Label;
-
-            // 1. Housing (skirt) with dual outer drop shadows
-            var housingRect = new Rect(box.X, box.Y + travel, box.Width, unit);
-            var housingRR = new RoundRect(housingRect, radius);
-            dc.DrawBoxShadow(housingRR, skin.HousingShadow1);
-            dc.DrawBoxShadow(housingRR, skin.HousingShadow2);
-            dc.FillRoundRect(housingRR, skin.Colors.Housing);
-
-            // 2. Cap (side wall gradient + 1px inner ring + darker lower lip + press tint)
-            var capRect = new Rect(box.X, box.Y + offset, box.Width, unit);
-            var capRR = new RoundRect(capRect, radius);
-            var capGrad = new LinearGradientBrush(
-                new Point(capRect.Center.X, capRect.Top),
-                new Point(capRect.Center.X, capRect.Bottom),
-                accent ? skin.CapAccentStops : skin.CapNeutralStops);
-            dc.FillRoundRect(capRR, new Paint(capGrad));
-            dc.DrawBoxShadow(capRR, skin.CapShadowRing);
-            dc.DrawBoxShadow(capRR, skin.CapShadowLip);
-
-            if (tint > 0.001)
-            {
-                Color tintBase = accent ? skin.TintAccentColor : skin.TintNeutralColor;
-                dc.FillRoundRect(capRR, ArcSpecialParts.WithAlpha(tintBase, (float)(tintBase.A * tint)));
-            }
-
-            // 3. Dished Face (vertical gradient + top inner shade + bottom inner specular highlight + binding tint)
-            var faceRect = new Rect(
-                capRect.X + fiL,
-                capRect.Y + fiT,
-                MathF.Max(1f, capRect.Width - fiL - fiR),
-                MathF.Max(1f, capRect.Height - fiT - fiB));
-            var faceRR = new RoundRect(faceRect, faceRadius);
-            var faceGrad = new LinearGradientBrush(
-                new Point(faceRect.Center.X, faceRect.Top),
-                new Point(faceRect.Center.X, faceRect.Bottom),
-                accent ? skin.FaceAccentStops : skin.FaceNeutralStops);
-            dc.FillRoundRect(faceRR, new Paint(faceGrad));
-            dc.DrawBoxShadow(faceRR, skin.FaceShadowTop);
-            dc.DrawBoxShadow(faceRR, skin.FaceShadowBottom);
-
             bool hasBinding = !string.IsNullOrEmpty(bindingLabel);
-            if (hasBinding)
+
+            if (_keyCacheAccent[i] != accent)
             {
-                dc.FillRoundRect(faceRR, skin.BindingFaceColor);
+                _keyCacheAccent[i] = accent;
+                _keyBodyRestCache[i] = null;
+                _keyFullRestCache[i] = null;
             }
 
-            // 4. Legend / Lucide Icon / Shortcut Binding
-            PaintLegendAndBinding(dc, engine, skin, entry, faceRect, accent, lit, bindingLabel);
+            if (offset == 0f && tint <= 0.001 && !hasBinding)
+            {
+                if (lit <= 0.001)
+                {
+                    var fullCached = _keyFullRestCache[i];
+                    if (fullCached is null)
+                    {
+                        using var rec = new DrawingContext(512);
+                        var faceRect = PaintKeyBody(rec, skin, box, accent, 0f, unit, travel, radius, faceRadius, fiL, fiT, fiR, fiB);
+                        PaintLegendAndBinding(rec, engine, skin, entry, faceRect, accent, 0.0, null);
+                        fullCached = rec.Finish();
+                        _keyFullRestCache[i] = fullCached;
+                    }
+                    dc.DrawDisplayList(fullCached);
+                }
+                else
+                {
+                    var bodyCached = _keyBodyRestCache[i];
+                    if (bodyCached is null)
+                    {
+                        using var rec = new DrawingContext(384);
+                        PaintKeyBody(rec, skin, box, accent, 0f, unit, travel, radius, faceRadius, fiL, fiT, fiR, fiB);
+                        bodyCached = rec.Finish();
+                        _keyBodyRestCache[i] = bodyCached;
+                    }
+                    dc.DrawDisplayList(bodyCached);
+
+                    var faceRect = new Rect(
+                        box.X + fiL,
+                        box.Y + fiT,
+                        MathF.Max(1f, box.Width - fiL - fiR),
+                        MathF.Max(1f, unit - fiT - fiB));
+                    PaintLegendAndBinding(dc, engine, skin, entry, faceRect, accent, lit, null);
+                }
+            }
+            else
+            {
+                var faceRect = PaintKeyBody(dc, skin, box, accent, offset, unit, travel, radius, faceRadius, fiL, fiT, fiR, fiB, tint);
+                if (hasBinding)
+                {
+                    dc.FillRoundRect(new RoundRect(faceRect, faceRadius), skin.BindingFaceColor);
+                }
+                PaintLegendAndBinding(dc, engine, skin, entry, faceRect, accent, lit, bindingLabel);
+            }
 
             // 5. Keyboard focus ring (square 2px ring 3px outside key box)
             if (i == state.FocusedKeyIndex)
@@ -615,6 +671,63 @@ internal sealed class KeycapKeyboardPainter
                 dc.StrokeRect(new Rect(box.X - 3f, box.Y - 3f, box.Width + 6f, box.Height + 6f), skin.Colors.Focus, KeycapKeyboardSkin.FocusStroke);
             }
         }
+    }
+
+    private static Rect PaintKeyBody(
+        DrawingContext dc,
+        KeycapKeyboardSkin skin,
+        Rect box,
+        bool accent,
+        float offset,
+        float unit,
+        float travel,
+        float radius,
+        float faceRadius,
+        float fiL,
+        float fiT,
+        float fiR,
+        float fiB,
+        double tint = 0.0)
+    {
+        // 1. Housing (skirt) with dual outer drop shadows
+        var housingRect = new Rect(box.X, box.Y + travel, box.Width, unit);
+        var housingRR = new RoundRect(housingRect, radius);
+        dc.DrawBoxShadow(housingRR, skin.HousingShadow1);
+        dc.DrawBoxShadow(housingRR, skin.HousingShadow2);
+        dc.FillRoundRect(housingRR, skin.Colors.Housing);
+
+        // 2. Cap (side wall gradient + 1px inner ring + darker lower lip + press tint)
+        var capRect = new Rect(box.X, box.Y + offset, box.Width, unit);
+        var capRR = new RoundRect(capRect, radius);
+        var capGrad = new LinearGradientBrush(
+            new Point(capRect.Center.X, capRect.Top),
+            new Point(capRect.Center.X, capRect.Bottom),
+            accent ? skin.CapAccentStops : skin.CapNeutralStops);
+        dc.FillRoundRect(capRR, new Paint(capGrad));
+        dc.DrawBoxShadow(capRR, skin.CapShadowRing);
+        dc.DrawBoxShadow(capRR, skin.CapShadowLip);
+
+        if (tint > 0.001)
+        {
+            Color tintBase = accent ? skin.TintAccentColor : skin.TintNeutralColor;
+            dc.FillRoundRect(capRR, ArcSpecialParts.WithAlpha(tintBase, (float)(tintBase.A * tint)));
+        }
+
+        // 3. Dished Face (vertical gradient + top inner shade + bottom inner specular highlight)
+        var faceRect = new Rect(
+            capRect.X + fiL,
+            capRect.Y + fiT,
+            MathF.Max(1f, capRect.Width - fiL - fiR),
+            MathF.Max(1f, capRect.Height - fiT - fiB));
+        var faceRR = new RoundRect(faceRect, faceRadius);
+        var faceGrad = new LinearGradientBrush(
+            new Point(faceRect.Center.X, faceRect.Top),
+            new Point(faceRect.Center.X, faceRect.Bottom),
+            accent ? skin.FaceAccentStops : skin.FaceNeutralStops);
+        dc.FillRoundRect(faceRR, new Paint(faceGrad));
+        dc.DrawBoxShadow(faceRR, skin.FaceShadowTop);
+        dc.DrawBoxShadow(faceRR, skin.FaceShadowBottom);
+        return faceRect;
     }
 
     private void PaintLegendAndBinding(

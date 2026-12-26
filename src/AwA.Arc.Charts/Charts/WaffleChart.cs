@@ -94,6 +94,7 @@ public sealed partial class WaffleChart : Component
     private Action<DrawingSurfacePaintContext>? _paintGridDelegate;
     private Action<DrawingSurfacePaintContext>? _paintLegendDelegate;
     private Action<Rect, float>? _gridBoxChangedDelegate;
+    private Action? _onAnimationTickDelegate;
     private TextEngine? _lastTextEngine;
 
     private Rect _gridBox;
@@ -947,7 +948,8 @@ public sealed partial class WaffleChart : Component
         }
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        _loopTimer = clock.Schedule(WaffleChartMath.FrameInterval, OnAnimationTick);
+        _onAnimationTickDelegate ??= OnAnimationTick;
+        _loopTimer = clock.Schedule(WaffleChartMath.FrameInterval, _onAnimationTickDelegate);
     }
 
     private void StopLoop()
@@ -972,12 +974,28 @@ public sealed partial class WaffleChart : Component
         if (dt <= 0.0001) dt = 1.0 / 60.0;
         else if (dt > WaffleChartMath.MaxFrameDt) dt = WaffleChartMath.MaxFrameDt;
 
-        bool stillMoving = _engine.Step(dt, EffectiveMotionLevel);
-        InvalidateSurfaces();
+        bool stillMoving = _engine.Step(dt, EffectiveMotionLevel, out bool gridChanged, out bool legendChanged);
+        if (gridChanged)
+        {
+            _gridPaintVersion++;
+            if (_gridSurfaceRef.Current is DrawingSurfaceElement gridEl)
+            {
+                gridEl.InvalidatePaint();
+            }
+        }
+        if (legendChanged)
+        {
+            _legendPaintVersion++;
+            if (_legendSurfaceRef.Current is DrawingSurfaceElement legendEl)
+            {
+                legendEl.InvalidatePaint();
+            }
+        }
 
         if (stillMoving && IsMounted && Root?.Clock is { } nextClock)
         {
-            _loopTimer = nextClock.Schedule(WaffleChartMath.FrameInterval, OnAnimationTick);
+            _onAnimationTickDelegate ??= OnAnimationTick;
+            _loopTimer = nextClock.Schedule(WaffleChartMath.FrameInterval, _onAnimationTickDelegate);
         }
     }
 

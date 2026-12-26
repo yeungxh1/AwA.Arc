@@ -175,6 +175,15 @@ internal static class AgentHandoffDraw
     private static readonly Stroke s_spinnerTrackStroke = new(1.5f, StrokeCap.Round, StrokeJoin.Round);
     private static readonly Stroke s_spinnerArcStroke = new(1.65f, StrokeCap.Round, StrokeJoin.Round);
     private static readonly Stroke s_ringStroke = new(1f);
+    private static readonly Stroke s_pulseStroke = new(1.25f);
+
+    private static VectorPath BuildEllipseShared(ref PathBuilder? slot, float cx, float cy, float r)
+    {
+        var pb = slot ??= new PathBuilder();
+        pb.Clear();
+        pb.AddEllipse(new Rect(cx - r, cy - r, r * 2f, r * 2f));
+        return pb.ToPathShared();
+    }
 
     public static SvgDocument StatusGlyph(AgentHandoffStatusKind kind) => kind switch
     {
@@ -204,23 +213,34 @@ internal static class AgentHandoffDraw
         float alpha,
         Color color,
         Color trackColor,
-        ArcMotionLevel level)
+        ArcMotionLevel level,
+        ref PathBuilder? trackBuilder,
+        ref PathBuilder? arcBuilder)
     {
         if (alpha <= 0.005f) return;
         float radius = size * 0.5f - 1.5f;
         if (radius <= 1f) return;
 
         // Faint ring track
-        ArcSpecialAiParts.StrokeCircle(dc, cx, cy, radius, ArcSpecialAiParts.WithAlpha(trackColor, alpha * 0.45f), s_spinnerTrackStroke);
+        dc.StrokePath(BuildEllipseShared(ref trackBuilder, cx, cy, radius), ArcSpecialAiParts.WithAlpha(trackColor, alpha * 0.45f), s_spinnerTrackStroke);
 
         float arcAlpha = level == ArcMotionLevel.Reduced
             ? alpha * (float)AgentHandoffTokens.BusyPulseOpacity(pulsePhaseSec)
             : alpha;
         float startRad = (float)((level == ArcMotionLevel.Full ? spinAngleDeg : -90.0) * (Math.PI / 180.0));
-        float sweepRad = (float)(Math.PI * 0.65);
+        const float sweepRad = (float)(Math.PI * 0.65);
 
-        var path = BuildArcPath(cx, cy, radius, startRad, sweepRad, 14);
-        dc.StrokePath(path, ArcSpecialAiParts.WithAlpha(color, arcAlpha), s_spinnerArcStroke);
+        var pb = arcBuilder ??= new PathBuilder();
+        pb.Clear();
+        for (int i = 0; i <= 14; i++)
+        {
+            float a = startRad + sweepRad * (i / 14f);
+            float x = cx + MathF.Cos(a) * radius;
+            float y = cy + MathF.Sin(a) * radius;
+            if (i == 0) pb.MoveTo(x, y);
+            else pb.LineTo(x, y);
+        }
+        dc.StrokePath(pb.ToPathShared(), ArcSpecialAiParts.WithAlpha(color, arcAlpha), s_spinnerArcStroke);
     }
 
     public static VectorPath BuildArcPath(float cx, float cy, float radius, float startRad, float sweepRad, int segments)
@@ -300,13 +320,15 @@ internal static class AgentHandoffDraw
         float baseRadius,
         double phaseSec,
         Color accent,
-        ArcMotionLevel level)
+        ArcMotionLevel level,
+        ref PathBuilder? pulseBuilder)
     {
         if (level == ArcMotionLevel.Off) return;
         if (level == ArcMotionLevel.Reduced)
         {
             float a = (float)(0.22 * AgentHandoffTokens.BusyPulseOpacity(phaseSec));
-            ArcSpecialAiParts.StrokeCircle(dc, cx, cy, baseRadius + 2.5f, ArcSpecialAiParts.WithAlpha(accent, a), new Stroke(1.25f));
+            float r = baseRadius + 2.5f;
+            dc.StrokePath(BuildEllipseShared(ref pulseBuilder, cx, cy, r), ArcSpecialAiParts.WithAlpha(accent, a), s_pulseStroke);
             return;
         }
         double p = (phaseSec % AgentHandoffMotion.TravelSeconds) / AgentHandoffMotion.TravelSeconds;
@@ -314,7 +336,8 @@ internal static class AgentHandoffDraw
         float alpha = (float)((1.0 - p) * (1.0 - p) * 0.45);
         if (alpha > 0.005f)
         {
-            ArcSpecialAiParts.StrokeCircle(dc, cx, cy, baseRadius + 1f + expand, ArcSpecialAiParts.WithAlpha(accent, alpha), new Stroke(1.25f));
+            float r = baseRadius + 1f + expand;
+            dc.StrokePath(BuildEllipseShared(ref pulseBuilder, cx, cy, r), ArcSpecialAiParts.WithAlpha(accent, alpha), s_pulseStroke);
         }
     }
 }
@@ -357,10 +380,17 @@ internal sealed class AgentHandoffHeaderEngine
 
     private AgentHandoffCachedText _titleCache;
     private AgentHandoffCachedText _subtitleCache;
+    private AgentHandoffCachedText _statusMeasureCache;
+    private AgentHandoffCachedText _prevStatusMeasureCache;
     private AgentHandoffCachedText _statusCache;
     private AgentHandoffCachedText _prevStatusCache;
     private AgentHandoffCachedText _avatarCache;
     private AgentHandoffCachedText _prevAvatarCache;
+    private PathBuilder? _pulseBuilder;
+    private PathBuilder? _spinnerTrackBuilder;
+    private PathBuilder? _spinnerArcBuilder;
+    private PathBuilder? _prevSpinnerTrackBuilder;
+    private PathBuilder? _prevSpinnerArcBuilder;
 
     public AgentHandoffStatusKind StatusKind => _statusKind;
     public string StatusText => _statusText;
@@ -518,7 +548,7 @@ internal sealed class AgentHandoffHeaderEngine
 
         if (_statusKind == AgentHandoffStatusKind.Transferring)
         {
-            AgentHandoffDraw.DrawPulseRing(dc, markCx, centerY, markSize * 0.5f, _pulsePhase, tokens.Accent, level);
+            AgentHandoffDraw.DrawPulseRing(dc, markCx, centerY, markSize * 0.5f, _pulsePhase, tokens.Accent, level, ref _pulseBuilder);
         }
 
         if (_hasPrevMarker && _markerSwapElapsed < _markerSwapDuration)
@@ -535,7 +565,7 @@ internal sealed class AgentHandoffHeaderEngine
 
         // 2. Right-aligned Status Pill
         float pillH = AgentHandoffTokens.StatusHeight;
-        var curStatusLayout = _statusCache.Get(
+        var curStatusLayout = _statusMeasureCache.Get(
             textEngine,
             _statusText,
             AgentHandoffTokens.SubFontSize,
@@ -547,7 +577,7 @@ internal sealed class AgentHandoffHeaderEngine
         float textW = curStatusLayout.MaxIntrinsicWidth;
         if (_hasPrevStatus)
         {
-            var prevLayout = _prevStatusCache.Get(
+            var prevLayout = _prevStatusMeasureCache.Get(
                 textEngine,
                 _prevStatusText,
                 AgentHandoffTokens.SubFontSize,
@@ -582,7 +612,7 @@ internal sealed class AgentHandoffHeaderEngine
             float exitAlpha = (float)(1.0 - exitT);
             if (exitAlpha > 0.01f)
             {
-                DrawStatusContent(dc, textEngine, statusContentX, centerY, statusTextMaxW, _prevStatusKind, _prevStatusText, exitAlpha, 0f, tokens, level, icons, ref _prevStatusCache);
+                DrawStatusContent(dc, textEngine, statusContentX, centerY, statusTextMaxW, _prevStatusKind, _prevStatusText, exitAlpha, 0f, tokens, level, icons, ref _prevStatusCache, ref _prevSpinnerTrackBuilder, ref _prevSpinnerArcBuilder);
             }
 
             double enterP = Math.Clamp(_statusSwapElapsed / Math.Max(0.001, _statusSwapDuration), 0.0, 1.0);
@@ -590,12 +620,12 @@ internal sealed class AgentHandoffHeaderEngine
             float rise = _statusSwapFull ? AgentHandoffMotion.StatusRisePx * (float)(1.0 - enterEase) : 0f;
             if (enterEase > 0.01)
             {
-                DrawStatusContent(dc, textEngine, statusContentX, centerY, statusTextMaxW, _statusKind, _statusText, (float)enterEase, rise, tokens, level, icons, ref _statusCache);
+                DrawStatusContent(dc, textEngine, statusContentX, centerY, statusTextMaxW, _statusKind, _statusText, (float)enterEase, rise, tokens, level, icons, ref _statusCache, ref _spinnerTrackBuilder, ref _spinnerArcBuilder);
             }
         }
         else
         {
-            DrawStatusContent(dc, textEngine, statusContentX, centerY, statusTextMaxW, _statusKind, _statusText, 1f, 0f, tokens, level, icons, ref _statusCache);
+            DrawStatusContent(dc, textEngine, statusContentX, centerY, statusTextMaxW, _statusKind, _statusText, 1f, 0f, tokens, level, icons, ref _statusCache, ref _spinnerTrackBuilder, ref _spinnerArcBuilder);
         }
 
         // 3. Title + optional Subtitle
@@ -686,7 +716,9 @@ internal sealed class AgentHandoffHeaderEngine
         ArcDesignTokens tokens,
         ArcMotionLevel level,
         AgentHandoffIconCache icons,
-        ref AgentHandoffCachedText cache)
+        ref AgentHandoffCachedText cache,
+        ref PathBuilder? spinnerTrackBuilder,
+        ref PathBuilder? spinnerArcBuilder)
     {
         float gSize = AgentHandoffTokens.StatusGlyphSize;
         float gCx = x + gSize * 0.5f;
@@ -695,7 +727,7 @@ internal sealed class AgentHandoffHeaderEngine
 
         if (kind == AgentHandoffStatusKind.Transferring)
         {
-            AgentHandoffDraw.DrawSpinner(dc, gCx, gCy, gSize, _spinAngle, _pulsePhase, alpha, glyphColor, tokens.Border, level);
+            AgentHandoffDraw.DrawSpinner(dc, gCx, gCy, gSize, _spinAngle, _pulsePhase, alpha, glyphColor, tokens.Border, level, ref spinnerTrackBuilder, ref spinnerArcBuilder);
         }
         else
         {
@@ -737,6 +769,7 @@ internal sealed class AgentHandoffGutterEngine
 
     private double _travelTime;
     private AgentHandoffCachedText _avatarCache;
+    private PathBuilder? _pulseBuilder;
 
     public double TravelTime => _travelTime;
 
@@ -834,7 +867,7 @@ internal sealed class AgentHandoffGutterEngine
             }
 
             // Subtle pulsing status ring around provider marker while transferring
-            AgentHandoffDraw.DrawPulseRing(dc, cx, markerCy, AgentHandoffTokens.MarkerSize * 0.5f, _travelTime, tokens.Accent, level);
+            AgentHandoffDraw.DrawPulseRing(dc, cx, markerCy, AgentHandoffTokens.MarkerSize * 0.5f, _travelTime, tokens.Accent, level, ref _pulseBuilder);
         }
 
         // Marker badge (24x24)
@@ -1220,6 +1253,10 @@ internal sealed class AgentHandoffCardTitleEngine
 
     private AgentHandoffCachedText _curCache;
     private AgentHandoffCachedText _prevCache;
+    private PathBuilder? _spinnerTrackBuilder;
+    private PathBuilder? _spinnerArcBuilder;
+    private PathBuilder? _prevSpinnerTrackBuilder;
+    private PathBuilder? _prevSpinnerArcBuilder;
 
     public string Text => _text;
     public AgentHandoffStatusKind Kind => _kind;
@@ -1306,7 +1343,7 @@ internal sealed class AgentHandoffCardTitleEngine
             float exitAlpha = (float)(1.0 - exitT);
             if (exitAlpha > 0.01f)
             {
-                DrawLine(dc, textEngine, size.Width, cy, _prevKind, _prevText, exitAlpha, 0f, tokens, level, icons, ref _prevCache);
+                DrawLine(dc, textEngine, size.Width, cy, _prevKind, _prevText, exitAlpha, 0f, tokens, level, icons, ref _prevCache, ref _prevSpinnerTrackBuilder, ref _prevSpinnerArcBuilder);
             }
 
             double enterP = Math.Clamp(_swapElapsed / Math.Max(0.001, _swapDuration), 0.0, 1.0);
@@ -1314,12 +1351,12 @@ internal sealed class AgentHandoffCardTitleEngine
             float rise = _swapFull ? AgentHandoffMotion.StatusRisePx * (float)(1.0 - enterEase) : 0f;
             if (enterEase > 0.01)
             {
-                DrawLine(dc, textEngine, size.Width, cy, _kind, _text, (float)enterEase, rise, tokens, level, icons, ref _curCache);
+                DrawLine(dc, textEngine, size.Width, cy, _kind, _text, (float)enterEase, rise, tokens, level, icons, ref _curCache, ref _spinnerTrackBuilder, ref _spinnerArcBuilder);
             }
             return;
         }
 
-        DrawLine(dc, textEngine, size.Width, cy, _kind, _text, 1f, 0f, tokens, level, icons, ref _curCache);
+        DrawLine(dc, textEngine, size.Width, cy, _kind, _text, 1f, 0f, tokens, level, icons, ref _curCache, ref _spinnerTrackBuilder, ref _spinnerArcBuilder);
     }
 
     private void DrawLine(
@@ -1334,7 +1371,9 @@ internal sealed class AgentHandoffCardTitleEngine
         ArcDesignTokens tokens,
         ArcMotionLevel level,
         AgentHandoffIconCache icons,
-        ref AgentHandoffCachedText cache)
+        ref AgentHandoffCachedText cache,
+        ref PathBuilder? spinnerTrackBuilder,
+        ref PathBuilder? spinnerArcBuilder)
     {
         const float gSize = 16f;
         float gCy = cy + yOffset;
@@ -1342,7 +1381,7 @@ internal sealed class AgentHandoffCardTitleEngine
 
         if (kind == AgentHandoffStatusKind.Transferring)
         {
-            AgentHandoffDraw.DrawSpinner(dc, gSize * 0.5f, gCy, gSize, _spinAngle, _pulsePhase, alpha, glyphColor, tokens.Border, level);
+            AgentHandoffDraw.DrawSpinner(dc, gSize * 0.5f, gCy, gSize, _spinAngle, _pulsePhase, alpha, glyphColor, tokens.Border, level, ref spinnerTrackBuilder, ref spinnerArcBuilder);
         }
         else
         {

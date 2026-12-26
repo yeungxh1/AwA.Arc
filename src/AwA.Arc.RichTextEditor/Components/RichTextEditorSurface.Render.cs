@@ -30,11 +30,11 @@ internal sealed partial class RichTextEditorSurface
         Color inlineCodeBg = tokens.SurfaceMuted;
         Color inlineCodeBorder = tokens.BorderSubtle;
 
-        var rects = new List<Rect>(8);
-        var selectionBatch = new List<Rect>(16);
-        var findMatchBatch = new List<Rect>(16);
-        var findActiveBatch = new List<Rect>(4);
-        var inlineCodeBatch = new List<Rect>(8);
+        var rects = _paintRects ??= new List<Rect>(8);
+        var selectionBatch = _selectionBatch ??= new List<Rect>(16);
+        var findMatchBatch = _findMatchBatch ??= new List<Rect>(16);
+        var findActiveBatch = _findActiveBatch ??= new List<Rect>(4);
+        var inlineCodeBatch = _inlineCodeBatch ??= new List<Rect>(8);
         var findMatches = Engine.FindMatches;
         int activeMatchIdx = Engine.ActiveMatchIndex;
         float contentBaseWidth = MathF.Max(160f, bounds.Width - SurfacePaddingLeft - SurfacePaddingRight);
@@ -302,24 +302,53 @@ internal sealed partial class RichTextEditorSurface
         }
     }
 
-    private static void DrawOrderedMarker(DrawingContext dc, TextEngine textEngine, BlockView view, ArcDesignTokens tokens)
+    private TextLayout GetCachedLabelLayout(
+        TextEngine textEngine,
+        string text,
+        float fontSize,
+        FontWeight weight,
+        Color color,
+        float width,
+        bool isMono,
+        TextAlign align)
+    {
+        var cache = _labelLayoutCache ??= new Dictionary<(string, Color, float, bool, TextAlign), TextLayout>();
+        if (!ReferenceEquals(_labelCacheEngine, textEngine))
+        {
+            _labelCacheEngine = textEngine;
+            cache.Clear();
+        }
+        var key = (text, color, width, isMono, align);
+        if (cache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+        if (cache.Count >= 128)
+        {
+            cache.Clear();
+        }
+        var style = new TextStyle
+        {
+            FontFamilies = isMono ? s_monoFonts : s_bodyFonts,
+            FontSize = fontSize,
+            FontWeight = weight,
+            Color = color,
+            LineHeight = !isMono && align == TextAlign.Right ? LineHeight.Multiple(1.60f) : default,
+        };
+        var layout = textEngine.CreateLayout(text, new ParagraphStyle { TextStyle = style, TextAlign = align, WhiteSpace = WhiteSpace.NoWrap }, width);
+        cache[key] = layout;
+        return layout;
+    }
+
+    private void DrawOrderedMarker(DrawingContext dc, TextEngine textEngine, BlockView view, ArcDesignTokens tokens)
     {
         float indentPx = view.Block.IndentLevel * 24f;
         string numStr = string.Create(CultureInfo.InvariantCulture, $"{view.OrderedNumber}.");
-        var style = new TextStyle
-        {
-            FontFamilies = s_bodyFonts,
-            FontSize = 14f,
-            FontWeight = FontWeight.Medium,
-            Color = tokens.TextSecondary,
-            LineHeight = LineHeight.Multiple(1.60f),
-        };
-        var pStyle = new ParagraphStyle { TextStyle = style, TextAlign = TextAlign.Right, WhiteSpace = WhiteSpace.NoWrap };
-        var layout = textEngine.CreateLayout(numStr, pStyle, 22f);
+        var layout = GetCachedLabelLayout(textEngine, numStr, 14f, FontWeight.Medium, tokens.TextSecondary, 22f, isMono: false, TextAlign.Right);
         layout.Paint(dc, new Point(SurfacePaddingLeft + indentPx, view.Top + view.ContentY + 0.5f));
     }
 
-    private static void DrawTaskCheckbox(DrawingContext dc, BlockView view, ArcDesignTokens tokens)
+    private void DrawTaskCheckbox(DrawingContext dc, BlockView view, ArcDesignTokens tokens)
     {
         var box = view.TaskCheckRect;
         var rr = new RoundRect(box, 4.5f);
@@ -327,7 +356,8 @@ internal sealed partial class RichTextEditorSurface
         {
             dc.FillRoundRect(rr, tokens.Accent);
             // Crisp vector checkmark
-            var pb = new PathBuilder();
+            var pb = _paintPathBuilder ??= new PathBuilder();
+            pb.Clear();
             pb.MoveTo(box.X + 4.0f, box.Y + 8.3f);
             pb.LineTo(box.X + 6.9f, box.Y + 11.2f);
             pb.LineTo(box.X + 12.2f, box.Y + 5.2f);
@@ -357,25 +387,19 @@ internal sealed partial class RichTextEditorSurface
 
         // Language label + dropdown chevron
         string lang = string.IsNullOrWhiteSpace(view.Block.Language) ? "plain text" : view.Block.Language;
-        var langStyle = new TextStyle
-        {
-            FontFamilies = s_monoFonts,
-            FontSize = 11.5f,
-            FontWeight = FontWeight.Medium,
-            Color = tokens.TextSecondary,
-        };
-        var langLayout = textEngine.CreateLayout(lang, new ParagraphStyle { TextStyle = langStyle, WhiteSpace = WhiteSpace.NoWrap }, 110f);
+        var langLayout = GetCachedLabelLayout(textEngine, lang, 11.5f, FontWeight.Medium, tokens.TextSecondary, 110f, isMono: true, TextAlign.Start);
         langLayout.Paint(dc, new Point(frame.X + CodePadX, frame.Y + (CodeHeaderHeight - langLayout.Height) * 0.5f));
 
         if (!_owner.ReadOnly)
         {
             float cx = frame.X + CodePadX + langLayout.MaxIntrinsicWidth + 7f;
             float cy = frame.Y + CodeHeaderHeight * 0.5f;
-            var chev = new PathBuilder();
-            chev.MoveTo(cx - 3f, cy - 1.5f);
-            chev.LineTo(cx, cy + 1.8f);
-            chev.LineTo(cx + 3f, cy - 1.5f);
-            dc.StrokePath(chev.ToPath(), tokens.TextMuted, new Stroke(1.35f, StrokeCap.Round, StrokeJoin.Round));
+            var pb = _paintPathBuilder ??= new PathBuilder();
+            pb.Clear();
+            pb.MoveTo(cx - 3f, cy - 1.5f);
+            pb.LineTo(cx, cy + 1.8f);
+            pb.LineTo(cx + 3f, cy - 1.5f);
+            dc.StrokePath(pb.ToPath(), tokens.TextMuted, new Stroke(1.35f, StrokeCap.Round, StrokeJoin.Round));
         }
 
         // Copy button pill in top-right of code header
@@ -385,16 +409,15 @@ internal sealed partial class RichTextEditorSurface
         dc.FillRoundRect(new RoundRect(copyRect, 6f), tokens.Surface);
         dc.StrokeRoundRect(new RoundRect(copyRect, 6f), tokens.BorderSubtle, new Stroke(1f));
 
-        var copyStyle = new TextStyle
-        {
-            FontFamilies = s_bodyFonts,
-            FontSize = 11f,
-            FontWeight = FontWeight.Medium,
-            Color = justCopied ? tokens.Success : tokens.TextSecondary,
-        };
-        var copyLayout = textEngine.CreateLayout(justCopied ? "Copied" : "Copy",
-            new ParagraphStyle { TextStyle = copyStyle, TextAlign = TextAlign.Center, WhiteSpace = WhiteSpace.NoWrap },
-            copyRect.Width);
+        var copyLayout = GetCachedLabelLayout(
+            textEngine,
+            justCopied ? "Copied" : "Copy",
+            11f,
+            FontWeight.Medium,
+            justCopied ? tokens.Success : tokens.TextSecondary,
+            copyRect.Width,
+            isMono: false,
+            TextAlign.Center);
         copyLayout.Paint(dc, new Point(copyRect.X, copyRect.Y + (copyRect.Height - copyLayout.Height) * 0.5f));
     }
 
@@ -459,7 +482,7 @@ internal sealed partial class RichTextEditorSurface
         // Background
         dc.FillRect(tableRect, tokens.Surface);
 
-        var selRects = new List<Rect>(4);
+        var selRects = _tableSelRects ??= new List<Rect>(4);
         Color headerFill = new Color(tokens.SurfaceMuted.R, tokens.SurfaceMuted.G, tokens.SurfaceMuted.B, isDark ? 0.72f : 0.80f);
         Color activeCellFill = new Color(tokens.Accent.R, tokens.Accent.G, tokens.Accent.B, isDark ? 0.10f : 0.06f);
 

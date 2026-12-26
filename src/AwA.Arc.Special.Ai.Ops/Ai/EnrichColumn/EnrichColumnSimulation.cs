@@ -204,6 +204,65 @@ public sealed class EnrichColumnSimulation
 
         return EnrichColumnResult.FromSource(answer.Value, answer.Source);
     }
+
+    internal static bool ContentEquals(EnrichColumnSimulation? a, EnrichColumnSimulation? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        if (!string.Equals(a.Title, b.Title, StringComparison.Ordinal)) return false;
+        if (!Equals(a.Column, b.Column)) return false;
+        if (!ModelEquals(a.Model, b.Model)) return false;
+        if (!ListEquals(a.Rows, b.Rows)) return false;
+        var aa = a.Answers;
+        var ab = b.Answers;
+        if (ReferenceEquals(aa, ab)) return true;
+        if (aa is null || ab is null || aa.Count != ab.Count) return false;
+        for (int i = 0; i < aa.Count; i++)
+        {
+            var x = aa[i];
+            var y = ab[i];
+            if (ReferenceEquals(x, y)) continue;
+            if (x is null || y is null) return false;
+            if (!string.Equals(x.RowId, y.RowId, StringComparison.Ordinal)
+                || !string.Equals(x.Value, y.Value, StringComparison.Ordinal)
+                || !Equals(x.Source, y.Source)
+                || !string.Equals(x.Error, y.Error, StringComparison.Ordinal))
+            {
+                return false;
+            }
+            if (x.Steps.Count != y.Steps.Count) return false;
+            for (int j = 0; j < x.Steps.Count; j++)
+            {
+                if (!string.Equals(x.Steps[j].Activity, y.Steps[j].Activity, StringComparison.Ordinal)
+                    || x.Steps[j].Duration != y.Steps[j].Duration)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static bool ModelEquals(EnrichColumnModel? a, EnrichColumnModel? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return string.Equals(a.Name, b.Name, StringComparison.Ordinal)
+            && string.Equals(a.Detail, b.Detail, StringComparison.Ordinal)
+            && ReferenceEquals(a.Mark, b.Mark)
+            && a.MarkColor == b.MarkColor;
+    }
+
+    private static bool ListEquals<T>(IList<T>? a, IList<T>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!EqualityComparer<T>.Default.Equals(a[i], b[i])) return false;
+        }
+        return true;
+    }
 }
 
 /// <summary>What one row of an <see cref="EnrichColumnSimulation"/> settles into, and how it gets there.</summary>

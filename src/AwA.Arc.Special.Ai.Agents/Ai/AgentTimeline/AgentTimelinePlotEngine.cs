@@ -49,8 +49,12 @@ internal sealed class AgentTimelinePlotEngine
         public bool ArrowRight;
     }
 
+    private static readonly Stroke s_glowStroke = new(3.2f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_arrowStroke = new(1.25f, StrokeCap.Round, StrokeJoin.Round);
+
     private readonly PathBuilder _pathBuilder = new();
-    private readonly Dictionary<string, TextLayout> _tickLayouts = new(64, StringComparer.Ordinal);
+    private List<PathBuilder>? _arrowBuilders;
+    private Dictionary<string, TextLayout>? _tickLayouts;
     private TextEngine? _tickEngine;
 
     private AgentTimelineModel _model = AgentTimelineModel.Empty;
@@ -510,7 +514,7 @@ internal sealed class AgentTimelinePlotEngine
         if (!ReferenceEquals(_tickEngine, engine))
         {
             _tickEngine = engine;
-            _tickLayouts.Clear();
+            _tickLayouts?.Clear();
         }
 
         double scale = Scale;
@@ -629,7 +633,7 @@ internal sealed class AgentTimelinePlotEngine
             {
                 // Soft glow under active/pinned handoff connector
                 var glowColor = ArcSpecialAiParts.WithAlpha(row.Connector, row.Connector.A * (float)(alpha * 0.24));
-                dc.StrokePath(elbow, glowColor, new Stroke(3.2f, StrokeCap.Round, StrokeJoin.Round));
+                dc.StrokePath(elbow, glowColor, s_glowStroke);
             }
             dc.StrokePath(elbow, strokeColor, stroke);
 
@@ -637,37 +641,37 @@ internal sealed class AgentTimelinePlotEngine
             if (reveal >= 0.85)
             {
                 float tipAlpha = (float)(alpha * Math.Clamp((reveal - 0.85) / 0.15, 0.0, 1.0));
-                DrawArrowhead(dc, state.ArrowX, state.ArrowY, link.IsDispatch, row.Connector, tipAlpha, highlighted);
+                DrawArrowhead(dc, i, state.ArrowX, state.ArrowY, link.IsDispatch, row.Connector, tipAlpha, highlighted);
             }
             dc.Restore();
         }
     }
 
-    private void DrawArrowhead(DrawingContext dc, float tipX, float tipY, bool isDispatch, Color color, float alpha, bool glow)
+    private void DrawArrowhead(DrawingContext dc, int linkIndex, float tipX, float tipY, bool isDispatch, Color color, float alpha, bool glow)
     {
         if (alpha <= 0.01f) return;
-        float size = 3.2f;
-        _pathBuilder.Clear();
+        const float size = 3.2f;
+        var builders = _arrowBuilders ??= new List<PathBuilder>(8);
+        while (builders.Count <= linkIndex) builders.Add(new PathBuilder());
+        var pb = builders[linkIndex];
+        pb.Clear();
         if (isDispatch)
         {
-            // Pointing right into lower span start
-            _pathBuilder.MoveTo(tipX - size, tipY - size * 0.72f);
-            _pathBuilder.LineTo(tipX + 0.5f, tipY);
-            _pathBuilder.LineTo(tipX - size, tipY + size * 0.72f);
+            pb.MoveTo(tipX - size, tipY - size * 0.72f);
+            pb.LineTo(tipX + 0.5f, tipY);
+            pb.LineTo(tipX - size, tipY + size * 0.72f);
         }
         else
         {
-            // Pointing up toward upper bar bottom
-            _pathBuilder.MoveTo(tipX - size * 0.72f, tipY + size + 1.5f);
-            _pathBuilder.LineTo(tipX, tipY + 1.0f);
-            _pathBuilder.LineTo(tipX + size * 0.72f, tipY + size + 1.5f);
+            pb.MoveTo(tipX - size * 0.72f, tipY + size + 1.5f);
+            pb.LineTo(tipX, tipY + 1.0f);
+            pb.LineTo(tipX + size * 0.72f, tipY + size + 1.5f);
         }
-        var arrowPath = _pathBuilder.ToPath();
         if (glow)
         {
             ArcSpecialAiParts.DrawCircle(dc, tipX, tipY, 4.5f, ArcSpecialAiParts.WithAlpha(color, color.A * alpha * 0.25f));
         }
-        dc.StrokePath(arrowPath, ArcSpecialAiParts.WithAlpha(color, color.A * alpha), new Stroke(1.25f, StrokeCap.Round, StrokeJoin.Round));
+        dc.StrokePath(pb.ToPathShared(), ArcSpecialAiParts.WithAlpha(color, color.A * alpha), s_arrowStroke);
     }
 
     private void DrawPorts(DrawingContext dc, AgentTimelinePalette palette, double scale)
@@ -903,11 +907,12 @@ internal sealed class AgentTimelinePlotEngine
 
     private TextLayout GetTickLayout(TextEngine engine, string text)
     {
-        if (!_tickLayouts.TryGetValue(text, out var layout))
+        var tickLayouts = _tickLayouts ??= new Dictionary<string, TextLayout>(64, StringComparer.Ordinal);
+        if (!tickLayouts.TryGetValue(text, out var layout))
         {
-            if (_tickLayouts.Count > 64)
+            if (tickLayouts.Count > 64)
             {
-                _tickLayouts.Clear();
+                tickLayouts.Clear();
             }
             var style = new TextStyle
             {
@@ -918,7 +923,7 @@ internal sealed class AgentTimelinePlotEngine
                 Features = s_tabular,
             };
             layout = engine.CreateLayout(text, new ParagraphStyle { TextStyle = style, MaxLines = 1 }, float.PositiveInfinity);
-            _tickLayouts[text] = layout;
+            tickLayouts[text] = layout;
         }
         return layout;
     }

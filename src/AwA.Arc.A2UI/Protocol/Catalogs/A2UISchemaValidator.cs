@@ -25,6 +25,7 @@ internal sealed class A2UISchemaValidator
 {
     private static readonly ConcurrentDictionary<string, Regex> s_patterns = new(StringComparer.Ordinal);
     private readonly Func<string, JsonObject?, JsonNode?> _resolveRef;
+    private readonly Dictionary<(JsonObject? Doc, string Reference), (JsonNode? Schema, JsonObject? Doc)> _refCache = new();
 
     /// <param name="resolveRef">
     /// Resolves a <c>$ref</c> given the reference and the document the reference appears in; returns the target
@@ -76,7 +77,7 @@ internal sealed class A2UISchemaValidator
         }
 
         var ok = true;
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string>? names = null;
 
         if (schema.TryGetPropertyValue("$ref", out var refNode) && A2UIJson.AsString(refNode) is { } reference)
         {
@@ -85,8 +86,9 @@ internal sealed class A2UISchemaValidator
             {
                 ok &= hookResult;
                 // A hooked reference counts as evaluating every property of the instance.
-                if (instance is JsonObject hookedObj)
+                if (instance is JsonObject hookedObj && hookedObj.Count > 0)
                 {
+                    names ??= new HashSet<string>(StringComparer.Ordinal);
                     foreach (var (key, _) in hookedObj)
                     {
                         names.Add(key);
@@ -104,7 +106,7 @@ internal sealed class A2UISchemaValidator
                 else
                 {
                     ok &= Check(instance, target, targetDoc, path, errors, out var refEvaluated, depth + 1);
-                    Merge(names, refEvaluated);
+                    Merge(ref names, refEvaluated);
                 }
             }
         }
@@ -121,50 +123,63 @@ internal sealed class A2UISchemaValidator
             return false;
         }
 
-        if (schema.TryGetPropertyValue("enum", out var enumNode) && enumNode is JsonArray enumValues
-            && !enumValues.Any(v => A2UIJson.DeepEquals(instance, v)))
+        if (schema.TryGetPropertyValue("enum", out var enumNode) && enumNode is JsonArray enumValues)
         {
-            errors.Add(new(path, $"Value {A2UIJson.ToJson(instance)} is not one of {A2UIJson.ToJson(enumValues)}."));
-            return false;
+            var matchedEnum = false;
+            for (var ei = 0; ei < enumValues.Count; ei++)
+            {
+                if (A2UIJson.DeepEquals(instance, enumValues[ei]))
+                {
+                    matchedEnum = true;
+                    break;
+                }
+            }
+            if (!matchedEnum)
+            {
+                errors.Add(new(path, $"Value {A2UIJson.ToJson(instance)} is not one of {A2UIJson.ToJson(enumValues)}."));
+                return false;
+            }
         }
 
         if (schema.TryGetPropertyValue("allOf", out var allOf) && allOf is JsonArray allOfArray)
         {
-            foreach (var sub in allOfArray)
+            for (var ai = 0; ai < allOfArray.Count; ai++)
             {
-                ok &= Check(instance, sub, doc, path, errors, out var subEvaluated, depth + 1);
-                Merge(names, subEvaluated);
+                ok &= Check(instance, allOfArray[ai], doc, path, errors, out var subEvaluated, depth + 1);
+                Merge(ref names, subEvaluated);
             }
         }
 
         if (schema.TryGetPropertyValue("anyOf", out var anyOf) && anyOf is JsonArray anyOfArray)
         {
             var any = false;
-            var branchErrors = new List<A2UISchemaError>();
-            foreach (var sub in anyOfArray)
+            List<A2UISchemaError>? branchErrors = null;
+            var local = new List<A2UISchemaError>();
+            for (var ai = 0; ai < anyOfArray.Count; ai++)
             {
-                var local = new List<A2UISchemaError>();
-                if (Check(instance, sub, doc, path, local, out var subEvaluated, depth + 1))
+                local.Clear();
+                if (Check(instance, anyOfArray[ai], doc, path, local, out var subEvaluated, depth + 1))
                 {
                     any = true;
-                    Merge(names, subEvaluated);
+                    Merge(ref names, subEvaluated);
                 }
-                else
+                else if (local.Count > 0)
                 {
+                    branchErrors ??= [];
                     branchErrors.AddRange(local);
                 }
             }
 
             if (!any)
             {
-                AddBest(errors, branchErrors, path, "Value does not match any allowed form.");
+                AddBest(errors, branchErrors ?? local, path, "Value does not match any allowed form.");
                 ok = false;
             }
         }
 
         if (schema.TryGetPropertyValue("oneOf", out var oneOf) && oneOf is JsonArray oneOfArray)
         {
-            ok &= CheckOneOf(instance, schema, oneOfArray, doc, path, errors, names, depth);
+            ok &= CheckOneOf(instance, schema, oneOfArray, doc, path, errors, ref names, depth);
         }
 
         if (schema.TryGetPropertyValue("not", out var notNode))
@@ -180,24 +195,24 @@ internal sealed class A2UISchemaValidator
         {
             if (Check(instance, ifNode, doc, path, new List<A2UISchemaError>(), out var ifEvaluated, depth + 1))
             {
-                Merge(names, ifEvaluated);
+                Merge(ref names, ifEvaluated);
                 if (schema.TryGetPropertyValue("then", out var thenNode))
                 {
                     ok &= Check(instance, thenNode, doc, path, errors, out var thenEvaluated, depth + 1);
-                    Merge(names, thenEvaluated);
+                    Merge(ref names, thenEvaluated);
                 }
             }
             else if (schema.TryGetPropertyValue("else", out var elseNode))
             {
                 ok &= Check(instance, elseNode, doc, path, errors, out var elseEvaluated, depth + 1);
-                Merge(names, elseEvaluated);
+                Merge(ref names, elseEvaluated);
             }
         }
 
         switch (instance)
         {
             case JsonObject obj:
-                ok &= CheckObject(obj, schema, doc, path, errors, names, depth);
+                ok &= CheckObject(obj, schema, doc, path, errors, ref names, depth);
                 break;
             case JsonArray array:
                 ok &= CheckArray(array, schema, doc, path, errors, depth);
@@ -207,24 +222,25 @@ internal sealed class A2UISchemaValidator
                 break;
         }
 
-        evaluated = names.Count > 0 ? names : null;
+        evaluated = names is { Count: > 0 } ? names : null;
         return ok;
     }
 
     private bool CheckOneOf(JsonNode? instance, JsonObject schema, JsonArray branches, JsonObject? doc, string path,
-                            List<A2UISchemaError> errors, HashSet<string> names, int depth)
+                            List<A2UISchemaError> errors, ref HashSet<string>? names, int depth)
     {
         // With a discriminator, only the branch whose discriminating const matches is tried (clearer errors, faster).
         if (instance is JsonObject obj && schema["discriminator"] is JsonObject disc && A2UIJson.AsString(disc["propertyName"]) is { } prop
             && obj[prop] is { } discValue)
         {
-            foreach (var branch in branches)
+            for (var bi = 0; bi < branches.Count; bi++)
             {
+                var branch = branches[bi];
                 var resolved = ResolveShallow(branch, doc, out var branchDoc);
                 if (resolved is JsonObject bs && ConstOf(bs, prop, branchDoc) is { } c && A2UIJson.DeepEquals(c, discValue))
                 {
                     var ok = Check(instance, branch, doc, path, errors, out var evaluated, depth + 1);
-                    Merge(names, evaluated);
+                    Merge(ref names, evaluated);
                     return ok;
                 }
             }
@@ -235,24 +251,30 @@ internal sealed class A2UISchemaValidator
 
         var matches = 0;
         HashSet<string>? matchedNames = null;
-        var allErrors = new List<List<A2UISchemaError>>();
-        foreach (var branch in branches)
+        List<List<A2UISchemaError>>? allErrors = null;
+        var scratch = new List<A2UISchemaError>();
+        for (var bi = 0; bi < branches.Count; bi++)
         {
-            var local = new List<A2UISchemaError>();
-            if (Check(instance, branch, doc, path, local, out var evaluated, depth + 1))
+            scratch.Clear();
+            if (Check(instance, branches[bi], doc, path, scratch, out var evaluated, depth + 1))
             {
                 matches++;
                 matchedNames = evaluated;
+                if (matches > 1)
+                {
+                    break;
+                }
             }
-            else
+            else if (matches == 0)
             {
-                allErrors.Add(local);
+                allErrors ??= new List<List<A2UISchemaError>>(branches.Count);
+                allErrors.Add(new List<A2UISchemaError>(scratch));
             }
         }
 
         if (matches == 1)
         {
-            Merge(names, matchedNames);
+            Merge(ref names, matchedNames);
             return true;
         }
 
@@ -264,6 +286,7 @@ internal sealed class A2UISchemaValidator
 
         // Report the branch that got furthest: skip branches that failed on the shape of the value itself (wrong type,
         // missing their defining key), then take the deepest error path.
+        allErrors ??= [];
         var candidates = allErrors.Where(list => !IsShapeMismatch(list, path)).ToList();
         var best = (candidates.Count > 0 ? candidates : allErrors)
             .OrderByDescending(list => list.Count == 0 ? 0 : list.Max(e => e.InstancePath.Length)).FirstOrDefault();
@@ -292,14 +315,14 @@ internal sealed class A2UISchemaValidator
     }
 
     private bool CheckObject(JsonObject obj, JsonObject schema, JsonObject? doc, string path, List<A2UISchemaError> errors,
-                             HashSet<string> names, int depth)
+                             ref HashSet<string>? names, int depth)
     {
         var ok = true;
         if (schema["required"] is JsonArray required)
         {
-            foreach (var r in required)
+            for (var ri = 0; ri < required.Count; ri++)
             {
-                if (A2UIJson.AsString(r) is { } key && !obj.ContainsKey(key))
+                if (A2UIJson.AsString(required[ri]) is { } key && !obj.ContainsKey(key))
                 {
                     errors.Add(new(path + "/" + A2UIJsonPointer.Escape(key), $"Missing required property '{key}'."));
                     ok = false;
@@ -322,68 +345,70 @@ internal sealed class A2UISchemaValidator
         var properties = schema["properties"] as JsonObject;
         var patterns = schema["patternProperties"] as JsonObject;
         var hasAdditional = schema.TryGetPropertyValue("additionalProperties", out var additional);
-        var localNames = new HashSet<string>(StringComparer.Ordinal);
+        var propertyNames = schema["propertyNames"];
 
-        foreach (var (key, value) in obj)
+        if (properties is not null || patterns is not null || hasAdditional || propertyNames is not null)
         {
-            var childPath = path + "/" + A2UIJsonPointer.Escape(key);
-            var matched = false;
-            if (properties is not null && properties.TryGetPropertyValue(key, out var propSchema))
+            foreach (var (key, value) in obj)
             {
-                matched = true;
-                ok &= Check(value, propSchema, doc, childPath, errors, out _, depth + 1);
-            }
-
-            if (patterns is not null)
-            {
-                foreach (var (pattern, patternSchema) in patterns)
+                var childPath = path + "/" + A2UIJsonPointer.Escape(key);
+                var matched = false;
+                if (properties is not null && properties.TryGetPropertyValue(key, out var propSchema))
                 {
-                    if (Pattern(pattern).IsMatch(key))
+                    matched = true;
+                    ok &= Check(value, propSchema, doc, childPath, errors, out _, depth + 1);
+                }
+
+                if (patterns is not null)
+                {
+                    foreach (var (pattern, patternSchema) in patterns)
                     {
-                        matched = true;
-                        ok &= Check(value, patternSchema, doc, childPath, errors, out _, depth + 1);
+                        if (Pattern(pattern).IsMatch(key))
+                        {
+                            matched = true;
+                            ok &= Check(value, patternSchema, doc, childPath, errors, out _, depth + 1);
+                        }
+                    }
+                }
+
+                if (!matched && hasAdditional)
+                {
+                    if (additional is JsonValue av && A2UIJson.AsBoolean(av) == false)
+                    {
+                        errors.Add(new(childPath, $"Unknown property '{key}'."));
+                        ok = false;
+                    }
+                    else
+                    {
+                        ok &= Check(value, additional, doc, childPath, errors, out _, depth + 1);
+                    }
+
+                    matched = true;
+                }
+
+                if (matched)
+                {
+                    names ??= new HashSet<string>(StringComparer.Ordinal);
+                    names.Add(key);
+                }
+
+                if (propertyNames is not null)
+                {
+                    var nameErrors = new List<A2UISchemaError>();
+                    if (!Check(JsonValue.Create(key), propertyNames, doc, childPath, nameErrors, out _, depth + 1))
+                    {
+                        errors.Add(new(childPath, $"Property name '{key}' is not allowed."));
+                        ok = false;
                     }
                 }
             }
-
-            if (!matched && hasAdditional)
-            {
-                if (additional is JsonValue av && A2UIJson.AsBoolean(av) == false)
-                {
-                    errors.Add(new(childPath, $"Unknown property '{key}'."));
-                    ok = false;
-                }
-                else
-                {
-                    ok &= Check(value, additional, doc, childPath, errors, out _, depth + 1);
-                }
-
-                matched = true;
-            }
-
-            if (matched)
-            {
-                localNames.Add(key);
-            }
-
-            if (schema["propertyNames"] is { } propertyNames)
-            {
-                var nameErrors = new List<A2UISchemaError>();
-                if (!Check(JsonValue.Create(key), propertyNames, doc, childPath, nameErrors, out _, depth + 1))
-                {
-                    errors.Add(new(childPath, $"Property name '{key}' is not allowed."));
-                    ok = false;
-                }
-            }
         }
-
-        names.UnionWith(localNames);
 
         if (schema.TryGetPropertyValue("unevaluatedProperties", out var unevaluated))
         {
             foreach (var (key, value) in obj)
             {
-                if (names.Contains(key))
+                if (names is not null && names.Contains(key))
                 {
                     continue;
                 }
@@ -397,6 +422,7 @@ internal sealed class A2UISchemaValidator
                 else
                 {
                     ok &= Check(value, unevaluated, doc, childPath, errors, out _, depth + 1);
+                    names ??= new HashSet<string>(StringComparer.Ordinal);
                     names.Add(key);
                 }
             }
@@ -485,17 +511,27 @@ internal sealed class A2UISchemaValidator
 
         if (A2UIJson.AsString(value) is { } text)
         {
-            var length = text.EnumerateRunes().Count();
-            if (schema["minLength"] is { } minL && A2UIJson.TryGetDouble(minL, out var minLv) && length < minLv)
+            var minL = schema["minLength"];
+            var maxL = schema["maxLength"];
+            if (minL is not null || maxL is not null)
             {
-                errors.Add(new(path, $"Expected at least {minLv} characters."));
-                ok = false;
-            }
+                var length = 0;
+                foreach (var _ in text.EnumerateRunes())
+                {
+                    length++;
+                }
 
-            if (schema["maxLength"] is { } maxL && A2UIJson.TryGetDouble(maxL, out var maxLv) && length > maxLv)
-            {
-                errors.Add(new(path, $"Expected at most {maxLv} characters."));
-                ok = false;
+                if (minL is not null && A2UIJson.TryGetDouble(minL, out var minLv) && length < minLv)
+                {
+                    errors.Add(new(path, $"Expected at least {minLv} characters."));
+                    ok = false;
+                }
+
+                if (maxL is not null && A2UIJson.TryGetDouble(maxL, out var maxLv) && length > maxLv)
+                {
+                    errors.Add(new(path, $"Expected at most {maxLv} characters."));
+                    ok = false;
+                }
             }
 
             if (A2UIJson.AsString(schema["pattern"]) is { } pattern && !Pattern(pattern).IsMatch(text))
@@ -558,10 +594,18 @@ internal sealed class A2UISchemaValidator
 
     private (JsonNode? Schema, JsonObject? Doc) Resolve(string reference, JsonObject? doc)
     {
+        var key = (doc, reference);
+        if (_refCache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
         var target = _resolveRef(reference, doc);
         if (target is null)
         {
-            return (null, doc);
+            var miss = ((JsonNode?)null, doc);
+            _refCache[key] = miss;
+            return miss;
         }
 
         // The document the target lives in: the root of its tree.
@@ -571,7 +615,9 @@ internal sealed class A2UISchemaValidator
             root = root.Parent;
         }
 
-        return (target, root as JsonObject ?? doc);
+        var resolved = (target, root as JsonObject ?? doc);
+        _refCache[key] = resolved;
+        return resolved;
     }
 
     private JsonNode? ResolveShallow(JsonNode? schema, JsonObject? doc, out JsonObject? targetDoc)
@@ -608,12 +654,20 @@ internal sealed class A2UISchemaValidator
         return null;
     }
 
-    private static void Merge(HashSet<string> into, HashSet<string>? from)
+    private static void Merge(ref HashSet<string>? into, HashSet<string>? from)
     {
-        if (from is not null)
+        if (from is null || from.Count == 0)
         {
-            into.UnionWith(from);
+            return;
         }
+
+        if (into is null)
+        {
+            into = from;
+            return;
+        }
+
+        into.UnionWith(from);
     }
 
     private static Regex Pattern(string pattern)

@@ -34,6 +34,8 @@ public sealed partial class PromptCache : Component
 
     private readonly PromptCacheEngine _engine = new();
     private readonly PromptCachePainter _painter = new();
+    private Action<DrawingSurfacePaintContext>? _paintStageDelegate;
+    private Action<DrawingSurfacePaintContext>? _paintStatsDelegate;
 
     private bool _configured;
     private double _speed = 1.0;
@@ -44,6 +46,8 @@ public sealed partial class PromptCache : Component
     private bool _resizeScheduled;
     private IDisposable? _timer;
     private IDisposable? _resizeTimer;
+    private Action? _onFrameTickAction;
+    private Action? _onResizeSyncAction;
 
     // Chrome snapshot so DOM rebuilds only on discrete control changes
     private bool _lastChromePlaying;
@@ -388,7 +392,8 @@ public sealed partial class PromptCache : Component
         {
             if (_timer is null && Root?.Clock is { } clock)
             {
-                _timer = clock.Schedule(s_frameStep, OnFrameTick);
+                _onFrameTickAction ??= OnFrameTick;
+                _timer = clock.Schedule(s_frameStep, _onFrameTickAction);
             }
         }
         else
@@ -409,7 +414,8 @@ public sealed partial class PromptCache : Component
 
         if (keepGoing && Root?.Clock is { } clock)
         {
-            _timer = clock.Schedule(s_frameStep, OnFrameTick);
+            _onFrameTickAction ??= OnFrameTick;
+            _timer = clock.Schedule(s_frameStep, _onFrameTickAction);
         }
     }
 
@@ -462,15 +468,18 @@ public sealed partial class PromptCache : Component
         if (_resizeScheduled || !IsMounted || Root?.Clock is null) return;
         _resizeScheduled = true;
         _resizeTimer?.Dispose();
-        _resizeTimer = Root.Clock.Schedule(TimeSpan.FromMilliseconds(1), () =>
+        _onResizeSyncAction ??= OnResizeSyncTimer;
+        _resizeTimer = Root.Clock.Schedule(TimeSpan.FromMilliseconds(1), _onResizeSyncAction);
+    }
+
+    private void OnResizeSyncTimer()
+    {
+        _resizeTimer = null;
+        _resizeScheduled = false;
+        if (IsMounted)
         {
-            _resizeTimer = null;
-            _resizeScheduled = false;
-            if (IsMounted)
-            {
-                _chromeRev.Update(static v => v + 1);
-            }
-        });
+            _chromeRev.Update(static v => v + 1);
+        }
     }
 
     // ------------------------------------------------------------------ Pointer Hover
@@ -634,21 +643,10 @@ public sealed partial class PromptCache : Component
         };
 
         // 2. Unified Stage DrawingSurface (Legend + Split Table & Cache Panel + Caption + Flight Overlay + Hover)
+        _paintStageDelegate ??= PaintStageSurface;
+        _paintStatsDelegate ??= PaintStatsSurface;
         float stageH = MathF.Max(220f, MathF.Ceiling(_stageHeight));
-        var stageSurface = new DrawingSurface(ctx =>
-        {
-            float reqH = _painter.PaintStage(
-                ctx.DrawingContext,
-                ctx.ContentBox,
-                ctx.TextEngine,
-                _engine,
-                ArcThemeManager.PeekTokens());
-            if (ctx.ContentBox.Width > 32f)
-            {
-                var nextMode = PromptCacheMath.ModeForContentWidth(ctx.ContentBox.Width);
-                ScheduleResizeSync(ctx.ContentBox.Width, reqH, PromptCachePainter.EstimateStatsHeight(nextMode));
-            }
-        })
+        var stageSurface = new DrawingSurface(_paintStageDelegate)
         {
             Ref = _stageRef,
             Height = stageH,
@@ -670,21 +668,7 @@ public sealed partial class PromptCache : Component
         // 4. Footer: Rolling Statistics DrawingSurface + Edit segment toggle button
         float statsH = MathF.Max(66f, MathF.Ceiling(_statsHeight));
         float statsW = isCompact ? (float)contentW : MathF.Min(408f, (float)contentW);
-        var statsSurface = new DrawingSurface(ctx =>
-        {
-            var curMode = PromptCacheMath.ModeForContentWidth(contentW);
-            float reqStatsH = _painter.PaintStats(
-                ctx.DrawingContext,
-                ctx.ContentBox,
-                ctx.TextEngine,
-                _engine,
-                ArcThemeManager.PeekTokens(),
-                curMode);
-            if (MathF.Abs(reqStatsH - _statsHeight) > 1.5f)
-            {
-                ScheduleResizeSync(_measuredContentWidth, _stageHeight, reqStatsH);
-            }
-        })
+        var statsSurface = new DrawingSurface(_paintStatsDelegate)
         {
             Ref = _statsRef,
             Width = statsW,
@@ -765,6 +749,42 @@ public sealed partial class PromptCache : Component
             "flex flex-col rounded-surface border border-border bg-surface",
             Class,
             Rest);
+    }
+
+    private void PaintStageSurface(DrawingSurfacePaintContext ctx)
+    {
+        float reqH = _painter.PaintStage(
+            ctx.DrawingContext,
+            ctx.ContentBox,
+            ctx.TextEngine,
+            _engine,
+            ArcThemeManager.PeekTokens());
+        if (ctx.ContentBox.Width > 32f)
+        {
+            var prevMode = PromptCacheMath.ModeForContentWidth(_measuredContentWidth);
+            var nextMode = PromptCacheMath.ModeForContentWidth(ctx.ContentBox.Width);
+            float targetStatsH = nextMode != prevMode
+                ? PromptCachePainter.EstimateStatsHeight(nextMode)
+                : _statsHeight;
+            ScheduleResizeSync(ctx.ContentBox.Width, reqH, targetStatsH);
+        }
+    }
+
+    private void PaintStatsSurface(DrawingSurfacePaintContext ctx)
+    {
+        double contentW = Width is { } ew && ew > 0f ? Math.Max(160.0, ew - 50.0) : _measuredContentWidth;
+        var curMode = PromptCacheMath.ModeForContentWidth(contentW);
+        float reqStatsH = _painter.PaintStats(
+            ctx.DrawingContext,
+            ctx.ContentBox,
+            ctx.TextEngine,
+            _engine,
+            ArcThemeManager.PeekTokens(),
+            curMode);
+        if (MathF.Abs(reqStatsH - _statsHeight) > 1.5f)
+        {
+            ScheduleResizeSync(_measuredContentWidth, _stageHeight, reqStatsH);
+        }
     }
 
     private static UIButton BuildIconButton(

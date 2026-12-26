@@ -22,6 +22,7 @@ namespace AwA.Arc.Special;
 public sealed partial class GravityWell : Component
 {
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+    private static readonly string[] s_zStrings = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
 
     // Deadbands matching TKCode.Arc GravityWellTile: skip sub-pixel repaints, snap cleanly at rest.
     private const double OffsetDeadband = 0.02;
@@ -33,6 +34,9 @@ public sealed partial class GravityWell : Component
     private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _gridRef = new();
     private readonly Ref<Element> _surfaceRef = new();
+    private readonly Action<DrawingSurfacePaintContext> _paintRichOverlayCallback;
+    private readonly Action<DrawingSurfacePaintContext> _paintStandaloneCallback;
+    private readonly Action<Rect, float> _richLayoutChangedCallback;
 
     private Ref<Element>[] _tileRefs = [];
     private Ref<Element>[] _ringRefs = [];
@@ -45,6 +49,14 @@ public sealed partial class GravityWell : Component
     private int[] _shownZ = [];
     private double[] _shownRing = [];
     private int[] _drawOrder = [];
+    private int _buildVersion;
+
+    public GravityWell()
+    {
+        _paintRichOverlayCallback = ctx => PaintRichOverlay(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens());
+        _paintStandaloneCallback = ctx => PaintStandalone(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens());
+        _richLayoutChangedCallback = (_, _) => OnRichLayoutChanged();
+    }
 
     private float _width = 440f;
     private float _height = 268f;
@@ -271,16 +283,24 @@ public sealed partial class GravityWell : Component
         };
         grid.Attributes["data-slot"] = "arc-gravity-well-grid";
 
-        var overlay = new DrawingSurface(ctx => PaintRichOverlay(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens))
+        var overlay = new DrawingSurface(_paintRichOverlayCallback)
         {
             Ref = _surfaceRef,
             ClipToBounds = false,
             Class = "pointer-events-none",
             Style = "position:absolute;inset:0;width:100%;height:100%;z-index:20;pointer-events:none;",
-            OnContentBoxChanged = (_, _) => OnRichLayoutChanged(),
+            OnContentBoxChanged = _richLayoutChangedCallback,
         };
         overlay.Attributes["data-slot"] = "arc-gravity-well-overlay";
         overlay.Attributes["aria-hidden"] = "true";
+
+        // Visual overrides survive rebuilds and stay on reused elements, so re-apply poses after every build.
+        _buildVersion++;
+        UseEffect(() =>
+        {
+            ApplyRichPoses(force: true);
+            return null;
+        }, _buildVersion);
 
         string rootWidthStyle = _hasExplicitWidth && float.IsFinite(_width) && _width > 0f
             ? FormattableString.Invariant($"width:{_width:0.##}px;")
@@ -325,7 +345,7 @@ public sealed partial class GravityWell : Component
 
         EnsureStandaloneGrid(w, h, cols, rows, gap);
 
-        var surface = new DrawingSurface(ctx => PaintStandalone(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.Tokens))
+        var surface = new DrawingSurface(_paintStandaloneCallback)
         {
             Ref = _surfaceRef,
             Width = w,
@@ -810,28 +830,51 @@ public sealed partial class GravityWell : Component
                 || Math.Abs(ox - _shownX[i]) >= OffsetDeadband
                 || Math.Abs(oy - _shownY[i]) >= OffsetDeadband
                 || Math.Abs(sc - _shownScale[i]) >= ScaleDeadband;
+            bool opacityDirty = force
+                || (op != _shownOpacity[i] && (op >= 1.0 || Math.Abs(op - _shownOpacity[i]) >= OpacityDeadband));
 
-            if (transformDirty)
+            if (transformDirty || opacityDirty)
             {
-                _shownX[i] = ox;
-                _shownY[i] = oy;
-                _shownScale[i] = sc;
-                string? tf = atRest
-                    ? null
-                    : FormattableString.Invariant($"translate({ox:0.###}px, {oy:0.###}px) scale({sc:0.####})");
-                tileEl.SetStyleOverride("transform", tf);
-            }
+                if (transformDirty)
+                {
+                    _shownX[i] = ox;
+                    _shownY[i] = oy;
+                    _shownScale[i] = sc;
+                }
+                if (opacityDirty)
+                {
+                    _shownOpacity[i] = op;
+                }
 
-            if (force || (op != _shownOpacity[i] && (op >= 1.0 || Math.Abs(op - _shownOpacity[i]) >= OpacityDeadband)))
-            {
-                _shownOpacity[i] = op;
-                tileEl.SetStyleOverride("opacity", op >= 1.0 ? null : op.ToString("0.###", CultureInfo.InvariantCulture));
+                double sx = _shownX[i];
+                double sy = _shownY[i];
+                double ssc = _shownScale[i];
+                double sop = _shownOpacity[i];
+
+                if (sx == 0.0 && sy == 0.0 && ssc == 1.0 && sop >= 1.0)
+                {
+                    tileEl.ClearVisualOverride();
+                }
+                else
+                {
+                    tileEl.SetVisualOverride(new VisualProps
+                    {
+                        TranslateX = (float)sx,
+                        TranslateY = (float)sy,
+                        ScaleX = (float)ssc,
+                        ScaleY = (float)ssc,
+                        Opacity = (float)sop,
+                    });
+                }
             }
 
             if (force || z != _shownZ[i])
             {
                 _shownZ[i] = z;
-                tileEl.SetStyleOverride("z-index", z.ToString(CultureInfo.InvariantCulture));
+                string zStr = (uint)z < (uint)s_zStrings.Length
+                    ? s_zStrings[z]
+                    : z.ToString(CultureInfo.InvariantCulture);
+                tileEl.SetStyleOverride("z-index", zStr);
             }
 
             if (_ringRefs[i].Current is { } ringEl)

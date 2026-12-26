@@ -1403,6 +1403,60 @@ internal sealed class AiCommandPaletteResultsEngine
         return y + chipH;
     }
 
+    private readonly record struct LayoutCacheKey(string Text, int SizeTenths, FontWeight Weight, int WidthPx, bool Mono, bool Tabular);
+    private static readonly object s_layoutCacheLock = new();
+    private static TextEngine? s_layoutCacheEngine;
+    private static readonly Dictionary<LayoutCacheKey, TextLayout> s_layoutCache = new(128);
+    private static readonly Stroke s_chipBorderStroke = new(1f);
+    private static readonly Stroke s_keycapBorderStroke = new(0.75f);
+    private static readonly Stroke s_checkStroke = new(1.9f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_toastCheckStroke = new(1.8f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly string[] s_smallNumbers =
+    [
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+        "10", "11", "12", "13", "14", "15", "16",
+    ];
+
+    internal static string IntString(int n)
+        => (uint)n < (uint)s_smallNumbers.Length ? s_smallNumbers[n] : n.ToString(CultureInfo.InvariantCulture);
+
+    internal static TextLayout GetCachedLayout(
+        TextEngine engine,
+        string text,
+        float fontSize,
+        FontWeight weight,
+        float maxWidth,
+        bool mono = false,
+        bool tabular = false)
+    {
+        int sizeTenths = (int)MathF.Round(fontSize * 10f);
+        int widthPx = float.IsFinite(maxWidth) ? (int)MathF.Round(maxWidth) : -1;
+        var key = new LayoutCacheKey(text, sizeTenths, weight, widthPx, mono, tabular);
+        lock (s_layoutCacheLock)
+        {
+            if (!ReferenceEquals(s_layoutCacheEngine, engine))
+            {
+                s_layoutCacheEngine = engine;
+                s_layoutCache.Clear();
+            }
+            if (s_layoutCache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+        }
+
+        var lay = engine.CreateLayout(text, MakePara(fontSize, weight, Color.Black, maxLines: 1, mono: mono, tabular: tabular), maxWidth);
+        lock (s_layoutCacheLock)
+        {
+            if (ReferenceEquals(s_layoutCacheEngine, engine))
+            {
+                if (s_layoutCache.Count >= 512) s_layoutCache.Clear();
+                s_layoutCache[key] = lay;
+            }
+        }
+        return lay;
+    }
+
     private float PaintAnswerText(
         DrawingContext dc,
         float startX,
@@ -1446,15 +1500,12 @@ internal sealed class AiCommandPaletteResultsEngine
                 var part = parts[p];
                 if (part.Number == 0)
                 {
-                    var lay = engine.CreateLayout(part.Text, MakePara(AiCommandPaletteTokens.AnswerFontSize, FontWeight.Normal,
-                        ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha), maxLines: 1), float.PositiveInfinity);
+                    var lay = GetCachedLayout(engine, part.Text, AiCommandPaletteTokens.AnswerFontSize, FontWeight.Normal, float.PositiveInfinity);
                     wordWidth += lay.Width;
                 }
                 else
                 {
-                    var numLay = engine.CreateLayout(part.Number.ToString(CultureInfo.InvariantCulture),
-                        MakePara(AiCommandPaletteTokens.CitationFontSize, FontWeight.SemiBold, tokens.TextMuted, maxLines: 1, tabular: true),
-                        float.PositiveInfinity);
+                    var numLay = GetCachedLayout(engine, IntString(part.Number), AiCommandPaletteTokens.CitationFontSize, FontWeight.SemiBold, float.PositiveInfinity, tabular: true);
                     wordWidth += AiCommandPaletteTokens.CitationMarginLeft
                         + MathF.Max(AiCommandPaletteTokens.CitationMinWidth, numLay.Width + AiCommandPaletteTokens.CitationPadX * 2f);
                 }
@@ -1474,20 +1525,16 @@ internal sealed class AiCommandPaletteResultsEngine
                 var part = parts[p];
                 if (part.Number == 0)
                 {
-                    var lay = engine.CreateLayout(part.Text, MakePara(AiCommandPaletteTokens.AnswerFontSize, FontWeight.Normal,
-                        ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha), maxLines: 1), float.PositiveInfinity);
-                    lay.Paint(dc, new Point(x, y + (lineH - lay.Height) * 0.5f));
+                    var lay = GetCachedLayout(engine, part.Text, AiCommandPaletteTokens.AnswerFontSize, FontWeight.Normal, float.PositiveInfinity);
+                    lay.Paint(dc, new Point(x, y + (lineH - lay.Height) * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha)));
                     x += lay.Width;
                 }
                 else
                 {
                     bool partner = _partnerNumber == part.Number;
-                    string numStr = part.Number.ToString(CultureInfo.InvariantCulture);
+                    string numStr = IntString(part.Number);
                     var numCol = partner ? Color.White : tokens.Accent;
-                    var numLay = engine.CreateLayout(numStr,
-                        MakePara(AiCommandPaletteTokens.CitationFontSize, FontWeight.SemiBold,
-                            ArcSpecialAiParts.WithAlpha(numCol, alpha), maxLines: 1, tabular: true),
-                        float.PositiveInfinity);
+                    var numLay = GetCachedLayout(engine, numStr, AiCommandPaletteTokens.CitationFontSize, FontWeight.SemiBold, float.PositiveInfinity, tabular: true);
 
                     float citW = MathF.Max(AiCommandPaletteTokens.CitationMinWidth, numLay.Width + AiCommandPaletteTokens.CitationPadX * 2f);
                     float citH = AiCommandPaletteTokens.CitationHeight;
@@ -1498,7 +1545,8 @@ internal sealed class AiCommandPaletteResultsEngine
 
                     var bg = partner ? tokens.Accent : AiCommandPaletteTokens.AccentHighlightFill(tokens, isDark);
                     dc.FillRoundRect(new RoundRect(citRect, citH * 0.5f), ArcSpecialAiParts.WithAlpha(bg, bg.A * alpha));
-                    numLay.Paint(dc, new Point(citX + (citW - numLay.Width) * 0.5f, citY + (citH - numLay.Height) * 0.5f));
+                    numLay.Paint(dc, new Point(citX + (citW - numLay.Width) * 0.5f, citY + (citH - numLay.Height) * 0.5f),
+                        new Paint(ArcSpecialAiParts.WithAlpha(numCol, alpha)));
                     x = citX + citW;
                 }
             }
@@ -1510,16 +1558,16 @@ internal sealed class AiCommandPaletteResultsEngine
 
     private void PaintGroupHeading(DrawingContext dc, ListEntry e, TextEngine engine, ArcDesignTokens tokens, float opacity)
     {
-        var lay = engine.CreateLayout(e.Text, MakePara(11.5f, FontWeight.SemiBold,
-            ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * opacity), maxLines: 1), e.Bounds.Width - 20f);
-        lay.Paint(dc, new Point(e.Bounds.X + AiCommandPaletteTokens.GroupHeadingPadX, e.Bounds.Y + AiCommandPaletteTokens.GroupHeadingPadTop));
+        var lay = GetCachedLayout(engine, e.Text, 11.5f, FontWeight.SemiBold, e.Bounds.Width - 20f);
+        lay.Paint(dc, new Point(e.Bounds.X + AiCommandPaletteTokens.GroupHeadingPadX, e.Bounds.Y + AiCommandPaletteTokens.GroupHeadingPadTop),
+            new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * opacity)));
     }
 
     private void PaintEmptyLine(DrawingContext dc, ListEntry e, TextEngine engine, ArcDesignTokens tokens, float opacity)
     {
-        var lay = engine.CreateLayout(e.Text, MakePara(13f, FontWeight.Normal,
-            ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * opacity), maxLines: 1), e.Bounds.Width - 20f);
-        lay.Paint(dc, new Point(e.Bounds.X + AiCommandPaletteTokens.EmptyPadX, e.Bounds.Y + 8f));
+        var lay = GetCachedLayout(engine, e.Text, 13f, FontWeight.Normal, e.Bounds.Width - 20f);
+        lay.Paint(dc, new Point(e.Bounds.X + AiCommandPaletteTokens.EmptyPadX, e.Bounds.Y + 8f),
+            new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * opacity)));
     }
 
     private void PaintRow(
@@ -1553,7 +1601,7 @@ internal sealed class AiCommandPaletteResultsEngine
                 case AiCommandPaletteActionState.Done:
                     AiCommandPaletteGlyphs.PaintCheck(dc, ix, iy, iconSize,
                         ArcSpecialAiParts.WithAlpha(tokens.Success, opacity),
-                        new Stroke(1.9f, StrokeCap.Round, StrokeJoin.Round), (float)e.CheckDrawProgress);
+                        s_checkStroke, (float)e.CheckDrawProgress);
                     break;
                 case AiCommandPaletteActionState.Failed:
                     AiCommandPaletteGlyphs.Paint(dc, ArcIcons.CircleAlert, ix, iy, iconSize,
@@ -1584,9 +1632,7 @@ internal sealed class AiCommandPaletteResultsEngine
             : e.ActionState == AiCommandPaletteActionState.Failed ? tokens.Danger
             : e.IsAccent ? tokens.Accent
             : tokens.Foreground;
-        var titlePara = MakePara(13.5f, FontWeight.Medium,
-            ArcSpecialAiParts.WithAlpha(titleColor, titleColor.A * rowAlpha), maxLines: 1);
-        var titleLay = engine.CreateLayout(e.Text, titlePara, availTextW);
+        var titleLay = GetCachedLayout(engine, e.Text, 13.5f, FontWeight.Medium, availTextW);
         float titleY = cy - titleLay.Height * 0.5f;
 
         if (e.MatchSpans is { Count: > 0 } spans && !e.IsAccent)
@@ -1605,7 +1651,7 @@ internal sealed class AiCommandPaletteResultsEngine
                 }
             }
         }
-        titleLay.Paint(dc, new Point(x, titleY));
+        titleLay.Paint(dc, new Point(x, titleY), new Paint(ArcSpecialAiParts.WithAlpha(titleColor, titleColor.A * rowAlpha)));
 
         // Quiet meta text (truncates before label does)
         if (!string.IsNullOrEmpty(e.Meta))
@@ -1614,10 +1660,9 @@ internal sealed class AiCommandPaletteResultsEngine
             float metaAvail = rightX - trailingW - metaX;
             if (metaAvail > 24f)
             {
-                var metaPara = MakePara(12f, FontWeight.Normal,
-                    ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * rowAlpha), maxLines: 1);
-                var metaLay = engine.CreateLayout(e.Meta, metaPara, metaAvail);
-                metaLay.Paint(dc, new Point(metaX, cy - metaLay.Height * 0.5f));
+                var metaLay = GetCachedLayout(engine, e.Meta, 12f, FontWeight.Normal, metaAvail);
+                metaLay.Paint(dc, new Point(metaX, cy - metaLay.Height * 0.5f),
+                    new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * rowAlpha)));
             }
         }
     }
@@ -1633,18 +1678,17 @@ internal sealed class AiCommandPaletteResultsEngine
     {
         if (string.IsNullOrEmpty(_noticeText) || _noticeRemaining <= 0.0) return;
         float fade = (float)Math.Clamp(_noticeRemaining / 0.25, 0.0, 1.0) * opacity;
-        var lay = engine.CreateLayout(_noticeText, MakePara(12f, FontWeight.Medium,
-            ArcSpecialAiParts.WithAlpha(tokens.Success, fade), maxLines: 1), width - 56f);
+        var lay = GetCachedLayout(engine, _noticeText, 12f, FontWeight.Medium, width - 56f);
         float pillW = lay.Width + 36f;
         float pillH = 28f;
         float px = width - pillW - 12f;
         float py = height - pillH - 10f;
         var rect = new Rect(px, py, pillW, pillH);
         dc.FillRoundRect(new RoundRect(rect, 8f), ArcSpecialAiParts.WithAlpha(tokens.Success, (isDark ? 0.20f : 0.12f) * fade));
-        dc.StrokeRoundRect(new RoundRect(rect, 8f), ArcSpecialAiParts.WithAlpha(tokens.Success, 0.35f * fade), new Stroke(1f));
+        dc.StrokeRoundRect(new RoundRect(rect, 8f), ArcSpecialAiParts.WithAlpha(tokens.Success, 0.35f * fade), s_chipBorderStroke);
         AiCommandPaletteGlyphs.PaintCheck(dc, px + 10f, py + 7f, 14f, ArcSpecialAiParts.WithAlpha(tokens.Success, fade),
-            new Stroke(1.8f, StrokeCap.Round, StrokeJoin.Round), 1f);
-        lay.Paint(dc, new Point(px + 28f, py + (pillH - lay.Height) * 0.5f));
+            s_toastCheckStroke, 1f);
+        lay.Paint(dc, new Point(px + 28f, py + (pillH - lay.Height) * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Success, fade)));
     }
 
     internal static float PaintKeycaps(
@@ -1667,19 +1711,19 @@ internal sealed class AiCommandPaletteResultsEngine
         var border = ArcSpecialAiParts.WithAlpha(AiCommandPaletteTokens.KeycapBorder(tokens, isDark),
             AiCommandPaletteTokens.KeycapBorder(tokens, isDark).A * opacity);
         var fg = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * opacity);
+        var fgPaint = new Paint(fg);
 
         float cursorRight = rightEdgeX;
         for (int i = parts.Length - 1; i >= 0; i--)
         {
-            var lay = engine.CreateLayout(parts[i], MakePara(AiCommandPaletteTokens.KeycapFontSize, FontWeight.Medium,
-                fg, maxLines: 1, mono: true, tabular: true), float.PositiveInfinity);
+            var lay = GetCachedLayout(engine, parts[i], AiCommandPaletteTokens.KeycapFontSize, FontWeight.Medium, float.PositiveInfinity, mono: true, tabular: true);
             float capW = MathF.Max(AiCommandPaletteTokens.KeycapMinWidth, lay.Width + AiCommandPaletteTokens.KeycapPadX * 2f);
             float capX = cursorRight - capW;
             float capY = centerY - h * 0.5f;
             var rect = new Rect(capX, capY, capW, h);
             dc.FillRoundRect(new RoundRect(rect, AiCommandPaletteTokens.KeycapRadius), fill);
-            dc.StrokeRoundRect(new RoundRect(rect, AiCommandPaletteTokens.KeycapRadius), border, new Stroke(0.75f));
-            lay.Paint(dc, new Point(capX + (capW - lay.Width) * 0.5f, capY + (h - lay.Height) * 0.5f));
+            dc.StrokeRoundRect(new RoundRect(rect, AiCommandPaletteTokens.KeycapRadius), border, s_keycapBorderStroke);
+            lay.Paint(dc, new Point(capX + (capW - lay.Width) * 0.5f, capY + (h - lay.Height) * 0.5f), fgPaint);
 
             totalW += capW + (i > 0 ? AiCommandPaletteTokens.KeycapGap : 0f);
             cursorRight = capX - AiCommandPaletteTokens.KeycapGap;
@@ -1853,13 +1897,13 @@ internal sealed class AiCommandPaletteFooterEngine
 
         if (!string.IsNullOrEmpty(_modelName))
         {
-            var mLay = engine.CreateLayout(_modelName, AiCommandPaletteResultsEngine.MakePara(
-                11.5f, FontWeight.Medium, tokens.TextMuted, maxLines: 1), MathF.Max(40f, box.Width * 0.35f));
-            mLay.Paint(dc, new Point(leftX, cy - mLay.Height * 0.5f));
+            var mLay = AiCommandPaletteResultsEngine.GetCachedLayout(engine, _modelName, 11.5f, FontWeight.Medium, MathF.Max(40f, box.Width * 0.35f));
+            mLay.Paint(dc, new Point(leftX, cy - mLay.Height * 0.5f), new Paint(tokens.TextMuted));
         }
 
         // Right: Keyboard shortcut hints (right-to-left)
         float alpha = (float)AiCommandPaletteTokens.EaseStandard(_fadeT);
+        var lblPaint = new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * alpha));
         float cursorRight = box.X + box.Width - AiCommandPaletteTokens.FooterPadRight;
         for (int i = _hints.Count - 1; i >= 0; i--)
         {
@@ -1868,13 +1912,11 @@ internal sealed class AiCommandPaletteFooterEngine
             {
                 continue;
             }
-            var lblLay = engine.CreateLayout(label, AiCommandPaletteResultsEngine.MakePara(
-                11.5f, FontWeight.Normal, ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * alpha), maxLines: 1),
-                float.PositiveInfinity);
+            var lblLay = AiCommandPaletteResultsEngine.GetCachedLayout(engine, label, 11.5f, FontWeight.Normal, float.PositiveInfinity);
             float lblX = cursorRight - lblLay.Width;
             if (lblX < leftX + 60f) break;
 
-            lblLay.Paint(dc, new Point(lblX, cy - lblLay.Height * 0.5f));
+            lblLay.Paint(dc, new Point(lblX, cy - lblLay.Height * 0.5f), lblPaint);
             float keysW = AiCommandPaletteResultsEngine.PaintKeycaps(
                 dc, keys, lblX - AiCommandPaletteTokens.HintGap, cy, engine, tokens, isDark, alpha);
             cursorRight = lblX - AiCommandPaletteTokens.HintGap - keysW - AiCommandPaletteTokens.FooterHintGap;

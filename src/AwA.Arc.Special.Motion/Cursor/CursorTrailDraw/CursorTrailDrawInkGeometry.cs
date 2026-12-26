@@ -141,13 +141,14 @@ internal static class CursorTrailDrawInkGeometry
     }
 
     /// <summary>Fills a closed polygon outline into a <see cref="VectorPath"/> (null when fewer than 3 points).</summary>
-    public static VectorPath? ToPath(List<BoardPoint> outline)
+    public static VectorPath? ToPath(List<BoardPoint> outline, PathBuilder? builder = null)
     {
         if (outline.Count < 3)
         {
             return null;
         }
-        var pb = new PathBuilder { FillRule = FillRule.NonZero };
+        var pb = builder is not null ? builder.Clear() : new PathBuilder();
+        pb.FillRule = FillRule.NonZero;
         pb.MoveTo((float)outline[0].X, (float)outline[0].Y);
         for (int i = 1; i < outline.Count; i++)
         {

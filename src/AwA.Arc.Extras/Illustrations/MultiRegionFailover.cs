@@ -136,6 +136,57 @@ public sealed partial class MultiRegionFailover : Illustration
     private static readonly Point PrimaryCenter = new(746f, 180f);
     private static readonly Point SecondaryCenter = new(746f, 352f);
 
+    private static readonly Point s_arcUsersStart = new(UsersCenter.X + 26f, UsersCenter.Y - 12f);
+    private static readonly Point s_arcLbIn = new(BalancerCenter.X - 24f, BalancerCenter.Y - 22f);
+    private static readonly Point s_arcLbOut = new(BalancerCenter.X + 26f, BalancerCenter.Y - 20f);
+    private static readonly Point s_arcPriEnd = new(PrimaryCenter.X - 58f, PrimaryCenter.Y - 6f);
+    private static readonly Point s_arcSecEnd = new(SecondaryCenter.X - 52f, SecondaryCenter.Y - 14f);
+
+    private static readonly VectorPath s_arcUsersToLb = BuildQuadArc(s_arcUsersStart, new Point(282f, 178f), s_arcLbIn);
+    private static readonly VectorPath s_arcLbToPri = BuildQuadArc(s_arcLbOut, new Point(564f, 166f), s_arcPriEnd);
+    private static readonly VectorPath s_arcLbToSec = BuildQuadArc(s_arcLbOut, new Point(580f, 268f), s_arcSecEnd);
+    private static readonly Stroke s_floorStroke = new(1f, StrokeCap.Round, StrokeJoin.Round, 4f, [3.5f, 4.5f]);
+    private static readonly string[] s_pctStrings = BuildIndexedStrings(101, static i => string.Create(CultureInfo.InvariantCulture, $"{i}%"));
+    private static readonly string[] s_warmingStrings = BuildIndexedStrings(101, static i => string.Create(CultureInfo.InvariantCulture, $"Warming up {i}%"));
+    private static readonly string[] s_servingStrings = BuildIndexedStrings(101, static i => string.Create(CultureInfo.InvariantCulture, $"Serving {i}%"));
+    private static readonly string[] s_failedCheckStrings = ["Failed checks 0/3", "Failed checks 1/3", "Failed checks 2/3", "Failed checks 3/3"];
+
+    private static VectorPath BuildQuadArc(Point p0, Point p1, Point p2)
+    {
+        var pb = new PathBuilder();
+        pb.MoveTo(p0);
+        pb.QuadTo(p1, p2);
+        return pb.ToPath();
+    }
+
+    private static string[] BuildIndexedStrings(int count, Func<int, string> fmt)
+    {
+        var arr = new string[count];
+        for (int i = 0; i < count; i++) arr[i] = fmt(i);
+        return arr;
+    }
+
+    // Per-instance cached formatted strings (zero per-frame allocations when values unchanged)
+    private int _lastCaptionStep = -1;
+    private string? _lastCaptionPName;
+    private string? _lastCaptionSName;
+    private MultiRegionFailoverLabels? _lastCaptionLabels;
+    private int _cachedTotalRpsKey = int.MinValue;
+    private string _cachedTotalRpsStr = "";
+    private int _cachedErrTenths = int.MinValue;
+    private string _cachedErrStr = "";
+    private int _cachedPriTelMode = int.MinValue;
+    private int _cachedPriRpsKey = int.MinValue;
+    private int _cachedPriLat = int.MinValue;
+    private string _cachedPriTelStr = "";
+    private int _cachedSecRpsKey = int.MinValue;
+    private int _cachedSecLat = int.MinValue;
+    private string _cachedSecTelStr = "";
+    private string? _cachedPNameSrc;
+    private string _cachedPNameSpace = "";
+    private string? _cachedSNameSrc;
+    private string _cachedSNameSpace = "";
+
     private MultiRegionFailoverLabels? _labels;
     private string _hostname = "api.acme.dev";
     private double _requestsPerSecond = 12_000.0;
@@ -549,6 +600,18 @@ public sealed partial class MultiRegionFailover : Illustration
         string pName = GetRegionDisplayName(0);
         string sName = GetRegionDisplayName(1);
         var labels = EffectiveLabels;
+        if (stage == _lastCaptionStep
+            && stage == Step
+            && ReferenceEquals(labels, _lastCaptionLabels)
+            && string.Equals(pName, _lastCaptionPName, StringComparison.Ordinal)
+            && string.Equals(sName, _lastCaptionSName, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _lastCaptionStep = stage;
+        _lastCaptionLabels = labels;
+        _lastCaptionPName = pName;
+        _lastCaptionSName = sName;
         string cap = stage switch
         {
             0 => labels.BalancedCaption(pName, sName),
@@ -688,16 +751,15 @@ public sealed partial class MultiRegionFailover : Illustration
         Color slabStroke = strongLine;
 
         // ---- 1. Dashed ground floor guide lines ----
-        var floorStroke = new Stroke(1f, StrokeCap.Round, StrokeJoin.Round, 4f, [3.5f, 4.5f]);
         Color floorColor = IllustrationArcDrawing.ScaleAlpha(line, 0.85f);
         Point usersFloor = new(UsersCenter.X + 44f, UsersCenter.Y + 12f);
         Point lbFloorLeft = new(BalancerCenter.X - 58f, BalancerCenter.Y + 12f);
         Point lbFloorRight = new(BalancerCenter.X + 58f, BalancerCenter.Y + 6f);
         Point priFloor = new(PrimaryCenter.X - 88f, PrimaryCenter.Y + 30f);
         Point secFloor = new(SecondaryCenter.X - 88f, SecondaryCenter.Y - 12f);
-        dc.DrawLine(usersFloor, lbFloorLeft, floorColor, floorStroke);
-        dc.DrawLine(lbFloorRight, priFloor, floorColor, floorStroke);
-        dc.DrawLine(lbFloorRight, secFloor, floorColor, floorStroke);
+        dc.DrawLine(usersFloor, lbFloorLeft, floorColor, s_floorStroke);
+        dc.DrawLine(lbFloorRight, priFloor, floorColor, s_floorStroke);
+        dc.DrawLine(lbFloorRight, secFloor, floorColor, s_floorStroke);
 
         // ---- 2. Compute cube impact flashes from deterministic request stream ----
         Span<float> priFlash = stackalloc float[6];
@@ -745,18 +807,18 @@ public sealed partial class MultiRegionFailover : Illustration
             downCount: 0, flashes: secFlash, isHovered: _hoveredPlatform == 3);
 
         // ---- 4. Parabolic 3D Route Arcs ----
-        Point arcUsersStart = new(UsersCenter.X + 26f, UsersCenter.Y - 12f);
-        Point arcLbIn = new(BalancerCenter.X - 24f, BalancerCenter.Y - 22f);
-        Point arcLbOut = new(BalancerCenter.X + 26f, BalancerCenter.Y - 20f);
-        Point arcPriEnd = new(PrimaryCenter.X - 58f, PrimaryCenter.Y - 6f);
-        Point arcSecEnd = new(SecondaryCenter.X - 52f, SecondaryCenter.Y - 14f);
+        Point arcUsersStart = s_arcUsersStart;
+        Point arcLbIn = s_arcLbIn;
+        Point arcLbOut = s_arcLbOut;
+        Point arcPriEnd = s_arcPriEnd;
+        Point arcSecEnd = s_arcSecEnd;
 
         Color routeActive = IllustrationArcDrawing.ScaleAlpha(fg, 0.72f);
         Color routeFailing = IllustrationArcDrawing.ScaleAlpha(danger, 0.82f);
         Color routeIdle = IllustrationArcDrawing.ScaleAlpha(strongLine, 0.48f);
 
         // Users -> LB arc
-        DrawQuadArc(dc, arcUsersStart, new Point(282f, 178f), arcLbIn, routeActive, 1.3f);
+        dc.StrokePath(s_arcUsersToLb, routeActive, IllustrationArcDrawing.GetRoundStroke(1.3f));
 
         // LB -> Primary arc (red during Degrade, faded when weight == 0, active when healthy/warming)
         Color priRouteColor = _activeStep == 1 || (_activeStep == 2 && _primaryWeight > 0.1)
@@ -764,10 +826,10 @@ public sealed partial class MultiRegionFailover : Illustration
             : _primaryWeight <= 0.01
                 ? routeIdle
                 : IllustrationArcDrawing.BlendColor(routeIdle, routeActive, (float)Math.Min(1.0, _primaryWeight * 2.0));
-        DrawQuadArc(dc, arcLbOut, new Point(564f, 166f), arcPriEnd, priRouteColor, _primaryWeight > 0.02 || _activeStep == 1 ? 1.35f : 1.0f);
+        dc.StrokePath(s_arcLbToPri, priRouteColor, IllustrationArcDrawing.GetRoundStroke(_primaryWeight > 0.02 || _activeStep == 1 ? 1.35f : 1.0f));
 
         // LB -> Secondary arc
-        DrawQuadArc(dc, arcLbOut, new Point(580f, 268f), arcSecEnd, routeActive, 1.35f);
+        dc.StrokePath(s_arcLbToSec, routeActive, IllustrationArcDrawing.GetRoundStroke(1.35f));
 
         // ---- 5. Request Dots + Sliding Floor Shadows ----
         if (!IsPoster)
@@ -834,7 +896,7 @@ public sealed partial class MultiRegionFailover : Illustration
             Color ringColor = ok ? success : fg;
 
             dc.FillCircle(probePt, 4.4f, surface);
-            dc.StrokeCircle(probePt, 4.4f, ringColor, new Stroke(1.6f));
+            dc.StrokeCircle(probePt, 4.4f, ringColor, IllustrationArcDrawing.GetPlainStroke(1.6f));
             IllustrationArcDrawing.DrawStatusPill(
                 dc, pal, textEngine,
                 new Point(probePt.X - 6f, probePt.Y - 22f),
@@ -1114,10 +1176,16 @@ public sealed partial class MultiRegionFailover : Illustration
         // ---- Users labels (below left slab) ----
         DrawCenteredText(dc, pal, textEngine, labels.Users, UsersCenter.X, UsersCenter.Y + 52f, 14f, FontWeight.SemiBold, fg);
         DrawCenteredText(dc, pal, textEngine, labels.UsersDetail, UsersCenter.X, UsersCenter.Y + 72f, 12.5f, FontWeight.Normal, muted);
+        int totalRpsKey = RpsKey(totalRps);
+        if (totalRpsKey != _cachedTotalRpsKey)
+        {
+            _cachedTotalRpsKey = totalRpsKey;
+            _cachedTotalRpsStr = FormatRps(totalRps);
+        }
         IllustrationArcDrawing.DrawStatusPill(
             dc, pal, textEngine,
             new Point(UsersCenter.X, UsersCenter.Y + 104f),
-            FormatRps(totalRps),
+            _cachedTotalRpsStr,
             fg, hollowDot: true, surface, line, secondary, fontSize: 11.5f);
 
         // ---- Load Balancer labels + error pill + weight split bar (below center pedestal) ----
@@ -1134,9 +1202,21 @@ public sealed partial class MultiRegionFailover : Illustration
         DrawCenteredText(dc, pal, textEngine, _hostname, BalancerCenter.X, BalancerCenter.Y + 75f, 12.5f, FontWeight.Normal, muted, mono: true);
 
         bool hasErrors = _errorFraction > 0.005;
-        string errText = hasErrors
-            ? string.Create(CultureInfo.InvariantCulture, $"Errors {_errorFraction * 100.0:0.0}%")
-            : labels.NoErrors;
+        string errText;
+        if (hasErrors)
+        {
+            int errTenths = (int)Math.Round(_errorFraction * 1000.0);
+            if (errTenths != _cachedErrTenths)
+            {
+                _cachedErrTenths = errTenths;
+                _cachedErrStr = string.Create(CultureInfo.InvariantCulture, $"Errors {_errorFraction * 100.0:0.0}%");
+            }
+            errText = _cachedErrStr;
+        }
+        else
+        {
+            errText = labels.NoErrors;
+        }
         IllustrationArcDrawing.DrawStatusPill(
             dc, pal, textEngine,
             new Point(BalancerCenter.X, BalancerCenter.Y + 107f),
@@ -1160,16 +1240,26 @@ public sealed partial class MultiRegionFailover : Illustration
 
         string pName = GetRegionDisplayName(0);
         string sName = GetRegionDisplayName(1);
-        var leftNameL = pal.GetTextSized(textEngine, pName + " ", 12f, FontWeight.Normal);
-        var leftPctL = pal.GetTextSized(textEngine, $"{priPct}%", 12f, FontWeight.SemiBold, tabular: true);
+        if (!ReferenceEquals(pName, _cachedPNameSrc))
+        {
+            _cachedPNameSrc = pName;
+            _cachedPNameSpace = pName + " ";
+        }
+        if (!ReferenceEquals(sName, _cachedSNameSrc))
+        {
+            _cachedSNameSrc = sName;
+            _cachedSNameSpace = sName + " ";
+        }
+        var leftNameL = pal.GetTextSized(textEngine, _cachedPNameSpace, 12f, FontWeight.Normal);
+        var leftPctL = pal.GetTextSized(textEngine, s_pctStrings[Math.Clamp(priPct, 0, 100)], 12f, FontWeight.SemiBold, tabular: true);
         if (leftNameL is not null)
         {
             IllustrationRendererPalette.DrawTextColor(dc, leftNameL, new Point(barX, barY + 9f), muted);
             if (leftPctL is not null)
                 IllustrationRendererPalette.DrawTextColor(dc, leftPctL, new Point(barX + leftNameL.Width, barY + 9f), fg);
         }
-        var rightNameL = pal.GetTextSized(textEngine, sName + " ", 12f, FontWeight.Normal);
-        var rightPctL = pal.GetTextSized(textEngine, $"{secPct}%", 12f, FontWeight.SemiBold, tabular: true);
+        var rightNameL = pal.GetTextSized(textEngine, _cachedSNameSpace, 12f, FontWeight.Normal);
+        var rightPctL = pal.GetTextSized(textEngine, s_pctStrings[Math.Clamp(secPct, 0, 100)], 12f, FontWeight.SemiBold, tabular: true);
         float rightTotalW = (rightNameL?.Width ?? 48f) + (rightPctL?.Width ?? 28f);
         float rightX = barX + barW - rightTotalW;
         if (rightNameL is not null)
@@ -1183,25 +1273,41 @@ public sealed partial class MultiRegionFailover : Illustration
         DrawCenteredText(dc, pal, textEngine, pName, PrimaryCenter.X, 34f, 14f, FontWeight.SemiBold, fg);
         DrawCenteredText(dc, pal, textEngine, GetRegionCode(0), PrimaryCenter.X, 54f, 12.5f, FontWeight.Normal, muted, mono: true);
 
+        int warmupPct = Math.Clamp((int)Math.Round(_warmupFraction * 100.0), 0, 100);
         (string priPill, Color priDot, bool priHollow, Color priBorder, Color priFill) = _activeStep switch
         {
             0 => (labels.Healthy, success, false, line, surface),
-            1 => ($"Failed checks {_failedChecks}/3", warning, true, line, surface),
+            1 => (s_failedCheckStrings[Math.Clamp(_failedChecks, 0, 3)], warning, true, line, surface),
             2 or 3 => (labels.OutOfRotation, danger, false, IllustrationArcDrawing.ScaleAlpha(danger, 0.45f), IllustrationArcDrawing.BlendColor(surface, danger, 0.05f)),
             4 => (labels.Recovering, fg, true, line, surface),
-            _ => ($"Warming up {(int)Math.Round(_warmupFraction * 100.0)}%", fg, true, line, surface),
+            _ => (s_warmingStrings[warmupPct], fg, true, line, surface),
         };
         IllustrationArcDrawing.DrawStatusPill(
             dc, pal, textEngine,
             new Point(PrimaryCenter.X, 86f),
             priPill, priDot, priHollow, priFill, priBorder, fg, fontSize: 11.5f);
 
-        string priTelemetry = _activeStep switch
+        int priTelMode = _activeStep == 1 ? 1 : (_activeStep is 2 or 3 or 4 && _primaryWeight < 0.01 ? 2 : 0);
+        string priTelemetry;
+        if (priTelMode == 2)
         {
-            1 => $"{FormatRps(priRps)} · 100% errors",
-            2 or 3 or 4 when _primaryWeight < 0.01 => "0 req/s, no traffic",
-            _ => $"{FormatRps(priRps)} · p50 {(int)Math.Round(_latencyMs)} ms",
-        };
+            priTelemetry = "0 req/s, no traffic";
+        }
+        else
+        {
+            int priRpsKey = RpsKey(priRps);
+            int priLat = (int)Math.Round(_latencyMs);
+            if (priTelMode != _cachedPriTelMode || priRpsKey != _cachedPriRpsKey || priLat != _cachedPriLat)
+            {
+                _cachedPriTelMode = priTelMode;
+                _cachedPriRpsKey = priRpsKey;
+                _cachedPriLat = priLat;
+                _cachedPriTelStr = priTelMode == 1
+                    ? $"{FormatRps(priRps)} · 100% errors"
+                    : $"{FormatRps(priRps)} · p50 {priLat} ms";
+            }
+            priTelemetry = _cachedPriTelStr;
+        }
         DrawCenteredText(dc, pal, textEngine, priTelemetry, PrimaryCenter.X, 108f, 12f, FontWeight.Normal, secondary, tabular: true);
 
         // ---- Secondary Region labels (BELOW bottom-right slab) ----
@@ -1209,16 +1315,26 @@ public sealed partial class MultiRegionFailover : Illustration
         DrawCenteredText(dc, pal, textEngine, sName, SecondaryCenter.X, secBaseY, 14f, FontWeight.SemiBold, fg);
         DrawCenteredText(dc, pal, textEngine, GetRegionCode(1), SecondaryCenter.X, secBaseY + 20f, 12.5f, FontWeight.Normal, muted, mono: true);
 
-        string secPill = secPct > 55 ? $"Serving {secPct}%" : labels.Healthy;
+        string secPill = secPct > 55 ? s_servingStrings[Math.Clamp(secPct, 0, 100)] : labels.Healthy;
         IllustrationArcDrawing.DrawStatusPill(
             dc, pal, textEngine,
             new Point(SecondaryCenter.X, secBaseY + 51f),
             secPill, success, hollowDot: false, surface, line, fg, fontSize: 11.5f);
 
         double secLatency = _latencyMs + 4.0 + Math.Max(0.0, (1.0 - _primaryWeight) - 0.5) * 22.0;
-        string secTelemetry = $"{FormatRps(secRps)} · p50 {(int)Math.Round(secLatency)} ms";
-        DrawCenteredText(dc, pal, textEngine, secTelemetry, SecondaryCenter.X, secBaseY + 72f, 12f, FontWeight.Normal, secondary, tabular: true);
+        int secRpsKey = RpsKey(secRps);
+        int secLatInt = (int)Math.Round(secLatency);
+        if (secRpsKey != _cachedSecRpsKey || secLatInt != _cachedSecLat)
+        {
+            _cachedSecRpsKey = secRpsKey;
+            _cachedSecLat = secLatInt;
+            _cachedSecTelStr = $"{FormatRps(secRps)} · p50 {secLatInt} ms";
+        }
+        DrawCenteredText(dc, pal, textEngine, _cachedSecTelStr, SecondaryCenter.X, secBaseY + 72f, 12f, FontWeight.Normal, secondary, tabular: true);
     }
+
+    private static int RpsKey(double rps)
+        => rps >= 1000.0 ? 1_000_000 + (int)Math.Round(rps / 100.0) : (int)Math.Round(rps);
 
     private static string FormatRps(double rps)
         => rps >= 1000.0
@@ -1251,13 +1367,5 @@ public sealed partial class MultiRegionFailover : Illustration
         return new Point(
             u * u * p0.X + 2f * u * t * p1.X + t * t * p2.X,
             u * u * p0.Y + 2f * u * t * p1.Y + t * t * p2.Y);
-    }
-
-    private static void DrawQuadArc(DrawingContext dc, Point p0, Point p1, Point p2, Color color, float thickness)
-    {
-        var pb = new PathBuilder();
-        pb.MoveTo(p0);
-        pb.QuadTo(p1, p2);
-        dc.StrokePath(pb.ToPath(), color, new Stroke(thickness, StrokeCap.Round, StrokeJoin.Round));
     }
 }

@@ -137,13 +137,16 @@ public sealed partial class ObservabilityTrace : Component
         new("email", "Email"),
     ];
 
-    private readonly Ref<Element> _surfaceRef = new();
-    private readonly Action<DrawingSurfacePaintContext> _paintDelegate;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureDelegate;
-    private readonly Action<Rect, float> _contentBoxDelegate;
-    private readonly Action _tickDelegate;
-    private readonly ServerRackTextCache _textCache = new();
+    private Ref<Element>? _surfaceRef;
+    private Action<DrawingSurfacePaintContext>? _paintDelegate;
+    private Func<DrawingSurfaceMeasureContext, Size>? _measureDelegate;
+    private Action<Rect, float>? _contentBoxDelegate;
+    private Action? _tickDelegate;
+    private ServerRackTextCache? _textCache;
     private readonly State<int> _overlayRevision = new(0);
+
+    private Ref<Element> SurfaceRef => _surfaceRef ??= new Ref<Element>();
+    private ServerRackTextCache TextCache => _textCache ??= new ServerRackTextCache();
 
     private ObservabilityTraceModel _model = null!;
     private IReadOnlyList<TraceSpan>? _builtSpans;
@@ -170,10 +173,6 @@ public sealed partial class ObservabilityTrace : Component
 
     public ObservabilityTrace()
     {
-        _paintDelegate = PaintStage;
-        _measureDelegate = MeasureStage;
-        _contentBoxDelegate = OnStageBoxChanged;
-        _tickDelegate = OnTick;
     }
 
     /// <summary>The spans of one trace. Defaults to a 7 span checkout trace.</summary>
@@ -226,6 +225,35 @@ public sealed partial class ObservabilityTrace : Component
     public string? Style { get; set; }
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
+
+    protected override bool PropsEqual(Component other) =>
+        other is ObservabilityTrace o
+        && ListsEqual(Spans, o.Spans)
+        && ListsEqual(Services, o.Services)
+        && string.Equals(Title, o.Title, StringComparison.Ordinal)
+        && Equals(_labelsOverride, o._labelsOverride)
+        && Speed.Equals(o.Speed)
+        && Paused == o.Paused
+        && Nullable.Equals(Accent, o.Accent)
+        && HideMap == o.HideMap
+        && string.Equals(Label, o.Label, StringComparison.Ordinal)
+        && string.Equals(Caption, o.Caption, StringComparison.Ordinal)
+        && ReferenceEquals(CaptionContent, o.CaptionContent)
+        && MotionLevelOverride == o.MotionLevelOverride
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && string.Equals(Style, o.Style, StringComparison.Ordinal)
+        && AttrsEqual(Rest, o.Rest);
+
+    private static bool AttrsEqual(AttributeDictionary? a, AttributeDictionary? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        foreach (var kv in a)
+        {
+            if (!b.TryGetValue(kv.Key, out var val) || !Equals(kv.Value, val)) return false;
+        }
+        return true;
+    }
 
     // ------------------------------------------------------------------ Test hooks
 
@@ -282,7 +310,7 @@ public sealed partial class ObservabilityTrace : Component
     {
         StopLoop();
         DetachHost();
-        _textCache.Clear();
+        _textCache?.Clear();
         _layoutCache = null;
     }
 
@@ -350,6 +378,7 @@ public sealed partial class ObservabilityTrace : Component
         }
         if (_timer is null)
         {
+            _tickDelegate ??= OnTick;
             _timer = clock.Schedule(s_frameStep, _tickDelegate);
         }
     }
@@ -376,6 +405,7 @@ public sealed partial class ObservabilityTrace : Component
         if (!IsOnScreen())
         {
             _hasClock = false;
+            _tickDelegate ??= OnTick;
             _timer = clock.Schedule(s_probeStep, _tickDelegate);
             return;
         }
@@ -413,7 +443,7 @@ public sealed partial class ObservabilityTrace : Component
 
     private bool IsOnScreen()
     {
-        if (_surfaceRef.Current is not { IsAttached: true } el) return false;
+        if (_surfaceRef?.Current is not { IsAttached: true } el) return false;
         Rect r = el.GetBoundingClientRect();
         if (!r.IsFinite || r.Width <= 1f || r.Height <= 1f) return false;
         if (Root?.ViewportSize is { Width: > 0f, Height: > 0f } vp)
@@ -426,7 +456,7 @@ public sealed partial class ObservabilityTrace : Component
     private void InvalidateDiagram()
     {
         _paintVersion++;
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_surfaceRef?.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     /// <summary>Story time used for painting: the finished, settled trace under reduced motion.</summary>
@@ -434,16 +464,30 @@ public sealed partial class ObservabilityTrace : Component
 
     // ------------------------------------------------------------------ Model
 
+    private static bool ListsEqual<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        var eq = EqualityComparer<T>.Default;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!eq.Equals(a[i], b[i])) return false;
+        }
+        return true;
+    }
+
     private ObservabilityTraceModel EnsureModel()
     {
         var spans = Spans is { Count: > 0 } ? Spans : s_defaultSpans;
         var services = Services ?? (Spans is { Count: > 0 } ? Array.Empty<TraceService>() : s_defaultServices);
         var labels = EffectiveLabels;
         if (_model is not null
-            && ReferenceEquals(_builtSpans, spans)
-            && ReferenceEquals(_builtServices, services)
+            && ListsEqual(_builtSpans, spans)
+            && ListsEqual(_builtServices, services)
             && Equals(_builtLabels, labels))
         {
+            _builtSpans = spans;
+            _builtServices = services;
             return _model;
         }
 
@@ -534,10 +578,14 @@ public sealed partial class ObservabilityTrace : Component
             return null;
         }, animates, Paused, speedKey);
 
+        _paintDelegate ??= PaintStage;
+        _measureDelegate ??= MeasureStage;
+        _contentBoxDelegate ??= OnStageBoxChanged;
+
         var surface = new DrawingSurface
         {
             Key = "trace-stage",
-            Ref = _surfaceRef,
+            Ref = SurfaceRef,
             Class = "block w-full select-none",
             Measure = _measureDelegate,
             Draw = _paintDelegate,
@@ -670,7 +718,7 @@ public sealed partial class ObservabilityTrace : Component
         {
             return;
         }
-        if (_surfaceRef.Current is not { IsAttached: true } el || _layoutCache is not { } layout) return;
+        if (_surfaceRef?.Current is not { IsAttached: true } el || _layoutCache is not { } layout) return;
         Rect rect = el.GetBoundingClientRect();
         var p = new Point(e.Position.X - rect.X, e.Position.Y - rect.Y);
         int row = layout.HitRow(p, _model.Rows.Count);

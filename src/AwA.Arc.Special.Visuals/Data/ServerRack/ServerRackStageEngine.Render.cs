@@ -178,13 +178,24 @@ internal sealed partial class ServerRackStageEngine
 
         dc.StrokeRoundRect(rounded, cache.ChassisBorderColor, cache.Stroke10);
 
-        // Top chassis vent dots (analytic FillRect quads recorded once into _chassisDisplayList)
+        // Top chassis vent dots (batched FillRects recorded once into _chassisDisplayList)
         var ventLeft = rackRect.X + rackRect.Width * 0.24f;
         var ventRight = rackRect.X + rackRect.Width * 0.76f;
         var ventCy = rackRect.Y + 6f;
+        Span<Rect> ventDots = stackalloc Rect[128];
+        int ventDotCount = 0;
         for (var dx = ventLeft + 1.5f; dx <= ventRight - 1.5f; dx += 6f)
         {
-            dc.FillRect(new Rect(dx - 1.1f, ventCy - 1.1f, 2.2f, 2.2f), cache.TopVentDotColor);
+            if (ventDotCount == ventDots.Length)
+            {
+                dc.FillRects(ventDots, cache.TopVentDotColor);
+                ventDotCount = 0;
+            }
+            ventDots[ventDotCount++] = new Rect(dx - 1.1f, ventCy - 1.1f, 2.2f, 2.2f);
+        }
+        if (ventDotCount > 0)
+        {
+            dc.FillRects(ventDots[..ventDotCount], cache.TopVentDotColor);
         }
     }
 
@@ -216,17 +227,33 @@ internal sealed partial class ServerRackStageEngine
         ServerRackRenderCache.FillUnitGradient(dc, new Rect(wellRect.X, wellRect.Y, wellRect.Width, 6f), cache.CavityTopShadowGrad);
         dc.Restore();
 
-        // Standard EIA 1/3-U cage-nut mounting holes along left & right frame posts (analytic FillRect quads, zero transient mask!)
+        // Standard EIA 1/3-U cage-nut mounting holes along left & right frame posts (batched FillRects)
         var step = _uHeight / 3.0;
         var leftX = (float)(_wellLeft - _frameWidth * 0.5 - 2.0);
         var rightX = (float)(_wellLeft + _wellWidth + _frameWidth * 0.5 - 2.0);
+        Span<Rect> holeRects = stackalloc Rect[128];
+        Span<Rect> rimRects = stackalloc Rect[128];
+        int holeCount = 0;
         for (var y = 0.0; y + step <= _wellHeight + 0.5; y += step)
         {
+            if (holeCount + 2 > holeRects.Length)
+            {
+                dc.FillRects(holeRects[..holeCount], cache.MountHoleColor);
+                dc.FillRects(rimRects[..holeCount], cache.MountHoleRimColor);
+                holeCount = 0;
+            }
             var holeY = (float)(_wellTop + y + (step - 3.5));
-            dc.FillRect(new Rect(leftX, holeY, 4f, 3f), cache.MountHoleColor);
-            dc.FillRect(new Rect(rightX, holeY, 4f, 3f), cache.MountHoleColor);
-            dc.FillRect(new Rect(leftX, holeY + 3f, 4f, 0.5f), cache.MountHoleRimColor);
-            dc.FillRect(new Rect(rightX, holeY + 3f, 4f, 0.5f), cache.MountHoleRimColor);
+            holeRects[holeCount] = new Rect(leftX, holeY, 4f, 3f);
+            rimRects[holeCount] = new Rect(leftX, holeY + 3f, 4f, 0.5f);
+            holeCount++;
+            holeRects[holeCount] = new Rect(rightX, holeY, 4f, 3f);
+            rimRects[holeCount] = new Rect(rightX, holeY + 3f, 4f, 0.5f);
+            holeCount++;
+        }
+        if (holeCount > 0)
+        {
+            dc.FillRects(holeRects[..holeCount], cache.MountHoleColor);
+            dc.FillRects(rimRects[..holeCount], cache.MountHoleRimColor);
         }
     }
 
@@ -979,6 +1006,13 @@ internal sealed partial class ServerRackStageEngine
         }
 
         var totalVisible = Math.Min(ServerRackMath.SwitchPortCount, cols * 2);
+        Span<int> steps = stackalloc int[totalVisible];
+        Span<Rect> haloRects = stackalloc Rect[totalVisible];
+        Span<Rect> coreRects = stackalloc Rect[totalVisible];
+        Span<int> stepCounts = stackalloc int[ServerRackRenderCache.OpacitySteps + 1];
+        stepCounts.Clear();
+        int active = 0;
+
         for (var i = 0; i < totalVisible; i++)
         {
             var plugged = !ServerRackMath.IsUnpluggedSwitchPort(i);
@@ -988,15 +1022,49 @@ internal sealed partial class ServerRackStageEngine
             var lampVal = bootElapsed >= 0.0 && !reduced ? ServerRackMath.SinPulse((bootElapsed - 0.035 * (3.0 + 0.35 * i)) / 0.20) : 0.0;
             var op = ServerRackMath.Clamp(Math.Max(baseOp, lampVal));
             var step = ServerRackRenderCache.QuantizeOpacity(op);
+            steps[i] = step;
             if (step > 0)
             {
-                var r = i / cols;
-                var c = i % cols;
-                var px = rect.X + c * (cellW + gap);
-                var py = rect.Y + r * (cellH + gap);
-                var ledRect = new Rect(px + 1.5f, py + 1.5f, 3f, 2f);
-                dc.FillRoundRect(new RoundRect(ledRect.Inflate(1.5f), 2f), cache.LedActHaloSteps[step]);
-                dc.FillRoundRect(new RoundRect(ledRect, 1f), cache.LedActSteps[step]);
+                stepCounts[step]++;
+                active++;
+            }
+        }
+        if (active == 0)
+        {
+            return;
+        }
+
+        Span<int> offsets = stackalloc int[ServerRackRenderCache.OpacitySteps + 1];
+        int cursor = 0;
+        for (int s = 1; s < stepCounts.Length; s++)
+        {
+            offsets[s] = cursor;
+            cursor += stepCounts[s];
+        }
+
+        for (var i = 0; i < totalVisible; i++)
+        {
+            int step = steps[i];
+            if (step <= 0) continue;
+            var r = i / cols;
+            var c = i % cols;
+            var px = rect.X + c * (cellW + gap);
+            var py = rect.Y + r * (cellH + gap);
+            var ledRect = new Rect(px + 1.5f, py + 1.5f, 3f, 2f);
+            int idx = offsets[step]++;
+            haloRects[idx] = ledRect.Inflate(1.5f);
+            coreRects[idx] = ledRect;
+        }
+
+        int start = 0;
+        for (int s = 1; s < stepCounts.Length; s++)
+        {
+            int cnt = stepCounts[s];
+            if (cnt > 0)
+            {
+                dc.FillRoundRects(haloRects.Slice(start, cnt), 2f, cache.LedActHaloSteps[s]);
+                dc.FillRoundRects(coreRects.Slice(start, cnt), 1f, cache.LedActSteps[s]);
+                start += cnt;
             }
         }
     }
@@ -1052,6 +1120,8 @@ internal sealed partial class ServerRackStageEngine
             return;
         }
 
+        Span<CircleInstance> ledCircles = stackalloc CircleInstance[ServerRackMath.StorageDriveCount * 2];
+        int circleCount = 0;
         for (var i = 0; i < ServerRackMath.StorageDriveCount; i++)
         {
             var baseOp = (reduced ? 0.6 : 0.16 + 0.84 * (i < st.Leds.Length ? st.Leds[i] : 0)) * st.Power;
@@ -1064,11 +1134,14 @@ internal sealed partial class ServerRackStageEngine
                 var c = i % cols;
                 var dx = rect.X + c * (cellW + gap);
                 var dy = rect.Y + r * (cellH + gap);
-                var lcx = dx + cellW * 0.88f - 1.5f;
-                var lcy = dy + cellH * 0.5f;
-                ArcSpecialParts.DrawCircle(dc, lcx, lcy, 3.2f, cache.LedActHaloSteps[step]);
-                ArcSpecialParts.DrawCircle(dc, lcx, lcy, 1.5f, cache.LedActSteps[step]);
+                var center = new Point(dx + cellW * 0.88f - 1.5f, dy + cellH * 0.5f);
+                ledCircles[circleCount++] = new CircleInstance(center, 3.2f, cache.LedActHaloSteps[step]);
+                ledCircles[circleCount++] = new CircleInstance(center, 1.5f, cache.LedActSteps[step]);
             }
+        }
+        if (circleCount > 0)
+        {
+            dc.FillCircles(ledCircles[..circleCount]);
         }
     }
 
@@ -1131,15 +1204,30 @@ internal sealed partial class ServerRackStageEngine
         ServerRackRenderCache.FillRoundUnitGradient(dc, midRR, cache.RailMiddleGrad);
         dc.StrokeRoundRect(midRR, cache.RailMidBorderColor, cache.Stroke075);
 
-        // Ball bearings every 7px down middle rail (only visible portion)
+        // Ball bearings every 7px down middle rail (only visible portion, batched FillRects)
         var ballCx = midRect.X + midRect.Width * 0.5f;
         var visTop = MathF.Max(midRect.Y + 3.5f, slotRect.Y - 4f);
         var visBot = MathF.Min(midRect.Bottom - 6f, slotRect.Bottom);
         var startBall = midRect.Y + MathF.Ceiling((visTop - midRect.Y) / 7f) * 7f;
+        Span<Rect> ballRings = stackalloc Rect[64];
+        Span<Rect> ballCores = stackalloc Rect[64];
+        int ballCount = 0;
         for (var by = startBall; by <= visBot; by += 7f)
         {
-            dc.FillRect(new Rect(ballCx - 1.5f, by - 1.5f, 3f, 3f), cache.RailBallRingColor);
-            dc.FillRect(new Rect(ballCx - 1.0f, by - 1.0f, 2f, 2f), cache.RailBallCoreColor);
+            if (ballCount == ballRings.Length)
+            {
+                dc.FillRects(ballRings, cache.RailBallRingColor);
+                dc.FillRects(ballCores, cache.RailBallCoreColor);
+                ballCount = 0;
+            }
+            ballRings[ballCount] = new Rect(ballCx - 1.5f, by - 1.5f, 3f, 3f);
+            ballCores[ballCount] = new Rect(ballCx - 1.0f, by - 1.0f, 2f, 2f);
+            ballCount++;
+        }
+        if (ballCount > 0)
+        {
+            dc.FillRects(ballRings[..ballCount], cache.RailBallRingColor);
+            dc.FillRects(ballCores[..ballCount], cache.RailBallCoreColor);
         }
 
         dc.FillRect(new Rect(midRect.X, midRect.Bottom - 4f, midRect.Width, 4f), cache.RailBumperColor);
@@ -1185,14 +1273,25 @@ internal sealed partial class ServerRackStageEngine
             ServerRackRenderCache.FillUnitGradient(dc, new Rect(lidRect.X, lidRect.Y + lidSheenY, lidRect.Width, 80f), cache.LidSheenGradSteps[lidSheenStep]);
         }
 
-        // Lid vent perforations (analytic FillRect quads, zero per-frame PathMask cache misses while sliding)
+        // Lid vent perforations (batched FillRects, single command instead of ~45 individual FillRects)
         var panelH = (float)(_lidDepth - 22.0);
         var dotCy = lidRect.Bottom - panelH - 13.5f;
         var dotLeft = lidRect.X + lidRect.Width * 0.24f + 1.5f;
         var dotRight = lidRect.X + lidRect.Width * 0.76f - 1.5f;
+        Span<Rect> lidDots = stackalloc Rect[128];
+        int lidDotCount = 0;
         for (var dx = dotLeft; dx <= dotRight; dx += 7f)
         {
-            dc.FillRect(new Rect(dx - 1.2f, dotCy - 1.2f, 2.4f, 2.4f), cache.LidVentDotColor);
+            if (lidDotCount == lidDots.Length)
+            {
+                dc.FillRects(lidDots, cache.LidVentDotColor);
+                lidDotCount = 0;
+            }
+            lidDots[lidDotCount++] = new Rect(dx - 1.2f, dotCy - 1.2f, 2.4f, 2.4f);
+        }
+        if (lidDotCount > 0)
+        {
+            dc.FillRects(lidDots[..lidDotCount], cache.LidVentDotColor);
         }
 
         dc.FillRect(new Rect(lidRect.X, lidRect.Y, 1f, lidRect.Height), cache.BevelHiColor);
@@ -1298,8 +1397,7 @@ internal sealed partial class ServerRackStageEngine
             var icy = iconY + 8f;
             dc.Transform(Matrix3x2.CreateRotation((float)((_clock * 360.0 % 360.0) * Math.PI / 180.0), new Vector2(icx, icy)));
         }
-        dc.Translate(topRowRect.X, iconY);
-        dc.Transform(Matrix3x2.CreateScale(iconScale, iconScale));
+        dc.Transform(new Matrix3x2(iconScale, 0f, 0f, iconScale, topRowRect.X, iconY));
         dc.StrokePath(noteGlyph, iconColor, cache.NoteIconStroke);
         dc.Restore();
 
@@ -1387,8 +1485,7 @@ internal sealed partial class ServerRackStageEngine
             var icy = iconY + 7f;
             dc.Transform(Matrix3x2.CreateRotation((float)((_clock * 360.0 % 360.0) * Math.PI / 180.0), new Vector2(icx, icy)));
         }
-        dc.Translate(iconX, iconY);
-        dc.Transform(Matrix3x2.CreateScale(iconScale, iconScale));
+        dc.Transform(new Matrix3x2(iconScale, 0f, 0f, iconScale, iconX, iconY));
         dc.StrokePath(ServerRackRenderCache.CycleGlyph, fg, cache.CycleIconStroke);
         dc.Restore();
 

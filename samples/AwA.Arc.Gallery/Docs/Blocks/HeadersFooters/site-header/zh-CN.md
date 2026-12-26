@@ -12,7 +12,7 @@ summary: "滚动时转为实心背景的粘性网站顶栏，配备平滑滑动�
 - **包含多产品线的官网**：使用 `SiteHeaderVariant.Mega`，带子链接 `Links` 的导航项悬停或点击即可展开双列网格与可选 `SiteHeaderFeature` 特色卡片，普通项则直接作为导航链接。
 - **文档站或开发者门户**：使用 `SiteHeaderVariant.Simple`，呈现扁平的一级链接、滑动悬停胶囊与当前条目底部的强调色下划线。
 - **链接精简的居中胶囊顶栏**：使用 `SiteHeaderVariant.Centered`，通过三栏网格在中央胶囊中以凸起药丸标示当前所在页面。
-- **窄容器或移动端视图**：开启 `CompactLayout` 后，桌面链接行与次要按钮折叠为 `40 × 40` 菜单切换按钮，点击展开可逐组折叠的移动端菜单抽屉。
+- **窄容器或移动端视图**：当容器宽度低于 `CollapseBelow`（默认 `760 px`）或显式设置 `CompactLayout = true` 时，桌面链接行与次要按钮折叠为 `40 × 40` 菜单切换按钮，点击展开浮于页面上方的可折叠菜单抽屉与半透明遮罩。
 
 ## 何时不用
 
@@ -89,7 +89,7 @@ var header = new SiteHeader
 
 ### 窄容器布局
 
-设置 `CompactLayout = true` 后，顶部链接折叠为 `40 × 40` 菜单按钮（`aria-label` 在 `"Open menu"` 与 `"Close menu"` 间切换），展开包含手风琴分组与等宽操作按钮的移动抽屉。
+当容器宽度低于 `CollapseBelow`（默认 `760 px`）时自动切换为窄容器布局，也可设置 `CompactLayout = true` 强制启用：顶部链接折叠为 `40 × 40` 菜单按钮（`aria-label` 在 `"Open menu"` 与 `"Close menu"` 间切换），展开包含手风琴分组与等宽操作按钮的移动抽屉。
 
 <Demo name="Narrow container" />
 
@@ -99,21 +99,21 @@ var header = new SiteHeader
 
 | `SiteHeaderVariant` | 顶栏与菜单形态 |
 | --- | --- |
-| `Mega` | 左侧品牌，带下拉箭头的导航项可展开弹簧高度 Mega 面板与 `236 px` 特色卡片，右侧放置操作按钮。 |
+| `Mega` | 左侧品牌，带下拉箭头的导航项可展开浮于页面上方的弹簧高度 Mega 面板与可选特色卡片，右侧放置操作按钮。 |
 | `Simple` | 左侧品牌，扁平导航链接搭配滑动悬停胶囊与 `2 px` 激活底线，右侧放置操作按钮。 |
 | `Centered` | 三栏网格将链接置于居中药丸胶囊容器内，当前项以凸起白底药丸标示。 |
 
-### 滚动迟滞切换（`UpdateScrollOffset`）
+### 滚动迟滞切换（`IsSticky`、`Scroller` 与 `UpdateScrollOffset`）
 
-在宿主滚动容器回调中调用 `UpdateScrollOffset(scrollY)` 控制透明态与实心态切换：
+当 `IsSticky = true` 时，顶栏会自动吸顶（`sticky top-0`）并监听最近的祖先滚动容器（或通过 `Scroller` 显式指定的 `ScrollController`），也可在自定义滚动宿主中手动调用 `UpdateScrollOffset(scrollY)` 控制透明态与实心态切换：
 
 - 当 `scrollY > ScrollThreshold`（默认 `8.0`）时转为实心态（`IsScrolled == true`，呈现 `bg-background`、底边框及可选 `shadow-resting`）。
 - 仅当 `scrollY <= ScrollThreshold * 0.5` 时才恢复透明态，避免临界位置闪烁；当 Mega 面板或移动端抽屉打开时顶栏同样保持实心。
 
 ### Mega 面板悬停意图与编程控制
 
-- 鼠标悬停带 `Links` 的导航项时经过 `70 ms`（`HoverIntentSeconds`）延迟打开面板；在相邻触发项间移动会以 `36 px` 方向性滑动立即切换内容。
-- 指针离开顶栏与面板后延迟 `180 ms`（`LeaveGraceSeconds`）收起；点击触发按钮则立即切换开合。
+- 鼠标悬停带 `Links` 的导航项时经过 `70 ms` 延迟打开浮层面板（不推开页面正文）；在相邻触发项间移动会以 `36 px` 方向性交叉淡入立即切换内容，来回抖动时从当前位置平滑折返而不闪烁。
+- 指针离开顶栏与面板后延迟 `180 ms` 收起；点击触发按钮立即切换开合，点击面板外部或按 `Escape` 也会关闭。
 - 支持通过 `OpenPanel(value)`、`ClosePanel()`、`ToggleMenu()`、`CloseMenu()` 与 `SetCurrent(value)` 从代码控制，并可读取 `Current`、`OpenItemValue`、`IsMenuOpen` 与 `IsScrolled`。
 
 ### 组合与外壳属性
@@ -142,8 +142,10 @@ var header = new SiteHeader
 | 按键 | 操作 |
 | --- | --- |
 | `Tab` / `Shift+Tab` | 在品牌按钮、导航触发器、操作按钮以及已展开的面板链接或抽屉行之间移动焦点。 |
+| `ArrowLeft` / `ArrowRight` | 在顶级导航触发器之间循环移动焦点；若 Mega 面板已打开，同步切换至对应面板或收起。 |
+| `ArrowDown` / `ArrowUp` / `Home` / `End` | 在导航项上按 `ArrowDown` 打开面板并聚焦首项；在面板内上下跳转，从首项按 `ArrowUp` 收起面板并归还焦点。 |
 | `Enter` / `Space` | 激活聚焦链接或操作按钮，切换 Mega 面板，或在移动抽屉中展开/收起分组。 |
-| `Escape` | 关闭当前打开的 Mega 面板或移动端菜单抽屉（`OnKeyDown` 调用 `ClosePanel()` / `CloseMenu()`）。 |
+| `Escape` | 关闭当前打开的 Mega 面板或移动端菜单抽屉，并将焦点归还触发按钮。 |
 
 ## API 参考
 
@@ -162,9 +164,11 @@ var header = new SiteHeader
 | `SecondaryActionLabel` | `string` | `"Sign in"` | 次要操作按钮文案（宽屏顶栏与移动抽屉均展示）。 |
 | `SecondaryActionHref` | `string?` | `null` | 次要操作按钮的可选目标地址。 |
 | `IsSecondaryActionVisible` | `bool` | `true` | 控制是否显示次要操作按钮。 |
-| `IsSticky` | `bool` | `true` | 标记顶栏粘性吸顶意图，供外层滚动宿主参考。 |
+| `IsSticky` | `bool` | `true` | 使顶栏粘性吸顶（`sticky top-0`）并自动跟随最近滚动容器切换实心背景。 |
+| `Scroller` | `ScrollController?` | `null` | 当滚动容器不是顶栏祖先时，可显式指定要监听的 `ScrollController`。 |
 | `ScrollThreshold` | `double` | `8.0` | 触发实心背景的滚动偏移阈值（px），带 `0.5×` 回落迟滞。 |
-| `CompactLayout` | `bool` | `false` | 将导航栏折叠为汉堡菜单切换按钮及手风琴移动抽屉。 |
+| `CompactLayout` | `bool` | `false` | 无视容器宽度，强制将导航栏折叠为菜单切换按钮及手风琴移动抽屉。 |
+| `CollapseBelow` | `double` | `760.0` | 容器宽度低于该阈值时自动折叠为移动抽屉；设为 `0` 关闭自动折叠。 |
 | `ShowShadowWhenSolid` | `bool` | `true` | 顶栏转为实心状态时是否附加 `shadow-resting` 阴影。 |
 | `MotionLevel` | `ArcMotionLevel?` | `null` | 可选的组件级动效强度覆盖，默认继承 `ArcThemeManager.MotionLevel`。 |
 | `PrimaryCta` | `string?` | `null` | 兼容旧版别名，非空时覆盖 `PrimaryActionLabel`。 |
@@ -197,7 +201,7 @@ var header = new SiteHeader
 | `Title` | `string` | `—` | Mega 面板右侧特色卡片中展示的标题。 |
 | `Description` | `string` | `—` | 特色卡片标题下方的简短介绍文字。 |
 | `Href` | `string?` | `null` | 点击特色卡片时传入 `OnNavigate` 的可选链接地址。 |
-| `ShowFacadeArtwork` | `bool` | `true` | 是否在特色卡片顶部绘制 `126 px` 高的 `SiteArtwork.PaintFacade` 预览图。 |
+| `ShowFacadeArtwork` | `bool` | `true` | 是否在特色卡片顶部绘制 `16:10` 比例的 `SiteArtwork.PaintFacade` 预览图。 |
 
 ### `SiteHeaderItem` (record)
 

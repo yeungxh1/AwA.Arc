@@ -52,6 +52,44 @@ internal sealed class OrbitLogosPainter
     private string? _cachedCenterText;
     private float _cachedCenterSize;
     private TextLayout? _cachedCenterLayout;
+    private readonly Dictionary<Color, SvgRenderOptions> _svgOptions = new();
+    private readonly Dictionary<SvgCacheKey, DisplayList> _svgDisplayLists = new();
+
+    private readonly record struct SvgCacheKey(SvgDocument Doc, int SizeQ, Color Color);
+
+    private SvgRenderOptions GetSvgOptions(Color color)
+    {
+        if (_svgOptions.TryGetValue(color, out var opts))
+        {
+            return opts;
+        }
+        if (_svgOptions.Count >= 64)
+        {
+            _svgOptions.Clear();
+        }
+        opts = new SvgRenderOptions { CurrentColor = color, ClipToViewport = false };
+        _svgOptions[color] = opts;
+        return opts;
+    }
+
+    private void DrawCachedSvg(DrawingContext dc, SvgDocument doc, float left, float top, float side, Color color)
+    {
+        int sizeQ = (int)MathF.Round(side * 4f);
+        var key = new SvgCacheKey(doc, sizeQ, color);
+        if (!_svgDisplayLists.TryGetValue(key, out var list))
+        {
+            if (_svgDisplayLists.Count >= 128)
+            {
+                _svgDisplayLists.Clear();
+            }
+            list = doc.ToDisplayList(new Rect(0f, 0f, side, side), GetSvgOptions(color));
+            _svgDisplayLists[key] = list;
+        }
+        dc.Save();
+        dc.Translate(left, top);
+        dc.DrawDisplayList(list);
+        dc.Restore();
+    }
 
     public void PaintStage(
         DrawingContext dc,
@@ -192,11 +230,7 @@ internal sealed class OrbitLogosPainter
         else
         {
             float markSide = Math.Clamp(discR * 0.50f, 22f, 32f);
-            var dest = new Rect(cx - markSide * 0.5f, cy - markSide * 0.5f, markSide, markSide);
-            OrbitLogosMarks.DefaultCenterMark.Draw(
-                dc,
-                dest,
-                new SvgRenderOptions { CurrentColor = tokens.Accent, ClipToViewport = false });
+            DrawCachedSvg(dc, OrbitLogosMarks.DefaultCenterMark, cx - markSide * 0.5f, cy - markSide * 0.5f, markSide, tokens.Accent);
         }
     }
 
@@ -271,8 +305,7 @@ internal sealed class OrbitLogosPainter
         Color markColor = ArcSpecialParts.WithAlpha(markBaseColor, markBaseColor.A * opacity);
         if (markDoc is not null)
         {
-            var markRect = new Rect(px - markSide * 0.5f, py - markSide * 0.5f, markSide, markSide);
-            markDoc.Draw(dc, markRect, new SvgRenderOptions { CurrentColor = markColor, ClipToViewport = false });
+            DrawCachedSvg(dc, markDoc, px - markSide * 0.5f, py - markSide * 0.5f, markSide, markColor);
         }
         else if (textEngine is not null)
         {

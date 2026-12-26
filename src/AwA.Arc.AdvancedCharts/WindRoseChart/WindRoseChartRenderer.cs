@@ -69,13 +69,32 @@ internal sealed class WindRoseChartRenderer
 
     private SegmentKey[] _segmentKeys = [];
     private VectorPath?[] _segments = [];
+    private bool _segmentsAreShared;
     private SegmentKey _envelopeKey;
     private VectorPath? _envelope;
+    private bool _envelopeIsShared;
+    private List<PathBuilder>? _framePaths;
+    private int _framePathCursor;
 
     private (float Cx, float Cy, double Radius, double Hole, double Maximum, double Step) _gridKey;
     private readonly List<VectorPath> _innerRingPaths = new();
     private VectorPath? _outerRingPath;
     private VectorPath? _holeRingPath;
+
+    private PathBuilder RentFramePath()
+    {
+        var paths = _framePaths ??= new List<PathBuilder>();
+        if (_framePathCursor < paths.Count)
+        {
+            var pb = paths[_framePathCursor++];
+            pb.Clear();
+            return pb;
+        }
+        var created = new PathBuilder();
+        paths.Add(created);
+        _framePathCursor++;
+        return created;
+    }
 
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<(string Text, float FontSize, FontWeight Weight, bool Tabular, float MaxWidth), TextLayout> _textCache = new();
@@ -114,6 +133,7 @@ internal sealed class WindRoseChartRenderer
         public required double SegmentCorner { get; init; }
         public required ReadOnlyMemory<double> SpringValues { get; init; }
         public required double AnimatedMaximum { get; init; }
+        public bool IsMorphing { get; init; }
         public required double RevealFade { get; init; }
         public required double Dim { get; init; }
         public required double BinDim { get; init; }
@@ -374,6 +394,7 @@ internal sealed class WindRoseChartRenderer
         }
 
         double maximum = Math.Max(1e-9, state.AnimatedMaximum);
+        _framePathCursor = 0;
         PaintGrid(dc, in state, maximum);
         PaintPetals(dc, in state, maximum);
         PaintCenter(dc, textEngine, in state);
@@ -426,6 +447,7 @@ internal sealed class WindRoseChartRenderer
         {
             _gridKey = gridKey;
             _innerRingPaths.Clear();
+            var pb = new PathBuilder();
             if (step > 0.0)
             {
                 for (int k = 1; k <= 50; k++)
@@ -436,19 +458,19 @@ internal sealed class WindRoseChartRenderer
                     {
                         break;
                     }
-                    var pb = new PathBuilder();
+                    pb.Clear();
                     pb.AddCircle(center, (float)r);
                     _innerRingPaths.Add(pb.ToPath());
                 }
             }
-            var outerPb = new PathBuilder();
-            outerPb.AddCircle(center, (float)radius);
-            _outerRingPath = outerPb.ToPath();
+            pb.Clear();
+            pb.AddCircle(center, (float)radius);
+            _outerRingPath = pb.ToPath();
             if (hole > 1.0)
             {
-                var holePb = new PathBuilder();
-                holePb.AddCircle(center, (float)hole);
-                _holeRingPath = holePb.ToPath();
+                pb.Clear();
+                pb.AddCircle(center, (float)hole);
+                _holeRingPath = pb.ToPath();
             }
             else
             {
@@ -509,6 +531,17 @@ internal sealed class WindRoseChartRenderer
         double dim = Math.Clamp(state.Dim, 0.0, 1.0);
         double binDim = Math.Clamp(state.BinDim, 0.0, 1.0);
 
+        bool morphing = state.IsMorphing;
+        if (!morphing && _segmentsAreShared)
+        {
+            Array.Clear(_segments);
+            _segmentsAreShared = false;
+        }
+        else if (morphing)
+        {
+            _segmentsAreShared = true;
+        }
+
         for (int s = 0; s < count; s++)
         {
             double cTurn = CenterTurn(s, count, state.StartAngle, state.Direction);
@@ -531,7 +564,7 @@ internal sealed class WindRoseChartRenderer
                     continue;
                 }
 
-                var path = EnsureSegmentPath(at, center, inner, outer, t0, t1, corner);
+                var path = EnsureSegmentPath(at, center, inner, outer, t0, t1, corner, morphing);
                 if (path is null) continue;
 
                 double alpha = sectorAlpha * (highlight < 0 || highlight == k ? 1.0 : 1.0 - 0.65 * binDim);
@@ -548,10 +581,19 @@ internal sealed class WindRoseChartRenderer
             double cTurn = CenterTurn(selection, count, state.StartAngle, state.Direction);
             double outer = Math.Max(hole + 1.0, RadiusOf(top, maximum, hole, radius));
             var key = new SegmentKey(center.X, center.Y, hole, outer, cTurn - half, cTurn + half, corner);
-            if (_envelope is null || _envelopeKey != key)
+            if (_envelope is null || _envelopeKey != key || (_envelopeIsShared && !morphing))
             {
                 _envelopeKey = key;
-                _envelope = BuildSectorPath(center, key.Outer, Math.Max(0.5, key.Inner), key.T0, key.T1, 0.0, corner);
+                _envelopeIsShared = morphing;
+                if (morphing)
+                {
+                    var pb = RentFramePath();
+                    _envelope = BuildSectorPathInto(pb, center, key.Outer, Math.Max(0.5, key.Inner), key.T0, key.T1, 0.0, corner, shared: true);
+                }
+                else
+                {
+                    _envelope = BuildSectorPath(center, key.Outer, Math.Max(0.5, key.Inner), key.T0, key.T1, 0.0, corner);
+                }
             }
             if (_envelope is not null)
             {
@@ -570,8 +612,15 @@ internal sealed class WindRoseChartRenderer
         }
     }
 
-    private VectorPath? EnsureSegmentPath(int at, Point center, double inner, double outer, double t0, double t1, double corner)
+    private VectorPath? EnsureSegmentPath(int at, Point center, double inner, double outer, double t0, double t1, double corner, bool morphing)
     {
+        if (morphing)
+        {
+            var pb = RentFramePath();
+            var path = BuildSectorPathInto(pb, center, outer, Math.Max(0.5, inner), t0, t1, 0.0, corner, shared: true);
+            _segments[at] = path;
+            return path;
+        }
         var key = new SegmentKey(center.X, center.Y, inner, outer, t0, t1, corner);
         if (_segmentKeys[at] != key || _segments[at] is null)
         {
@@ -602,10 +651,10 @@ internal sealed class WindRoseChartRenderer
 
         if (showLabel)
         {
-            calmLabel.Paint(dc, new Point((float)(layout.Center.X - calmLabel.Width * 0.5), (float)top), new Paint(tokens.TextSecondary));
+            calmLabel.PaintDirect(dc, new Point((float)(layout.Center.X - calmLabel.Width * 0.5), (float)top), new Paint(tokens.TextSecondary));
             top += calmLabel.Height;
         }
-        calmValue.Paint(dc, new Point((float)(layout.Center.X - calmValue.Width * 0.5), (float)top), new Paint(tokens.Foreground));
+        calmValue.PaintDirect(dc, new Point((float)(layout.Center.X - calmValue.Width * 0.5), (float)top), new Paint(tokens.Foreground));
     }
 
     private void PaintRingLabels(DrawingContext dc, TextEngine? textEngine, in PaintState state, double maximum)
@@ -643,7 +692,7 @@ internal sealed class WindRoseChartRenderer
             double cy = layout.Center.Y + uy * r;
             var box = new Rect((float)(cx - run.Width * 0.5 - 3.0), (float)(cy - run.Height * 0.5), run.Width + 6f, run.Height);
             dc.FillRoundRect(new RoundRect(box, box.Height * 0.5f), pillFill);
-            run.Paint(dc, new Point((float)(cx - run.Width * 0.5), (float)(cy - run.Height * 0.5)), textPaint);
+            run.PaintDirect(dc, new Point((float)(cx - run.Width * 0.5), (float)(cy - run.Height * 0.5)), textPaint);
         }
     }
 
@@ -663,7 +712,7 @@ internal sealed class WindRoseChartRenderer
         {
             if (i % step != 0 && i != active) continue;
             var run = GetLayout(textEngine, state.Labels[i], xs, i == active ? FontWeight.Medium : FontWeight.Normal, tabular: false, float.PositiveInfinity);
-            run.Paint(dc, layout.LabelOrigins[i], i == active ? activePaint : restPaint);
+            run.PaintDirect(dc, layout.LabelOrigins[i], i == active ? activePaint : restPaint);
         }
     }
 
@@ -764,6 +813,18 @@ internal sealed class WindRoseChartRenderer
         double t1,
         double gap,
         double corner)
+        => BuildSectorPathInto(new PathBuilder(), c, outer, inner, t0, t1, gap, corner, shared: false);
+
+    private static VectorPath? BuildSectorPathInto(
+        PathBuilder pb,
+        Point c,
+        double outer,
+        double inner,
+        double t0,
+        double t1,
+        double gap,
+        double corner,
+        bool shared)
     {
         double turns = t1 - t0;
         if (turns <= 1e-6 || outer <= 0.5 || outer <= inner + 0.1)
@@ -774,7 +835,6 @@ internal sealed class WindRoseChartRenderer
         Point At(double radius, double angle)
             => new((float)(c.X + radius * Math.Cos(angle)), (float)(c.Y + radius * Math.Sin(angle)));
 
-        var pb = new PathBuilder();
         if (turns >= 1.0 - 1e-6)
         {
             pb.AddCircle(c, (float)outer);
@@ -785,7 +845,7 @@ internal sealed class WindRoseChartRenderer
                 pb.AddArc(c, (float)inner, (float)inner, (float)(Math.PI * 0.5), (float)(-Math.PI), connect: true);
                 pb.Close();
             }
-            return pb.ToPath();
+            return shared ? pb.ToPathShared() : pb.ToPath();
         }
 
         double p = Math.Min(gap * 0.5, (1.0 - turns) * Tau * outer * 0.5);
@@ -870,7 +930,7 @@ internal sealed class WindRoseChartRenderer
         }
 
         pb.Close();
-        return pb.ToPath();
+        return shared ? pb.ToPathShared() : pb.ToPath();
     }
 
     private static void AddFilletArc(PathBuilder pb, Point filletCenter, double radius, Point from, Point to, bool clockwise)

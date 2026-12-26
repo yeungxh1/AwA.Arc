@@ -42,12 +42,67 @@ public sealed partial class ChoroplethExplorer : Component
         new("adoption", "Adoption"),
     ];
 
+    private static readonly Stroke s_topHoverStroke = new(2.4f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_topRestStroke = new(1.5f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_subHoverStroke = new(2.2f);
+    private static readonly Stroke s_subRestStroke = new(1.4f);
+
+    private const string OverlayHoverClass = "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-pill px-1.5 py-0.5 text-[10px] font-semibold bg-foreground text-background";
+    private const string OverlayRestClass = "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-pill px-1.5 py-0.5 text-[10px] font-semibold bg-surface/85 text-foreground";
+    private const string RankRowHoverClass = "arc-analytics-surface flex flex-col gap-1.5 rounded-control border px-3 py-2 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring border-accent bg-accent-subtle/40";
+    private const string RankRowRestClass = "arc-analytics-surface flex flex-col gap-1.5 rounded-control border px-3 py-2 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring border-border bg-surface hover:bg-surface-muted";
+
     private readonly State<string> _country = new("us");
     private readonly State<string> _metric = new("revenue");
     private readonly State<string?> _drillRegion = new((string?)null);
-    private readonly State<string?> _hoveredCode = new((string?)null);
     private readonly State<string> _announcement = new("");
     private readonly Ref<Element> _mapRef = new();
+
+    private string? _hoveredCode;
+    private Dictionary<string, State<bool>>? _hoverStates;
+    private PathBuilder? _mapPb;
+    private VectorPath[]? _cachedTopPaths;
+    private IReadOnlyList<ChoroplethRegion>? _cachedTopPathRegions;
+    private float _cachedTopPathLeft;
+    private float _cachedTopPathTop;
+    private float _cachedTopPathW;
+    private float _cachedTopPathH;
+
+    private Action<DrawingSurfacePaintContext>? _paintMapDelegate;
+    private IReadOnlyList<ChoroplethRegion> _paintRegions = UsRegions;
+    private ChoroplethRegion? _paintActiveRegion;
+    private string _paintMetric = "revenue";
+    private double _paintMinVal;
+    private double _paintMaxVal = 1;
+    private Color _paintBaseAccent;
+    private Color _paintSurfaceBg;
+    private Color _paintSurfaceColor;
+    private Color _paintBorderColor;
+    private Color _paintHighlightBorder;
+
+    private State<bool> GetHoverState(string code)
+    {
+        var map = _hoverStates ??= new Dictionary<string, State<bool>>(StringComparer.Ordinal);
+        if (!map.TryGetValue(code, out var st))
+        {
+            st = new State<bool>(string.Equals(_hoveredCode, code, StringComparison.Ordinal));
+            map[code] = st;
+        }
+        return st;
+    }
+
+    private void SetHoveredCode(string? code)
+    {
+        string? prev = _hoveredCode;
+        if (string.Equals(prev, code, StringComparison.Ordinal)) return;
+        _hoveredCode = code;
+        if (_hoverStates is not null)
+        {
+            if (prev is not null && _hoverStates.TryGetValue(prev, out var prevState)) prevState.Value = false;
+            if (code is not null && _hoverStates.TryGetValue(code, out var nextState)) nextState.Value = true;
+        }
+        (_mapRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
 
     public string Title { get; set; } = "Regional market choropleth";
     public string Subtitle { get; set; } = "Quantile-shaded regions linked to a live rank list. Click any region to drill into sub-regions.";
@@ -60,7 +115,6 @@ public sealed partial class ChoroplethExplorer : Component
         string country = _country.Value;
         string metric = _metric.Value;
         string? drillCode = _drillRegion.Value;
-        string? hoveredCode = _hoveredCode.Value;
 
         var regions = GetRegions(country);
         var activeRegion = drillCode is not null
@@ -97,7 +151,7 @@ public sealed partial class ChoroplethExplorer : Component
                     {
                         _country.Value = v;
                         _drillRegion.Value = null;
-                        _hoveredCode.Value = null;
+                        SetHoveredCode(null);
                         _announcement.Value = "Switched map to " + (v == "eu" ? "Europe" : "United States");
                     },
                 },
@@ -115,39 +169,32 @@ public sealed partial class ChoroplethExplorer : Component
             ],
         };
 
-        // Map PaintSurface
+        // Map PaintSurface (hover updates via InvalidatePaint + BindClass with ZERO ChoroplethExplorer rebuilds!)
         const float mapW = 500f;
         const float mapH = 300f;
-        Color surfaceBg = tokens.SurfaceMuted;
-        Color borderColor = tokens.Surface;
-        Color highlightBorder = tokens.Foreground;
+        _paintRegions = regions;
+        _paintActiveRegion = activeRegion;
+        _paintMetric = metric;
+        _paintMinVal = minVal;
+        _paintMaxVal = maxVal;
+        _paintBaseAccent = baseAccent;
+        _paintSurfaceBg = tokens.SurfaceMuted;
+        _paintSurfaceColor = tokens.Surface;
+        _paintBorderColor = tokens.Surface;
+        _paintHighlightBorder = tokens.Foreground;
+        _paintMapDelegate ??= PaintMapSurface;
 
-        var surface = new DrawingSurface(ctx =>
-        {
-            var dc = ctx.DrawingContext;
-            var bounds = ctx.ContentBox;
-            if (bounds.Width <= 8f || bounds.Height <= 8f) return;
-            dc.FillRoundRect(new RoundRect(bounds, 12f), surfaceBg);
-
-            if (activeRegion is not null)
-            {
-                DrawSubRegionsMap(dc, bounds, activeRegion, metric, minVal, maxVal, baseAccent, tokens.Surface, borderColor, highlightBorder, hoveredCode);
-            }
-            else
-            {
-                DrawTopLevelMap(dc, bounds, regions, metric, minVal, maxVal, baseAccent, tokens.Surface, borderColor, highlightBorder, hoveredCode);
-            }
-        })
+        var surface = new DrawingSurface(_paintMapDelegate)
         {
             Ref = _mapRef,
             Width = mapW,
             Height = mapH,
-            PaintVersion = HashCode.Combine(country, metric, activeRegion?.Code, hoveredCode),
+            PaintVersion = HashCode.Combine(country, metric, activeRegion?.Code, tokens.IsDark),
             ClipToBounds = true,
             Style = "width: 100%; height: 300px;",
             Class = "block cursor-pointer rounded-panel select-none",
             OnPointerMove = e => HandleMapPointer(e, regions, activeRegion, click: false),
-            OnPointerLeave = _ => _hoveredCode.Value = null,
+            OnPointerLeave = _ => SetHoveredCode(null),
             OnClick = e => HandleMapPointer(e, regions, activeRegion, click: true),
         };
 
@@ -176,7 +223,7 @@ public sealed partial class ChoroplethExplorer : Component
             mapHeaderChildren.Add(BlockParts.PillButton("← All " + (country == "eu" ? "Europe" : "US") + " regions", false, () =>
             {
                 _drillRegion.Value = null;
-                _hoveredCode.Value = null;
+                SetHoveredCode(null);
                 _announcement.Value = "Returned to overview map.";
             }));
             mapHeaderChildren.Add(new Badge
@@ -197,13 +244,11 @@ public sealed partial class ChoroplethExplorer : Component
             for (int i = 0; i < regions.Count; i++)
             {
                 var r = regions[i];
+                var hoverState = GetHoverState(r.Code);
                 var centroid = ComputeCentroid(r.Polygon);
-                bool isHover = string.Equals(hoveredCode, r.Code, StringComparison.Ordinal);
                 overlayLabels.Add(new Div
                 {
-                    Class = BlockParts.Cn(
-                        "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-pill px-1.5 py-0.5 text-[10px] font-semibold",
-                        isHover ? "bg-foreground text-background" : "bg-surface/85 text-foreground"),
+                    BindClass = () => hoverState.Value ? OverlayHoverClass : OverlayRestClass,
                     Style = string.Format(
                         CultureInfo.InvariantCulture,
                         "left: {0:0.##}%; top: {1:0.##}%;",
@@ -268,21 +313,20 @@ public sealed partial class ChoroplethExplorer : Component
             for (int i = 0; i < sorted.Length; i++)
             {
                 var r = sorted[i];
+                string code = r.Code;
+                var hoverState = GetHoverState(code);
                 double val = SelectMetric(r.RevenueK, r.GrowthPct, r.AdoptionPct, metric);
                 double frac = Math.Clamp((val - minVal) / (maxVal - minVal), 0.08, 1.0);
-                bool active = string.Equals(hoveredCode, r.Code, StringComparison.Ordinal);
 
                 var rowBtn = new UIButton
                 {
-                    Class = BlockParts.Cn(
-                        "arc-analytics-surface flex flex-col gap-1.5 rounded-control border px-3 py-2 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                        active ? "border-accent bg-accent-subtle/40" : "border-border bg-surface hover:bg-surface-muted"),
-                    OnPointerEnter = _ => _hoveredCode.Value = r.Code,
-                    OnPointerLeave = _ => _hoveredCode.Value = null,
+                    BindClass = () => hoverState.Value ? RankRowHoverClass : RankRowRestClass,
+                    OnPointerEnter = _ => SetHoveredCode(code),
+                    OnPointerLeave = _ => SetHoveredCode(null),
                     OnClick = _ =>
                     {
                         _drillRegion.Value = r.Code;
-                        _hoveredCode.Value = null;
+                        SetHoveredCode(null);
                         _announcement.Value = "Drilled into " + r.Name;
                     },
                     Children =
@@ -319,18 +363,17 @@ public sealed partial class ChoroplethExplorer : Component
             for (int i = 0; i < sortedSubs.Length; i++)
             {
                 var sub = sortedSubs[i];
+                string code = sub.Code;
+                var hoverState = GetHoverState(code);
                 double val = SelectMetric(sub.RevenueK, sub.GrowthPct, sub.AdoptionPct, metric);
                 double frac = Math.Clamp((val - minVal) / (maxVal - minVal), 0.1, 1.0);
-                bool active = string.Equals(hoveredCode, sub.Code, StringComparison.Ordinal);
 
                 var rowBtn = new UIButton
                 {
-                    Class = BlockParts.Cn(
-                        "arc-analytics-surface flex flex-col gap-1.5 rounded-control border px-3 py-2 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                        active ? "border-accent bg-accent-subtle/40" : "border-border bg-surface hover:bg-surface-muted"),
-                    OnPointerEnter = _ => _hoveredCode.Value = sub.Code,
-                    OnPointerLeave = _ => _hoveredCode.Value = null,
-                    OnClick = _ => _hoveredCode.Value = sub.Code,
+                    BindClass = () => hoverState.Value ? RankRowHoverClass : RankRowRestClass,
+                    OnPointerEnter = _ => SetHoveredCode(code),
+                    OnPointerLeave = _ => SetHoveredCode(null),
+                    OnClick = _ => SetHoveredCode(code),
                     Children =
                     [
                         new Div
@@ -391,6 +434,24 @@ public sealed partial class ChoroplethExplorer : Component
             ]);
     }
 
+    private void PaintMapSurface(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var bounds = ctx.ContentBox;
+        if (bounds.Width <= 8f || bounds.Height <= 8f) return;
+        dc.FillRoundRect(new RoundRect(bounds, 12f), _paintSurfaceBg);
+        string? hoveredCode = _hoveredCode;
+
+        if (_paintActiveRegion is not null)
+        {
+            DrawSubRegionsMap(dc, bounds, _paintActiveRegion, _paintMetric, _paintMinVal, _paintMaxVal, _paintBaseAccent, _paintSurfaceColor, _paintBorderColor, _paintHighlightBorder, hoveredCode);
+        }
+        else
+        {
+            DrawTopLevelMap(dc, bounds, _paintRegions, _paintMetric, _paintMinVal, _paintMaxVal, _paintBaseAccent, _paintSurfaceColor, _paintBorderColor, _paintHighlightBorder, hoveredCode);
+        }
+    }
+
     private void HandleMapPointer(PointerEvent e, IReadOnlyList<ChoroplethRegion> regions, ChoroplethRegion? activeRegion, bool click)
     {
         var el = _mapRef.Current;
@@ -411,7 +472,7 @@ public sealed partial class ChoroplethExplorer : Component
             int idx = r * cols + c;
             if (idx >= 0 && idx < count)
             {
-                _hoveredCode.Value = activeRegion.SubRegions[idx].Code;
+                SetHoveredCode(activeRegion.SubRegions[idx].Code);
             }
             return;
         }
@@ -434,20 +495,20 @@ public sealed partial class ChoroplethExplorer : Component
             }
         }
 
-        _hoveredCode.Value = hit;
+        SetHoveredCode(hit);
         if (click && hit is not null)
         {
             var chosen = regions.FirstOrDefault(r => string.Equals(r.Code, hit, StringComparison.Ordinal));
             if (chosen is not null)
             {
                 _drillRegion.Value = chosen.Code;
-                _hoveredCode.Value = null;
+                SetHoveredCode(null);
                 _announcement.Value = "Drilled into " + chosen.Name;
             }
         }
     }
 
-    private static void DrawTopLevelMap(
+    private void DrawTopLevelMap(
         DrawingContext dc,
         Rect bounds,
         IReadOnlyList<ChoroplethRegion> regions,
@@ -460,6 +521,37 @@ public sealed partial class ChoroplethExplorer : Component
         Color highlightBorder,
         string? hoveredCode)
     {
+        if (_cachedTopPaths is null
+            || !ReferenceEquals(_cachedTopPathRegions, regions)
+            || _cachedTopPathLeft != bounds.Left
+            || _cachedTopPathTop != bounds.Top
+            || _cachedTopPathW != bounds.Width
+            || _cachedTopPathH != bounds.Height)
+        {
+            var pb = _mapPb ??= new PathBuilder();
+            var paths = new VectorPath[regions.Count];
+            for (int i = 0; i < regions.Count; i++)
+            {
+                var poly = regions[i].Polygon;
+                pb.Clear();
+                for (int p = 0; p < poly.Count; p++)
+                {
+                    float px = bounds.Left + poly[p].X * bounds.Width;
+                    float py = bounds.Top + poly[p].Y * bounds.Height;
+                    if (p == 0) pb.MoveTo(px, py);
+                    else pb.LineTo(px, py);
+                }
+                pb.Close();
+                paths[i] = pb.ToPath();
+            }
+            _cachedTopPaths = paths;
+            _cachedTopPathRegions = regions;
+            _cachedTopPathLeft = bounds.Left;
+            _cachedTopPathTop = bounds.Top;
+            _cachedTopPathW = bounds.Width;
+            _cachedTopPathH = bounds.Height;
+        }
+
         for (int i = 0; i < regions.Count; i++)
         {
             var r = regions[i];
@@ -468,18 +560,9 @@ public sealed partial class ChoroplethExplorer : Component
             var fill = ArcColor.LerpOklab(surfaceColor, baseAccent, 0.18 + q * 0.78);
             bool isHover = string.Equals(hoveredCode, r.Code, StringComparison.Ordinal);
 
-            var pb = new PathBuilder();
-            for (int p = 0; p < r.Polygon.Count; p++)
-            {
-                float px = bounds.Left + r.Polygon[p].X * bounds.Width;
-                float py = bounds.Top + r.Polygon[p].Y * bounds.Height;
-                if (p == 0) pb.MoveTo(px, py);
-                else pb.LineTo(px, py);
-            }
-            pb.Close();
-            var path = pb.ToPath();
+            var path = _cachedTopPaths[i];
             dc.FillPath(path, fill);
-            dc.StrokePath(path, isHover ? highlightBorder : borderColor, new Stroke(isHover ? 2.4f : 1.5f, StrokeCap.Round, StrokeJoin.Round));
+            dc.StrokePath(path, isHover ? highlightBorder : borderColor, isHover ? s_topHoverStroke : s_topRestStroke);
         }
     }
 
@@ -522,7 +605,7 @@ public sealed partial class ChoroplethExplorer : Component
                 MathF.Max(12f, cellH - gap));
             var rr = new RoundRect(rect, 10f);
             dc.FillRoundRect(rr, fill);
-            dc.StrokeRoundRect(rr, isHover ? highlightBorder : borderColor, new Stroke(isHover ? 2.2f : 1.4f));
+            dc.StrokeRoundRect(rr, isHover ? highlightBorder : borderColor, isHover ? s_subHoverStroke : s_subRestStroke);
         }
     }
 

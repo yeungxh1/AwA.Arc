@@ -122,12 +122,55 @@ internal sealed class AgentLoopPainter
     private static readonly Stroke s_dashedStroke = new(1f, StrokeCap.Butt, StrokeJoin.Miter, 4f, s_placeholderDash);
     private static readonly Stroke s_spinnerStroke = new(1.75f, StrokeCap.Round, StrokeJoin.Round);
     private static readonly Stroke s_spinnerTrackStroke = new(1.5f);
+    private static readonly Stroke s_cometStroke3 = new(3f, StrokeCap.Round);
+    private static readonly Stroke s_cometStroke6 = new(6f, StrokeCap.Round);
 
     private readonly AgentLoopTextCache _text = new();
+    private readonly record struct IconKey(SvgDocument Doc, Color Color, int SizeTenths);
+    private readonly Dictionary<IconKey, DisplayList> _iconCache = new(32);
+
+    private AgentLoopLabels? _cachedLoopCounterLabels;
+    private int _cachedLoopCounterNum = -1;
+    private string _cachedLoopCurNum = "";
+    private string _cachedLoopPrefix = "";
+    private string _cachedLoopSuffix = "";
+    private int _cachedPrevLoopNum = -1;
+    private string _cachedPrevLoopStr = "";
+
+    private AgentLoopGeometry? _cachedGeometry;
+    private double _geomRingWidth = -1;
+    private double _geomActNatW = -1;
+    private double _geomVerifyNatW = -1;
+
+    private long _cachedContextTokInt = long.MinValue;
+    private AgentLoopLabels? _cachedContextTokLabels;
+    private string _cachedContextTokStr = "";
+    private readonly Dictionary<long, string> _blockTokStrings = new(16);
+    private AgentLoopLabels? _blockTokLabels;
+
     private VectorPath? _cachedChevrons;
     private double _chevronRadius = -1;
     private double _chevronLowerAngle = -1;
     private Point _chevronCenter;
+
+    private void DrawIconCached(DrawingContext dc, SvgDocument doc, Rect rect, Color color)
+    {
+        if (color.A <= 0f || rect.Width <= 0.5f || rect.Height <= 0.5f) return;
+        int sizeTenths = (int)MathF.Round(rect.Width * 10f);
+        var key = new IconKey(doc, color, sizeTenths);
+        if (!_iconCache.TryGetValue(key, out var list))
+        {
+            if (_iconCache.Count > 128) _iconCache.Clear();
+            list = doc.ToDisplayList(
+                new Rect(0f, 0f, rect.Width, rect.Height),
+                new SvgRenderOptions { CurrentColor = color, ClipToViewport = false });
+            _iconCache[key] = list;
+        }
+        dc.Save();
+        dc.Translate(rect.X, rect.Y);
+        dc.DrawDisplayList(list);
+        dc.Restore();
+    }
 
     public AgentLoopGeometry? LastGeometry { get; private set; }
     public AgentLoopArrangement LastArrangement { get; private set; }
@@ -200,7 +243,7 @@ internal sealed class AgentLoopPainter
         }
         else if (icon is not null)
         {
-            icon.Draw(dc, iconRect, new SvgRenderOptions { CurrentColor = toneColor, ClipToViewport = false });
+            DrawIconCached(dc, icon, iconRect, toneColor);
         }
 
         var textPos = new Point(startX + iconSize + gap, cy - labelLayout.Height * 0.5f);
@@ -243,7 +286,21 @@ internal sealed class AgentLoopPainter
 
         double actNatW = MeasureStationNaturalWidth(textEngine, labels.Act, compact);
         double verifyNatW = MeasureStationNaturalWidth(textEngine, labels.Verify, compact);
-        var geometry = AgentLoopGeometry.Solve(ringWidth, actNatW, verifyNatW);
+        AgentLoopGeometry geometry;
+        if (_cachedGeometry is not null
+            && Math.Abs(_geomRingWidth - ringWidth) < 0.01
+            && Math.Abs(_geomActNatW - actNatW) < 0.01
+            && Math.Abs(_geomVerifyNatW - verifyNatW) < 0.01)
+        {
+            geometry = _cachedGeometry;
+        }
+        else
+        {
+            _geomRingWidth = ringWidth;
+            _geomActNatW = actNatW;
+            _geomVerifyNatW = verifyNatW;
+            geometry = _cachedGeometry = AgentLoopGeometry.Solve(ringWidth, actNatW, verifyNatW);
+        }
 
         int slots = Math.Max(1, run.Count);
         int rows = AgentLoopGeometry.ContextRows(slots, arrangement);
@@ -393,8 +450,7 @@ internal sealed class AgentLoopPainter
             }
             else
             {
-                var donePath = BuildClockArcPath(cx, cy, r, 0.0, 360.0 * done, 72);
-                dc.StrokePath(donePath, doneCol, s_trackStroke);
+                DrawClockArc(dc, cx, cy, r, 0.0, 360.0 * done, 72, doneCol, s_trackStroke);
             }
         }
 
@@ -414,14 +470,14 @@ internal sealed class AgentLoopPainter
                 double a0 = tailAngle + sweep * f0;
                 double segSweep = sweep / segments;
                 // Slight overlap (0.4 deg) prevents hairline seams between round segments
-                var segPath = BuildClockArcPath(cx, cy, r, a0, segSweep + (s < segments - 1 ? 0.35 : 0.0), 6);
+                double overlapSweep = segSweep + (s < segments - 1 ? 0.35 : 0.0);
                 double fMid = (f0 + f1) * 0.5;
                 float segAlpha = (float)(0.70 * fMid * headAlpha);
                 if (tokens.IsDark && segAlpha > 0.02f)
                 {
-                    dc.StrokePath(segPath, ArcSpecialParts.WithAlpha(accent, segAlpha * 0.22f), new Stroke(6f, StrokeCap.Round));
+                    DrawClockArc(dc, cx, cy, r, a0, overlapSweep, 6, ArcSpecialParts.WithAlpha(accent, segAlpha * 0.22f), s_cometStroke6);
                 }
-                dc.StrokePath(segPath, ArcSpecialParts.WithAlpha(accent, segAlpha), new Stroke(3f, StrokeCap.Round));
+                DrawClockArc(dc, cx, cy, r, a0, overlapSweep, 6, ArcSpecialParts.WithAlpha(accent, segAlpha), s_cometStroke3);
             }
         }
 
@@ -537,20 +593,17 @@ internal sealed class AgentLoopPainter
         _cachedChevrons = pb.ToPath();
     }
 
-    private static VectorPath BuildClockArcPath(float cx, float cy, float radius, double startDeg, double sweepDeg, int maxSegments)
+    private static void DrawClockArc(DrawingContext dc, float cx, float cy, float radius, double startDeg, double sweepDeg, int maxSegments, Color color, Stroke stroke)
     {
         int steps = Math.Max(4, (int)Math.Ceiling(Math.Abs(sweepDeg) / 360.0 * maxSegments));
-        var pb = new PathBuilder();
+        Span<Point> pts = stackalloc Point[steps + 1];
         for (int i = 0; i <= steps; i++)
         {
             double deg = startDeg + sweepDeg * (i / (double)steps);
             double rad = deg * Math.PI / 180.0;
-            float x = cx + (float)(radius * Math.Sin(rad));
-            float y = cy - (float)(radius * Math.Cos(rad));
-            if (i == 0) pb.MoveTo(x, y);
-            else pb.LineTo(x, y);
+            pts[i] = new Point(cx + (float)(radius * Math.Sin(rad)), cy - (float)(radius * Math.Cos(rad)));
         }
-        return pb.ToPath();
+        dc.DrawPolyline(pts, new Paint(color), stroke);
     }
 
     private void PaintStationLabels(
@@ -640,7 +693,7 @@ internal sealed class AgentLoopPainter
         if (!geometry.IsCompact)
         {
             float iconX = iconAfter ? x + totalW - 14f : x;
-            icon.Draw(dc, new Rect(iconX, iconTop, 14f, 14f), new SvgRenderOptions { CurrentColor = iconColor, ClipToViewport = false });
+            DrawIconCached(dc, icon, new Rect(iconX, iconTop, 14f, 14f), iconColor);
         }
 
         bool isActiveNow = scene[station] == AgentLoopNodeState.Active;
@@ -685,7 +738,7 @@ internal sealed class AgentLoopPainter
             var markDoc = model!.Mark ?? ArcIcons.Sparkles;
             Color markColor = model.MarkColor ?? tokens.Series1;
             var markRect = new Rect(cx - markSize * 0.5f, y + (markRow - markSize) * 0.5f, markSize, markSize);
-            markDoc.Draw(dc, markRect, new SvgRenderOptions { CurrentColor = markColor, ClipToViewport = false });
+            DrawIconCached(dc, markDoc, markRect, markColor);
             y += markRow + 2f;
 
             var nameLayout = _text.GetTrimmed(textEngine, model.Name, nameSize, maxNameW, FontWeight.Medium);
@@ -744,16 +797,25 @@ internal sealed class AgentLoopPainter
             float sx = cx - totalW * 0.5f;
             var iconDoc = stopped ? AgentLoopIcons.CircleStop : ArcIcons.CircleCheck;
             Color iconCol = stopped ? tokens.Warning : tokens.Success;
-            iconDoc.Draw(dc, new Rect(sx, cy - iconSize * 0.5f, iconSize, iconSize), new SvgRenderOptions { CurrentColor = iconCol, ClipToViewport = false });
+            DrawIconCached(dc, iconDoc, new Rect(sx, cy - iconSize * 0.5f, iconSize, iconSize), iconCol);
             layout.Paint(dc, new Point(sx + iconSize + gap, cy - layout.Height * 0.5f), new Paint(tokens.TextMuted));
         }
         else if (kind == "counter" && visual.CurrentLoopNumber > 0)
         {
-            string formatted = labels.LoopCounter(visual.CurrentLoopNumber);
-            string curNum = visual.CurrentLoopNumber.ToString(CultureInfo.InvariantCulture);
-            int at = formatted.IndexOf(curNum, StringComparison.Ordinal);
-            string prefix = at >= 0 ? formatted[..at] : formatted + " ";
-            string suffix = at >= 0 ? formatted[(at + curNum.Length)..] : string.Empty;
+            if (_cachedLoopCounterNum != visual.CurrentLoopNumber || !ReferenceEquals(_cachedLoopCounterLabels, labels))
+            {
+                _cachedLoopCounterLabels = labels;
+                _cachedLoopCounterNum = visual.CurrentLoopNumber;
+                string formatted = labels.LoopCounter(visual.CurrentLoopNumber);
+                string curNumStr = visual.CurrentLoopNumber.ToString(CultureInfo.InvariantCulture);
+                int at = formatted.IndexOf(curNumStr, StringComparison.Ordinal);
+                _cachedLoopCurNum = curNumStr;
+                _cachedLoopPrefix = at >= 0 ? formatted[..at] : formatted + " ";
+                _cachedLoopSuffix = at >= 0 ? formatted[(at + curNumStr.Length)..] : string.Empty;
+            }
+            string curNum = _cachedLoopCurNum;
+            string prefix = _cachedLoopPrefix;
+            string suffix = _cachedLoopSuffix;
 
             var prefixLayout = prefix.Length > 0 ? _text.Get(textEngine, prefix, 12f) : null;
             float prefixAdvance = 0f;
@@ -790,7 +852,12 @@ internal sealed class AgentLoopPainter
             double roll = Math.Clamp(visual.LoopRoll.Value(wall), 0, 1);
             if (roll < 0.995 && visual.PrevLoopNumber > 0 && visual.PrevLoopNumber != visual.CurrentLoopNumber)
             {
-                var prevNumLayout = _text.Get(textEngine, visual.PrevLoopNumber.ToString(CultureInfo.InvariantCulture), 12f, FontWeight.Normal, tabular: true);
+                if (_cachedPrevLoopNum != visual.PrevLoopNumber)
+                {
+                    _cachedPrevLoopNum = visual.PrevLoopNumber;
+                    _cachedPrevLoopStr = visual.PrevLoopNumber.ToString(CultureInfo.InvariantCulture);
+                }
+                var prevNumLayout = _text.Get(textEngine, _cachedPrevLoopStr, 12f, FontWeight.Normal, tabular: true);
                 dc.Save();
                 dc.ClipRect(new Rect(sx - 2f, lineRect.Top, MathF.Max(numLayout.Width, prevNumLayout.Width) + 4f, lineRect.Height));
                 float prevY = cy - prevNumLayout.Height * 0.5f - (float)(12.0 * roll);
@@ -963,8 +1030,7 @@ internal sealed class AgentLoopPainter
         {
             // Row 1: 16px mark + 8px gap + action title + 8px gap + 16px status
             var markDoc = call.Mark ?? AgentLoopDefaults.CallMark;
-            markDoc.Draw(dc, new Rect(innerX, contentTop + (row1H - 16f) * 0.5f, 16f, 16f),
-                new SvgRenderOptions { CurrentColor = tokens.Foreground, ClipToViewport = false });
+            DrawIconCached(dc, markDoc, new Rect(innerX, contentTop + (row1H - 16f) * 0.5f, 16f, 16f), tokens.Foreground);
 
             float titleX = innerX + 24f;
             float titleMaxW = MathF.Max(16f, innerW - 24f - 24f);
@@ -984,7 +1050,7 @@ internal sealed class AgentLoopPainter
                 bool isErr = call.Status == AgentLoopCallStatus.Error;
                 var resDoc = isErr ? ArcIcons.X : ArcIcons.Check;
                 Color resCol = ArcSpecialParts.WithAlpha(isErr ? tokens.Danger : tokens.Success, (float)resBlend);
-                resDoc.Draw(dc, statusRect, new SvgRenderOptions { CurrentColor = resCol, ClipToViewport = false });
+                DrawIconCached(dc, resDoc, statusRect, resCol);
             }
 
             // Row 2 (indented 24px): "Calling ..." shimmer -> result
@@ -1024,8 +1090,7 @@ internal sealed class AgentLoopPainter
             bool passed = check.Passed;
             var markDoc = passed ? ArcIcons.CircleCheck : ArcIcons.RotateCcw;
             Color markCol = passed ? tokens.Success : tokens.Warning;
-            markDoc.Draw(dc, new Rect(innerX, contentTop + (row1H - 16f) * 0.5f, 16f, 16f),
-                new SvgRenderOptions { CurrentColor = markCol, ClipToViewport = false });
+            DrawIconCached(dc, markDoc, new Rect(innerX, contentTop + (row1H - 16f) * 0.5f, 16f, 16f), markCol);
 
             float titleX = innerX + 24f;
             float textMaxW = MathF.Max(16f, innerW - 24f);
@@ -1090,8 +1155,14 @@ internal sealed class AgentLoopPainter
         headingLayout.Paint(dc, new Point((float)contextX, (float)(contextY + (AgentLoopGeometry.ContextHeadingHeight - headingLayout.Height) * 0.5)), new Paint(tokens.Foreground));
 
         double tokVal = Math.Max(0, visual.Tokens.Value(wall));
-        string tokStr = labels.Tokens(labels.FormatTokens(tokVal));
-        var tokLayout = _text.Get(textEngine, tokStr, 12f, FontWeight.Normal, tabular: true);
+        long tokInt = (long)Math.Round(tokVal);
+        if (tokInt != _cachedContextTokInt || !ReferenceEquals(labels, _cachedContextTokLabels))
+        {
+            _cachedContextTokInt = tokInt;
+            _cachedContextTokLabels = labels;
+            _cachedContextTokStr = labels.Tokens(labels.FormatTokens(tokVal));
+        }
+        var tokLayout = _text.Get(textEngine, _cachedContextTokStr, 12f, FontWeight.Normal, tabular: true);
         tokLayout.Paint(
             dc,
             new Point((float)(contextX + contextWidth - tokLayout.Width), (float)(contextY + 1.5 + (16.8 - tokLayout.Height) * 0.5)),
@@ -1174,11 +1245,21 @@ internal sealed class AgentLoopPainter
 
         // 16px mark (TextSecondary)
         var markDoc = block.Context.Mark ?? AgentLoopDefaults.ContextMark;
-        markDoc.Draw(dc, new Rect(innerX, topY + (row1H - 16f) * 0.5f, 16f, 16f),
-            new SvgRenderOptions { CurrentColor = tokens.TextSecondary, ClipToViewport = false });
+        DrawIconCached(dc, markDoc, new Rect(innerX, topY + (row1H - 16f) * 0.5f, 16f, 16f), tokens.TextSecondary);
 
         // Right-aligned token count (12px tabular TextMuted)
-        string tokStr = labels.FormatTokens(Math.Max(0, block.Context.Tokens));
+        if (!ReferenceEquals(_blockTokLabels, labels))
+        {
+            _blockTokLabels = labels;
+            _blockTokStrings.Clear();
+        }
+        long bTok = Math.Max(0, block.Context.Tokens);
+        if (!_blockTokStrings.TryGetValue(bTok, out string? tokStr))
+        {
+            if (_blockTokStrings.Count > 64) _blockTokStrings.Clear();
+            tokStr = labels.FormatTokens(bTok);
+            _blockTokStrings[bTok] = tokStr;
+        }
         var tokLayout = _text.Get(textEngine, tokStr, 12f, FontWeight.Normal, tabular: true);
         float tokX = innerX + innerW - tokLayout.Width;
         tokLayout.Paint(dc, new Point(tokX, topY + (row1H - tokLayout.Height) * 0.5f), new Paint(tokens.TextMuted));
@@ -1258,8 +1339,7 @@ internal sealed class AgentLoopPainter
     {
         ArcSpecialParts.StrokeCircle(dc, center.X, center.Y, radius, ArcSpecialParts.WithAlpha(color, color.A * 0.22f), s_spinnerTrackStroke);
         double startDeg = animate ? (wall * 380.0) % 360.0 : 0.0;
-        var arc = BuildClockArcPath(center.X, center.Y, radius, startDeg, 108.0, 28);
-        dc.StrokePath(arc, color, s_spinnerStroke);
+        DrawClockArc(dc, center.X, center.Y, radius, startDeg, 108.0, 28, color, s_spinnerStroke);
     }
 
     private static void PaintShimmerText(

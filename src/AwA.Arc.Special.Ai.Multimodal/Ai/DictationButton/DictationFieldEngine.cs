@@ -46,7 +46,7 @@ internal sealed class DictationFieldEngine
     private readonly List<string> _finalWords = new();
     private readonly List<string> _interimWords = new();
     private readonly List<string> _baseTokens = new();
-    private readonly Dictionary<string, TextLayout> _wordLayouts = new(128);
+    private Dictionary<string, TextLayout>? _wordLayouts;
     private TextEngine? _textEngine;
     private float _spaceWidth = 4.5f;
 
@@ -394,7 +394,7 @@ internal sealed class DictationFieldEngine
         if (!ReferenceEquals(_textEngine, engine))
         {
             _textEngine = engine;
-            _wordLayouts.Clear();
+            _wordLayouts?.Clear();
             var sp = CreateLayout(engine, " ");
             _spaceWidth = MathF.Max(4f, sp.Width);
         }
@@ -402,16 +402,17 @@ internal sealed class DictationFieldEngine
 
     private TextLayout GetWordLayout(TextEngine engine, string word)
     {
-        if (_wordLayouts.TryGetValue(word, out var cached))
+        var layouts = _wordLayouts ??= new Dictionary<string, TextLayout>(128);
+        if (layouts.TryGetValue(word, out var cached))
         {
             return cached;
         }
-        if (_wordLayouts.Count > 256)
+        if (layouts.Count > 256)
         {
-            _wordLayouts.Clear();
+            layouts.Clear();
         }
         var layout = CreateLayout(engine, word);
-        _wordLayouts[word] = layout;
+        layouts[word] = layout;
         return layout;
     }
 

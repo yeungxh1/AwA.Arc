@@ -156,6 +156,7 @@ public sealed partial class ActivityHeatmap : Component
 
     private readonly State<int?> _pinnedState = new((int?)null);
     private readonly Ref<Element> _gridSurfaceRef = new();
+    private readonly Ref<Element> _overlaySurfaceRef = new();
     private readonly Ref<Element> _legendCaptionRef = new();
     private readonly Ref<Element> _legendSwatchesRef = new();
     private readonly Ref<Element>[] _swatchButtonRefs = [new(), new(), new(), new(), new()];
@@ -242,11 +243,13 @@ public sealed partial class ActivityHeatmap : Component
     // Cached surface delegates
     private Func<DrawingSurfaceMeasureContext, Size>? _gridMeasureDelegate;
     private Action<DrawingSurfacePaintContext>? _gridDrawDelegate;
+    private Action<DrawingSurfacePaintContext>? _overlayDrawDelegate;
     private Action<Rect, float>? _gridBoxChangedDelegate;
     private Func<DrawingSurfaceMeasureContext, Size>? _captionMeasureDelegate;
     private Action<DrawingSurfacePaintContext>? _captionDrawDelegate;
     private Func<DrawingSurfaceMeasureContext, Size>? _swatchesMeasureDelegate;
     private Action<DrawingSurfacePaintContext>? _swatchesDrawDelegate;
+    private Action? _onAnimationTickDelegate;
 
     // ---- Public API (100% backwards-compatible + full official TKCode.Arc surface) ----
 
@@ -540,6 +543,17 @@ public sealed partial class ActivityHeatmap : Component
         gridSurface.Attributes["aria-label"] = EffectiveLabel;
         gridSurface.Attributes["aria-description"] = $"{Summary}. {LegendDescription}";
 
+        _overlayDrawDelegate ??= PaintOverlaySurface;
+        var overlaySurface = new DrawingSurface
+        {
+            Ref = _overlaySurfaceRef,
+            Draw = _overlayDrawDelegate,
+            PaintVersion = _paintVersion,
+            ClipToBounds = false,
+            Class = "pointer-events-none absolute inset-0 block",
+        };
+        overlaySurface.Attributes["aria-hidden"] = "true";
+
         // Zero-cost transparent PaintSurface shim aligned exactly over the calendar day-cells box for Track3 test compatibility
         var compatShim = new PaintSurface(null)
         {
@@ -551,7 +565,7 @@ public sealed partial class ActivityHeatmap : Component
         {
             Class = "relative w-full select-none",
             Style = "width: 100%;",
-            Children = [gridSurface, compatShim],
+            Children = [gridSurface, overlaySurface, compatShim],
         };
         children.Add(gridHost);
 
@@ -1065,7 +1079,55 @@ public sealed partial class ActivityHeatmap : Component
             TextStamp = _textStamp,
         };
 
-        _renderer.RenderGrid(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, in state);
+        _renderer.RenderGridBase(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, in state);
+    }
+
+    private void PaintOverlaySurface(DrawingSurfacePaintContext ctx)
+    {
+        _lastTextEngine = ctx.TextEngine;
+        var tokens = ArcThemeManager.PeekTokens();
+        if (_tipOpen && _tipIndex >= 0 && !string.IsNullOrEmpty(_tipPrimary) && !string.IsNullOrEmpty(_tipSecondary))
+        {
+            _renderer.PrepareTooltip(ctx.TextEngine, tokens, _tipPrimary, _tipSecondary, preservePreviousForRoll: false);
+        }
+
+        var state = new ActivityHeatmapRenderer.GridPaintState
+        {
+            Tokens = tokens,
+            Model = _model,
+            Tracks = _tracks,
+            ClockTime = double.PositiveInfinity,
+            Dim = _dimSnapshot,
+            MonthX = _monthXSnapshot,
+            Cell = EffectiveCellSize(),
+            Gap = EffectiveGap,
+            WeekdayColumn = EffectiveWeekdayColumn,
+            ShowMonths = ShowMonths,
+            ShowWeekdays = ShowWeekdays,
+            FirstDayOfWeek = FirstDayOfWeek,
+            Culture = EffectiveCulture,
+            Scroll = _scroll,
+            ScrollMax = ScrollMax,
+            HoverIndex = _hoverIndex,
+            FocusIndex = _focusIndex,
+            ShowKeyboardFocus = _keyboardFocus && _gridFocused,
+            RingX = _ringX.Value,
+            RingY = _ringY.Value,
+            RingOpacity = _ringOpacity.Value,
+            TipX = _tipX.Value,
+            TipY = _tipY.Value,
+            TipWidth = _tipWidth.Value,
+            TipOpacity = ShowTooltip ? _tipOpacity.Value : 0.0,
+            TipScale = _tipScale.Value,
+            TipRoll = _tipRoll.Value,
+            TipDirection = _tipDirection,
+            TipPrimary = _tipPrimary,
+            TipSecondary = _tipSecondary,
+            HasHeaderAbove = ShowHeader,
+            TextStamp = _textStamp,
+        };
+
+        _renderer.RenderGridOverlay(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, in state);
     }
 
     private static Size MeasureCaptionSurface(DrawingSurfaceMeasureContext ctx)
@@ -1144,7 +1206,7 @@ public sealed partial class ActivityHeatmap : Component
         if (hover != _hoverIndex)
         {
             _hoverIndex = hover;
-            InvalidateGridSurface();
+            InvalidateOverlaySurface();
         }
 
         if (idx >= 0)
@@ -1169,7 +1231,7 @@ public sealed partial class ActivityHeatmap : Component
     {
         _hoverIndex = -1;
         LeaveGrid(e.PointerType);
-        InvalidateGridSurface();
+        InvalidateOverlaySurface();
     }
 
     private void LeaveGrid(PointerType pointerType)
@@ -1220,7 +1282,7 @@ public sealed partial class ActivityHeatmap : Component
         _focusIndex ??= selectedIdx >= 0 && selectedIdx < _model.Length ? selectedIdx : _model.Length - 1;
         EnsureVisible(_focusIndex.Value);
         OpenTooltip(_focusIndex.Value);
-        InvalidateGridSurface();
+        InvalidateOverlaySurface();
     }
 
     private void OnGridBlur(FocusEvent _)
@@ -1228,7 +1290,7 @@ public sealed partial class ActivityHeatmap : Component
         _gridFocused = false;
         _keyboardFocus = false;
         HideTooltip(0.0);
-        InvalidateGridSurface();
+        InvalidateOverlaySurface();
     }
 
     private void OnGridKeyDown(KeyEvent e)
@@ -1258,7 +1320,7 @@ public sealed partial class ActivityHeatmap : Component
             _focusIndex = (int)ActivityHeatmapMath.Clamp(target, 0, _model.Length - 1);
             EnsureVisible(_focusIndex.Value);
             OpenTooltip(_focusIndex.Value);
-            InvalidateGridSurface();
+            InvalidateOverlaySurface();
         }
         else if (e.PhysicalKey is PhysicalKey.Enter or PhysicalKey.Space)
         {
@@ -1310,7 +1372,7 @@ public sealed partial class ActivityHeatmap : Component
         {
             StartLoop();
         }
-        InvalidateGridSurface();
+        InvalidateOverlaySurface();
     }
 
     // ---- Scroll helpers ----
@@ -1328,6 +1390,7 @@ public sealed partial class ActivityHeatmap : Component
             _tipY.Jump(ay);
         }
         InvalidateGridSurface();
+        InvalidateOverlaySurface();
     }
 
     private void ClampScroll()
@@ -1394,7 +1457,7 @@ public sealed partial class ActivityHeatmap : Component
             {
                 _tipOpen = false;
                 _tipOpacity.Jump(0.0);
-                InvalidateGridSurface();
+                InvalidateOverlaySurface();
             }
             return;
         }
@@ -1471,7 +1534,7 @@ public sealed partial class ActivityHeatmap : Component
         {
             StartLoop();
         }
-        InvalidateGridSurface();
+        InvalidateOverlaySurface();
     }
 
     private void HideTooltip(double delaySeconds)
@@ -1508,7 +1571,7 @@ public sealed partial class ActivityHeatmap : Component
             _tipScale.Jump(0.96);
         }
         _reading = null;
-        InvalidateGridSurface();
+        InvalidateOverlaySurface();
     }
 
     // ---- Legend Swatch Interaction (Hover Preview + Click Pin + Keyboard, ZERO DOM rebuilds!) ----
@@ -1699,7 +1762,8 @@ public sealed partial class ActivityHeatmap : Component
         if (clock is null) return;
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        _loopTimer = clock.Schedule(s_frameInterval, OnAnimationTick);
+        _onAnimationTickDelegate ??= OnAnimationTick;
+        _loopTimer = clock.Schedule(s_frameInterval, _onAnimationTickDelegate);
     }
 
     private void StopLoop()
@@ -1724,7 +1788,8 @@ public sealed partial class ActivityHeatmap : Component
         _lastTickTime = now;
         _hasLastTickTime = true;
 
-        bool anyGrid = false;
+        bool anyBaseGrid = false;
+        bool anyOverlay = false;
         bool anyCaption = false;
 
         if (_tipHidePending)
@@ -1737,7 +1802,7 @@ public sealed partial class ActivityHeatmap : Component
             }
             else
             {
-                anyGrid = true;
+                anyOverlay = true;
             }
         }
 
@@ -1751,7 +1816,7 @@ public sealed partial class ActivityHeatmap : Component
             }
             else
             {
-                anyGrid = true;
+                anyBaseGrid = true;
             }
         }
 
@@ -1762,12 +1827,12 @@ public sealed partial class ActivityHeatmap : Component
             {
                 _waveRunning = false;
             }
-            anyGrid = true;
+            anyBaseGrid = true;
         }
 
         for (int i = 0; i < 5; i++)
         {
-            if (_dim[i].Step(dt)) anyGrid = true;
+            if (_dim[i].Step(dt)) anyBaseGrid = true;
         }
 
         if (_monthX.Count > 0)
@@ -1787,44 +1852,62 @@ public sealed partial class ActivityHeatmap : Component
                 {
                     string k = activeKeys[i];
                     var ch = _monthX[k];
-                    if (ch.Step(dt)) anyGrid = true;
+                    if (ch.Step(dt)) anyBaseGrid = true;
                     _monthX[k] = ch;
                 }
             }
         }
 
-        if (_ringX.Step(dt)) anyGrid = true;
-        if (_ringY.Step(dt)) anyGrid = true;
-        if (_ringOpacity.Step(dt)) anyGrid = true;
+        if (_ringX.Step(dt)) anyOverlay = true;
+        if (_ringY.Step(dt)) anyOverlay = true;
+        if (_ringOpacity.Step(dt)) anyOverlay = true;
 
-        if (_tipX.Step(dt)) anyGrid = true;
-        if (_tipY.Step(dt)) anyGrid = true;
-        if (_tipWidth.Step(dt)) anyGrid = true;
-        if (_tipOpacity.Step(dt)) anyGrid = true;
-        if (_tipScale.Step(dt)) anyGrid = true;
-        if (_tipRoll.Step(dt)) anyGrid = true;
+        if (_tipX.Step(dt)) anyOverlay = true;
+        if (_tipY.Step(dt)) anyOverlay = true;
+        if (_tipWidth.Step(dt)) anyOverlay = true;
+        if (_tipOpacity.Step(dt)) anyOverlay = true;
+        if (_tipScale.Step(dt)) anyOverlay = true;
+        if (_tipRoll.Step(dt)) anyOverlay = true;
 
         if (_legendRoll.Step(dt)) anyCaption = true;
 
-        if (anyGrid) InvalidateGridSurface();
+        if (anyBaseGrid) InvalidateGridSurface();
+        if (anyOverlay) InvalidateOverlaySurface();
         if (anyCaption) InvalidateLegendCaption();
 
-        if (anyGrid || anyCaption || _tipHidePending || _previewClearPending || _waveRunning)
+        if (anyBaseGrid || anyOverlay || anyCaption || _tipHidePending || _previewClearPending || _waveRunning)
         {
-            _loopTimer = clock.Schedule(s_frameInterval, OnAnimationTick);
+            _onAnimationTickDelegate ??= OnAnimationTick;
+            _loopTimer = clock.Schedule(s_frameInterval, _onAnimationTickDelegate);
         }
         else
         {
             // One final settled paint before resting
-            InvalidateGridSurface();
+            InvalidateOverlaySurface();
+            if (_hasSettledBasePending)
+            {
+                _hasSettledBasePending = false;
+                InvalidateGridSurface();
+            }
             InvalidateLegendCaption();
             _hasLastTickTime = false;
         }
     }
 
+    private bool _hasSettledBasePending;
+
     private void InvalidateGridSurface()
     {
+        _hasSettledBasePending = true;
         if (_gridSurfaceRef.Current is DrawingSurfaceElement dse)
+        {
+            dse.InvalidatePaint();
+        }
+    }
+
+    private void InvalidateOverlaySurface()
+    {
+        if (_overlaySurfaceRef.Current is DrawingSurfaceElement dse)
         {
             dse.InvalidatePaint();
         }
@@ -1849,6 +1932,7 @@ public sealed partial class ActivityHeatmap : Component
     private void InvalidateAllSurfaces()
     {
         InvalidateGridSurface();
+        InvalidateOverlaySurface();
         InvalidateLegendCaption();
         InvalidateLegendSwatches();
     }

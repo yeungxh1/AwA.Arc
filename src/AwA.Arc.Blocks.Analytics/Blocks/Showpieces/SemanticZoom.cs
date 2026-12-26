@@ -63,26 +63,13 @@ public sealed partial class SemanticZoom : Component
 
     private readonly Ref<Element> _stageRef = new();
     private readonly Ref<Element> _minimapRef = new();
-    private readonly ShowpieceCanvasText _text = new();
-    private readonly SemanticZoomTourClock _tour = new();
-
-    private readonly ShowpieceCamera2D _camera = new()
-    {
-        MinZoom = 1,
-        MaxZoom = 53.04,
-        Insets = new ShowpieceInsets(24, 64, 24, 60),
-        BoundsMode = ShowpieceBoundsMode.Immediate,
-        ZoomOverflow = ShowpieceZoomOverflow.RubberBand,
-        ZoomRubberBandDimension = 0.2,
-        HasInertia = true,
-        FlightMode = ShowpieceFlightMode.VanWijk,
-        FollowSpring = ShowpieceSprings.CameraFollow,
-        SettleSpring = ShowpieceSprings.CameraFollow,
-    };
+    private ShowpieceCanvasText _text = null!;
+    private SemanticZoomTourClock _tour = null!;
+    private ShowpieceCamera2D _camera = null!;
 
     private SemanticZoomLayoutEngine? _layout;
     private IReadOnlyList<SemanticTeam>? _layoutSource;
-    private readonly double[] _lod = new double[SemanticZoomLod.LayerCount];
+    private double[] _lod = null!;
     private double[] _boxDim = [];
     private int _hoveredBox = -1;
     private int[] _tourStops = [];
@@ -98,12 +85,41 @@ public sealed partial class SemanticZoom : Component
     private DateTime _lastMoveUtc;
     private bool _minimapDragging;
 
-    private readonly List<(Rect HitRect, int TaskEntityIndex, int CheckIndex)> _checklistHits = new();
-    private readonly Point[] _dotBuf = new Point[1600];
-    private CircleInstance[] _peopleOuterBuf = new CircleInstance[96];
-    private CircleInstance[] _peopleInnerBuf = new CircleInstance[96];
-    private readonly Rect[][] _chipBuckets = CreateChipBuckets();
-    private readonly int[] _chipCounts = new int[5];
+    private List<(Rect HitRect, int TaskEntityIndex, int CheckIndex)> _checklistHits = null!;
+    private Point[] _dotBuf = null!;
+    private CircleInstance[] _peopleOuterBuf = null!;
+    private CircleInstance[] _peopleInnerBuf = null!;
+    private Rect[][] _chipBuckets = null!;
+    private int[] _chipCounts = null!;
+    private bool _runtimeInitialized;
+
+    private void EnsureRuntime()
+    {
+        if (_runtimeInitialized) return;
+        _runtimeInitialized = true;
+        _text = new ShowpieceCanvasText();
+        _tour = new SemanticZoomTourClock();
+        _camera = new ShowpieceCamera2D
+        {
+            MinZoom = 1,
+            MaxZoom = 53.04,
+            Insets = new ShowpieceInsets(24, 64, 24, 60),
+            BoundsMode = ShowpieceBoundsMode.Immediate,
+            ZoomOverflow = ShowpieceZoomOverflow.RubberBand,
+            ZoomRubberBandDimension = 0.2,
+            HasInertia = true,
+            FlightMode = ShowpieceFlightMode.VanWijk,
+            FollowSpring = ShowpieceSprings.CameraFollow,
+            SettleSpring = ShowpieceSprings.CameraFollow,
+        };
+        _lod = new double[SemanticZoomLod.LayerCount];
+        _checklistHits = new();
+        _dotBuf = new Point[1600];
+        _peopleOuterBuf = new CircleInstance[96];
+        _peopleInnerBuf = new CircleInstance[96];
+        _chipBuckets = CreateChipBuckets();
+        _chipCounts = new int[5];
+    }
 
     private DisplayList? _minimapStaticCache;
     private float _minimapCacheW, _minimapCacheH;
@@ -146,6 +162,7 @@ public sealed partial class SemanticZoom : Component
     /// <summary>Flies smoothly along a van Wijk path into the specified team territory.</summary>
     public void FlyToTeam(string teamId)
     {
+        EnsureRuntime();
         EnsureLayout();
         _tour.Stop();
         _tourRunning.Value = false;
@@ -163,6 +180,7 @@ public sealed partial class SemanticZoom : Component
     /// <summary>Flies smoothly along a van Wijk path into the specified project card.</summary>
     public void FlyToProject(string teamId, string projectId)
     {
+        EnsureRuntime();
         EnsureLayout();
         _tour.Stop();
         _tourRunning.Value = false;
@@ -181,6 +199,7 @@ public sealed partial class SemanticZoom : Component
     /// <summary>Flies smoothly back to the full organization overview.</summary>
     public void FitAll()
     {
+        EnsureRuntime();
         EnsureLayout();
         _tour.Stop();
         _tourRunning.Value = false;
@@ -194,6 +213,7 @@ public sealed partial class SemanticZoom : Component
     /// <summary>Starts or stops the 7-stop guided van Wijk tour.</summary>
     public void ToggleTour()
     {
+        EnsureRuntime();
         EnsureLayout();
         if (_tour.IsPlaying)
         {
@@ -286,6 +306,7 @@ public sealed partial class SemanticZoom : Component
     protected override void OnMount()
     {
         base.OnMount();
+        EnsureRuntime();
         EnsureLayout();
         if (AutoStartTour) ToggleTour();
         if (!_readyFired && OnReady is not null)
@@ -1221,6 +1242,7 @@ public sealed partial class SemanticZoom : Component
     protected override Node Build()
     {
         BuildCount++;
+        EnsureRuntime();
         EnsureLayout();
         var lay = _layout!;
         int focused = _focusedBox.Value;

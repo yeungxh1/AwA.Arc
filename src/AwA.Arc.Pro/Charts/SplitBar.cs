@@ -86,6 +86,10 @@ public sealed partial class SplitBar : Component
     private bool _hasMeasuredWidth;
     private bool _hasBoundTextEngine;
     private double _lastAppliedLaneHeight = -1.0;
+    private double _lastMeasuredReadoutWidth = -1.0;
+    private Action? _onTickDelegate;
+    private Func<string?>? _readoutLiveTextGetter;
+    private Func<string?>? _statusLiveTextGetter;
     private bool _trackFocused;
     private bool _focusVisible;
     private int _trackPaintVersion;
@@ -419,18 +423,25 @@ public sealed partial class SplitBar : Component
                 readoutSurface.Attributes["data-slot"] = "arc-split-bar-readout";
                 readoutSurface.Attributes["aria-hidden"] = "true";
 
+                _readoutLiveTextGetter ??= () =>
+                {
+                    _ = _readoutTextTick.Value;
+                    return _engine.ReadoutSummaryText;
+                };
+                var readoutLiveText = new UIText
+                {
+                    BindContent = _readoutLiveTextGetter,
+                    Class = "sr-only pointer-events-none",
+                };
+                readoutLiveText.Attributes["data-slot"] = "arc-split-bar-readout-text";
+
                 var readoutWrap = new Div
                 {
                     Class = "relative flex shrink-0 items-end justify-end",
                     Children =
                     [
                         readoutSurface,
-                        new SplitBarLiveText
-                        {
-                            Tick = _readoutTextTick,
-                            GetText = () => _engine.ReadoutSummaryText,
-                            SlotName = "arc-split-bar-readout-text",
-                        },
+                        readoutLiveText,
                     ],
                 };
                 headerChildren.Add(readoutWrap);
@@ -530,13 +541,19 @@ public sealed partial class SplitBar : Component
         }
 
         // 4. Polite live region (sr-only)
-        rootChildren.Add(new SplitBarLiveText
+        _statusLiveTextGetter ??= () =>
         {
-            Tick = _statusTick,
-            GetText = () => _engine.LastAnnouncement ?? string.Empty,
-            SlotName = "arc-split-bar-status",
-            IsLivePolite = true,
-        });
+            _ = _statusTick.Value;
+            return _engine.LastAnnouncement ?? string.Empty;
+        };
+        var statusLiveText = new UIText
+        {
+            BindContent = _statusLiveTextGetter,
+            Class = "sr-only pointer-events-none",
+        };
+        statusLiveText.Attributes["data-slot"] = "arc-split-bar-status";
+        statusLiveText.Attributes["aria-live"] = "polite";
+        rootChildren.Add(statusLiveText);
 
         var root = new Div
         {
@@ -624,7 +641,11 @@ public sealed partial class SplitBar : Component
     }
 
     private Size MeasureReadoutSurface(DrawingSurfaceMeasureContext ctx)
-        => _renderer.MeasureReadout(ctx.TextEngine, _engine);
+    {
+        var size = _renderer.MeasureReadout(ctx.TextEngine, _engine);
+        _lastMeasuredReadoutWidth = size.Width;
+        return size;
+    }
 
     private void PaintReadoutSurface(DrawingSurfacePaintContext ctx)
     {
@@ -795,13 +816,14 @@ public sealed partial class SplitBar : Component
         _rootRef.Current?.SetAttributeOverride("data-highlighted", resolved >= 0 ? "true" : "false");
         SyncSegmentHighlightAttributes(resolved);
         SyncLegendHighlightVisuals(resolved);
-        SyncSegmentOverlayPositions();
 
         // Update isolated 1-node sr-only readout text so header.TextContent immediately reflects the hovered segment
         _readoutTextTick.Value = _readoutTextTick.Peek() + 1;
 
         InvalidateTrack(layoutChanged: Math.Abs(_engine.LaneHeight - _lastAppliedLaneHeight) > 0.25);
-        InvalidateReadout(layoutChanged: true);
+        var nextReadoutSize = _renderer.MeasureReadout(null, _engine);
+        bool readoutWidthChanged = _lastMeasuredReadoutWidth < 0.0 || Math.Abs(nextReadoutSize.Width - _lastMeasuredReadoutWidth) > 0.5;
+        InvalidateReadout(layoutChanged: readoutWidthChanged);
 
         if (_engine.IsMoving)
         {
@@ -963,7 +985,8 @@ public sealed partial class SplitBar : Component
         }
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        _loopTimer = clock.Schedule(SplitBarMotionSpecs.FrameInterval, OnTick);
+        _onTickDelegate ??= OnTick;
+        _loopTimer = clock.Schedule(SplitBarMotionSpecs.FrameInterval, _onTickDelegate);
     }
 
     private void StopLoop()
@@ -1006,7 +1029,8 @@ public sealed partial class SplitBar : Component
 
         if (moving && Root?.Clock is { } nextClock)
         {
-            _loopTimer = nextClock.Schedule(SplitBarMotionSpecs.FrameInterval, OnTick);
+            _onTickDelegate ??= OnTick;
+            _loopTimer = nextClock.Schedule(SplitBarMotionSpecs.FrameInterval, _onTickDelegate);
         }
     }
 
@@ -1232,33 +1256,6 @@ public sealed partial class SplitBar : Component
     }
 
     // ---- Isolated Micro-Components (keep SplitBar.BuildCount constant!) -----------------------
-
-    private sealed partial class SplitBarLiveText : Component
-    {
-        public State<int>? Tick { get; set; }
-        public Func<string>? GetText { get; set; }
-        public string SlotName { get; set; } = string.Empty;
-        public bool IsLivePolite { get; set; }
-
-        protected override Node Build()
-        {
-            _ = Tick?.Value;
-            string text = GetText?.Invoke() ?? string.Empty;
-            var span = new Span(text)
-            {
-                Class = "sr-only pointer-events-none",
-            };
-            if (!string.IsNullOrEmpty(SlotName))
-            {
-                span.Attributes["data-slot"] = SlotName;
-            }
-            if (IsLivePolite)
-            {
-                span.Attributes["aria-live"] = "polite";
-            }
-            return span;
-        }
-    }
 
     private sealed partial class SplitBarLegendView : Component
     {

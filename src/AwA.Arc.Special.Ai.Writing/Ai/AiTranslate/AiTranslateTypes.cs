@@ -52,6 +52,16 @@ public sealed class AiTranslateAuthor
 
     /// <summary>Optional avatar image source URI; initials are shown without one.</summary>
     public string? AvatarUrl { get; init; }
+
+    public override bool Equals(object? obj)
+        => ReferenceEquals(this, obj)
+           || (obj is AiTranslateAuthor other
+               && string.Equals(Name, other.Name, StringComparison.Ordinal)
+               && string.Equals(Role, other.Role, StringComparison.Ordinal)
+               && string.Equals(AvatarUrl, other.AvatarUrl, StringComparison.Ordinal));
+
+    public override int GetHashCode()
+        => HashCode.Combine(Name, Role, AvatarUrl);
 }
 
 /// <summary>One translation the card asks your <see cref="AiTranslate.Translator"/> for.</summary>

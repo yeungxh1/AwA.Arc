@@ -172,6 +172,29 @@ public sealed partial class AgentStatus : Component
     private readonly List<string> _announcements = new(16);
     private readonly List<AgentStatusStep> _shownScratch = new(8);
 
+    private Action<PointerEvent>? _onHeadClick;
+    private Action<PointerEvent>? _onHeadEnter;
+    private Action<PointerEvent>? _onHeadLeave;
+    private Action<PointerEvent>? _onDenyClick;
+    private Action<PointerEvent>? _onApproveClick;
+    private Action<PointerEvent>? _onRetryClick;
+    private Action<PointerEvent>? _onPauseClick;
+    private Action<PointerEvent>? _onResumeClick;
+    private Action<PointerEvent>? _onStopClick;
+    private Action<PointerEvent>? _onOpenRunClick;
+
+    private string _lastAppliedPillW = string.Empty;
+    private string _lastAppliedPillH = string.Empty;
+    private string _lastAppliedSurfR = string.Empty;
+    private string _lastAppliedClipR = string.Empty;
+    private string _lastAppliedBodyOp = string.Empty;
+    private string _lastAppliedActOp = string.Empty;
+    private string _lastAppliedAlign = string.Empty;
+    private bool _lastAppliedFloating;
+    private bool _hasAppliedFloating;
+    private string? _lastTickTimerText;
+    private bool _lastTickShowsElapsed;
+
     public AgentStatus()
     {
         _uiScheduler = new AgentStatusUiClockScheduler(() => Root?.Clock);
@@ -190,6 +213,116 @@ public sealed partial class AgentStatus : Component
         _paintStepList = PaintStepListSurface;
         _measureEmpty = MeasureEmptySurface;
         _paintEmpty = PaintEmptySurface;
+    }
+
+    protected override bool PropsEqual(Component other) => other is AgentStatus o
+        && _statusProp == o._statusProp
+        && _agentNameExplicit == o._agentNameExplicit
+        && string.Equals(_agentNameProp, o._agentNameProp, StringComparison.Ordinal)
+        && string.Equals(_modelName, o._modelName, StringComparison.Ordinal)
+        && string.Equals(_activityStringProp, o._activityStringProp, StringComparison.Ordinal)
+        && Equals(_currentActivityProp, o._currentActivityProp)
+        && ReferenceEquals(_stepsProp, o._stepsProp)
+        && Equals(_agentProp, o._agentProp)
+        && _startedAtProp == o._startedAtProp
+        && _endedAtProp == o._endedAtProp
+        && _settleAfter == o._settleAfter
+        && _panelAlignment == o._panelAlignment
+        && _defaultExpanded == o._defaultExpanded
+        && _isExpandedProp == o._isExpandedProp
+        && _maxSteps == o._maxSteps
+        && string.Equals(_noticeProp, o._noticeProp, StringComparison.Ordinal)
+        && _actions == o._actions
+        && ReferenceEquals(_labels, o._labels)
+        && ReferenceEquals(_simulation, o._simulation)
+        && ReferenceEquals(_schedulerProp, o._schedulerProp)
+        && _motionLevelOverride == o._motionLevelOverride
+        && OnStatusChanged == o.OnStatusChanged
+        && OnAction == o.OnAction
+        && OnApprove == o.OnApprove
+        && OnDeny == o.OnDeny
+        && OnPause == o.OnPause
+        && OnResume == o.OnResume
+        && OnStop == o.OnStop
+        && OnRetry == o.OnRetry
+        && OnOpenRun == o.OnOpenRun
+        && OnExpandedChanged == o.OnExpandedChanged
+        && OnSettled == o.OnSettled
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AgentStatus)other;
+        bool needRefresh = false;
+        bool needAnim = false;
+        bool needAlign = false;
+        bool needMotion = false;
+        bool simChanged = false;
+
+        if (_statusProp != o._statusProp) { _statusProp = o._statusProp; needRefresh = true; needAnim = true; }
+        if (_agentNameExplicit != o._agentNameExplicit || !string.Equals(_agentNameProp, o._agentNameProp, StringComparison.Ordinal))
+        {
+            _agentNameExplicit = o._agentNameExplicit;
+            _agentNameProp = o._agentNameProp;
+            needRefresh = true;
+        }
+        _modelName = o._modelName;
+        if (!string.Equals(_activityStringProp, o._activityStringProp, StringComparison.Ordinal)) { _activityStringProp = o._activityStringProp; needRefresh = true; needAnim = true; }
+        if (!Equals(_currentActivityProp, o._currentActivityProp)) { _currentActivityProp = o._currentActivityProp; needRefresh = true; needAnim = true; }
+        if (!ReferenceEquals(_stepsProp, o._stepsProp)) { _stepsProp = o._stepsProp; needRefresh = true; needAnim = true; }
+        if (!Equals(_agentProp, o._agentProp)) { _agentProp = o._agentProp; needRefresh = true; }
+        if (_startedAtProp != o._startedAtProp) { _startedAtProp = o._startedAtProp; needRefresh = true; }
+        if (_endedAtProp != o._endedAtProp) { _endedAtProp = o._endedAtProp; needRefresh = true; }
+        if (_settleAfter != o._settleAfter) { _settleAfter = o._settleAfter; needRefresh = true; }
+        if (_panelAlignment != o._panelAlignment) { _panelAlignment = o._panelAlignment; needAlign = true; }
+        _defaultExpanded = o._defaultExpanded;
+        if (_isExpandedProp != o._isExpandedProp)
+        {
+            _isExpandedProp = o._isExpandedProp;
+            if (IsMounted && _isExpandedProp.HasValue)
+            {
+                SetExpandedInternal(_isExpandedProp.Value, animate: true, notify: false);
+            }
+        }
+        if (_maxSteps != o._maxSteps) { _maxSteps = o._maxSteps; needRefresh = true; needAnim = true; }
+        if (!string.Equals(_noticeProp, o._noticeProp, StringComparison.Ordinal)) { _noticeProp = o._noticeProp; needRefresh = true; }
+        if (_actions != o._actions) { _actions = o._actions; needRefresh = true; }
+        if (!ReferenceEquals(_labels, o._labels)) { _labels = o._labels; needRefresh = true; }
+        if (!ReferenceEquals(_simulation, o._simulation))
+        {
+            DetachSimulation();
+            _simulation = o._simulation;
+            simChanged = true;
+            needRefresh = true;
+            needAnim = true;
+        }
+        _schedulerProp = o._schedulerProp;
+        if (_motionLevelOverride != o._motionLevelOverride) { _motionLevelOverride = o._motionLevelOverride; needMotion = true; }
+
+        OnStatusChanged = o.OnStatusChanged;
+        OnAction = o.OnAction;
+        OnApprove = o.OnApprove;
+        OnDeny = o.OnDeny;
+        OnPause = o.OnPause;
+        OnResume = o.OnResume;
+        OnStop = o.OnStop;
+        OnRetry = o.OnRetry;
+        OnOpenRun = o.OnOpenRun;
+        OnExpandedChanged = o.OnExpandedChanged;
+        OnSettled = o.OnSettled;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
+
+        if (IsMounted)
+        {
+            if (simChanged) AttachSimulation();
+            if (needMotion) { ApplyMotionLevel(); UpdateClock(); }
+            if (needRefresh) Refresh(animate: needAnim);
+            else if (needAlign) ApplyAlignmentImperative();
+        }
     }
 
     // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
@@ -1224,19 +1357,50 @@ public sealed partial class AgentStatus : Component
 
         if (_surfaceRef.Current is { } surf)
         {
-            surf.SetStyleOverride("width", FormattableString.Invariant($"{w:0.##}px"));
-            surf.SetStyleOverride("height", FormattableString.Invariant($"{h:0.##}px"));
-            surf.SetStyleOverride("border-radius", FormattableString.Invariant($"{surfRadius:0.##}px"));
-            surf.SetAttributeOverride("data-floating", p > 0.01 ? "true" : "false");
+            string wStr = FormattableString.Invariant($"{w:0.##}px");
+            if (!string.Equals(wStr, _lastAppliedPillW, StringComparison.Ordinal))
+            {
+                _lastAppliedPillW = wStr;
+                surf.SetStyleOverride("width", wStr);
+            }
+            string hStr = FormattableString.Invariant($"{h:0.##}px");
+            if (!string.Equals(hStr, _lastAppliedPillH, StringComparison.Ordinal))
+            {
+                _lastAppliedPillH = hStr;
+                surf.SetStyleOverride("height", hStr);
+            }
+            string srStr = FormattableString.Invariant($"{surfRadius:0.##}px");
+            if (!string.Equals(srStr, _lastAppliedSurfR, StringComparison.Ordinal))
+            {
+                _lastAppliedSurfR = srStr;
+                surf.SetStyleOverride("border-radius", srStr);
+            }
+            bool floating = p > 0.01;
+            if (!_hasAppliedFloating || floating != _lastAppliedFloating)
+            {
+                _hasAppliedFloating = true;
+                _lastAppliedFloating = floating;
+                surf.SetAttributeOverride("data-floating", floating ? "true" : "false");
+            }
         }
         if (_clipRef.Current is { } clip)
         {
-            clip.SetStyleOverride("border-radius", FormattableString.Invariant($"{clipRadius:0.##}px"));
+            string crStr = FormattableString.Invariant($"{clipRadius:0.##}px");
+            if (!string.Equals(crStr, _lastAppliedClipR, StringComparison.Ordinal))
+            {
+                _lastAppliedClipR = crStr;
+                clip.SetStyleOverride("border-radius", crStr);
+            }
         }
         if (_bodyRef.Current is { } body)
         {
             double bo = Math.Clamp(_bodyOpacityValue.Value(_animNow), 0.0, 1.0);
-            body.SetStyleOverride("opacity", FormattableString.Invariant($"{bo:0.###}"));
+            string boStr = FormattableString.Invariant($"{bo:0.###}");
+            if (!string.Equals(boStr, _lastAppliedBodyOp, StringComparison.Ordinal))
+            {
+                _lastAppliedBodyOp = boStr;
+                body.SetStyleOverride("opacity", boStr);
+            }
             if (!EffectiveExpanded && bo <= 0.002 && p <= 0.01 && _bodyVisible)
             {
                 _bodyVisible = false;
@@ -1246,7 +1410,12 @@ public sealed partial class AgentStatus : Component
         if (_inlineActionsRef.Current is { } actionsEl && _actionsShown)
         {
             double ao = Math.Clamp(_actionsOpacityValue.Value(_animNow), 0.0, 1.0);
-            actionsEl.SetStyleOverride("opacity", FormattableString.Invariant($"{ao:0.###}"));
+            string aoStr = FormattableString.Invariant($"{ao:0.###}");
+            if (!string.Equals(aoStr, _lastAppliedActOp, StringComparison.Ordinal))
+            {
+                _lastAppliedActOp = aoStr;
+                actionsEl.SetStyleOverride("opacity", aoStr);
+            }
         }
         ApplyAlignmentImperative();
     }
@@ -1260,7 +1429,11 @@ public sealed partial class AgentStatus : Component
             AgentStatusPanelAlignment.End => "flex-end",
             _ => "center",
         };
-        root.SetStyleOverride("align-items", align);
+        if (!string.Equals(align, _lastAppliedAlign, StringComparison.Ordinal))
+        {
+            _lastAppliedAlign = align;
+            root.SetStyleOverride("align-items", align);
+        }
     }
 
     private void SyncRootAttributesImperative()
@@ -1372,11 +1545,15 @@ public sealed partial class AgentStatus : Component
         string timerText = labels.FormatTimer(elapsed);
         bool showsElapsed = IsLiveState(_display);
 
+        bool timerChanged = !string.Equals(timerText, _lastTickTimerText, StringComparison.Ordinal) || showsElapsed != _lastTickShowsElapsed;
+        _lastTickTimerText = timerText;
+        _lastTickShowsElapsed = showsElapsed;
+
         if (_face.SetTimer(timerText, showsElapsed && !(_compact && InlineVisible()), canAnimate: true))
         {
             (_faceSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
-        if (_headRef.Current is { } headEl)
+        if (timerChanged && _headRef.Current is { } headEl)
         {
             var info = ComputeLabel(labels, elapsed);
             headEl.SetAttributeOverride("aria-label", labels.PillName(EffectiveAgentName, info.FullText, showsElapsed ? timerText : null));
@@ -1622,7 +1799,7 @@ public sealed partial class AgentStatus : Component
     protected override Node Build()
     {
         _buildCount++;
-        _ = Labels is null ? AgentStatusLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? AgentStatusLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
 
         var faceSurface = new DrawingSurface(_paintFace)
@@ -1635,30 +1812,41 @@ public sealed partial class AgentStatus : Component
         };
         faceSurface.Attributes["data-slot"] = "arc-agent-status-face";
 
+        _onHeadClick ??= _ => Toggle();
+        _onHeadEnter ??= _ =>
+        {
+            _headHovered = true;
+            (_faceSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        };
+        _onHeadLeave ??= _ =>
+        {
+            _headHovered = false;
+            (_faceSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        };
+        _onDenyClick ??= _ => HandleAction(AgentStatusActions.Deny);
+        _onApproveClick ??= _ => HandleAction(AgentStatusActions.Approve);
+        _onRetryClick ??= _ => HandleAction(AgentStatusActions.Retry);
+        _onPauseClick ??= _ => HandleAction(AgentStatusActions.Pause);
+        _onResumeClick ??= _ => HandleAction(AgentStatusActions.Resume);
+        _onStopClick ??= _ => HandleAction(AgentStatusActions.Stop);
+        _onOpenRunClick ??= _ => HandleAction(AgentStatusActions.OpenRun);
+
         var headBtn = new UIButton
         {
             Ref = _headRef,
             Class = "flex h-[38px] min-w-0 flex-1 cursor-pointer items-center border-0 bg-transparent p-0 text-left rounded-[19px] transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
-            OnClick = _ => Toggle(),
-            OnPointerEnter = _ =>
-            {
-                _headHovered = true;
-                (_faceSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-            },
-            OnPointerLeave = _ =>
-            {
-                _headHovered = false;
-                (_faceSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-            },
+            OnClick = _onHeadClick,
+            OnPointerEnter = _onHeadEnter,
+            OnPointerLeave = _onHeadLeave,
             Children = [faceSurface],
         };
         headBtn.Attributes["type"] = "button";
         headBtn.Attributes["data-slot"] = "arc-agent-status-toggle";
         headBtn.Attributes["aria-expanded"] = EffectiveExpanded ? "true" : "false";
 
-        var inlineDeny = BuildActionButton(_inlineDenyRef, _inlineDenyLabelRef, "arc-agent-status-inline-deny", labels.Deny, ArcIcons.X, primary: false, inline: true, () => HandleAction(AgentStatusActions.Deny));
-        var inlineApprove = BuildActionButton(_inlineApproveRef, _inlineApproveLabelRef, "arc-agent-status-inline-approve", labels.Approve, ArcIcons.Check, primary: true, inline: true, () => HandleAction(AgentStatusActions.Approve));
-        var inlineRetry = BuildActionButton(_inlineRetryRef, _inlineRetryLabelRef, "arc-agent-status-inline-retry", labels.Retry, ArcIcons.RotateCcw, primary: true, inline: true, () => HandleAction(AgentStatusActions.Retry));
+        var inlineDeny = BuildActionButton(_inlineDenyRef, _inlineDenyLabelRef, "arc-agent-status-inline-deny", labels.Deny, ArcIcons.X, primary: false, inline: true, _onDenyClick);
+        var inlineApprove = BuildActionButton(_inlineApproveRef, _inlineApproveLabelRef, "arc-agent-status-inline-approve", labels.Approve, ArcIcons.Check, primary: true, inline: true, _onApproveClick);
+        var inlineRetry = BuildActionButton(_inlineRetryRef, _inlineRetryLabelRef, "arc-agent-status-inline-retry", labels.Retry, ArcIcons.RotateCcw, primary: true, inline: true, _onRetryClick);
 
         var inlineActions = new Div
         {
@@ -1729,12 +1917,12 @@ public sealed partial class AgentStatus : Component
         };
 
         // Footer buttons (mounted once, toggled imperatively with 0 DOM rebuilds)
-        var pauseBtn = BuildActionButton(_pauseBtnRef, null, "arc-agent-status-pause", labels.Pause, ArcIcons.Pause, primary: false, inline: false, () => HandleAction(AgentStatusActions.Pause));
-        var resumeBtn = BuildActionButton(_resumeBtnRef, null, "arc-agent-status-resume", labels.Resume, ArcIcons.Play, primary: true, inline: false, () => HandleAction(AgentStatusActions.Resume));
-        var approveBtn = BuildActionButton(_approveBtnRef, null, "arc-agent-status-approve", labels.Approve, ArcIcons.Check, primary: true, inline: false, () => HandleAction(AgentStatusActions.Approve));
-        var retryBtn = BuildActionButton(_retryBtnRef, null, "arc-agent-status-retry", labels.Retry, ArcIcons.RotateCcw, primary: true, inline: false, () => HandleAction(AgentStatusActions.Retry));
-        var stopBtn = BuildActionButton(_stopBtnRef, null, "arc-agent-status-stop", labels.Stop, ArcIcons.Square, primary: false, inline: false, () => HandleAction(AgentStatusActions.Stop));
-        var denyBtn = BuildActionButton(_denyBtnRef, null, "arc-agent-status-deny", labels.Deny, ArcIcons.X, primary: false, inline: false, () => HandleAction(AgentStatusActions.Deny));
+        var pauseBtn = BuildActionButton(_pauseBtnRef, null, "arc-agent-status-pause", labels.Pause, ArcIcons.Pause, primary: false, inline: false, _onPauseClick);
+        var resumeBtn = BuildActionButton(_resumeBtnRef, null, "arc-agent-status-resume", labels.Resume, ArcIcons.Play, primary: true, inline: false, _onResumeClick);
+        var approveBtn = BuildActionButton(_approveBtnRef, null, "arc-agent-status-approve", labels.Approve, ArcIcons.Check, primary: true, inline: false, _onApproveClick);
+        var retryBtn = BuildActionButton(_retryBtnRef, null, "arc-agent-status-retry", labels.Retry, ArcIcons.RotateCcw, primary: true, inline: false, _onRetryClick);
+        var stopBtn = BuildActionButton(_stopBtnRef, null, "arc-agent-status-stop", labels.Stop, ArcIcons.Square, primary: false, inline: false, _onStopClick);
+        var denyBtn = BuildActionButton(_denyBtnRef, null, "arc-agent-status-deny", labels.Deny, ArcIcons.X, primary: false, inline: false, _onDenyClick);
 
         var openNormalLabel = new Span(labels.OpenRun) { Ref = _openRunNormalLabelRef };
         var openNormal = new Span
@@ -1758,7 +1946,7 @@ public sealed partial class AgentStatus : Component
             Style = "display:none;",
             AriaLabel = labels.OpenRun,
             Class = "inline-flex h-9 cursor-pointer items-center justify-center rounded-[18px] border-0 bg-transparent px-3 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-            OnClick = _ => HandleAction(AgentStatusActions.OpenRun),
+            OnClick = _onOpenRunClick,
             Children = [openNormal, openConfirmed],
         };
         openRunBtn.Attributes["type"] = "button";
@@ -1835,6 +2023,11 @@ public sealed partial class AgentStatus : Component
             Rest);
     }
 
+    private const string InlinePrimaryBtnClass = "inline-flex h-[30px] rounded-[15px] px-3 shrink-0 cursor-pointer items-center justify-center gap-2 text-xs font-medium transition-colors border border-accent bg-accent text-accent-foreground hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
+    private const string InlineSecondaryBtnClass = "inline-flex h-[30px] rounded-[15px] px-3 shrink-0 cursor-pointer items-center justify-center gap-2 text-xs font-medium transition-colors border border-border bg-surface text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
+    private const string PanelPrimaryBtnClass = "inline-flex h-9 rounded-[18px] px-3 shrink-0 cursor-pointer items-center justify-center gap-2 text-xs font-medium transition-colors border border-accent bg-accent text-accent-foreground hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
+    private const string PanelSecondaryBtnClass = "inline-flex h-9 rounded-[18px] px-3 shrink-0 cursor-pointer items-center justify-center gap-2 text-xs font-medium transition-colors border border-border bg-surface text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
+
     private static UIButton BuildActionButton(
         Ref<Element> btnRef,
         Ref<Element>? labelRef,
@@ -1843,21 +2036,20 @@ public sealed partial class AgentStatus : Component
         SvgDocument icon,
         bool primary,
         bool inline,
-        Action onClick)
+        Action<PointerEvent> onClick)
     {
         var labelSpan = labelRef is not null ? new Span(label) { Ref = labelRef } : new Span(label);
-        string sizeClass = inline ? "h-[30px] rounded-[15px] px-3" : "h-9 rounded-[18px] px-3";
-        string variantClass = primary
-            ? "border border-accent bg-accent text-accent-foreground hover:bg-accent-strong"
-            : "border border-border bg-surface text-foreground hover:bg-surface-muted";
+        string btnClass = inline
+            ? (primary ? InlinePrimaryBtnClass : InlineSecondaryBtnClass)
+            : (primary ? PanelPrimaryBtnClass : PanelSecondaryBtnClass);
 
         var btn = new UIButton
         {
             Ref = btnRef,
             Style = "display:none;",
             AriaLabel = label,
-            Class = $"inline-flex {sizeClass} shrink-0 cursor-pointer items-center justify-center gap-2 text-xs font-medium transition-colors {variantClass} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-            OnClick = _ => onClick(),
+            Class = btnClass,
+            OnClick = onClick,
             Children =
             [
                 ArcSpecialAiParts.Glyph(icon, "size-4 shrink-0 pointer-events-none"),

@@ -87,6 +87,9 @@ public sealed partial class SpoilerDust : Component
     private IDisposable? _timer;
     private TimeSpan _lastClock;
     private bool _hasLastClock;
+    private Action? _onFrameCallback;
+    private Action<DrawingSurfacePaintContext>? _paintDustCallback;
+    private Action<Rect, float>? _surfaceBoxChangedCallback;
 
     // Pointer tracking for tap detection and mouse/pen velocity stirring.
     private bool _pointerPressed;
@@ -96,12 +99,15 @@ public sealed partial class SpoilerDust : Component
     private TimeSpan _lastPointerTime;
     private bool _hasLastPointer;
 
-    // Cached style override strings to avoid redundant DOM style writes.
+    // Cached style/attribute override state to avoid redundant DOM writes on idle frames.
     private string? _appliedOpacity;
     private string? _appliedFilter;
     private string? _appliedPointerEvents;
     private string? _appliedCursor;
     private bool? _appliedContentHidden;
+    private bool? _appliedRevealed;
+    private bool? _appliedAnimating;
+    private string? _appliedLabel;
 
     /// <summary>Arbitrary child nodes concealed beneath the shimmering dust.</summary>
     public NodeList? Children { get; set; }
@@ -299,6 +305,9 @@ public sealed partial class SpoilerDust : Component
         _appliedPointerEvents = null;
         _appliedCursor = null;
         _appliedContentHidden = null;
+        _appliedRevealed = null;
+        _appliedAnimating = null;
+        _appliedLabel = null;
     }
 
     protected override Node Build()
@@ -384,12 +393,12 @@ public sealed partial class SpoilerDust : Component
         };
         clipBox.Attributes["data-slot"] = "arc-spoiler-dust-veil";
 
-        var dustSurface = new DrawingSurface(PaintDust)
+        var dustSurface = new DrawingSurface(_paintDustCallback ??= PaintDust)
         {
             Ref = _dustRef,
             ClipToBounds = false,
             AlwaysRepaint = false,
-            OnContentBoxChanged = HandleSurfaceContentBoxChanged,
+            OnContentBoxChanged = _surfaceBoxChangedCallback ??= HandleSurfaceContentBoxChanged,
             Class = "pointer-events-none absolute block",
             Style = FormattableString.Invariant(
                 $"left: -{SpoilerDustRenderer.SurfaceBleed:0}px; top: -{SpoilerDustRenderer.SurfaceBleed:0}px; right: -{SpoilerDustRenderer.SurfaceBleed:0}px; bottom: -{SpoilerDustRenderer.SurfaceBleed:0}px;"),
@@ -686,48 +695,46 @@ public sealed partial class SpoilerDust : Component
 
         _lastClock = clock.Now;
         _hasLastClock = true;
+        _onFrameCallback ??= OnFrame;
+        _timer = clock.Schedule(FrameInterval, _onFrameCallback);
+    }
 
-        void ScheduleNext() => _timer = clock.Schedule(FrameInterval, OnFrame);
-
-        void OnFrame()
+    private void OnFrame()
+    {
+        _timer = null;
+        if (!IsMounted || Root?.Clock is not { } clk)
         {
-            _timer = null;
-            if (!IsMounted || Root?.Clock is not { } clk)
-            {
-                return;
-            }
-
-            bool full = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
-            if (!full)
-            {
-                if (_field.IsTransitioning || _field.HasStir)
-                {
-                    _field.SnapToTarget();
-                    SyncVisualOverrides();
-                    InvalidateDust();
-                }
-                return;
-            }
-
-            double dt = _hasLastClock ? (clk.Now - _lastClock).TotalSeconds : FrameDtSec;
-            _lastClock = clk.Now;
-            _hasLastClock = true;
-            if (dt <= 0.0001 || dt > 0.1)
-            {
-                dt = FrameDtSec;
-            }
-
-            bool keepGoing = _field.Step(dt);
-            SyncVisualOverrides();
-            InvalidateDust();
-
-            if (keepGoing && _field.NeedsLoop)
-            {
-                ScheduleNext();
-            }
+            return;
         }
 
-        ScheduleNext();
+        bool full = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
+        if (!full)
+        {
+            if (_field.IsTransitioning || _field.HasStir)
+            {
+                _field.SnapToTarget();
+                SyncVisualOverrides();
+                InvalidateDust();
+            }
+            return;
+        }
+
+        double dt = _hasLastClock ? (clk.Now - _lastClock).TotalSeconds : FrameDtSec;
+        _lastClock = clk.Now;
+        _hasLastClock = true;
+        if (dt <= 0.0001 || dt > 0.1)
+        {
+            dt = FrameDtSec;
+        }
+
+        bool keepGoing = _field.Step(dt);
+        SyncVisualOverrides();
+        InvalidateDust();
+
+        if (keepGoing && _field.NeedsLoop)
+        {
+            _timer = clk.Schedule(FrameInterval, _onFrameCallback!);
+        }
     }
 
     private void StopTimer()
@@ -768,11 +775,22 @@ public sealed partial class SpoilerDust : Component
 
         if (_rootRef.Current is { } rootEl)
         {
-            rootEl.SetAttributeOverride("aria-label", BuildAccessibleName(effectiveRevealed));
-            rootEl.SetAttributeOverride("aria-pressed", effectiveRevealed ? "true" : "false");
-            rootEl.SetAttributeOverride("data-revealed", effectiveRevealed ? "true" : "false");
-            rootEl.SetAttributeOverride("data-concealed", effectiveRevealed ? "false" : "true");
-            rootEl.SetAttributeOverride("data-animating", _field.IsTransitioning ? "true" : "false");
+            bool isTransitioning = _field.IsTransitioning;
+            string effectiveLabel = EffectiveLabel;
+            if (_appliedRevealed != effectiveRevealed || !string.Equals(_appliedLabel, effectiveLabel, StringComparison.Ordinal))
+            {
+                _appliedRevealed = effectiveRevealed;
+                _appliedLabel = effectiveLabel;
+                rootEl.SetAttributeOverride("aria-label", BuildAccessibleName(effectiveRevealed));
+                rootEl.SetAttributeOverride("aria-pressed", effectiveRevealed ? "true" : "false");
+                rootEl.SetAttributeOverride("data-revealed", effectiveRevealed ? "true" : "false");
+                rootEl.SetAttributeOverride("data-concealed", effectiveRevealed ? "false" : "true");
+            }
+            if (_appliedAnimating != isTransitioning)
+            {
+                _appliedAnimating = isTransitioning;
+                rootEl.SetAttributeOverride("data-animating", isTransitioning ? "true" : "false");
+            }
 
             string cursor = !effectiveRevealed || IsToggleable ? "pointer" : "default";
             if (!string.Equals(_appliedCursor, cursor, StringComparison.Ordinal))

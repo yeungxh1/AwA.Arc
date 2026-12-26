@@ -1533,6 +1533,10 @@ public sealed partial class EmojiPicker : Component
 
     private sealed partial class EmojiPreviewFooter : Component
     {
+        private Func<string?>? _glyphGetter;
+        private Func<string?>? _nameGetter;
+        private Func<string?>? _metaGetter;
+
         public EmojiPicker? Owner { get; set; }
         public State<int>? PreviewTick { get; set; }
         public int LayoutRevision { get; set; }
@@ -1540,49 +1544,73 @@ public sealed partial class EmojiPicker : Component
         public double MaxEmojiVersion { get; set; } = 15.0;
         public EmojiPickerLabels Labels { get; set; } = EmojiPickerLabels.Default;
 
-        protected override Node Build()
+        private string ComputeGlyph()
         {
             _ = PreviewTick?.Value;
             var owner = Owner;
             var item = owner?._previewItem;
             var tone = owner is not null ? owner._currentTone : SkinTone;
-            double maxVer = MaxEmojiVersion;
+            return item is not null ? item.Display(tone, MaxEmojiVersion) : "";
+        }
 
-            string glyph = item is not null ? item.Display(tone, maxVer) : "";
-            string title = item is not null ? item.DisplayName : Labels.PreviewHint;
-            string meta = "";
-            if (item is not null)
+        private string ComputeName()
+        {
+            _ = PreviewTick?.Value;
+            var item = Owner?._previewItem;
+            return item is not null ? item.DisplayName : Labels.PreviewHint;
+        }
+
+        private string ComputeMeta()
+        {
+            _ = PreviewTick?.Value;
+            var owner = Owner;
+            var item = owner?._previewItem;
+            if (item is null)
             {
-                meta = item.Shortcode;
-                if (item.SupportsSkinToneAt(maxVer))
-                {
-                    meta = meta.Length > 0
-                        ? meta + " · " + Labels.Tone(tone)
-                        : Labels.Tone(tone);
-                }
-                else if (item.Keywords.Length > 0)
-                {
-                    meta = meta.Length > 0
-                        ? meta + " · " + item.Keywords
-                        : item.Keywords;
-                }
+                return "";
             }
+            var tone = owner is not null ? owner._currentTone : SkinTone;
+            double maxVer = MaxEmojiVersion;
+            string meta = item.Shortcode;
+            if (item.SupportsSkinToneAt(maxVer))
+            {
+                return meta.Length > 0
+                    ? meta + " · " + Labels.Tone(tone)
+                    : Labels.Tone(tone);
+            }
+            if (item.Keywords.Length > 0)
+            {
+                return meta.Length > 0
+                    ? meta + " · " + item.Keywords
+                    : item.Keywords;
+            }
+            return meta;
+        }
 
-            var glyphEl = new Span(glyph)
+        protected override Node Build()
+        {
+            _glyphGetter ??= ComputeGlyph;
+            _nameGetter ??= ComputeName;
+            _metaGetter ??= ComputeMeta;
+
+            var glyphEl = new Span
             {
                 Class = "inline-flex w-7 shrink-0 items-center justify-center text-[24px] leading-none",
+                Children = [new UIText { BindContent = _glyphGetter }],
             };
             glyphEl.Attributes["data-slot"] = "arc-emoji-preview-glyph";
             glyphEl.Attributes["aria-hidden"] = "true";
 
-            var nameEl = new UIText(title)
+            var nameEl = new UIText
             {
+                BindContent = _nameGetter,
                 Class = "truncate text-[12px] font-medium text-foreground",
             };
             nameEl.Attributes["data-slot"] = "arc-emoji-preview-name";
 
-            var metaEl = new UIText(meta)
+            var metaEl = new UIText
             {
+                BindContent = _metaGetter,
                 Class = "truncate text-[11px] text-muted",
             };
             metaEl.Attributes["data-slot"] = "arc-emoji-preview-meta";

@@ -68,40 +68,95 @@ public sealed partial class GhostText : Component
         ),
     ];
 
-    // Element refs for zero-DOM-rebuild imperative updates
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _shellRef = new();
-    private readonly Ref<Element> _focusRingRef = new();
-    private readonly Ref<Element> _labelRef = new();
-    private readonly Ref<Element> _heightBoxRef = new();
-    private readonly Ref<Element> _editorSurfaceRef = new();
-    private readonly Ref<Element> _inputRef = new();
-    private readonly Ref<Element> _suggestionRef = new();
-    private readonly Ref<Element> _footerRowRef = new();
-    private readonly Ref<Element> _footerNoteRef = new();
-    private readonly Ref<Element> _trailRef = new();
-    private readonly Ref<Element> _hintsSurfaceRef = new();
-    private readonly Ref<Element> _chipBtnRef = new();
-    private readonly Ref<Element> _chipSurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class Runtime
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> ShellRef = new();
+        public readonly Ref<Element> FocusRingRef = new();
+        public readonly Ref<Element> LabelRef = new();
+        public readonly Ref<Element> HeightBoxRef = new();
+        public readonly Ref<Element> EditorSurfaceRef = new();
+        public readonly Ref<Element> InputRef = new();
+        public readonly Ref<Element> SuggestionRef = new();
+        public readonly Ref<Element> FooterRowRef = new();
+        public readonly Ref<Element> FooterNoteRef = new();
+        public readonly Ref<Element> TrailRef = new();
+        public readonly Ref<Element> HintsSurfaceRef = new();
+        public readonly Ref<Element> ChipBtnRef = new();
+        public readonly Ref<Element> ChipSurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
+
+        public readonly ToolCallIconCache Icons = new();
+        public readonly GhostTextEditorEngine EditorEngine = new();
+        public readonly GhostTextHeightTween HeightTween = new();
+        public readonly GhostTextChipEngine ChipEngine = new();
+        public readonly GhostTextHintsEngine HintsEngine = new();
+
+        public readonly List<string> Candidates = new(4);
+        public readonly List<string> Announcements = new(8);
+
+        public readonly Action StepFrameAction;
+        public readonly Action<ArcThemeState> OnThemeChanged;
+        public readonly Action OnSimulationFinished;
+        public readonly Func<DrawingSurfaceMeasureContext, Size> MeasureEditor;
+        public readonly Action<DrawingSurfacePaintContext> PaintEditor;
+        public readonly Func<DrawingSurfaceMeasureContext, Size> MeasureChip;
+        public readonly Action<DrawingSurfacePaintContext> PaintChip;
+        public readonly Func<DrawingSurfaceMeasureContext, Size> MeasureHints;
+        public readonly Action<DrawingSurfacePaintContext> PaintHints;
+
+        public Runtime(GhostText owner)
+        {
+            EditorEngine.Placeholder = owner._placeholder;
+            StepFrameAction = owner.StepFrame;
+            OnThemeChanged = owner.HandleThemeChanged;
+            OnSimulationFinished = owner.HandleSimulationFinished;
+            MeasureEditor = ctx => EditorEngine.Measure(ctx.TextEngine, ctx.AvailableWidth, ArcThemeManager.PeekTokens(), owner.EffectiveMotionLevel);
+            PaintEditor = owner.PaintEditorSurface;
+            MeasureChip = ctx => ChipEngine.Measure(ctx.TextEngine, owner.EffectiveMotionLevel);
+            PaintChip = owner.PaintChipSurface;
+            MeasureHints = ctx => HintsEngine.Measure(ctx.TextEngine);
+            PaintHints = owner.PaintHintsSurface;
+        }
+    }
+
+    private Runtime? _rt;
+    private Runtime Rt => _rt ??= new Runtime(this);
+
+    // Element refs (lazily allocated so discarded parent-rebuild carriers allocate zero refs/engines/caches)
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _shellRef => Rt.ShellRef;
+    private Ref<Element> _focusRingRef => Rt.FocusRingRef;
+    private Ref<Element> _labelRef => Rt.LabelRef;
+    private Ref<Element> _heightBoxRef => Rt.HeightBoxRef;
+    private Ref<Element> _editorSurfaceRef => Rt.EditorSurfaceRef;
+    private Ref<Element> _inputRef => Rt.InputRef;
+    private Ref<Element> _suggestionRef => Rt.SuggestionRef;
+    private Ref<Element> _footerRowRef => Rt.FooterRowRef;
+    private Ref<Element> _footerNoteRef => Rt.FooterNoteRef;
+    private Ref<Element> _trailRef => Rt.TrailRef;
+    private Ref<Element> _hintsSurfaceRef => Rt.HintsSurfaceRef;
+    private Ref<Element> _chipBtnRef => Rt.ChipBtnRef;
+    private Ref<Element> _chipSurfaceRef => Rt.ChipSurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
 
     // Retained rendering engines
-    private readonly ToolCallIconCache _icons = new();
-    private readonly GhostTextEditorEngine _editorEngine = new();
-    private readonly GhostTextHeightTween _heightTween = new();
-    private readonly GhostTextChipEngine _chipEngine = new();
-    private readonly GhostTextHintsEngine _hintsEngine = new();
+    private ToolCallIconCache _icons => Rt.Icons;
+    private GhostTextEditorEngine _editorEngine => Rt.EditorEngine;
+    private GhostTextHeightTween _heightTween => Rt.HeightTween;
+    private GhostTextChipEngine _chipEngine => Rt.ChipEngine;
+    private GhostTextHintsEngine _hintsEngine => Rt.HintsEngine;
 
     // Cached delegates (zero steady-state per-frame delegate allocation)
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
-    private readonly Action _onSimulationFinished;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureEditor;
-    private readonly Action<DrawingSurfacePaintContext> _paintEditor;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureChip;
-    private readonly Action<DrawingSurfacePaintContext> _paintChip;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureHints;
-    private readonly Action<DrawingSurfacePaintContext> _paintHints;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
+    private Action _onSimulationFinished => Rt.OnSimulationFinished;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureEditor => Rt.MeasureEditor;
+    private Action<DrawingSurfacePaintContext> _paintEditor => Rt.PaintEditor;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureChip => Rt.MeasureChip;
+    private Action<DrawingSurfacePaintContext> _paintChip => Rt.PaintChip;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureHints => Rt.MeasureHints;
+    private Action<DrawingSurfacePaintContext> _paintHints => Rt.PaintHints;
 
     // Property backing fields
     private string? _textProp;
@@ -134,8 +189,9 @@ public sealed partial class GhostText : Component
     private string _suggestion = string.Empty;
     private GhostTextStatus _status = GhostTextStatus.Idle;
     private bool _isStreaming;
-    private readonly List<string> _candidates = new(4);
+    private List<string> _candidates => Rt.Candidates;
     private int _candidateIndex;
+    private double _lastAppliedHeight = double.NaN;
 
     // Request & debounce state
     private CancellationTokenSource? _cancel;
@@ -166,20 +222,114 @@ public sealed partial class GhostText : Component
     private bool _readyFired;
     private int _buildCount;
     private string _lastAnnouncement = string.Empty;
-    private readonly List<string> _announcements = new(8);
+    private List<string> _announcements => Rt.Announcements;
 
     public GhostText()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = HandleThemeChanged;
-        _onSimulationFinished = HandleSimulationFinished;
+    }
 
-        _measureEditor = ctx => _editorEngine.Measure(ctx.TextEngine, ctx.AvailableWidth, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
-        _paintEditor = PaintEditorSurface;
-        _measureChip = ctx => _chipEngine.Measure(ctx.TextEngine, EffectiveMotionLevel);
-        _paintChip = PaintChipSurface;
-        _measureHints = ctx => _hintsEngine.Measure(ctx.TextEngine);
-        _paintHints = PaintHintsSurface;
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not GhostText o) return false;
+        return _textPropSet == o._textPropSet
+            && (!_textPropSet || string.Equals(_textProp, o._textProp, StringComparison.Ordinal))
+            && string.Equals(_placeholder, o._placeholder, StringComparison.Ordinal)
+            && string.Equals(_modelName, o._modelName, StringComparison.Ordinal)
+            && Equals(_model, o._model)
+            && _variant == o._variant
+            && ReferenceEquals(_suggestLegacy, o._suggestLegacy)
+            && ReferenceEquals(_suggestAsync, o._suggestAsync)
+            && ReferenceEquals(_suggestCandidates, o._suggestCandidates)
+            && _delay == o._delay
+            && _minLength == o._minLength
+            && _isMultiline == o._isMultiline
+            && _rows == o._rows
+            && _maxRows == o._maxRows
+            && string.Equals(_label, o._label, StringComparison.Ordinal)
+            && string.Equals(_footer, o._footer, StringComparison.Ordinal)
+            && string.Equals(_notice, o._notice, StringComparison.Ordinal)
+            && SimulationConfigEquals(_simulationProp, o._simulationProp)
+            && ReferenceEquals(_labels, o._labels)
+            && _isHintVisible == o._isHintVisible
+            && _disabled == o._disabled
+            && _motionLevelOverride == o._motionLevelOverride
+            && Equals(OnReady, o.OnReady)
+            && Equals(OnTextChanged, o.OnTextChanged)
+            && Equals(OnAccepted, o.OnAccepted)
+            && Equals(OnAcceptedDetail, o.OnAcceptedDetail)
+            && Equals(OnDismissed, o.OnDismissed)
+            && Equals(OnDismissedDetail, o.OnDismissedDetail)
+            && Equals(OnStatusChanged, o.OnStatusChanged)
+            && Equals(OnStatusChangedDetail, o.OnStatusChangedDetail)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (GhostText)other;
+        if (o._textPropSet)
+        {
+            Text = o._textProp;
+        }
+        else if (_textPropSet)
+        {
+            _textPropSet = false;
+            _textProp = null;
+        }
+        Placeholder = o._placeholder;
+        ModelName = o._modelName;
+        Model = o._model;
+        Variant = o._variant;
+        Suggest = o._suggestLegacy;
+        SuggestAsync = o._suggestAsync;
+        SuggestCandidates = o._suggestCandidates;
+        Delay = o._delay;
+        MinLength = o._minLength;
+        IsMultiline = o._isMultiline;
+        Rows = o._rows;
+        MaxRows = o._maxRows;
+        Label = o._label;
+        Footer = o._footer;
+        Notice = o._notice;
+        if (!SimulationConfigEquals(_simulationProp, o._simulationProp))
+        {
+            Simulation = o._simulationProp;
+        }
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels;
+        IsHintVisible = o._isHintVisible;
+        Disabled = o._disabled;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnReady = o.OnReady;
+        OnTextChanged = o.OnTextChanged;
+        OnAccepted = o.OnAccepted;
+        OnAcceptedDetail = o.OnAcceptedDetail;
+        OnDismissed = o.OnDismissed;
+        OnDismissedDetail = o.OnDismissedDetail;
+        OnStatusChanged = o.OnStatusChanged;
+        OnStatusChangedDetail = o.OnStatusChangedDetail;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
+
+    private static bool SimulationConfigEquals(GhostTextSimulation? a, GhostTextSimulation? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        if (!ReferenceEquals(a.Suggest, b.Suggest)) return false;
+        var sa = a.Script;
+        var sb = b.Script;
+        if (ReferenceEquals(sa, sb)) return true;
+        if (sa is null || sb is null || sa.Count != sb.Count) return false;
+        for (int i = 0; i < sa.Count; i++)
+        {
+            if (!string.Equals(sa[i].Typed, sb[i].Typed, StringComparison.Ordinal)
+                || !string.Equals(sa[i].Reply, sb[i].Reply, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
@@ -215,7 +365,7 @@ public sealed partial class GhostText : Component
             value ??= string.Empty;
             if (string.Equals(_placeholder, value, StringComparison.Ordinal)) return;
             _placeholder = value;
-            _editorEngine.Placeholder = value;
+            if (_rt is not null) _rt.EditorEngine.Placeholder = value;
             if (IsMounted) InvalidateEditorSurface();
         }
     }
@@ -1850,31 +2000,33 @@ public sealed partial class GhostText : Component
         // 4. Retained rendering engines (zero DOM rebuilds!)
         bool editorDirty = _editorEngine.Step(dt, level);
         bool heightDirty = _heightTween.Step(dt, level);
+        bool chipWasWidthMoving = _chipEngine.IsWidthMoving;
         bool chipDirty = _chipEngine.Step(dt, level);
         bool hintsDirty = _hintsEngine.Step(dt, level);
 
         if (editorDirty)
         {
-            InvalidateEditorSurface();
+            InvalidateEditorSurface(layoutChanged: false);
         }
-        if (heightDirty && _heightBoxRef.Current is { } hb && _isMultiline)
+        if (heightDirty && _isMultiline)
         {
-            hb.SetStyleOverride("height", FormattableString.Invariant($"{_heightTween.Current:0.##}px"));
+            ApplyHeightOverrideIfChanged(_heightTween.Current);
         }
         if (chipDirty)
         {
-            InvalidateChipSurface();
+            InvalidateChipSurface(layoutChanged: chipWasWidthMoving || _chipEngine.IsWidthMoving);
         }
         if (hintsDirty)
         {
-            InvalidateHintsSurface();
+            InvalidateHintsSurface(layoutChanged: false);
         }
 
         // Check narrow width imperatively
         if (_rootRef.Current is { } rootEl)
         {
-            var r = rootEl.GetBoundingClientRect();
-            if (r.Width > 1f)
+            var r = rootEl.BoundingRect;
+            if (!r.IsFinite || r.Width <= 1f) r = rootEl.GetBoundingClientRect();
+            if (r.IsFinite && r.Width > 1f)
             {
                 SetMeasuredWidth(r.Width);
             }
@@ -1882,11 +2034,23 @@ public sealed partial class GhostText : Component
 
         if (NeedsClock() && IsMounted && Root?.Clock is { } nextClock)
         {
-            _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+            if (_frameTimer is null)
+            {
+                _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+            }
         }
-        else
+        else if (_frameTimer is null)
         {
             _hasClock = false;
+        }
+    }
+
+    private void ApplyHeightOverrideIfChanged(double height)
+    {
+        if (double.IsNaN(_lastAppliedHeight) || Math.Abs(height - _lastAppliedHeight) > 0.05)
+        {
+            _lastAppliedHeight = height;
+            _heightBoxRef.Current?.SetStyleOverride("height", FormattableString.Invariant($"{height:0.##}px"));
         }
     }
 
@@ -1904,10 +2068,7 @@ public sealed partial class GhostText : Component
             float padV = isPlain ? GhostTextTokens.PlainEditorPadY * 2f : (GhostTextTokens.EditorPadTop + GhostTextTokens.EditorPadBottom);
             double targetH = _editorEngine.LastContentHeight + padV;
             _heightTween.SetTarget(targetH, animate: level == ArcMotionLevel.Full);
-            if (_heightBoxRef.Current is { } hb)
-            {
-                hb.SetStyleOverride("height", FormattableString.Invariant($"{_heightTween.Current:0.##}px"));
-            }
+            ApplyHeightOverrideIfChanged(_heightTween.Current);
             if (_heightTween.IsMoving)
             {
                 EnsureClock();
@@ -1925,29 +2086,29 @@ public sealed partial class GhostText : Component
         _hintsEngine.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox.Size, ArcThemeManager.PeekTokens());
     }
 
-    private void InvalidateEditorSurface()
+    private void InvalidateEditorSurface(bool layoutChanged = true)
     {
         if (_editorSurfaceRef.Current is DrawingSurfaceElement el)
         {
-            el.InvalidateLayout();
+            if (layoutChanged) el.InvalidateLayout();
             el.InvalidatePaint();
         }
     }
 
-    private void InvalidateChipSurface()
+    private void InvalidateChipSurface(bool layoutChanged = true)
     {
         if (_chipSurfaceRef.Current is DrawingSurfaceElement el)
         {
-            el.InvalidateLayout();
+            if (layoutChanged) el.InvalidateLayout();
             el.InvalidatePaint();
         }
     }
 
-    private void InvalidateHintsSurface()
+    private void InvalidateHintsSurface(bool layoutChanged = true)
     {
         if (_hintsSurfaceRef.Current is DrawingSurfaceElement el)
         {
-            el.InvalidateLayout();
+            if (layoutChanged) el.InvalidateLayout();
             el.InvalidatePaint();
         }
     }
@@ -2048,7 +2209,7 @@ public sealed partial class GhostText : Component
             {
                 if (_chipEngine.SetHovered(true, EffectiveMotionLevel))
                 {
-                    InvalidateChipSurface();
+                    InvalidateChipSurface(layoutChanged: false);
                     EnsureClock();
                 }
             },
@@ -2056,7 +2217,7 @@ public sealed partial class GhostText : Component
             {
                 if (_chipEngine.SetHovered(false, EffectiveMotionLevel))
                 {
-                    InvalidateChipSurface();
+                    InvalidateChipSurface(layoutChanged: false);
                     EnsureClock();
                 }
             },

@@ -87,6 +87,11 @@ public sealed partial class KeycapKeyboard : Component
     private IDisposable? _windowTapTimer;
     private UIRoot? _watchedRoot;
 
+    // Last committed root attribute overrides to avoid redundant root style invalidation on every hover
+    private bool? _lastAttrPressing;
+    private string? _lastAttrValue;
+    private KeyModifiers? _lastAttrModifiers;
+
     // Change-detection snapshots for prop syncing
     private string? _lastBoardSignature;
     private string? _lastShortcut;
@@ -691,9 +696,24 @@ public sealed partial class KeycapKeyboard : Component
     {
         if (_rootRef.Current is { } rootEl)
         {
-            rootEl.SetAttributeOverride("data-pressing", AnyDown() ? "true" : "false");
-            rootEl.SetAttributeOverride("data-value", CurrentValue);
-            rootEl.SetAttributeOverride("data-active-modifiers", CurrentModifiers.ToString());
+            bool pressing = AnyDown();
+            if (_lastAttrPressing != pressing)
+            {
+                _lastAttrPressing = pressing;
+                rootEl.SetAttributeOverride("data-pressing", pressing ? "true" : "false");
+            }
+            string val = CurrentValue;
+            if (!string.Equals(_lastAttrValue, val, StringComparison.Ordinal))
+            {
+                _lastAttrValue = val;
+                rootEl.SetAttributeOverride("data-value", val);
+            }
+            KeyModifiers mods = CurrentModifiers;
+            if (_lastAttrModifiers != mods)
+            {
+                _lastAttrModifiers = mods;
+                rootEl.SetAttributeOverride("data-active-modifiers", mods.ToString());
+            }
         }
     }
 

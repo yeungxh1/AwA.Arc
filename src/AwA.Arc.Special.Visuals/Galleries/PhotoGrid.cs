@@ -74,6 +74,9 @@ public sealed partial class PhotoGrid : Component
     internal static readonly SpringSpec ReflowSpring = SpringSpec.FromVisual(0.5, 0.0);
 
     private static readonly TimeSpan s_frameStep = TimeSpan.FromMilliseconds(16);
+    private static readonly Stroke s_hairlineStroke = new(1f);
+    private static readonly Stroke s_focusStroke = new(2f);
+    private static readonly Stroke s_selectedRingStroke = new(SelectedRingThickness);
     private const double ReducedFadeSeconds = 0.240; // ArcMotionPresets.Standard (240 ms)
     private const float DefaultNaturalWidth = 760f;
     private const float BaseTileRadius = 12f; // ArcDesignTokenKind.RadiusStep12
@@ -395,10 +398,14 @@ public sealed partial class PhotoGrid : Component
             Draw = _paintCallback,
             OnContentBoxChanged = _contentBoxChangedCallback,
             ClipToBounds = false,
-            AlwaysRepaint = true,
+            AlwaysRepaint = false,
             LayoutVersion = _layoutVersion,
             Class = "block w-full",
         };
+        if (_laidOut)
+        {
+            InvalidateSurfacePaint();
+        }
 
         var stage = new Div
         {
@@ -1213,7 +1220,7 @@ public sealed partial class PhotoGrid : Component
                     focused.Shown.Width + FocusRingOutset * 2f,
                     focused.Shown.Height + FocusRingOutset * 2f);
                 var focusRr = new RoundRect(focusRect, focusRadius);
-                dc.StrokeRoundRect(in focusRr, tokens.FocusRing, new Stroke(2f));
+                dc.StrokeRoundRect(in focusRr, tokens.FocusRing, s_focusStroke);
             }
         }
     }
@@ -1274,13 +1281,12 @@ public sealed partial class PhotoGrid : Component
         dc.FillRect(rect, tokens.SurfaceMuted);
 
         // Subtle inner hover zoom (1.0 -> 1.03x) inside clipped frame in full motion
-        Rect artRect = rect;
-        if (!isSelected && !tile.IsLeaving && fullMotion && tile.HoverProgress > 0.005f)
-        {
-            artRect = PhotoGridLayoutEngine.Scale(rect, 1.0 + 0.03 * tile.HoverProgress);
-        }
+        bool isZooming = !isSelected && !tile.IsLeaving && fullMotion && tile.HoverProgress > 0.005f;
+        Rect artRect = isZooming
+            ? PhotoGridLayoutEngine.Scale(rect, 1.0 + 0.03 * tile.HoverProgress)
+            : rect;
 
-        PhotoGridArt.PaintPhotoFace(dc, artRect, tile.Photo, tile.Index);
+        PhotoGridArt.PaintPhotoFace(dc, artRect, tile.Photo, tile.Index, allowSceneCache: !isZooming);
 
         // Editorial caption scrim on selected hero photo or hovered tile
         if (ShowCaptionOnHover && !tile.IsLeaving)
@@ -1309,7 +1315,7 @@ public sealed partial class PhotoGrid : Component
             : new Color(0f, 0f, 0f, 0.08f);
         var innerRect = new Rect(rect.X + 0.5f, rect.Y + 0.5f, MathF.Max(0f, rect.Width - 1f), MathF.Max(0f, rect.Height - 1f));
         var innerRr = new RoundRect(innerRect, MathF.Max(0f, effectiveRadius - 0.5f));
-        dc.StrokeRoundRect(in innerRr, hairline, new Stroke(1f));
+        dc.StrokeRoundRect(in innerRr, hairline, s_hairlineStroke);
 
         dc.Restore();
 
@@ -1323,7 +1329,7 @@ public sealed partial class PhotoGrid : Component
                 MathF.Max(0f, rect.Width - SelectedRingThickness),
                 MathF.Max(0f, rect.Height - SelectedRingThickness));
             var ringRr = new RoundRect(ringRect, MathF.Max(0f, effectiveRadius - half));
-            dc.StrokeRoundRect(in ringRr, tokens.Accent, new Stroke(SelectedRingThickness));
+            dc.StrokeRoundRect(in ringRr, tokens.Accent, s_selectedRingStroke);
         }
 
         if (pushedLayer)

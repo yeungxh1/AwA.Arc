@@ -94,6 +94,8 @@ internal sealed class WaffleChartEngine
 
         // Per-row rolling share layout cache so animated percentages never bloat the shared text cache
         public string CachedShareText = string.Empty;
+        public double CachedShareValue = double.NaN;
+        public int CachedShareDecimals = -1;
         public TextLayout? CachedShareLayout;
         public TextEngine? CachedShareEngine;
         public float CachedShareSize;
@@ -824,13 +826,18 @@ internal sealed class WaffleChartEngine
 
     // ---- Simulation Step (Zero Allocations!) --------------------------------------------------
 
-    public bool Step(double dt, ArcMotionLevel motion)
+    public bool Step(double dt, ArcMotionLevel motion) => Step(dt, motion, out _, out _);
+
+    public bool Step(double dt, ArcMotionLevel motion, out bool gridChanged, out bool legendChanged)
     {
         double clampedDt = Math.Clamp(dt, 0.001, WaffleChartMath.MaxFrameDt);
         bool anyMoving = false;
+        gridChanged = false;
+        legendChanged = false;
 
         if (_clockRunning)
         {
+            gridChanged = true;
             _clockElapsed += clampedDt;
             if (_clockElapsed >= _clockDuration)
             {
@@ -854,6 +861,8 @@ internal sealed class WaffleChartEngine
                 {
                     _previewKey = null;
                     SyncFocusChannels(motion, immediate: motion == ArcMotionLevel.Off);
+                    gridChanged = true;
+                    legendChanged = true;
                 }
             }
             else
@@ -862,21 +871,21 @@ internal sealed class WaffleChartEngine
             }
         }
 
-        if (_hoverCellPop.Step(clampedDt)) anyMoving = true;
-        if (_tipX.Step(clampedDt)) anyMoving = true;
-        if (_tipY.Step(clampedDt)) anyMoving = true;
-        if (_tipPresence.Step(clampedDt)) anyMoving = true;
+        if (_hoverCellPop.Active) { gridChanged = true; if (_hoverCellPop.Step(clampedDt)) anyMoving = true; }
+        if (_tipX.Active) { gridChanged = true; if (_tipX.Step(clampedDt)) anyMoving = true; }
+        if (_tipY.Active) { gridChanged = true; if (_tipY.Step(clampedDt)) anyMoving = true; }
+        if (_tipPresence.Active) { gridChanged = true; if (_tipPresence.Step(clampedDt)) anyMoving = true; }
 
         for (int i = 0; i < _categories.Count; i++)
         {
             var cat = _categories[i];
-            if (cat.Dim.Step(clampedDt)) anyMoving = true;
-            if (cat.Spotlight.Step(clampedDt)) anyMoving = true;
-            if (cat.LegendShare.Step(clampedDt)) anyMoving = true;
-            if (cat.LegendOn.Step(clampedDt)) anyMoving = true;
-            if (cat.LegendDim.Step(clampedDt)) anyMoving = true;
-            if (cat.LegendEmphasis.Step(clampedDt)) anyMoving = true;
-            if (cat.LegendPress.Step(clampedDt)) anyMoving = true;
+            if (cat.Dim.Active) { gridChanged = true; if (cat.Dim.Step(clampedDt)) anyMoving = true; }
+            if (cat.Spotlight.Active) { gridChanged = true; if (cat.Spotlight.Step(clampedDt)) anyMoving = true; }
+            if (cat.LegendShare.Active) { legendChanged = true; if (cat.LegendShare.Step(clampedDt)) anyMoving = true; }
+            if (cat.LegendOn.Active) { legendChanged = true; if (cat.LegendOn.Step(clampedDt)) anyMoving = true; }
+            if (cat.LegendDim.Active) { legendChanged = true; if (cat.LegendDim.Step(clampedDt)) anyMoving = true; }
+            if (cat.LegendEmphasis.Active) { legendChanged = true; if (cat.LegendEmphasis.Step(clampedDt)) anyMoving = true; }
+            if (cat.LegendPress.Active) { legendChanged = true; if (cat.LegendPress.Step(clampedDt)) anyMoving = true; }
         }
 
         return anyMoving;

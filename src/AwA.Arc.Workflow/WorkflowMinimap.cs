@@ -26,6 +26,7 @@ public sealed partial class WorkflowMinimap : Component
     private static List<Rect>? t_nodeRectBatch;
 
     private WorkflowCanvas? _observed;
+    private Action<DrawingSurfacePaintContext>? _paintDelegate;
     private bool _dragging;
     private long _dragPointerId = -1;
     private MinimapTransform? _frozenTransform;
@@ -99,7 +100,15 @@ public sealed partial class WorkflowMinimap : Component
         hc.Add(target?.Graph?.Version ?? 0);
         int paintVersion = hc.ToHashCode();
 
-        var surface = new DrawingSurface(ctx => DrawMinimap(ctx.DrawingContext, ctx.ContentBox, target, tokens, showEdges, _frozenTransform))
+        _paintDelegate ??= ctx => DrawMinimap(
+            ctx.DrawingContext,
+            ctx.ContentBox,
+            Target,
+            ArcThemeManager.PeekTokens(),
+            ShowEdges,
+            _frozenTransform);
+
+        var surface = new DrawingSurface(_paintDelegate)
         {
             Ref = _surfaceRef,
             Width = width,

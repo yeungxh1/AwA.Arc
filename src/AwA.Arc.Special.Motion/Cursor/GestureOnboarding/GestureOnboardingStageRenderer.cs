@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using AwA.Arc;
 using AwAUI;
@@ -80,12 +81,42 @@ internal sealed class GestureOnboardingStageRenderer
         (Color.FromRgb(0x4A, 0x3F, 0x32), Color.FromRgb(0x3E, 0x32, 0x3D)),
     ];
 
+    private static readonly Paint[] s_albumPaintsLight = BuildAlbumPaints(s_albumGradientsLight);
+    private static readonly Paint[] s_albumPaintsDark = BuildAlbumPaints(s_albumGradientsDark);
+    private static readonly Paint s_postMediaPaintLight = new(new LinearGradientBrush(
+        new Point(68f, 86f),
+        new Point(68f + 264f, 86f + 178f),
+        [new GradientStop(0f, Color.FromRgb(0x5D, 0x78, 0xB8)), new GradientStop(1f, Color.FromRgb(0xE8, 0x9F, 0x7B))]));
+    private static readonly Paint s_postMediaPaintDark = new(new LinearGradientBrush(
+        new Point(68f, 86f),
+        new Point(68f + 264f, 86f + 178f),
+        [new GradientStop(0f, Color.FromRgb(0x2B, 0x32, 0x58)), new GradientStop(1f, Color.FromRgb(0x7A, 0x45, 0x54))]));
+
     private static readonly BoxShadow s_cardShadowDark = new(0f, 12f, 28f, 0f, Color.FromRgba(0, 0, 0, 92));
     private static readonly BoxShadow s_cardShadowLight1 = new(0f, 10f, 26f, 0f, Color.FromRgba(0, 0, 0, 24));
     private static readonly BoxShadow s_cardShadowLight2 = new(0f, 2f, 6f, 0f, Color.FromRgba(0, 0, 0, 14));
 
+    private static Paint[] BuildAlbumPaints((Color From, Color To)[] stops)
+    {
+        var paints = new Paint[stops.Length];
+        for (int i = 0; i < stops.Length; i++)
+        {
+            var r = AlbumTileRect(i % 3, i / 3);
+            paints[i] = new Paint(new LinearGradientBrush(
+                new Point(r.Left, r.Top),
+                new Point(r.Right, r.Bottom),
+                [new GradientStop(0f, stops[i].From), new GradientStop(1f, stops[i].To)]));
+        }
+        return paints;
+    }
+
     private TextEngine? _cachedEngine;
     private StageTexts? _texts;
+    private readonly Dictionary<Color, SvgRenderOptions> _svgOptions = new();
+    private Rect _cachedPeekTileRect;
+    private bool _cachedPeekTileDark;
+    private Paint _cachedPeekTilePaint;
+    private bool _hasCachedPeekTilePaint;
 
     private readonly struct Palette
     {
@@ -345,7 +376,7 @@ internal sealed class GestureOnboardingStageRenderer
 
     // --- Stage 1: Swipe to Archive (Inbox) -------------------------------------------------------------------------
 
-    private static void RenderSwipeStage(DrawingContext dc, GestureOnboardingSimulation.SlideState slide, in Palette p, StageTexts texts)
+    private void RenderSwipeStage(DrawingContext dc, GestureOnboardingSimulation.SlideState slide, in Palette p, StageTexts texts)
     {
         var cardRect = new Rect(36f, 36f, 328f, 288f);
         float cardR = 18f * p.CornerFactor;
@@ -444,7 +475,7 @@ internal sealed class GestureOnboardingStageRenderer
 
     // --- Stage 2: Press and Hold (Photo Album Peek & Quick Menu) ---------------------------------------------------
 
-    private static void RenderPressAndHoldStage(DrawingContext dc, GestureOnboardingSimulation.SlideState slide, in Palette p, StageTexts texts)
+    private void RenderPressAndHoldStage(DrawingContext dc, GestureOnboardingSimulation.SlideState slide, in Palette p, StageTexts texts)
     {
         var cardRect = new Rect(36f, 32f, 328f, 296f);
         float cardR = 18f * p.CornerFactor;
@@ -581,15 +612,35 @@ internal sealed class GestureOnboardingStageRenderer
         return new Rect(startX + (col * (tileW + gap)), startY + (row * (tileH + gap)), tileW, tileH);
     }
 
-    private static void DrawAlbumTile(DrawingContext dc, Rect rect, int tileIndex, float radius, in Palette p)
+    private void DrawAlbumTile(DrawingContext dc, Rect rect, int tileIndex, float radius, in Palette p)
     {
         var rr = new RoundRect(rect, radius);
-        var (from, to) = p.IsDark ? s_albumGradientsDark[tileIndex] : s_albumGradientsLight[tileIndex];
-        var grad = new LinearGradientBrush(
-            new Point(rect.Left, rect.Top),
-            new Point(rect.Right, rect.Bottom),
-            [new GradientStop(0f, from), new GradientStop(1f, to)]);
-        dc.FillRoundRect(rr, (Paint)grad);
+        Paint gradPaint;
+        Rect baseRect = AlbumTileRect(tileIndex % 3, tileIndex / 3);
+        if (rect == baseRect)
+        {
+            gradPaint = (p.IsDark ? s_albumPaintsDark : s_albumPaintsLight)[tileIndex];
+        }
+        else if (tileIndex == 1 && _hasCachedPeekTilePaint && _cachedPeekTileRect == rect && _cachedPeekTileDark == p.IsDark)
+        {
+            gradPaint = _cachedPeekTilePaint;
+        }
+        else
+        {
+            var (from, to) = p.IsDark ? s_albumGradientsDark[tileIndex] : s_albumGradientsLight[tileIndex];
+            gradPaint = new Paint(new LinearGradientBrush(
+                new Point(rect.Left, rect.Top),
+                new Point(rect.Right, rect.Bottom),
+                [new GradientStop(0f, from), new GradientStop(1f, to)]));
+            if (tileIndex == 1)
+            {
+                _cachedPeekTileRect = rect;
+                _cachedPeekTileDark = p.IsDark;
+                _cachedPeekTilePaint = gradPaint;
+                _hasCachedPeekTilePaint = true;
+            }
+        }
+        dc.FillRoundRect(rr, gradPaint);
 
         dc.Save();
         dc.ClipRoundRect(rr);
@@ -611,7 +662,7 @@ internal sealed class GestureOnboardingStageRenderer
         dc.StrokeRoundRect(rr, p.BorderSubtle, s_stroke1);
     }
 
-    private static void DrawPeekMenuItem(DrawingContext dc, float x, float y, float w, SvgDocument icon, TextLayout label, bool drawDivider, in Palette p)
+    private void DrawPeekMenuItem(DrawingContext dc, float x, float y, float w, SvgDocument icon, TextLayout label, bool drawDivider, in Palette p)
     {
         DrawCenteredSvg(dc, icon, x + 10f, y + 11f, 13f, p.TextSecondary);
         DrawText(dc, label, x + 26f, y + ((22f - label.Height) * 0.5f), p.Foreground);
@@ -623,7 +674,7 @@ internal sealed class GestureOnboardingStageRenderer
 
     // --- Stage 3: Double Tap to Like (Post Card) -------------------------------------------------------------------
 
-    private static void RenderDoubleTapStage(
+    private void RenderDoubleTapStage(
         DrawingContext dc,
         GestureOnboardingSimulation.SlideState slide,
         double coachVis,
@@ -647,11 +698,7 @@ internal sealed class GestureOnboardingStageRenderer
         var mediaRect = new Rect(68f, 86f, 264f, 178f);
         float mediaR = 14f * p.CornerFactor;
         var mediaRR = new RoundRect(mediaRect, mediaR);
-        var mediaGrad = new LinearGradientBrush(
-            new Point(mediaRect.Left, mediaRect.Top),
-            new Point(mediaRect.Right, mediaRect.Bottom),
-            [new GradientStop(0f, p.PostMediaFrom), new GradientStop(1f, p.PostMediaTo)]);
-        dc.FillRoundRect(mediaRR, (Paint)mediaGrad);
+        dc.FillRoundRect(mediaRR, p.IsDark ? s_postMediaPaintDark : s_postMediaPaintLight);
 
         dc.Save();
         dc.ClipRoundRect(mediaRR);
@@ -849,7 +896,7 @@ internal sealed class GestureOnboardingStageRenderer
 
     // --- Summary Celebration Stage (Slide N) -----------------------------------------------------------------------
 
-    private static void RenderSummaryStage(DrawingContext dc, double summaryReveal, double summaryCheck, in Palette p, StageTexts texts)
+    private void RenderSummaryStage(DrawingContext dc, double summaryReveal, double summaryCheck, in Palette p, StageTexts texts)
     {
         float reveal = (float)Math.Clamp(summaryReveal, 0, 1);
         var center = new Point(200f, 152f);
@@ -897,7 +944,7 @@ internal sealed class GestureOnboardingStageRenderer
         if (chipLayer) dc.PopLayer();
     }
 
-    private static void DrawSummaryIconChip(DrawingContext dc, float x, float y, float w, float h, float r, SvgDocument icon, in Palette p)
+    private void DrawSummaryIconChip(DrawingContext dc, float x, float y, float w, float h, float r, SvgDocument icon, in Palette p)
     {
         var rr = new RoundRect(new Rect(x, y, w, h), r);
         dc.FillRoundRect(rr, p.Card);
@@ -928,11 +975,26 @@ internal sealed class GestureOnboardingStageRenderer
         }
     }
 
-    private static void DrawCenteredSvg(DrawingContext dc, SvgDocument svg, float cx, float cy, float size, Color color)
+    private void DrawCenteredSvg(DrawingContext dc, SvgDocument svg, float cx, float cy, float size, Color color)
     {
         if (size <= 0.5f || color.IsTransparent) return;
         float half = size * 0.5f;
-        svg.Draw(dc, new Rect(cx - half, cy - half, size, size), new SvgRenderOptions { CurrentColor = color, ClipToViewport = false });
+        svg.Draw(dc, new Rect(cx - half, cy - half, size, size), GetSvgOptions(color));
+    }
+
+    private SvgRenderOptions GetSvgOptions(Color color)
+    {
+        if (_svgOptions.TryGetValue(color, out var opts))
+        {
+            return opts;
+        }
+        if (_svgOptions.Count >= 64)
+        {
+            _svgOptions.Clear();
+        }
+        opts = new SvgRenderOptions { CurrentColor = color, ClipToViewport = false };
+        _svgOptions[color] = opts;
+        return opts;
     }
 
     private static void DrawText(DrawingContext dc, TextLayout layout, float x, float y, Color color)

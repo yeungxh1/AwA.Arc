@@ -49,6 +49,25 @@ internal sealed class DnsResolutionStagePainter
     private readonly VectorPath?[] _curvePaths = new VectorPath?[4];
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new();
     private readonly Dictionary<(DnsResolutionNode, DnsResolutionNode), string> _routes = new();
+    private readonly Dictionary<(SvgDocument Doc, Color Color, int SizeTenths), DisplayList> _iconCache = new(16);
+
+    private void DrawIconCached(DrawingContext dc, SvgDocument icon, Rect rect, Color color)
+    {
+        int sizeTenths = (int)MathF.Round(rect.Width * 10f);
+        var key = (icon, color, sizeTenths);
+        if (!_iconCache.TryGetValue(key, out var list))
+        {
+            if (_iconCache.Count > 64) _iconCache.Clear();
+            list = icon.ToDisplayList(
+                new Rect(0f, 0f, rect.Width, rect.Height),
+                new SvgRenderOptions { CurrentColor = color, ClipToViewport = false });
+            _iconCache[key] = list;
+        }
+        dc.Save();
+        dc.Translate(rect.X, rect.Y);
+        dc.DrawDisplayList(list);
+        dc.Restore();
+    }
 
     private TextEngine? _cachedEngine;
     private double _layoutWidth = -1.0;
@@ -410,7 +429,7 @@ internal sealed class DnsResolutionStagePainter
         float iconY = narrowServer ? rect.Y + 8f : CenterY(rect) - iconSize * 0.5f;
 
         SvgDocument icon = DnsResolutionIcons.NodeIcon(node);
-        icon.Draw(dc, new Rect(iconX, iconY, iconSize, iconSize), new SvgRenderOptions { CurrentColor = iconColor, ClipToViewport = false });
+        DrawIconCached(dc, icon, new Rect(iconX, iconY, iconSize, iconSize), iconColor);
 
         Color nameColor = tokens.Foreground;
         Color detailColor = node == DnsResolutionNode.Client && scene.HasClientAddress ? tokens.Success : tokens.TextMuted;

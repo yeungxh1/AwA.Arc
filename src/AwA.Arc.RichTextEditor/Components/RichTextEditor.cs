@@ -18,8 +18,10 @@ namespace AwA.Arc.RichTextEditor;
 /// </summary>
 public sealed partial class RichTextEditor : Component
 {
-    private readonly RichTextEditorEngine _engine = new();
-    private readonly RichTextEditorSurface _surface;
+    private RichTextEditorEngine? _engineField;
+    private RichTextEditorEngine _engine => _engineField ??= new();
+    private RichTextEditorSurface? _surfaceField;
+    private RichTextEditorSurface _surface => _surfaceField ??= new(this);
     private readonly State<int> _chromeVersion = new(0);
     private readonly State<bool> _showBlockMenu = new(false);
     private readonly State<bool> _showColorMenu = new(false);
@@ -51,14 +53,11 @@ public sealed partial class RichTextEditor : Component
     private int _surfaceLayoutVersion;
     private int _surfacePaintVersion;
 
-    private readonly Func<DrawingSurfaceMeasureContext, AwAUI.Size> _measureDelegate;
-    private readonly Action<DrawingSurfacePaintContext> _paintDelegate;
+    private Func<DrawingSurfaceMeasureContext, AwAUI.Size>? _measureDelegate;
+    private Action<DrawingSurfacePaintContext>? _paintDelegate;
 
     public RichTextEditor()
     {
-        _surface = new RichTextEditorSurface(this);
-        _measureDelegate = _surface.Measure;
-        _paintDelegate = _surface.Paint;
     }
 
     private void FocusSurfaceNoScroll() =>
@@ -128,13 +127,13 @@ public sealed partial class RichTextEditor : Component
 
     protected override void OnUnmount()
     {
-        if (_engineWired)
+        if (_engineWired && _engineField is not null)
         {
-            _engine.DocumentChanged -= HandleEngineDocumentChanged;
-            _engine.SelectionChanged -= HandleEngineSelectionChanged;
+            _engineField.DocumentChanged -= HandleEngineDocumentChanged;
+            _engineField.SelectionChanged -= HandleEngineSelectionChanged;
             _engineWired = false;
         }
-        _surface.Dispose();
+        _surfaceField?.Dispose();
     }
 
     protected override Node Build()
@@ -207,8 +206,8 @@ public sealed partial class RichTextEditor : Component
             Class = readOnly
                 ? "block w-full outline-none cursor-default select-none"
                 : "block w-full outline-none cursor-text select-none",
-            Measure = _measureDelegate,
-            Draw = _paintDelegate,
+            Measure = _measureDelegate ??= _surface.Measure,
+            Draw = _paintDelegate ??= _surface.Paint,
             LayoutVersion = _surfaceLayoutVersion,
             PaintVersion = _surfacePaintVersion,
             ClipToBounds = false,

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
@@ -42,8 +43,11 @@ public sealed partial class DictationControl : Component
     private bool _focusInsertWhenShown;
     private bool _focusAtStop;
     private string _lastAnnouncement = string.Empty;
-    private ArcDesignTokens _tokens = ArcDesignTokens.Compute(ArcThemeState.Default);
-    private DictationTokens _dTokens = DictationTokens.Compute(ArcDesignTokens.Compute(ArcThemeState.Default));
+    private static readonly ArcDesignTokens s_defaultTokens = ArcDesignTokens.Compute(ArcThemeState.Default);
+    private static readonly DictationTokens s_defaultDictationTokens = DictationTokens.Compute(s_defaultTokens);
+
+    private ArcDesignTokens _tokens = s_defaultTokens;
+    private DictationTokens _dTokens = s_defaultDictationTokens;
     private ArcMotionLevel _effectiveMotionLevel = ArcMotionLevel.Full;
 
     private Func<DrawingSurfaceMeasureContext, Size>? _measureDelegate;
@@ -69,6 +73,43 @@ public sealed partial class DictationControl : Component
         _controller.Committed += OnControllerCommitted;
         _controller.Cancelled += OnControllerCancelled;
         _controller.SpeechEnded += OnControllerSpeechEnded;
+    }
+
+    protected override bool PropsEqual(Component other) => other is DictationControl o
+        && ReferenceEquals(Recognizer, o.Recognizer)
+        && ReferenceEquals(Simulation, o.Simulation)
+        && EqualityComparer<double>.Default.Equals(MaxDuration, o.MaxDuration)
+        && ReferenceEquals(_labelsOverride, o._labelsOverride)
+        && Disabled == o.Disabled
+        && IsPaused == o.IsPaused
+        && MotionLevelOverride == o.MotionLevelOverride
+        && OnTranscriptChanged == o.OnTranscriptChanged
+        && OnCommitted == o.OnCommitted
+        && OnCancelled == o.OnCancelled
+        && OnSpeechEnded == o.OnSpeechEnded
+        && OnStatusChanged == o.OnStatusChanged
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (DictationControl)other;
+        Recognizer = o.Recognizer;
+        Simulation = o.Simulation;
+        MaxDuration = o.MaxDuration;
+        _labelsOverride = o._labelsOverride;
+        Disabled = o.Disabled;
+        IsPaused = o.IsPaused;
+        MotionLevelOverride = o.MotionLevelOverride;
+        OnTranscriptChanged = o.OnTranscriptChanged;
+        OnCommitted = o.OnCommitted;
+        OnCancelled = o.OnCancelled;
+        OnSpeechEnded = o.OnSpeechEnded;
+        OnStatusChanged = o.OnStatusChanged;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     /// <summary>The speech source. Null falls back to <see cref="Simulation"/>; with neither, starting fails as unavailable.</summary>

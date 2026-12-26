@@ -112,9 +112,31 @@ internal sealed class FunnelRenderer
     private static readonly BoxShadow s_floatingShadowLight2 = new(0f, 3f, 10f, 0f, Color.FromRgba(0, 0, 0, 12));
     private static readonly BoxShadow s_floatingShadowDark = new(0f, 18f, 42f, 0f, Color.FromRgba(0, 0, 0, 96));
 
-    // Reusable scratch buffers for zero-allocation path construction
+    // Reusable scratch buffers for zero-allocation path construction & band caching (lazily allocated on first paint)
     private Point[] _upperPts = [];
     private Point[] _lowerPts = [];
+    private PathBuilder? _fillPb;
+    private PathBuilder? _upperPb;
+    private PathBuilder? _lowerPb;
+    private CircleInstance[] _dotInstances = [];
+
+    private struct CachedBandLayer
+    {
+        public VectorPath? FillPath;
+        public VectorPath? UpperPath;
+        public VectorPath? LowerPath;
+    }
+
+    private CachedBandLayer[] _cachedBands = [];
+    private double[] _cachedBandValues = [];
+    private int _cachedBandStageCount = -1;
+    private int _cachedBandLayerCount = -1;
+    private float _cachedBandWidth = -1f;
+    private float _cachedBandHeight = -1f;
+    private bool _cachedBandVertical;
+    private double _cachedBandThickness = -1;
+    private double _cachedBandExtent = -1;
+    private double _cachedBandCenter = -1;
 
     // Cached text layouts keyed without color so opacity/theme switches never re-shape glyphs unnecessarily
     private TextEngine? _lastTextEngine;
@@ -437,65 +459,127 @@ internal sealed class FunnelRenderer
         int layerCount = model.LayerCount;
         int lastLayer = layerCount - 1;
 
+        bool geometryMatches = _cachedBands.Length == layerCount
+            && _cachedBandValues.Length == band.Length
+            && _cachedBandStageCount == model.StageCount
+            && _cachedBandLayerCount == layerCount
+            && _cachedBandWidth == m.Width
+            && _cachedBandHeight == m.Height
+            && _cachedBandVertical == m.IsVertical
+            && _cachedBandThickness == m.Thickness
+            && _cachedBandExtent == m.ColumnExtent
+            && _cachedBandCenter == m.BandCenter;
+        if (geometryMatches)
+        {
+            for (int i = 0; i < band.Length; i++)
+            {
+                if (_cachedBandValues[i] != band[i])
+                {
+                    geometryMatches = false;
+                    break;
+                }
+            }
+        }
+
+        if (!geometryMatches)
+        {
+            if (_cachedBands.Length != layerCount)
+            {
+                _cachedBands = new CachedBandLayer[layerCount];
+            }
+            if (_cachedBandValues.Length != band.Length)
+            {
+                _cachedBandValues = new double[band.Length];
+            }
+            band.CopyTo(_cachedBandValues);
+            _cachedBandStageCount = model.StageCount;
+            _cachedBandLayerCount = layerCount;
+            _cachedBandWidth = m.Width;
+            _cachedBandHeight = m.Height;
+            _cachedBandVertical = m.IsVertical;
+            _cachedBandThickness = m.Thickness;
+            _cachedBandExtent = m.ColumnExtent;
+            _cachedBandCenter = m.BandCenter;
+
+            for (int k = 0; k < layerCount; k++)
+            {
+                double widest = 0.0;
+                for (int j = 0; j < samples; j++)
+                {
+                    double along = (double)j / SamplesPerColumn;
+                    EvaluateEdges(band, model.StageCount, k, along, out double low, out double high);
+                    widest = Math.Max(widest, high - low);
+                    _upperPts[j] = m.Map(along, low);
+                    _lowerPts[j] = m.Map(along, high);
+                }
+
+                if (widest * m.Thickness <= 0.2)
+                {
+                    _cachedBands[k] = default;
+                    continue;
+                }
+
+                var fillPb = _fillPb ??= new PathBuilder();
+                fillPb.Clear();
+                fillPb.MoveTo(_upperPts[0]);
+                for (int j = 1; j < samples; j++)
+                {
+                    fillPb.LineTo(_upperPts[j]);
+                }
+                for (int j = samples - 1; j >= 0; j--)
+                {
+                    fillPb.LineTo(_lowerPts[j]);
+                }
+                var fillPath = fillPb.Close().ToPath();
+
+                var upperPb = _upperPb ??= new PathBuilder();
+                upperPb.Clear();
+                upperPb.MoveTo(_upperPts[0]);
+                for (int j = 1; j < samples; j++)
+                {
+                    upperPb.LineTo(_upperPts[j]);
+                }
+                var upperPath = upperPb.ToPath();
+
+                var lowerPb = _lowerPb ??= new PathBuilder();
+                lowerPb.Clear();
+                lowerPb.MoveTo(_lowerPts[0]);
+                for (int j = 1; j < samples; j++)
+                {
+                    lowerPb.LineTo(_lowerPts[j]);
+                }
+                var lowerPath = lowerPb.ToPath();
+
+                _cachedBands[k] = new CachedBandLayer
+                {
+                    FillPath = fillPath,
+                    UpperPath = upperPath,
+                    LowerPath = lowerPath,
+                };
+            }
+        }
+
+        bool totalMode = amount <= 0.001;
         for (int k = 0; k < layerCount; k++)
         {
-            double widest = 0.0;
-            for (int j = 0; j < samples; j++)
-            {
-                double along = (double)j / SamplesPerColumn;
-                EvaluateEdges(band, model.StageCount, k, along, out double low, out double high);
-                widest = Math.Max(widest, high - low);
-                _upperPts[j] = m.Map(along, low);
-                _lowerPts[j] = m.Map(along, high);
-            }
-
-            if (widest * m.Thickness <= 0.2)
+            ref readonly var cached = ref _cachedBands[k];
+            if (cached.FillPath is null)
             {
                 continue;
             }
-
-            // Build closed fill polygon and open upper/lower rim paths
-            var fillPb = new PathBuilder();
-            fillPb.MoveTo(_upperPts[0]);
-            for (int j = 1; j < samples; j++)
-            {
-                fillPb.LineTo(_upperPts[j]);
-            }
-            for (int j = samples - 1; j >= 0; j--)
-            {
-                fillPb.LineTo(_lowerPts[j]);
-            }
-            var fillPath = fillPb.Close().ToPath();
-
-            var upperPb = new PathBuilder();
-            upperPb.MoveTo(_upperPts[0]);
-            for (int j = 1; j < samples; j++)
-            {
-                upperPb.LineTo(_upperPts[j]);
-            }
-            var upperPath = upperPb.ToPath();
-
-            var lowerPb = new PathBuilder();
-            lowerPb.MoveTo(_lowerPts[0]);
-            for (int j = 1; j < samples; j++)
-            {
-                lowerPb.LineTo(_lowerPts[j]);
-            }
-            var lowerPath = lowerPb.ToPath();
 
             Color stroke = LayerColor(tokens, model, k, amount);
             Color fill = FunnelFormatting.MixIn(stroke, FillStrength, tokens.Surface);
             // Inner edges start in the fill color, hiding seams between stacked layers in total view.
             Color inner = FunnelFormatting.Lerp(fill, stroke, amount);
 
-            dc.FillPath(fillPath, fill);
-            bool totalMode = amount <= 0.001;
-            dc.StrokePath(upperPath, k == 0 ? stroke : inner, k == 0 || !totalMode ? s_bandStroke : s_seamStroke);
-            dc.StrokePath(lowerPath, k == lastLayer ? stroke : inner, k == lastLayer || !totalMode ? s_bandStroke : s_seamStroke);
+            dc.FillPath(cached.FillPath, fill);
+            dc.StrokePath(cached.UpperPath!, k == 0 ? stroke : inner, k == 0 || !totalMode ? s_bandStroke : s_seamStroke);
+            dc.StrokePath(cached.LowerPath!, k == lastLayer ? stroke : inner, k == lastLayer || !totalMode ? s_bandStroke : s_seamStroke);
         }
     }
 
-    private static void DrawDots(DrawingContext dc, in PaintState state)
+    private void DrawDots(DrawingContext dc, in PaintState state)
     {
         var model = state.Model;
         var band = state.BandValues.Span;
@@ -514,6 +598,12 @@ internal sealed class FunnelRenderer
         int lastLayer = model.LayerCount - 1;
         var dots = state.FlowSim.Dots;
 
+        if (_dotInstances.Length < dots.Length)
+        {
+            _dotInstances = new CircleInstance[Math.Max(dots.Length, _dotInstances.Length * 2)];
+        }
+
+        int emitted = 0;
         for (int i = 0; i < dots.Length; i++)
         {
             ref readonly var dot = ref dots[i];
@@ -554,7 +644,12 @@ internal sealed class FunnelRenderer
                 : new Point(pt.X, pt.Y + (float)push);
 
             Color dotColor = LayerColor(tokens, model, dot.Layer, amount);
-            dc.FillCircle(pt, radius, FunnelFormatting.Alpha(dotColor, opacity));
+            _dotInstances[emitted++] = new CircleInstance(pt, radius, FunnelFormatting.Alpha(dotColor, opacity));
+        }
+
+        if (emitted > 0)
+        {
+            dc.FillCircles(_dotInstances.AsSpan(0, emitted));
         }
     }
 
@@ -577,7 +672,7 @@ internal sealed class FunnelRenderer
             {
                 double x = VerticalEdge * 2.0 + m.Thickness;
                 double y = i * m.ColumnExtent + TextTop;
-                labelLayout.Paint(dc, new Point((float)x, (float)y), new Paint(tokens.TextSecondary));
+                labelLayout.PaintDirect(dc, new Point((float)x, (float)y), new Paint(tokens.TextSecondary));
                 y += labelLayout.Height + 2.0;
 
                 if (i < state.Counts.Length)
@@ -605,7 +700,7 @@ internal sealed class FunnelRenderer
                 dc.ClipRect(new Rect((float)colX, 0f, (float)m.ColumnExtent, (float)HeaderHeight));
 
                 double y = TextTop;
-                labelLayout.Paint(dc, new Point((float)x, (float)y), new Paint(tokens.TextSecondary));
+                labelLayout.PaintDirect(dc, new Point((float)x, (float)y), new Paint(tokens.TextSecondary));
                 y += LineXS * 2.0 + 2.0;
 
                 if (i < state.Counts.Length)
@@ -655,7 +750,7 @@ internal sealed class FunnelRenderer
                 return 0.0;
             }
             var nowLayout = GetLayout(textEngine, slot.CurrentText, fontSize, weight, tabular: true, float.PositiveInfinity, 1);
-            nowLayout.Paint(dc, new Point((float)x, (float)y), new Paint(color));
+            nowLayout.PaintDirect(dc, new Point((float)x, (float)y), new Paint(color));
             return nowLayout.Width;
         }
 
@@ -663,7 +758,7 @@ internal sealed class FunnelRenderer
         {
             var oldLayout = GetLayout(textEngine, slot.OldText, fontSize, weight, tabular: true, float.PositiveInfinity, 1);
             double oldY = y - slot.Direction * distance * t;
-            oldLayout.Paint(dc, new Point((float)x, (float)oldY), new Paint(FunnelFormatting.Alpha(color, 1.0 - t)));
+            oldLayout.PaintDirect(dc, new Point((float)x, (float)oldY), new Paint(FunnelFormatting.Alpha(color, 1.0 - t)));
         }
 
         double width = 0.0;
@@ -671,7 +766,7 @@ internal sealed class FunnelRenderer
         {
             var nowLayout = GetLayout(textEngine, slot.CurrentText, fontSize, weight, tabular: true, float.PositiveInfinity, 1);
             double nowY = y + slot.Direction * distance * (1.0 - t);
-            nowLayout.Paint(dc, new Point((float)x, (float)nowY), new Paint(FunnelFormatting.Alpha(color, t)));
+            nowLayout.PaintDirect(dc, new Point((float)x, (float)nowY), new Paint(FunnelFormatting.Alpha(color, t)));
             width = nowLayout.Width;
         }
         return width;

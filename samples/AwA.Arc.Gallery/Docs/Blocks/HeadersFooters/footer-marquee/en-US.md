@@ -95,7 +95,7 @@ When `MotionLevel` (or `ArcThemeManager.MotionLevel`) is `Reduced` or `Off`, the
 
 ### Narrow container
 
-With `CompactLayout = true`, the brand intro stacks cleanly above a two-column link grid, the legal and utility row stacks vertically, and the marquee strip narrows from `172 px` to `108 px`.
+Container queries adapt the layout automatically below `860 px` and `560 px`, or set `CompactLayout = true` to force narrow stacking: the brand intro stacks above a two-column link grid, the legal and utility row stacks vertically, and the marquee strip narrows from `172 px` to `108 px`.
 
 <Demo name="Narrow container" />
 
@@ -127,7 +127,7 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- **Continuous wordmark strip**: Cruises on the `Root.Clock` frame schedule with spring-coupled scroll velocity (`k = 180, c = 26`), dynamic horizontal skew (`k = 220, c = 26`), smooth hover slowdown (`τ = 0.16s` enter / `0.22s` exit), and rotating star separators (`0.008 rad/px`).
+- **Continuous wordmark strip**: Cruises on the `Root.Clock` frame schedule, automatically couples to the enclosing scroll container, and stops completely while scrolled out of view; translation, dynamic horizontal skew (`k = 220, c = 26`), spring-coupled scroll velocity (`k = 180, c = 26`), hover slowdown (`τ = 0.16s` enter / `0.22s` exit), and rotating star separators (`0.008 rad/px`) run on compositor slots with zero layout or repaint while moving.
 - **Reduced / Off motion**: Stops the animation loop (`IsAnimationLoopActive == false`), hides the Pause toggle, and draws a single centered upright wordmark fitted to the container width.
 
 ## Accessibility and keyboard

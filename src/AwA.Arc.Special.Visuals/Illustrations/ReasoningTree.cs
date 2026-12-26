@@ -677,13 +677,19 @@ public sealed partial class ReasoningTree : Component
         return false;
     }
 
+    private Action? _onFrameTickAction;
+    private Action? _onResizeSyncAction;
+    private double _pendingResizeWidth;
+    private double _pendingResizeHeight;
+
     private void UpdateLoop()
     {
         if (WantsFrames())
         {
             if (_timer is null && Root?.Clock is { } clock)
             {
-                _timer = clock.Schedule(s_frameStep, OnFrameTick);
+                _onFrameTickAction ??= OnFrameTick;
+                _timer = clock.Schedule(s_frameStep, _onFrameTickAction);
             }
         }
         else
@@ -763,16 +769,21 @@ public sealed partial class ReasoningTree : Component
         }
         if (_resizeScheduled || Root?.Clock is not { } clock) return;
         _resizeScheduled = true;
+        _pendingResizeWidth = actualWidth;
+        _pendingResizeHeight = requiredHeight;
         _resizeTimer?.Dispose();
-        _resizeTimer = clock.Schedule(TimeSpan.FromMilliseconds(1), () =>
-        {
-            _resizeTimer = null;
-            _resizeScheduled = false;
-            if (!IsMounted) return;
-            _measuredStageWidth = actualWidth;
-            _stageHeight = requiredHeight;
-            _chromeRev.Update(static v => v + 1);
-        });
+        _onResizeSyncAction ??= OnResizeSyncTimer;
+        _resizeTimer = clock.Schedule(TimeSpan.FromMilliseconds(1), _onResizeSyncAction);
+    }
+
+    private void OnResizeSyncTimer()
+    {
+        _resizeTimer = null;
+        _resizeScheduled = false;
+        if (!IsMounted) return;
+        _measuredStageWidth = _pendingResizeWidth;
+        _stageHeight = _pendingResizeHeight;
+        _chromeRev.Update(static v => v + 1);
     }
 
     // ------------------------------------------------------------------ Pointer & Keyboard Tree Inspection

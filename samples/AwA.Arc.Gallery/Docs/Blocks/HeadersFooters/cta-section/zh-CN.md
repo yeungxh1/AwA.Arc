@@ -80,7 +80,7 @@ var cta = new CtaSection
 
 ### 窄容器布局
 
-将 `CompactLayout` 设为 `true` 后，按钮会占满整行并纵向堆叠，`Split` 模式转为单栏，`Banner` 将文本堆叠在按钮上方，同时收紧内边距与标题字号。
+组件通过容器查询在窄容器内自动响应折叠（`860 px` / `560 px`），也可将 `CompactLayout` 设为 `true` 强制启用：按钮占满整行并纵向堆叠，`Split` 模式转为单栏，`Banner` 将文本堆叠在按钮上方，同时收紧内边距与标题字号。
 
 <Demo name="Narrow container" />
 
@@ -124,8 +124,8 @@ var cta = new CtaSection
 
 ## 动效
 
-- **分栏设置卡片**：按 `520 + i × 620 ms`（三步分别为 `520 ms`、`1140 ms`、`1760 ms`）调度完成节点，圆环由虚线过渡为实线并转为绿色对勾，2 px 进度条通过 `SiteMotion.Smooth` 缩放 `scaleX`，最后一行随之展示成员头像堆叠。
-- **横幅关闭**：使用 `SiteMotion.Smooth` 将容器高度弹簧收起至 `0`，同时用 `SiteMotion.Snappy` 淡出透明度，动效完成后卸载内容并触发 `OnDismiss`。
+- **分栏设置卡片**：右侧舞台在 `35%` 可见时浮入，默认设置卡片在 `50%` 进入视口后按 `520 + i × 620 ms`（三步分别为 `520 ms`、`1140 ms`、`1760 ms`）调度完成节点，全部图层在合成层上完成过渡：圆环由虚线过渡为实线并转为绿色对勾，2 px 进度条按 `scaleX` 平滑推进，最后一行随之展示成员头像堆叠。
+- **横幅关闭**：使用 `SiteMotion.Smooth` 将容器高度弹簧收起至 `0`，同时在 `160 ms` 内淡出透明度，动效完成后卸载内容并触发 `OnDismiss`。
 - **动效等级**：遵循 `MotionLevel` 或全局 `ArcThemeManager.MotionLevel`。在 `Reduced` 或 `Off` 模式下，`Split` 步骤在挂载时直接完成，`Banner` 关闭立即生效而不执行弹簧折叠。
 
 ## 无障碍与键盘

@@ -1,6 +1,6 @@
 # AwA.Arc agent rules
 
-Version: 0.3.9. Canonical index: https://awaui.com/arc/llms.txt
+Version: 0.3.10. Canonical index: https://awaui.com/arc/llms.txt
 
 - AwA.Arc is C#/.NET for AwAUI. Never emit React, JSX, npm installation instructions, HTML event props, or camelCase React props when using these files.
 - Use exact PascalCase component names, property names, enum values, namespaces, package IDs, and registrar methods shown in the item documentation or catalog.json.

@@ -31,6 +31,7 @@ public sealed partial class LogoMarquee : Component
 
     private double _offsetPx;
     private bool _hovered;
+    private int _buildVersion;
     private IDisposable? _timer;
     private Action? _tickAction;
     private TimeSpan _lastTickTime;
@@ -52,6 +53,13 @@ public sealed partial class LogoMarquee : Component
         bool playing = _playing.Value;
         int speedIdx = Math.Clamp(_speedIndex.Value, 0, SpeedPxPerSec.Length - 1);
         bool allowMotion = ArcThemeManager.Peek().MotionLevel == ArcMotionLevel.Full;
+
+        _buildVersion++;
+        UseEffect(() =>
+        {
+            ApplyTrackPose();
+            return null;
+        }, _buildVersion);
 
         UseEffect(() =>
         {
@@ -124,7 +132,6 @@ public sealed partial class LogoMarquee : Component
         {
             Ref = _trackRef,
             Class = "flex items-center gap-4 whitespace-nowrap will-change-transform",
-            Style = FormattableString.Invariant($"transform: translate3d(-{_offsetPx:0.##}px, 0, 0);"),
             Children =
             [
                 BuildHalf(_firstHalfRef, "half-a", ariaHidden: false),
@@ -201,12 +208,22 @@ public sealed partial class LogoMarquee : Component
                 _offsetPx %= halfW;
             }
 
-            _trackRef.Current?.SetStyleOverride(
-                "transform",
-                FormattableString.Invariant($"translate3d(-{_offsetPx:0.##}px, 0, 0)"));
+            ApplyTrackPose();
         }
 
         _timer = clock.Schedule(s_frameStep, _tickAction!);
+    }
+
+    private void ApplyTrackPose()
+    {
+        if (_trackRef.Current is not { } trackEl) return;
+        float tx = -(float)Math.Round(_offsetPx, 2);
+        if (tx == 0f)
+        {
+            trackEl.ClearVisualOverride();
+            return;
+        }
+        trackEl.SetVisualOverride(new VisualProps { TranslateX = tx });
     }
 
     private void StopTimer()

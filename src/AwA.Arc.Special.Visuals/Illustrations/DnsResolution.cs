@@ -34,6 +34,7 @@ public sealed partial class DnsResolution : Component
     private const double LoopDelay = 4.0;
 
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
+    private static readonly Stroke s_spinnerStroke = new(1.8f, StrokeCap.Round);
 
     private static readonly SegmentedOption[] s_speedOptions =
     [
@@ -208,13 +209,38 @@ public sealed partial class DnsResolution : Component
     /// <summary>The stage's accessible summary (tests).</summary>
     internal string StageSummary => _stageSummary;
 
+    private string? _cachedDomainSrc;
+    private string _cachedTld = ".dev";
+    private string _cachedZone = "example";
+    private string _cachedNameServer = "ns1.example";
+    private Action? _onFrameTickAction;
+
+    private void EnsureDomainParts()
+    {
+        string raw = Domain ?? string.Empty;
+        if (ReferenceEquals(_cachedDomainSrc, raw)) return;
+        _cachedDomainSrc = raw;
+        string[] parts = raw.Trim().TrimEnd('.').Split('.', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0)
+        {
+            _cachedTld = ".example";
+            _cachedZone = "example";
+        }
+        else
+        {
+            _cachedTld = "." + parts[^1];
+            _cachedZone = parts.Length >= 2 ? parts[^2] + "." + parts[^1] : parts[^1];
+        }
+        _cachedNameServer = "ns1." + _cachedZone;
+    }
+
     /// <summary>The top-level domain with its dot (".dev").</summary>
     internal string TldText
     {
         get
         {
-            string[] labels = DomainLabels();
-            return "." + labels[^1];
+            EnsureDomainParts();
+            return _cachedTld;
         }
     }
 
@@ -223,24 +249,25 @@ public sealed partial class DnsResolution : Component
     {
         get
         {
-            string[] labels = DomainLabels();
-            return labels.Length >= 2 ? labels[^2] + "." + labels[^1] : labels[^1];
+            EnsureDomainParts();
+            return _cachedZone;
         }
     }
 
     /// <summary>The zone's first name server, as the referral names it ("ns1.lumen-garden.dev").</summary>
-    internal string NameServerText => "ns1." + ZoneText;
+    internal string NameServerText
+    {
+        get
+        {
+            EnsureDomainParts();
+            return _cachedNameServer;
+        }
+    }
 
     /// <summary>The first lookup's time in ms (all four round trips = 97 ms).</summary>
     internal static int FirstLookupMs => RoundTripMs.Sum();
 
     private double StepSpeed => 2.0 * Math.Max(1.0, _activeSpeed);
-
-    private string[] DomainLabels()
-    {
-        string[] parts = (Domain ?? string.Empty).Trim().TrimEnd('.').Split('.', StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length == 0 ? ["example"] : parts;
-    }
 
     private static double CoerceSpeed(double value)
         => double.IsFinite(value) ? Math.Clamp(value, 0.0, 4.0) : 1.0;
@@ -692,7 +719,8 @@ public sealed partial class DnsResolution : Component
                     _lastTickAt = clock.Now;
                     _hasLastTick = true;
                 }
-                _timer = clock.Schedule(s_frameInterval, OnFrameTick);
+                _onFrameTickAction ??= OnFrameTick;
+                _timer = clock.Schedule(s_frameInterval, _onFrameTickAction);
             }
         }
         else
@@ -872,11 +900,18 @@ public sealed partial class DnsResolution : Component
 
         // Subtle track + rotating 270deg accent arc matching ArcSpinner (16px).
         Color track = ArcSpecialParts.WithAlpha(tokens.Series1, 0.22f);
-        ArcSpecialParts.StrokeCircle(dc, cx, cy, r, track, new Stroke(1.8f, StrokeCap.Round));
+        ArcSpecialParts.StrokeCircle(dc, cx, cy, r, track, s_spinnerStroke);
 
         double angle = Animates ? (_wall * Math.PI * 2.2) : -Math.PI * 0.5;
-        VectorPath arc = ArcSpecialParts.BuildArcPath(cx, cy, r, angle, Math.PI * 1.45, segments: 24);
-        dc.StrokePath(arc, tokens.Series1, new Stroke(1.8f, StrokeCap.Round));
+        // Exact match for ArcSpecialParts.BuildArcPath(cx, cy, r, angle, Math.PI * 1.45, segments: 24) -> 18 steps
+        const int steps = 18;
+        Span<Point> pts = stackalloc Point[steps + 1];
+        for (int i = 0; i <= steps; i++)
+        {
+            double a = angle + Math.PI * 1.45 * (i / (double)steps);
+            pts[i] = new Point(cx + (float)Math.Cos(a) * r, cy + (float)Math.Sin(a) * r);
+        }
+        dc.DrawPolyline(pts, new Paint(tokens.Series1), s_spinnerStroke);
     }
 
     private void OnStagePointerMove(PointerEvent e)

@@ -43,45 +43,104 @@ public sealed partial class TrainingRun : Component
 
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    // Element refs for zero-DOM-rebuild invalidation & ARIA syncing
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _headSurfaceRef = new();
-    private readonly Ref<Element> _chartSurfaceRef = new();
-    private readonly Ref<Element> _statsSurfaceRef = new();
-    private readonly Ref<Element> _eventsSurfaceRef = new();
-    private readonly Ref<Element> _footerInfoSurfaceRef = new();
-    private readonly Ref<Element> _deploySpinnerRef = new();
-    private readonly Ref<Element> _copyIconSurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class RuntimeState
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> HeadSurfaceRef = new();
+        public readonly Ref<Element> ChartSurfaceRef = new();
+        public readonly Ref<Element> StatsSurfaceRef = new();
+        public readonly Ref<Element> EventsSurfaceRef = new();
+        public readonly Ref<Element> FooterInfoSurfaceRef = new();
+        public readonly Ref<Element> DeploySpinnerRef = new();
+        public readonly Ref<Element> CopyIconSurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
 
-    // Retained visual engines (zero per-frame DOM rebuilds)
-    private readonly TrainingRunHeaderEngine _header = new();
-    private readonly TrainingRunChartEngine _chart = new();
-    private readonly TrainingRunStatsEngine _stats = new();
-    private readonly TrainingRunEventListEngine _eventList = new();
-    private readonly TrainingRunFooterInfoEngine _footerInfo = new();
-    private readonly TrainingRunActionIconEngine _actionIcons = new();
+        public readonly TrainingRunHeaderEngine Header = new();
+        public readonly TrainingRunChartEngine Chart = new();
+        public readonly TrainingRunStatsEngine Stats = new();
+        public readonly TrainingRunEventListEngine EventList = new();
+        public readonly TrainingRunFooterInfoEngine FooterInfo = new();
+        public readonly TrainingRunActionIconEngine ActionIcons = new();
 
-    // Cached delegates (zero per-build closures)
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureHead;
-    private readonly Action<DrawingSurfacePaintContext> _paintHead;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureChart;
-    private readonly Action<DrawingSurfacePaintContext> _paintChart;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureStats;
-    private readonly Action<DrawingSurfacePaintContext> _paintStats;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureEvents;
-    private readonly Action<DrawingSurfacePaintContext> _paintEvents;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureFooterInfo;
-    private readonly Action<DrawingSurfacePaintContext> _paintFooterInfo;
-    private readonly Action<DrawingSurfacePaintContext> _paintDeploySpinner;
-    private readonly Action<DrawingSurfacePaintContext> _paintCopyIcon;
+        public readonly List<TrainingRunLossPoint> ImperativeLoss = new(128);
+        public readonly List<TrainingRunEvent> ImperativeEvents = new(32);
+        public readonly List<string> Announcements = new(16);
 
-    // Imperative / app-driven collections
-    private readonly List<TrainingRunLossPoint> _imperativeLoss = new(128);
-    private readonly List<TrainingRunEvent> _imperativeEvents = new(32);
-    private readonly List<string> _announcements = new(16);
+        public Action StepFrameAction = null!;
+        public Action<ArcThemeState> OnThemeChanged = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureHead = null!;
+        public Action<DrawingSurfacePaintContext> PaintHead = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureChart = null!;
+        public Action<DrawingSurfacePaintContext> PaintChart = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureStats = null!;
+        public Action<DrawingSurfacePaintContext> PaintStats = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureEvents = null!;
+        public Action<DrawingSurfacePaintContext> PaintEvents = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureFooterInfo = null!;
+        public Action<DrawingSurfacePaintContext> PaintFooterInfo = null!;
+        public Action<DrawingSurfacePaintContext> PaintDeploySpinner = null!;
+        public Action<DrawingSurfacePaintContext> PaintCopyIcon = null!;
+    }
+
+    private RuntimeState? _rt;
+    private RuntimeState Rt => _rt ??= CreateRuntime();
+
+    private RuntimeState CreateRuntime()
+    {
+        var rt = new RuntimeState();
+        rt.StepFrameAction = StepFrame;
+        rt.OnThemeChanged = HandleThemeChanged;
+
+        rt.MeasureHead = ctx => rt.Header.Measure(ctx.AvailableWidth);
+        rt.PaintHead = PaintHeadSurface;
+        rt.MeasureChart = ctx => rt.Chart.Measure(ctx.AvailableWidth);
+        rt.PaintChart = PaintChartSurface;
+        rt.MeasureStats = ctx => rt.Stats.Measure(ctx.AvailableWidth);
+        rt.PaintStats = PaintStatsSurface;
+        rt.MeasureEvents = ctx => rt.EventList.Measure(ctx.AvailableWidth);
+        rt.PaintEvents = PaintEventsSurface;
+        rt.MeasureFooterInfo = ctx => rt.FooterInfo.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        rt.PaintFooterInfo = PaintFooterInfoSurface;
+        rt.PaintDeploySpinner = ctx => rt.ActionIcons.PaintDeploySpinner(ctx, ArcThemeManager.Tokens, EffectiveMotionLevel);
+        rt.PaintCopyIcon = ctx => rt.ActionIcons.PaintCopyIcon(ctx, ArcThemeManager.Tokens);
+        return rt;
+    }
+
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _headSurfaceRef => Rt.HeadSurfaceRef;
+    private Ref<Element> _chartSurfaceRef => Rt.ChartSurfaceRef;
+    private Ref<Element> _statsSurfaceRef => Rt.StatsSurfaceRef;
+    private Ref<Element> _eventsSurfaceRef => Rt.EventsSurfaceRef;
+    private Ref<Element> _footerInfoSurfaceRef => Rt.FooterInfoSurfaceRef;
+    private Ref<Element> _deploySpinnerRef => Rt.DeploySpinnerRef;
+    private Ref<Element> _copyIconSurfaceRef => Rt.CopyIconSurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+
+    private TrainingRunHeaderEngine _header => Rt.Header;
+    private TrainingRunChartEngine _chart => Rt.Chart;
+    private TrainingRunStatsEngine _stats => Rt.Stats;
+    private TrainingRunEventListEngine _eventList => Rt.EventList;
+    private TrainingRunFooterInfoEngine _footerInfo => Rt.FooterInfo;
+    private TrainingRunActionIconEngine _actionIcons => Rt.ActionIcons;
+
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureHead => Rt.MeasureHead;
+    private Action<DrawingSurfacePaintContext> _paintHead => Rt.PaintHead;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureChart => Rt.MeasureChart;
+    private Action<DrawingSurfacePaintContext> _paintChart => Rt.PaintChart;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureStats => Rt.MeasureStats;
+    private Action<DrawingSurfacePaintContext> _paintStats => Rt.PaintStats;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureEvents => Rt.MeasureEvents;
+    private Action<DrawingSurfacePaintContext> _paintEvents => Rt.PaintEvents;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureFooterInfo => Rt.MeasureFooterInfo;
+    private Action<DrawingSurfacePaintContext> _paintFooterInfo => Rt.PaintFooterInfo;
+    private Action<DrawingSurfacePaintContext> _paintDeploySpinner => Rt.PaintDeploySpinner;
+    private Action<DrawingSurfacePaintContext> _paintCopyIcon => Rt.PaintCopyIcon;
+
+    private List<TrainingRunLossPoint> _imperativeLoss => Rt.ImperativeLoss;
+    private List<TrainingRunEvent> _imperativeEvents => Rt.ImperativeEvents;
+    private List<string> _announcements => Rt.Announcements;
 
     // Backing fields for public properties
     private TrainingRunStatus? _status;
@@ -151,21 +210,150 @@ public sealed partial class TrainingRun : Component
 
     public TrainingRun()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = HandleThemeChanged;
+    }
 
-        _measureHead = ctx => _header.Measure(ctx.AvailableWidth);
-        _paintHead = PaintHeadSurface;
-        _measureChart = ctx => _chart.Measure(ctx.AvailableWidth);
-        _paintChart = PaintChartSurface;
-        _measureStats = ctx => _stats.Measure(ctx.AvailableWidth);
-        _paintStats = PaintStatsSurface;
-        _measureEvents = ctx => _eventList.Measure(ctx.AvailableWidth);
-        _paintEvents = PaintEventsSurface;
-        _measureFooterInfo = ctx => _footerInfo.Measure(ctx.TextEngine, ctx.AvailableWidth);
-        _paintFooterInfo = PaintFooterInfoSurface;
-        _paintDeploySpinner = ctx => _actionIcons.PaintDeploySpinner(ctx, ArcThemeManager.Tokens, EffectiveMotionLevel);
-        _paintCopyIcon = ctx => _actionIcons.PaintCopyIcon(ctx, ArcThemeManager.Tokens);
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not TrainingRun o) return false;
+        return _status == o._status
+            && _jobNameExplicit == o._jobNameExplicit
+            && string.Equals(_jobName, o._jobName, StringComparison.Ordinal)
+            && ModelEquals(_model, o._model)
+            && _baseModelExplicit == o._baseModelExplicit
+            && string.Equals(_baseModel, o._baseModel, StringComparison.Ordinal)
+            && SeqEquals(_details, o._details)
+            && DatasetEquals(_dataset, o._dataset)
+            && _datasetNameExplicit == o._datasetNameExplicit
+            && string.Equals(_datasetName, o._datasetName, StringComparison.Ordinal)
+            && _step == o._step
+            && _totalSteps == o._totalSteps
+            && _epochs == o._epochs
+            && _learningRate == o._learningRate
+            && _elapsed == o._elapsed
+            && _eta == o._eta
+            && SeqEquals(_metrics, o._metrics)
+            && string.Equals(_activity, o._activity, StringComparison.Ordinal)
+            && string.Equals(_errorText, o._errorText, StringComparison.Ordinal)
+            && string.Equals(_notice, o._notice, StringComparison.Ordinal)
+            && _actions == o._actions
+            && Equals(_deployHandler, o._deployHandler)
+            && _scenario == o._scenario
+            && _simulationExplicit == o._simulationExplicit
+            && (!_simulationExplicit || ReferenceEquals(_simulation, o._simulation))
+            && ReferenceEquals(_labels, o._labels)
+            && SeqEquals(_curveProp, o._curveProp)
+            && SeqEquals(_eventsProp, o._eventsProp)
+            && _autoPlay == o._autoPlay
+            && _isPaused == o._isPaused
+            && _motionLevelOverride == o._motionLevelOverride
+            && _containerWidthOverride == o._containerWidthOverride
+            && Equals(OnStatusChanged, o.OnStatusChanged)
+            && Equals(OnDeploy, o.OnDeploy)
+            && Equals(OnDeployed, o.OnDeployed)
+            && Equals(OnPauseRequested, o.OnPauseRequested)
+            && Equals(OnResumeRequested, o.OnResumeRequested)
+            && Equals(OnCancelRequested, o.OnCancelRequested)
+            && Equals(OnRetryRequested, o.OnRetryRequested)
+            && Equals(OnRestartRequested, o.OnRestartRequested)
+            && Equals(OnInspectedChanged, o.OnInspectedChanged)
+            && Equals(OnCopyEndpoint, o.OnCopyEndpoint)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (TrainingRun)other;
+        Status = o._status;
+        if (o._jobNameExplicit) JobName = o._jobName;
+        else { _jobName = null; _jobNameExplicit = false; }
+        Model = o._model;
+        if (o._baseModelExplicit) BaseModel = o._baseModel;
+        else { _baseModel = "llama-3.3-8b"; _baseModelExplicit = false; }
+        Details = o._details;
+        Dataset = o._dataset;
+        if (o._datasetNameExplicit) DatasetName = o._datasetName;
+        else { _datasetName = "org/support-tickets-18k"; _datasetNameExplicit = false; }
+        Step = o._step;
+        TotalSteps = o._totalSteps;
+        Epochs = o._epochs;
+        LearningRate = o._learningRate;
+        Elapsed = o._elapsed;
+        Eta = o._eta;
+        Metrics = o._metrics;
+        Activity = o._activity;
+        ErrorText = o._errorText;
+        Notice = o._notice;
+        Actions = o._actions;
+        DeployHandler = o._deployHandler;
+        Scenario = o._scenario;
+        if (o._simulationExplicit)
+        {
+            Simulation = o._simulation;
+        }
+        else if (_simulationExplicit)
+        {
+            _simulationExplicit = false;
+            _simulation = null;
+            _player = null;
+            ResetDeploy();
+            if (IsMounted) { SyncAll(instant: false); UpdateClock(); }
+        }
+        if (!ReferenceEquals(_labels, o._labels))
+        {
+            _labels = o._labels;
+            if (IsMounted) SyncAll(instant: false);
+        }
+        if (!SeqEquals(_curveProp, o._curveProp)) Curve = o._curveProp;
+        if (!SeqEquals(_eventsProp, o._eventsProp)) Events = o._eventsProp;
+        AutoPlay = o._autoPlay;
+        IsPaused = o._isPaused;
+        MotionLevelOverride = o._motionLevelOverride;
+        ContainerWidthOverride = o._containerWidthOverride;
+        OnStatusChanged = o.OnStatusChanged;
+        OnDeploy = o.OnDeploy;
+        OnDeployed = o.OnDeployed;
+        OnPauseRequested = o.OnPauseRequested;
+        OnResumeRequested = o.OnResumeRequested;
+        OnCancelRequested = o.OnCancelRequested;
+        OnRetryRequested = o.OnRetryRequested;
+        OnRestartRequested = o.OnRestartRequested;
+        OnInspectedChanged = o.OnInspectedChanged;
+        OnCopyEndpoint = o.OnCopyEndpoint;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
+
+    private static bool ModelEquals(TrainingRunModel? a, TrainingRunModel? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return string.Equals(a.Name, b.Name, StringComparison.Ordinal)
+            && ReferenceEquals(a.Mark, b.Mark)
+            && a.MarkColor == b.MarkColor;
+    }
+
+    private static bool DatasetEquals(TrainingRunDataset? a, TrainingRunDataset? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return string.Equals(a.Name, b.Name, StringComparison.Ordinal)
+            && a.Examples == b.Examples
+            && ReferenceEquals(a.Mark, b.Mark);
+    }
+
+    private static bool SeqEquals<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        var cmp = EqualityComparer<T>.Default;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!cmp.Equals(a[i], b[i])) return false;
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------ Public API (100% Backward Compatible + 1:1 TKCode.Arc)
@@ -938,11 +1126,11 @@ public sealed partial class TrainingRun : Component
 
         AdvanceFrame(dt);
 
-        if (WantsFrameLoop())
+        if (_timer is null && WantsFrameLoop())
         {
             _timer = clock.Schedule(s_frameInterval, _stepFrameAction);
         }
-        else
+        else if (_timer is null)
         {
             _hasClock = false;
         }

@@ -25,8 +25,8 @@ internal sealed class SpeechPlayerScrubberEngine
     private static readonly Stroke s_tooltipStroke = new(1f, StrokeCap.Round, StrokeJoin.Round);
 
     private readonly float[] _waveBars = new float[WaveBarCount];
-    private readonly Dictionary<string, TextLayout> _timeLayouts = new(128);
-    private readonly Dictionary<string, TextLayout> _tooltipLayouts = new(128);
+    private Dictionary<string, TextLayout>? _timeLayouts;
+    private Dictionary<string, TextLayout>? _tooltipLayouts;
 
     private TextEngine? _textEngine;
     private string _cachedPrepText = string.Empty;
@@ -617,8 +617,8 @@ internal sealed class SpeechPlayerScrubberEngine
         if (!ReferenceEquals(_textEngine, engine))
         {
             _textEngine = engine;
-            _timeLayouts.Clear();
-            _tooltipLayouts.Clear();
+            _timeLayouts?.Clear();
+            _tooltipLayouts?.Clear();
             _cachedPrepLayout = null;
             _cachedErrorLayout = null;
         }
@@ -626,31 +626,33 @@ internal sealed class SpeechPlayerScrubberEngine
 
     private TextLayout GetTimeLayout(TextEngine engine, string text)
     {
-        if (_timeLayouts.TryGetValue(text, out var cached))
+        var layouts = _timeLayouts ??= new Dictionary<string, TextLayout>(128);
+        if (layouts.TryGetValue(text, out var cached))
         {
             return cached;
         }
-        if (_timeLayouts.Count > 128)
+        if (layouts.Count > 128)
         {
-            _timeLayouts.Clear();
+            layouts.Clear();
         }
         var layout = CreateDockTextLayout(engine, text, SpeechPlayerTokens.TimeFontSize, FontWeight.Normal, float.PositiveInfinity);
-        _timeLayouts[text] = layout;
+        layouts[text] = layout;
         return layout;
     }
 
     private TextLayout GetTooltipLayout(TextEngine engine, string text)
     {
-        if (_tooltipLayouts.TryGetValue(text, out var cached))
+        var layouts = _tooltipLayouts ??= new Dictionary<string, TextLayout>(128);
+        if (layouts.TryGetValue(text, out var cached))
         {
             return cached;
         }
-        if (_tooltipLayouts.Count > 128)
+        if (layouts.Count > 128)
         {
-            _tooltipLayouts.Clear();
+            layouts.Clear();
         }
         var layout = CreateDockTextLayout(engine, text, 10.5f, FontWeight.SemiBold, float.PositiveInfinity);
-        _tooltipLayouts[text] = layout;
+        layouts[text] = layout;
         return layout;
     }
 

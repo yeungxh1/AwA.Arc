@@ -242,20 +242,22 @@ internal sealed partial class A2UIGalleryDemo : Component
 {
     private readonly State<string> _scenario = new("dashboard");
     private readonly State<bool> _showEditor = new(false);
-    private readonly State<string> _jsonlDraft;
+    private State<string>? _jsonlDraftField;
+    private State<string> _jsonlDraft => _jsonlDraftField ??= new(string.Empty);
     private readonly State<int> _rev = new(0);
     private readonly State<string> _lastOutbound = new("Interact with the live A2UI v1.0 surface or switch JSONL scenarios above.");
-    private A2UIRenderer _renderer;
-    private string _activeSurfaceId;
+    private A2UIRenderer? _renderer;
+    private string _activeSurfaceId = string.Empty;
     private int _tick;
 
     public ToastStore? Toasts { get; set; }
 
-    public A2UIGalleryDemo()
+    private void EnsureInitialized()
     {
+        if (_renderer is not null) return;
         var (surfaceId, jsonl) = GetScenarioJsonl("dashboard");
         _activeSurfaceId = surfaceId;
-        _jsonlDraft = new(jsonl);
+        _jsonlDraftField = new(jsonl);
         _renderer = CreateRenderer();
         _renderer.ProcessJsonl(jsonl);
     }
@@ -320,6 +322,7 @@ internal sealed partial class A2UIGalleryDemo : Component
 
     protected override Node Build()
     {
+        EnsureInitialized();
         _ = _rev.Value;
         bool editorOpen = _showEditor.Value;
 
@@ -420,7 +423,8 @@ internal sealed partial class A2UIGalleryDemo : Component
                                         }
                                         _tick++;
                                         int boost = _tick * 25;
-                                        _renderer.Process(
+                                        EnsureInitialized();
+                                        _renderer!.Process(
                                             string.Create(
                                                 CultureInfo.InvariantCulture,
                                                 $"{{\"version\":\"1.0\",\"updateDataModel\":{{\"surfaceId\":\"dash\",\"value\":{{\"score\":5,\"enabled\":true,\"note\":\"Stream update #{_tick}\",\"months\":[\"Jan\",\"Feb\",\"Mar\",\"Apr\",\"May\"],\"sales\":[{120 + boost},{185 + boost},{240 + boost},{310 + boost},{365 + boost}]}}}}}}"));

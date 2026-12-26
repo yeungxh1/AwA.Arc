@@ -23,6 +23,8 @@ public sealed partial class DotMatrixLoader : Component
     private readonly DotMatrixLoaderEngine _engine = new();
     private readonly Ref<Element> _canvasRef = new();
     private readonly Action<DrawingSurfacePaintContext> _drawMatrix;
+    private readonly Action _onFullTick;
+    private readonly Action _onPulseTick;
 
     private IDisposable? _timer;
     private TimeSpan? _lastTickTime;
@@ -45,6 +47,8 @@ public sealed partial class DotMatrixLoader : Component
     public DotMatrixLoader()
     {
         _drawMatrix = PaintMatrix;
+        _onFullTick = OnFullTick;
+        _onPulseTick = OnPulseTick;
     }
 
     // ------------------------------------------------------------------ Public API
@@ -483,7 +487,7 @@ public sealed partial class DotMatrixLoader : Component
             StopTimer();
             _timerIsPulse = false;
             _lastTickTime = Root.Clock.Now;
-            _timer = Root.Clock.Schedule(s_fullFrameInterval, OnFullTick);
+            _timer = Root.Clock.Schedule(s_fullFrameInterval, _onFullTick);
         }
         else if (motion == ArcMotionLevel.Reduced && Status == DotMatrixLoaderStatus.Loading)
         {
@@ -494,7 +498,7 @@ public sealed partial class DotMatrixLoader : Component
             StopTimer();
             _timerIsPulse = true;
             _lastTickTime = Root.Clock.Now;
-            _timer = Root.Clock.Schedule(s_pulseFrameInterval, OnPulseTick);
+            _timer = Root.Clock.Schedule(s_pulseFrameInterval, _onPulseTick);
         }
         else
         {
@@ -523,7 +527,7 @@ public sealed partial class DotMatrixLoader : Component
         if (keepRunning && EffectiveMotionLevel == ArcMotionLevel.Full && Root?.Clock is { } clock)
         {
             _timerIsPulse = false;
-            _timer = clock.Schedule(s_fullFrameInterval, OnFullTick);
+            _timer = clock.Schedule(s_fullFrameInterval, _onFullTick);
         }
         else
         {
@@ -551,7 +555,7 @@ public sealed partial class DotMatrixLoader : Component
         if (Root?.Clock is { } clock)
         {
             _timerIsPulse = true;
-            _timer = clock.Schedule(s_pulseFrameInterval, OnPulseTick);
+            _timer = clock.Schedule(s_pulseFrameInterval, _onPulseTick);
         }
     }
 

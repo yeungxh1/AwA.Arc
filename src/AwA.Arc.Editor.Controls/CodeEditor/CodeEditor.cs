@@ -40,6 +40,28 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
     private readonly int _editorId = Interlocked.Increment(ref s_nextEditorId);
     private readonly State<int> _overlayVersion = new(0);
+    private readonly State<int> _cursorVersion = new(0);
+    private Action<DrawingSurfacePaintContext>? _drawBg;
+    private Action<DrawingSurfacePaintContext>? _drawSel;
+    private Action<DrawingSurfacePaintContext>? _drawText;
+    private Action<DrawingSurfacePaintContext>? _drawDeco;
+    private Action<DrawingSurfacePaintContext>? _drawCursor;
+    private Action<DrawingSurfacePaintContext>? _drawGutter;
+    private Action<DrawingSurfacePaintContext>? _drawMinimap;
+    private Action<DrawingSurfacePaintContext>? _drawOverview;
+    private Action<DrawingSurfacePaintContext>? _drawScroll;
+    private Action<PointerEvent>? _onPointerDownDelegate;
+    private Action<PointerEvent>? _onPointerMoveDelegate;
+    private Action<PointerEvent>? _onPointerUpDelegate;
+    private Action<PointerEvent>? _onPointerLeaveDelegate;
+    private Action<WheelEvent>? _onWheelDelegate;
+    private Action<KeyEvent>? _onKeyDownDelegate;
+    private Action<KeyEvent>? _onKeyUpDelegate;
+    private Action<FocusEvent>? _onFocusDelegate;
+    private Action<FocusEvent>? _onBlurDelegate;
+    private Func<string?>? _bindRootClass;
+    private bool _cachedBorderless;
+    private string? _cachedUserClass;
     private readonly Ref<Element> _viewportRef = new();
     private readonly Ref<Element> _bgRef = new();
     private readonly Ref<Element> _selRef = new();
@@ -910,14 +932,14 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
     {
         if (_hoverPointerCursor == pointer) return;
         _hoverPointerCursor = pointer;
-        InvalidateOverlays();
+        if (_attached) _cursorVersion.Value = _cursorVersion.Peek() + 1;
     }
 
     internal void SetSurfaceHoverCursor(CodeEditorSurfaceCursor cursor)
     {
         if (_surfaceHoverCursor == cursor) return;
         _surfaceHoverCursor = cursor;
-        InvalidateOverlays();
+        if (_attached) _cursorVersion.Value = _cursorVersion.Peek() + 1;
     }
 
     internal TextRange? GetActiveFindMatchRange() =>
@@ -2002,17 +2024,36 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
 
         const string layerStyle = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;";
 
+        _drawBg ??= _surface.RenderBackground;
+        _drawSel ??= _surface.RenderSelection;
+        _drawText ??= _surface.RenderText;
+        _drawDeco ??= _surface.RenderDecorations;
+        _drawCursor ??= _surface.RenderCursors;
+        _drawGutter ??= _surface.RenderGutter;
+        _drawMinimap ??= _surface.RenderMinimap;
+        _drawOverview ??= _surface.RenderOverviewRuler;
+        _drawScroll ??= _surface.RenderScrollBars;
+        _onPointerDownDelegate ??= _surface.HandlePointerDown;
+        _onPointerMoveDelegate ??= _surface.HandlePointerMove;
+        _onPointerUpDelegate ??= _surface.HandlePointerUp;
+        _onPointerLeaveDelegate ??= _surface.HandlePointerLeave;
+        _onWheelDelegate ??= _surface.HandleWheel;
+        _onKeyDownDelegate ??= _surface.HandleKeyDown;
+        _onKeyUpDelegate ??= _surface.HandleKeyUp;
+        _onFocusDelegate ??= _ => _surface.HandleFocus();
+        _onBlurDelegate ??= _ => _surface.HandleBlur();
+
         var children = new NodeList(11 + _overlaySlots.Count)
         {
-            new DrawingSurface { Key = "bg", Ref = _bgRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderBackground },
-            new DrawingSurface { Key = "sel", Ref = _selRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderSelection },
-            new DrawingSurface { Key = "text", Ref = _textRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderText },
-            new DrawingSurface { Key = "deco", Ref = _decoRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderDecorations },
-            new DrawingSurface { Key = "cursor", Ref = _cursorRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderCursors },
-            new DrawingSurface { Key = "gutter", Ref = _gutterRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderGutter },
-            new DrawingSurface { Key = "minimap", Ref = _minimapRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderMinimap },
-            new DrawingSurface { Key = "overview", Ref = _overviewRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderOverviewRuler },
-            new DrawingSurface { Key = "scroll", Ref = _scrollRef, Style = layerStyle, ClipToBounds = true, Draw = _surface.RenderScrollBars },
+            new DrawingSurface { Key = "bg", Ref = _bgRef, Style = layerStyle, ClipToBounds = true, Draw = _drawBg },
+            new DrawingSurface { Key = "sel", Ref = _selRef, Style = layerStyle, ClipToBounds = true, Draw = _drawSel },
+            new DrawingSurface { Key = "text", Ref = _textRef, Style = layerStyle, ClipToBounds = true, Draw = _drawText },
+            new DrawingSurface { Key = "deco", Ref = _decoRef, Style = layerStyle, ClipToBounds = true, Draw = _drawDeco },
+            new DrawingSurface { Key = "cursor", Ref = _cursorRef, Style = layerStyle, ClipToBounds = true, Draw = _drawCursor },
+            new DrawingSurface { Key = "gutter", Ref = _gutterRef, Style = layerStyle, ClipToBounds = true, Draw = _drawGutter },
+            new DrawingSurface { Key = "minimap", Ref = _minimapRef, Style = layerStyle, ClipToBounds = true, Draw = _drawMinimap },
+            new DrawingSurface { Key = "overview", Ref = _overviewRef, Style = layerStyle, ClipToBounds = true, Draw = _drawOverview },
+            new DrawingSurface { Key = "scroll", Ref = _scrollRef, Style = layerStyle, ClipToBounds = true, Draw = _drawScroll },
         };
 
         foreach (var (id, factory) in _overlaySlots)
@@ -2024,36 +2065,45 @@ public sealed partial class CodeEditor : Component, IEditorActionHost, IContextK
             }
         }
 
-        var cursorCls = (_hoverPointerCursor || _surfaceHoverCursor == CodeEditorSurfaceCursor.Pointer)
-            ? "cursor-pointer"
-            : _surfaceHoverCursor == CodeEditorSurfaceCursor.Default
-                ? "cursor-default"
-                : "cursor-text";
-        var rootBaseClass = Borderless
-            ? $"relative w-full h-full min-h-[160px] overflow-hidden outline-none select-none {cursorCls}"
-            : $"relative w-full h-full min-h-[160px] overflow-hidden rounded-panel border border-border bg-surface outline-none select-none {cursorCls}";
+        _cachedBorderless = Borderless;
+        _cachedUserClass = Class;
+        _bindRootClass ??= ComputeRootClass;
 
         var root = new Div
         {
             Ref = _viewportRef,
             TabIndex = 0,
-            Class = ArcParts.Cn(rootBaseClass, Class),
+            BindClass = _bindRootClass,
             Style = InlineStyle,
-            OnPointerDown = _surface.HandlePointerDown,
-            OnPointerMove = _surface.HandlePointerMove,
-            OnPointerUp = _surface.HandlePointerUp,
-            OnPointerLeave = _surface.HandlePointerLeave,
-            OnWheel = _surface.HandleWheel,
-            OnKeyDown = _surface.HandleKeyDown,
-            OnKeyUp = _surface.HandleKeyUp,
-            OnFocus = _ => _surface.HandleFocus(),
-            OnBlur = _ => _surface.HandleBlur(),
+            OnPointerDown = _onPointerDownDelegate,
+            OnPointerMove = _onPointerMoveDelegate,
+            OnPointerUp = _onPointerUpDelegate,
+            OnPointerLeave = _onPointerLeaveDelegate,
+            OnWheel = _onWheelDelegate,
+            OnKeyDown = _onKeyDownDelegate,
+            OnKeyUp = _onKeyUpDelegate,
+            OnFocus = _onFocusDelegate,
+            OnBlur = _onBlurDelegate,
             Children = children,
         };
         root.Attributes["data-slot"] = "arc-code-editor";
         root.Attributes["role"] = "textbox";
         root.Attributes["aria-multiline"] = "true";
         return root;
+    }
+
+    private string ComputeRootClass()
+    {
+        _ = _cursorVersion.Value;
+        var cursorCls = (_hoverPointerCursor || _surfaceHoverCursor == CodeEditorSurfaceCursor.Pointer)
+            ? "cursor-pointer"
+            : _surfaceHoverCursor == CodeEditorSurfaceCursor.Default
+                ? "cursor-default"
+                : "cursor-text";
+        var rootBaseClass = _cachedBorderless
+            ? "relative w-full h-full min-h-[160px] overflow-hidden outline-none select-none " + cursorCls
+            : "relative w-full h-full min-h-[160px] overflow-hidden rounded-panel border border-border bg-surface outline-none select-none " + cursorCls;
+        return ArcParts.Cn(rootBaseClass, _cachedUserClass);
     }
 
     // ---- IEditorActionHost / ICoreCommandsCodeEditor / IContextKeyServiceProvider / ICodeEditorService / IServicesAccessor ----

@@ -151,7 +151,7 @@ internal sealed class AiWorkflowIconCache
 
     private readonly record struct Key(SvgDocument Doc, uint ColorKey, int SizeTenths);
 
-    private readonly Dictionary<Key, DisplayList> _cache = new(32);
+    private Dictionary<Key, DisplayList>? _cache;
 
     public void Draw(DrawingContext dc, SvgDocument doc, Rect target, Color color)
     {
@@ -162,16 +162,17 @@ internal sealed class AiWorkflowIconCache
         uint colorKey = AiWorkflowMetrics.PackRgba(color);
         int sizeTenths = (int)MathF.Round(target.Width * 10f);
         var key = new Key(doc, colorKey, sizeTenths);
-        if (!_cache.TryGetValue(key, out var list))
+        var cache = _cache ??= new Dictionary<Key, DisplayList>(32);
+        if (!cache.TryGetValue(key, out var list))
         {
-            if (_cache.Count >= MaxEntries)
+            if (cache.Count >= MaxEntries)
             {
-                _cache.Clear();
+                cache.Clear();
             }
             list = doc.ToDisplayList(
                 new Rect(0f, 0f, target.Width, target.Height),
                 new SvgRenderOptions { CurrentColor = color, ClipToViewport = false });
-            _cache[key] = list;
+            cache[key] = list;
         }
         dc.Save();
         dc.Translate(target.X, target.Y);
@@ -179,5 +180,5 @@ internal sealed class AiWorkflowIconCache
         dc.Restore();
     }
 
-    public void Clear() => _cache.Clear();
+    public void Clear() => _cache?.Clear();
 }

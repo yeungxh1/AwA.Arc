@@ -96,30 +96,68 @@ public sealed partial class AiCommandPalette : Component
         public Random SimChunkRng { get; set; } = new(11);
     }
 
-    // ---- Element Refs (zero-DOM-rebuild imperative updates) ----
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _inputGlyphRef = new();
-    private readonly Ref<Element> _inputRef = new();
-    private readonly Ref<Element> _modePillRef = new();
-    private readonly Ref<Element> _searchBtnRef = new();
-    private readonly Ref<Element> _askBtnRef = new();
-    private readonly Ref<Element> _resultsSurfaceRef = new();
-    private readonly Ref<Element> _footerSurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class Runtime
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> InputGlyphRef = new();
+        public readonly Ref<Element> InputRef = new();
+        public readonly Ref<Element> ModePillRef = new();
+        public readonly Ref<Element> SearchBtnRef = new();
+        public readonly Ref<Element> AskBtnRef = new();
+        public readonly Ref<Element> ResultsSurfaceRef = new();
+        public readonly Ref<Element> FooterSurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
+
+        public readonly AiCommandPaletteInputGlyphEngine InputGlyphEngine = new();
+        public readonly AiCommandPaletteModePillEngine ModePillEngine = new();
+        public readonly AiCommandPaletteResultsEngine ResultsEngine = new();
+        public readonly AiCommandPaletteFooterEngine FooterEngine = new();
+
+        public readonly Action StepFrameAction;
+        public readonly Action<ArcThemeState> OnThemeChanged;
+        public readonly Action<DrawingSurfacePaintContext> PaintInputGlyph;
+        public readonly Action<DrawingSurfacePaintContext> PaintModePill;
+        public readonly Action<DrawingSurfacePaintContext> PaintResults;
+        public readonly Action<DrawingSurfacePaintContext> PaintFooter;
+
+        public Runtime(AiCommandPalette owner)
+        {
+            StepFrameAction = owner.StepFrame;
+            OnThemeChanged = owner.OnThemeChanged;
+            PaintInputGlyph = owner.PaintInputGlyph;
+            PaintModePill = owner.PaintModePill;
+            PaintResults = owner.PaintResults;
+            PaintFooter = owner.PaintFooter;
+        }
+    }
+
+    private Runtime? _rt;
+    private Runtime Rt => _rt ??= new Runtime(this);
+
+    // ---- Element Refs (lazily allocated so discarded parent-rebuild carriers allocate zero engines/refs) ----
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _inputGlyphRef => Rt.InputGlyphRef;
+    private Ref<Element> _inputRef => Rt.InputRef;
+    private Ref<Element> _modePillRef => Rt.ModePillRef;
+    private Ref<Element> _searchBtnRef => Rt.SearchBtnRef;
+    private Ref<Element> _askBtnRef => Rt.AskBtnRef;
+    private Ref<Element> _resultsSurfaceRef => Rt.ResultsSurfaceRef;
+    private Ref<Element> _footerSurfaceRef => Rt.FooterSurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
 
     // ---- Retained Rendering Engines ----
-    private readonly AiCommandPaletteInputGlyphEngine _inputGlyphEngine = new();
-    private readonly AiCommandPaletteModePillEngine _modePillEngine = new();
-    private readonly AiCommandPaletteResultsEngine _resultsEngine = new();
-    private readonly AiCommandPaletteFooterEngine _footerEngine = new();
+    private AiCommandPaletteInputGlyphEngine _inputGlyphEngine => Rt.InputGlyphEngine;
+    private AiCommandPaletteModePillEngine _modePillEngine => Rt.ModePillEngine;
+    private AiCommandPaletteResultsEngine _resultsEngine => Rt.ResultsEngine;
+    private AiCommandPaletteFooterEngine _footerEngine => Rt.FooterEngine;
 
     // ---- Cached Delegates (zero per-frame allocations) ----
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
-    private readonly Action<DrawingSurfacePaintContext> _paintInputGlyph;
-    private readonly Action<DrawingSurfacePaintContext> _paintModePill;
-    private readonly Action<DrawingSurfacePaintContext> _paintResults;
-    private readonly Action<DrawingSurfacePaintContext> _paintFooter;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
+    private Action<DrawingSurfacePaintContext> _paintInputGlyph => Rt.PaintInputGlyph;
+    private Action<DrawingSurfacePaintContext> _paintModePill => Rt.PaintModePill;
+    private Action<DrawingSurfacePaintContext> _paintResults => Rt.PaintResults;
+    private Action<DrawingSurfacePaintContext> _paintFooter => Rt.PaintFooter;
 
     // ---- Internal Mutable State (never triggers DOM rebuilds!) ----
     private AiCommandPaletteMode _mode = AiCommandPaletteMode.Search;
@@ -147,12 +185,6 @@ public sealed partial class AiCommandPalette : Component
 
     public AiCommandPalette()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = OnThemeChanged;
-        _paintInputGlyph = PaintInputGlyph;
-        _paintModePill = PaintModePill;
-        _paintResults = PaintResults;
-        _paintFooter = PaintFooter;
     }
 
     // ---- Public Properties (100% backward compatible + TKCode.Arc 1:1 extensions) ----
@@ -1339,7 +1371,7 @@ public sealed partial class AiCommandPalette : Component
         if (_resultsEngine.Step(dt, motion) || resultsDirty) InvalidateSurface(_resultsSurfaceRef);
         if (_footerEngine.Step(dt, motion)) InvalidateSurface(_footerSurfaceRef);
 
-        if (NeedsClock())
+        if (NeedsClock() && _frameTimer is null)
         {
             _frameTimer = clock.Schedule(s_frameInterval, _stepFrameAction);
         }

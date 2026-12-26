@@ -28,37 +28,100 @@ public sealed partial class LiveVisitors : Component
 
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _headerSurfaceRef = new();
-    private readonly Ref<Element> _pauseButtonRef = new();
-    private readonly Ref<Element> _countSurfaceRef = new();
-    private readonly Ref<Element> _mapSurfaceRef = new();
-    private readonly Ref<Element> _pagesSurfaceRef = new();
-    private readonly Ref<Element> _eventsSurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class RuntimeState
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> HeaderSurfaceRef = new();
+        public readonly Ref<Element> PauseButtonRef = new();
+        public readonly Ref<Element> CountSurfaceRef = new();
+        public readonly Ref<Element> MapSurfaceRef = new();
+        public readonly Ref<Element> PagesSurfaceRef = new();
+        public readonly Ref<Element> EventsSurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
 
-    private readonly LiveVisitorsHeaderEngine _header = new();
-    private readonly LiveVisitorsCountEngine _count = new();
-    private readonly LiveVisitorsMapEngine _map = new();
-    private readonly LiveVisitorsPageListEngine _pages = new();
-    private readonly LiveVisitorsEventListEngine _events = new();
+        public readonly LiveVisitorsHeaderEngine Header = new();
+        public readonly LiveVisitorsCountEngine Count = new();
+        public readonly LiveVisitorsMapEngine Map = new();
+        public readonly LiveVisitorsPageListEngine Pages = new();
+        public readonly LiveVisitorsEventListEngine Events = new();
 
-    private readonly List<(LiveVisitorsPing Ping, double Born)> _pushedVisitors = [];
-    private readonly List<LiveVisitorsEvent> _pushedEvents = [];
-    private readonly List<string> _announcements = [];
+        public readonly List<(LiveVisitorsPing Ping, double Born)> PushedVisitors = [];
+        public readonly List<LiveVisitorsEvent> PushedEvents = [];
+        public readonly List<string> Announcements = [];
 
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureHeader;
-    private readonly Action<DrawingSurfacePaintContext> _paintHeader;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureCount;
-    private readonly Action<DrawingSurfacePaintContext> _paintCount;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureMap;
-    private readonly Action<DrawingSurfacePaintContext> _paintMap;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measurePages;
-    private readonly Action<DrawingSurfacePaintContext> _paintPages;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureEvents;
-    private readonly Action<DrawingSurfacePaintContext> _paintEvents;
+        public Action StepFrameAction = null!;
+        public Action<ArcThemeState> OnThemeChanged = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureHeader = null!;
+        public Action<DrawingSurfacePaintContext> PaintHeader = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureCount = null!;
+        public Action<DrawingSurfacePaintContext> PaintCount = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureMap = null!;
+        public Action<DrawingSurfacePaintContext> PaintMap = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasurePages = null!;
+        public Action<DrawingSurfacePaintContext> PaintPages = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureEvents = null!;
+        public Action<DrawingSurfacePaintContext> PaintEvents = null!;
+    }
+
+    private static readonly Func<DrawingSurfaceMeasureContext, Size> s_measureCount =
+        static ctx => LiveVisitorsCountEngine.Measure(new Size(ctx.AvailableWidth, ctx.AvailableHeight));
+    private static readonly Func<DrawingSurfaceMeasureContext, Size> s_measureMap =
+        static ctx => LiveVisitorsMapEngine.Measure(new Size(ctx.AvailableWidth, ctx.AvailableHeight));
+
+    private RuntimeState? _rt;
+    private RuntimeState Rt => _rt ??= CreateRuntime();
+
+    private RuntimeState CreateRuntime()
+    {
+        var rt = new RuntimeState();
+        rt.Pages.Capacity = _maxPages;
+        rt.Events.Capacity = _maxEvents;
+        rt.StepFrameAction = StepFrame;
+        rt.OnThemeChanged = HandleThemeChanged;
+        rt.MeasureHeader = ctx => rt.Header.Measure(ctx.TextEngine, EffectiveLabels);
+        rt.PaintHeader = PaintHeaderSurface;
+        rt.MeasureCount = s_measureCount;
+        rt.PaintCount = PaintCountSurface;
+        rt.MeasureMap = s_measureMap;
+        rt.PaintMap = PaintMapSurface;
+        rt.MeasurePages = ctx => rt.Pages.Measure(new Size(ctx.AvailableWidth, ctx.AvailableHeight));
+        rt.PaintPages = PaintPagesSurface;
+        rt.MeasureEvents = ctx => rt.Events.Measure(new Size(ctx.AvailableWidth, ctx.AvailableHeight));
+        rt.PaintEvents = PaintEventsSurface;
+        return rt;
+    }
+
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _headerSurfaceRef => Rt.HeaderSurfaceRef;
+    private Ref<Element> _pauseButtonRef => Rt.PauseButtonRef;
+    private Ref<Element> _countSurfaceRef => Rt.CountSurfaceRef;
+    private Ref<Element> _mapSurfaceRef => Rt.MapSurfaceRef;
+    private Ref<Element> _pagesSurfaceRef => Rt.PagesSurfaceRef;
+    private Ref<Element> _eventsSurfaceRef => Rt.EventsSurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+
+    private LiveVisitorsHeaderEngine _header => Rt.Header;
+    private LiveVisitorsCountEngine _count => Rt.Count;
+    private LiveVisitorsMapEngine _map => Rt.Map;
+    private LiveVisitorsPageListEngine _pages => Rt.Pages;
+    private LiveVisitorsEventListEngine _events => Rt.Events;
+
+    private List<(LiveVisitorsPing Ping, double Born)> _pushedVisitors => Rt.PushedVisitors;
+    private List<LiveVisitorsEvent> _pushedEvents => Rt.PushedEvents;
+    private List<string> _announcements => Rt.Announcements;
+
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureHeader => Rt.MeasureHeader;
+    private Action<DrawingSurfacePaintContext> _paintHeader => Rt.PaintHeader;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureCount => Rt.MeasureCount;
+    private Action<DrawingSurfacePaintContext> _paintCount => Rt.PaintCount;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureMap => Rt.MeasureMap;
+    private Action<DrawingSurfacePaintContext> _paintMap => Rt.PaintMap;
+    private Func<DrawingSurfaceMeasureContext, Size> _measurePages => Rt.MeasurePages;
+    private Action<DrawingSurfacePaintContext> _paintPages => Rt.PaintPages;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureEvents => Rt.MeasureEvents;
+    private Action<DrawingSurfacePaintContext> _paintEvents => Rt.PaintEvents;
 
     // Backing fields for live/controlled properties
     private int? _countProp;
@@ -92,18 +155,60 @@ public sealed partial class LiveVisitors : Component
 
     public LiveVisitors()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = HandleThemeChanged;
-        _measureHeader = ctx => _header.Measure(ctx.TextEngine, EffectiveLabels);
-        _paintHeader = PaintHeaderSurface;
-        _measureCount = static ctx => LiveVisitorsCountEngine.Measure(new Size(ctx.AvailableWidth, ctx.AvailableHeight));
-        _paintCount = PaintCountSurface;
-        _measureMap = static ctx => LiveVisitorsMapEngine.Measure(new Size(ctx.AvailableWidth, ctx.AvailableHeight));
-        _paintMap = PaintMapSurface;
-        _measurePages = ctx => _pages.Measure(new Size(ctx.AvailableWidth, ctx.AvailableHeight));
-        _paintPages = PaintPagesSurface;
-        _measureEvents = ctx => _events.Measure(new Size(ctx.AvailableWidth, ctx.AvailableHeight));
-        _paintEvents = PaintEventsSurface;
+    }
+
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not LiveVisitors o) return false;
+        return _countProp == o._countProp
+            && ReferenceEquals(_pagesProp, o._pagesProp)
+            && ReferenceEquals(_visitorsProp, o._visitorsProp)
+            && ReferenceEquals(_eventsProp, o._eventsProp)
+            && _connection == o._connection
+            && _isPaused == o._isPaused
+            && _isPauseVisible == o._isPauseVisible
+            && _autoPlay == o._autoPlay
+            && _maxPages == o._maxPages
+            && _maxEvents == o._maxEvents
+            && _simulationExplicit == o._simulationExplicit
+            && (!_simulationExplicit || ReferenceEquals(_simulation, o._simulation))
+            && ReferenceEquals(_labels, o._labels)
+            && _motionLevelOverride == o._motionLevelOverride
+            && Equals(OnPausedChanged, o.OnPausedChanged)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (LiveVisitors)other;
+        Count = o._countProp;
+        Pages = o._pagesProp;
+        Visitors = o._visitorsProp;
+        Events = o._eventsProp;
+        Connection = o._connection;
+        IsPaused = o._isPaused;
+        IsPauseVisible = o._isPauseVisible;
+        AutoPlay = o._autoPlay;
+        MaxPages = o._maxPages;
+        MaxEvents = o._maxEvents;
+        if (o._simulationExplicit)
+        {
+            Simulation = o._simulation;
+        }
+        else if (_simulationExplicit)
+        {
+            _simulationExplicit = false;
+            _simulation = null;
+            if (IsMounted) OnDataPropertyChanged();
+        }
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnPausedChanged = o.OnPausedChanged;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ------------------------------------------------------------------ Public API
@@ -212,7 +317,7 @@ public sealed partial class LiveVisitors : Component
             int clamped = Math.Clamp(value, 1, 12);
             if (_maxPages == clamped) return;
             _maxPages = clamped;
-            _pages.Capacity = clamped;
+            if (_rt is not null) _rt.Pages.Capacity = clamped;
             if (IsMounted)
             {
                 Refresh(instant: false);
@@ -230,7 +335,7 @@ public sealed partial class LiveVisitors : Component
             int clamped = Math.Clamp(value, 1, 12);
             if (_maxEvents == clamped) return;
             _maxEvents = clamped;
-            _events.Capacity = clamped;
+            if (_rt is not null) _rt.Events.Capacity = clamped;
             if (IsMounted)
             {
                 Refresh(instant: false);
@@ -947,11 +1052,11 @@ public sealed partial class LiveVisitors : Component
 
         StepSimulationAndAnimations(dt);
 
-        if (WantsFrameLoop())
+        if (_timer is null && WantsFrameLoop())
         {
             _timer = clock.Schedule(s_frameInterval, _stepFrameAction);
         }
-        else
+        else if (_timer is null)
         {
             _hasClock = false;
         }

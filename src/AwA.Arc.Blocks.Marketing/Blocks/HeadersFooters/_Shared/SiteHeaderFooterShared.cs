@@ -1,5 +1,6 @@
 // Ported from Arc's free headers-and-footers blocks (MIT, Copyright (c) 2026 Elia Kuratli).
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -14,10 +15,9 @@ using AwAUI.UI;
 namespace AwA.Arc.Blocks;
 
 /// <summary>
-/// Official Arc motion springs, easing helpers, and zero-allocation spring channels for the
-/// Headers and footers block group. Every spring matches Arc's exact <c>(visualDuration, bounce)</c>
-/// specification (<c>GROW 0.44</c>, <c>SHRINK 0.34</c>, <c>GLIDE 0.30</c>, <c>SLIDE 0.40</c>,
-/// <c>MORPH 0.42</c>, <c>SMOOTH 0.40</c>, <c>SNAPPY 0.26</c>).
+/// Official Arc motion springs, easing curves and durations for the Headers and footers block group. Every spring
+/// matches Arc's <c>(visualDuration, bounce)</c> specification (<c>GROW 0.44</c>, <c>SHRINK 0.34</c>, <c>GLIDE 0.30</c>,
+/// <c>SLIDE 0.40</c>, <c>MORPH 0.42</c>, <c>SMOOTH 0.40</c>, <c>SNAPPY 0.26</c>).
 /// </summary>
 internal static class SiteMotion
 {
@@ -29,27 +29,43 @@ internal static class SiteMotion
     public static readonly SpringSpec Smooth = SpringSpec.FromVisual(0.40, 0.0);
     public static readonly SpringSpec Snappy = SpringSpec.FromVisual(0.26, 0.0);
 
-    public static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
+    public const double Instant = 0.12;
+    public const double Fast = 0.16;
+    public const double Exit = 0.18;
+    public const double Standard = 0.24;
+    public const double Considered = 0.48;
 
-    public static double EaseEnter(double t)
+    public static double Ease(SiteEase ease, double t) => ease switch
     {
-        t = Math.Clamp(t, 0.0, 1.0);
-        // Fast cubic-out approximating (.16, 1, .3, 1)
-        double u = 1.0 - t;
-        return 1.0 - u * u * u * u;
-    }
+        SiteEase.Enter => Bezier(0.16, 1.0, 0.30, 1.0, t),
+        SiteEase.Standard => Bezier(0.22, 1.0, 0.36, 1.0, t),
+        SiteEase.InOut => Bezier(0.65, 0.0, 0.35, 1.0, t),
+        _ => Math.Clamp(t, 0.0, 1.0),
+    };
 
-    public static double EaseStandard(double t)
+    /// <summary>CSS <c>cubic-bezier(x1, y1, x2, y2)</c>: solves x(s) = t with Newton steps and a bisection fallback.</summary>
+    private static double Bezier(double x1, double y1, double x2, double y2, double t)
     {
-        t = Math.Clamp(t, 0.0, 1.0);
-        double u = 1.0 - t;
-        return 1.0 - u * u * u;
-    }
-
-    public static double EaseInOut(double t)
-    {
-        t = Math.Clamp(t, 0.0, 1.0);
-        return t < 0.5 ? 4.0 * t * t * t : 1.0 - Math.Pow(-2.0 * t + 2.0, 3.0) * 0.5;
+        if (!(t > 0.0)) return 0.0;
+        if (t >= 1.0) return 1.0;
+        double cx = 3.0 * x1, bx = 3.0 * (x2 - x1) - cx, ax = 1.0 - cx - bx;
+        double cy = 3.0 * y1, by = 3.0 * (y2 - y1) - cy, ay = 1.0 - cy - by;
+        double s = t;
+        for (int i = 0; i < 6; i++)
+        {
+            double err = ((ax * s + bx) * s + cx) * s - t;
+            if (Math.Abs(err) < 1e-5) return ((ay * s + by) * s + cy) * s;
+            double slope = (3.0 * ax * s + 2.0 * bx) * s + cx;
+            if (Math.Abs(slope) < 1e-6) break;
+            s -= err / slope;
+        }
+        double lo = 0.0, hi = 1.0;
+        for (int i = 0; i < 24; i++)
+        {
+            s = (lo + hi) * 0.5;
+            if (((ax * s + bx) * s + cx) * s < t) lo = s; else hi = s;
+        }
+        return ((ay * s + by) * s + cy) * s;
     }
 
     public static double Approach(double current, double target, double tau, double dt, double epsilon = 1e-3)
@@ -73,6 +89,63 @@ internal static class SiteMotion
         double e = 1.0 - (1.0 - f) * (1.0 - f);
         ReadOnlySpan<double> keys = [0.0, -6.0, 5.0, -3.0, 1.0, 0.0];
         return keys[seg] + (keys[seg + 1] - keys[seg]) * e;
+    }
+}
+
+internal enum SiteEase : byte
+{
+    Linear,
+    Enter,
+    Standard,
+    InOut,
+}
+
+/// <summary>
+/// One component's frame loop. It is aligned with the display refresh (<see cref="UIClock.ScheduleFrame"/>), advances by the
+/// time that really passed, so 120 Hz screens and dropped frames keep the same speed, and stops by itself once nothing moves.
+/// </summary>
+internal sealed class SiteFrameLoop
+{
+    /// <summary>Longest step taken after a stall, so an animation resumes instead of jumping to its end.</summary>
+    private const double MaxStep = 0.064;
+
+    private readonly Func<double, bool> _step;
+    private readonly Action _onFrame;
+    private UIClock? _clock;
+    private IDisposable? _pending;
+    private TimeSpan _last;
+
+    /// <param name="step">Advances by the given seconds; returns true while another frame is needed.</param>
+    public SiteFrameLoop(Func<double, bool> step)
+    {
+        _step = step;
+        _onFrame = OnFrame;
+    }
+
+    public bool IsActive => _pending is not null;
+
+    public void Start(UIClock? clock)
+    {
+        if (_pending is not null || clock is null) return;
+        _clock = clock;
+        _last = clock.Now;
+        _pending = clock.ScheduleFrame(_onFrame);
+    }
+
+    public void Stop()
+    {
+        _pending?.Dispose();
+        _pending = null;
+    }
+
+    private void OnFrame()
+    {
+        _pending = null;
+        var clock = _clock!;
+        var now = clock.Now;
+        double dt = Math.Clamp((now - _last).TotalSeconds, 0.0, MaxStep);
+        _last = now;
+        if (_step(dt) && _pending is null) _pending = clock.ScheduleFrame(_onFrame);
     }
 }
 
@@ -116,30 +189,206 @@ internal struct SiteSpringChannel
         Target = target;
         Spec = spec;
         IsMoving = Math.Abs(Value - target) > RestDelta || Math.Abs(Velocity) > RestSpeed;
-        if (!IsMoving)
-        {
-            Value = target;
-            Velocity = 0;
-        }
+        if (!IsMoving) Jump(target);
     }
 
+    /// <summary>
+    /// Advances the spring. Returns true when <see cref="Value"/> changed, including the last step that lands exactly on
+    /// <see cref="Target"/>, so callers always present the resting value. <see cref="IsMoving"/> tells whether to go on.
+    /// </summary>
     public bool Step(double dt)
     {
-        if (!IsMoving) return false;
-        if (!(dt > 0)) return true;
-
-        var (disp, vel) = SpringSolver.Evaluate(Spec, Value - Target, Velocity, Math.Min(dt, 0.05));
+        if (!IsMoving || !(dt > 0)) return false;
+        var (disp, vel) = SpringSolver.Evaluate(Spec, Value - Target, Velocity, dt);
         Value = Target + disp;
         Velocity = vel;
-
-        if (Math.Abs(disp) <= RestDelta && Math.Abs(Velocity) <= RestSpeed)
-        {
-            Value = Target;
-            Velocity = 0;
-            IsMoving = false;
-            return false;
-        }
+        if (Math.Abs(disp) <= RestDelta && Math.Abs(Velocity) <= RestSpeed) Jump(Target);
         return true;
+    }
+}
+
+/// <summary>Zero-allocation eased tween scalar with an optional delay; retargeting starts from the value on screen.</summary>
+internal struct SiteTween
+{
+    private double _from;
+    private double _elapsed;
+    private double _duration;
+    private SiteEase _ease;
+
+    public double Value;
+    public double Target;
+    public bool IsMoving;
+
+    public SiteTween(double initial)
+    {
+        Value = initial;
+        Target = initial;
+    }
+
+    public void Jump(double value)
+    {
+        Value = value;
+        Target = value;
+        IsMoving = false;
+    }
+
+    public void To(double target, double duration, SiteEase ease, bool animate = true, double delay = 0.0)
+    {
+        if (!animate || !(duration > 0) || Value == target)
+        {
+            Jump(target);
+            return;
+        }
+        if (IsMoving && Target == target) return;
+        _from = Value;
+        _elapsed = -delay;
+        _duration = duration;
+        _ease = ease;
+        Target = target;
+        IsMoving = true;
+    }
+
+    /// <summary>Advances the tween. Returns true when <see cref="Value"/> changed.</summary>
+    public bool Step(double dt)
+    {
+        if (!IsMoving || !(dt > 0)) return false;
+        _elapsed += dt;
+        if (_elapsed <= 0) return false;
+        if (_elapsed >= _duration)
+        {
+            Jump(Target);
+            return true;
+        }
+        Value = _from + (Target - _from) * SiteMotion.Ease(_ease, _elapsed / _duration);
+        return true;
+    }
+}
+
+/// <summary>
+/// Reports how much of an element is on screen. It reads geometry only on frames that ran layout or scrolled, and costs
+/// nothing while the window is idle.
+/// </summary>
+internal sealed class SiteViewObserver
+{
+    private readonly Ref<Element> _target;
+    private readonly Action<double> _onFraction;
+    private readonly Action<UIRoot> _onLayout;
+    private UIRoot? _root;
+
+    public SiteViewObserver(Ref<Element> target, Action<double> onFraction)
+    {
+        _target = target;
+        _onFraction = onFraction;
+        _onLayout = OnLayout;
+    }
+
+    public void Attach(UIRoot? root)
+    {
+        if (ReferenceEquals(root, _root)) return;
+        Detach();
+        if (root is null) return;
+        _root = root;
+        root.LayoutCompleted += _onLayout;
+    }
+
+    public void Detach()
+    {
+        if (_root is not { } root) return;
+        root.LayoutCompleted -= _onLayout;
+        _root = null;
+    }
+
+    private void OnLayout(UIRoot root)
+    {
+        if (_target.Current is not { IsAttached: true } el) return;
+        var box = el.BoundingRect;
+        if (!(box.Width > 0f) || !(box.Height > 0f)) return;
+        var visible = box.Intersect(el.GetClippingRect());
+        double shown = visible.Width > 0f && visible.Height > 0f
+            ? visible.Width * (double)visible.Height / (box.Width * (double)box.Height)
+            : 0.0;
+        _onFraction(shown);
+    }
+}
+
+/// <summary>
+/// Replaces a short line of content: the new one rises in while the old one, taken out of flow, lifts away. Both run on
+/// compositor slots, so a message changing next to other motion does not add style or layout work to its frames.
+/// </summary>
+internal sealed partial class SiteSwap : Component
+{
+    private readonly Ref<Element> _inRef = new();
+    private readonly Ref<Element> _outRef = new();
+    private readonly SiteFrameLoop _loop;
+    private SiteTween _in = new(1);
+    private SiteTween _out;
+    private string? _key;
+    private Node? _content;
+    private Node? _leaving;
+    private int _generation;
+
+    public SiteSwap() => _loop = new SiteFrameLoop(Step);
+
+    public string ContentKey { get; set; } = "";
+    public Node? Content { get; set; }
+    public ArcMotionLevel MotionLevel { get; set; } = ArcMotionLevel.Full;
+
+    protected override void OnUnmount()
+    {
+        _loop.Stop();
+        base.OnUnmount();
+    }
+
+    private bool Step(double dt)
+    {
+        if (!IsMounted) return false;
+        if (_in.Step(dt) | _out.Step(dt)) Apply();
+        if (_leaving is not null && !_out.IsMoving)
+        {
+            _leaving = null;
+            Invalidate();
+        }
+        return _in.IsMoving || _out.IsMoving;
+    }
+
+    private void Apply()
+    {
+        float shown = (float)_in.Value, gone = (float)_out.Value;
+        _inRef.Current?.SetVisualOverride(new VisualProps { TranslateY = 4f * (1f - shown), Opacity = shown });
+        _outRef.Current?.SetVisualOverride(new VisualProps { TranslateY = -4f * (1f - gone), Opacity = gone });
+    }
+
+    protected override Node Build()
+    {
+        if (_key is not null && !string.Equals(_key, ContentKey, StringComparison.Ordinal))
+        {
+            _generation++;
+            bool animate = MotionLevel == ArcMotionLevel.Full;
+            _leaving = animate ? _content : null;
+            double visible = _in.Value;
+            _in.Jump(animate ? 0 : 1);
+            _in.To(1, SiteMotion.Standard, SiteEase.Enter, animate);
+            _out.Jump(animate ? visible : 0);
+            _out.To(0, SiteMotion.Instant, SiteEase.Standard, animate);
+        }
+        _key = ContentKey;
+        _content = Content;
+
+        UseEffect(() =>
+        {
+            Apply();
+            if (_in.IsMoving || _out.IsMoving) _loop.Start(Root?.Clock);
+            return null;
+        }, _generation);
+
+        var layers = new NodeList { new Div { Key = $"swap-{_generation}", Ref = _inRef, Children = [Content ?? new Fragment()] } };
+        if (_leaving is not null)
+        {
+            var leaving = new Div { Key = $"swap-{_generation - 1}", Ref = _outRef, Class = "pointer-events-none absolute inset-x-0 top-0", Children = [_leaving] };
+            leaving.Attributes["aria-hidden"] = "true";
+            layers.Add(leaving);
+        }
+        return new Div { Class = "relative min-w-0", Children = layers };
     }
 }
 
@@ -282,25 +531,35 @@ internal static class SiteArtwork
         dc.Restore();
     }
 
-    /// <summary>Creates an overlapping stack of crisp procedural circular avatars.</summary>
-    public static Node BuildFaceStack(int startIndex, int count, int diameter = 26, int overlap = 6, string ringClass = "ring-surface")
+    private static readonly Action<DrawingSurfacePaintContext>[] s_portraitPainters = CreatePortraitPainters();
+
+    private static Action<DrawingSurfacePaintContext>[] CreatePortraitPainters()
+    {
+        var painters = new Action<DrawingSurfacePaintContext>[Portraits.Length];
+        for (int i = 0; i < painters.Length; i++)
+        {
+            int index = i;
+            painters[i] = ctx => PaintPortrait(ctx.DrawingContext, ctx.ContentBox, index);
+        }
+        return painters;
+    }
+
+    /// <summary>
+    /// Creates an overlapping stack of circular avatars. <paramref name="diameter"/> includes the 2px ring, as in Arc.
+    /// Rebuilding reuses one painter per portrait, so the avatars are not drawn again.
+    /// </summary>
+    public static Node BuildFaceStack(int startIndex, int count, int diameter = 26, int overlap = 6, string ringClass = "border-surface", Ref<Element>[]? refs = null)
     {
         var items = new NodeList(count);
         for (int i = 0; i < count; i++)
         {
-            int idx = startIndex + i;
             var avatar = new Div
             {
-                Class = $"rounded-full overflow-hidden ring-2 {ringClass} shrink-0",
+                Class = $"shrink-0 overflow-hidden rounded-full border-2 {ringClass}",
                 Style = $"width: {diameter}px; height: {diameter}px;{(i > 0 ? $" margin-left: -{overlap}px;" : "")}",
-                Children =
-                [
-                    new DrawingSurface(ctx => PaintPortrait(ctx.DrawingContext, ctx.ContentBox, idx))
-                    {
-                        Class = "w-full h-full block",
-                    },
-                ],
+                Children = [new DrawingSurface(s_portraitPainters[(startIndex + i) % s_portraitPainters.Length]) { Class = "block h-full w-full" }],
             };
+            if (refs is not null) avatar.Ref = refs[i];
             items.Add(avatar);
         }
         return new Div { Class = "inline-flex items-center shrink-0", Children = items };
@@ -316,43 +575,37 @@ internal static class SiteArtwork
         new(0.96f, Color.FromRgba(0, 0, 0, 0)),
         new(1.00f, Color.FromRgba(0, 0, 0, 0)),
     ];
-    private static readonly GradientStop[] s_archGradLight =
-    [
-        new(0.0f, SiteBrandPalette.GradientFrom(false)),
-        new(1.0f, SiteBrandPalette.GradientTo(false)),
-    ];
-    private static readonly GradientStop[] s_archGradDark =
-    [
-        new(0.0f, SiteBrandPalette.GradientFrom(true)),
-        new(1.0f, SiteBrandPalette.GradientTo(true)),
-    ];
-    private static readonly VectorPath s_unitArchPath = BuildUnitArchPath();
-    private static readonly Paint s_archGradPaintLight = new(new LinearGradientBrush(new Point(0f, 0f), new Point(64f, 0f), s_archGradLight));
-    private static readonly Paint s_archGradPaintDark = new(new LinearGradientBrush(new Point(0f, 0f), new Point(64f, 0f), s_archGradDark));
+    private static readonly VectorPath s_outerArchPath = BuildArchPath(9f, 48f, 29f, 15f, 19f, 7f);
+    private static readonly VectorPath s_innerArchPath = BuildArchPath(20f, 48f, 31f, 23f, 25f, 18f);
+
+    // Each arch carries the whole gradient across its own width, like the SVG's objectBoundingBox gradient
+    private static readonly Paint[] s_archPaintsLight = CreateArchPaints(false);
+    private static readonly Paint[] s_archPaintsDark = CreateArchPaints(true);
+
+    private static Paint[] CreateArchPaints(bool dark)
+    {
+        GradientStop[] stops = [new(0f, SiteBrandPalette.GradientFrom(dark)), new(1f, SiteBrandPalette.GradientTo(dark))];
+        return
+        [
+            new Paint(new LinearGradientBrush(new Point(9f, 0f), new Point(55f, 0f), stops)),
+            new Paint(new LinearGradientBrush(new Point(20f, 0f), new Point(44f, 0f), stops)),
+        ];
+    }
 
     private static float s_cachedFacadeL = -1f, s_cachedFacadeT = -1f, s_cachedFacadeW = -1f, s_cachedFacadeH = -1f;
     private static VectorPath[]? s_cachedFacadeBands;
     private static float s_cachedMaskTop = float.NaN, s_cachedMaskBottom = float.NaN;
     private static Paint s_cachedArchMaskPaint;
 
-    private static VectorPath BuildUnitArchPath()
+    /// <summary>One arch of the mark, symmetric around x = 32: two legs joined by two cubic curves.</summary>
+    private static VectorPath BuildArchPath(float left, float bottom, float spring, float control, float shoulder, float top)
     {
         var pb = new PathBuilder();
-        // Outer arch: M9 48 V29 C9 15 19 7 32 7 s23 8 23 22 v19
-        pb.MoveTo(new Point(9f, 48f));
-        pb.LineTo(new Point(9f, 29f));
-        pb.CubicTo(new Point(9f, 15f), new Point(19f, 7f), new Point(32f, 7f));
-        pb.CubicTo(new Point(45f, 7f), new Point(55f, 15f), new Point(55f, 29f));
-        pb.LineTo(new Point(55f, 48f));
-        // Inner arch: M20 48 V31 c0-8 5-13 12-13 s12 5 12 13 v17
-        pb.MoveTo(new Point(20f, 48f));
-        pb.LineTo(new Point(20f, 31f));
-        pb.CubicTo(new Point(20f, 23f), new Point(25f, 18f), new Point(32f, 18f));
-        pb.CubicTo(new Point(39f, 18f), new Point(44f, 23f), new Point(44f, 31f));
-        pb.LineTo(new Point(44f, 48f));
-        // Center stem: M32 38 v10
-        pb.MoveTo(new Point(32f, 38f));
-        pb.LineTo(new Point(32f, 48f));
+        pb.MoveTo(new Point(left, bottom));
+        pb.LineTo(new Point(left, spring));
+        pb.CubicTo(new Point(left, control), new Point(shoulder, top), new Point(32f, top));
+        pb.CubicTo(new Point(64f - shoulder, top), new Point(64f - left, control), new Point(64f - left, spring));
+        pb.LineTo(new Point(64f - left, bottom));
         return pb.ToPath();
     }
 
@@ -419,6 +672,12 @@ internal static class SiteArtwork
         for (float y = bounds.Top + stepY; y < bounds.Bottom; y += stepY)
             dc.DrawLine(new Point(bounds.Left, y), new Point(bounds.Right, y), jointColor, s_facadeJointStroke);
     }
+
+    private static readonly ConcurrentDictionary<string, Action<DrawingSurfacePaintContext>> s_storyPainters = new(StringComparer.Ordinal);
+
+    /// <summary>One shared painter per thumbnail, so rebuilding an issue card does not draw its thumbnails again.</summary>
+    public static Action<DrawingSurfacePaintContext> StoryPainter(string kind) =>
+        s_storyPainters.GetOrAdd(kind, static key => ctx => PaintStoryTile(ctx.DrawingContext, ctx.ContentBox, key));
 
     /// <summary>Paints a 44×44 procedural editorial thumbnail for a <see cref="NewsletterSignup"/> story.</summary>
     public static void PaintStoryTile(DrawingContext dc, Rect bounds, string kind)
@@ -503,48 +762,35 @@ internal static class SiteArtwork
         }
     }
 
-    /// <summary>
-    /// Paints the oversized, bottom-cropped, vertically fading Arc arch logo used by <see cref="SiteFooter"/>'s
-    /// <see cref="SiteFooterVariant.Logo"/> variant (viewBox <c>0 3.5 64 30</c>, stroke 3.4, horizontal brand gradient,
-    /// top-to-bottom fade 18%→96%). Zero-allocation per-frame GPU path + cached mask brush.
-    /// </summary>
-    public static void PaintFooterLogoArch(DrawingContext dc, Rect bounds, ArcDesignTokens tokens, float revealAlpha, float revealOffsetY)
+    /// <summary>Painter for the closing arch: the top of the mark, cropped to a 64 by 30 view and fading toward its bottom edge.</summary>
+    public static Action<DrawingSurfacePaintContext> FooterArchPainter(bool dark) => dark ? s_paintArchDark : s_paintArchLight;
+
+    private static readonly Action<DrawingSurfacePaintContext> s_paintArchLight = static ctx => PaintFooterArch(ctx.DrawingContext, ctx.ContentBox, s_archPaintsLight);
+    private static readonly Action<DrawingSurfacePaintContext> s_paintArchDark = static ctx => PaintFooterArch(ctx.DrawingContext, ctx.ContentBox, s_archPaintsDark);
+
+    private static void PaintFooterArch(DrawingContext dc, Rect bounds, Paint[] paints)
     {
-        float w = bounds.Width;
-        float h = bounds.Height;
-        if (w <= 2f || h <= 2f || revealAlpha <= 0.01f) return;
-
-        bool dark = SiteBrandPalette.IsDarkTheme(tokens);
-        float scale = w / 64f;
-        float ox = bounds.Left;
-        float oy = bounds.Top - 3.5f * scale + revealOffsetY;
-
+        if (bounds.Width <= 2f || bounds.Height <= 2f) return;
         if (s_cachedMaskTop != bounds.Top || s_cachedMaskBottom != bounds.Bottom)
         {
             s_cachedMaskTop = bounds.Top;
             s_cachedMaskBottom = bounds.Bottom;
-            s_cachedArchMaskPaint = new Paint(new LinearGradientBrush(
-                new Point(0f, bounds.Top),
-                new Point(0f, bounds.Bottom),
-                s_archFadeStops));
+            s_cachedArchMaskPaint = new Paint(new LinearGradientBrush(new Point(0f, bounds.Top), new Point(0f, bounds.Bottom), s_archFadeStops));
         }
 
+        float scale = bounds.Width / 64f;
         dc.Save();
         dc.ClipRect(bounds);
-        dc.PushLayer(new LayerOptions(Math.Clamp(revealAlpha, 0f, 1f), BlendMode.SrcOver, bounds));
-
-        // Stroke the exact static 3-path Arc arch scaled into bounds with horizontal brand gradient
+        dc.PushLayer(new LayerOptions(1f, BlendMode.SrcOver, bounds));
         dc.Save();
-        dc.Translate(ox, oy);
+        dc.Translate(bounds.Left, bounds.Top - 3.5f * scale);
         dc.Transform(System.Numerics.Matrix3x2.CreateScale(scale));
-        dc.StrokePath(s_unitArchPath, dark ? s_archGradPaintDark : s_archGradPaintLight, s_archStroke);
+        dc.StrokePath(s_outerArchPath, paints[0], s_archStroke);
+        dc.StrokePath(s_innerArchPath, paints[1], s_archStroke);
         dc.Restore();
-
-        // Apply smooth vertical fade mask (opaque 0–18%, transparent at 96%)
         dc.PushLayer(new LayerOptions(1f, BlendMode.DstIn, bounds));
         dc.FillRect(bounds, s_cachedArchMaskPaint);
         dc.PopLayer();
-
         dc.PopLayer();
         dc.Restore();
     }

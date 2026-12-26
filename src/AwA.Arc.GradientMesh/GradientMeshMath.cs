@@ -1,6 +1,8 @@
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using System.Threading;
 using AwAUI;
 using AwAUI.Graphics;
@@ -151,11 +153,18 @@ public static class GradientMeshMath
             invSpreads[i] = 1f / MathF.Max(0.001f, points[i].Spread);
         }
 
+        bool isBgra = bitmap.Format == PixelFormat.Bgra8888;
+        if (grain <= 0.001f && Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian && count <= 32)
+        {
+            RenderToBitmapDirectSimd(bitmap, width, height, baseR, baseG, baseB, points, invSpreads, isBgra);
+            bitmap.Invalidate();
+            return;
+        }
+
         byte[] rowRgb = rowScratch is not null && rowScratch.Length >= width * 3
             ? rowScratch
             : new byte[width * 3];
 
-        bool isBgra = bitmap.Format == PixelFormat.Bgra8888;
         for (int y = 0; y < height; y++)
         {
             RenderRowRgb24(rowRgb, 0, y, width, height, baseR, baseG, baseB, points, invSpreads, grain);
@@ -187,6 +196,242 @@ public static class GradientMeshMath
             }
         }
         bitmap.Invalidate();
+    }
+
+    private struct ActiveLobeVec
+    {
+        public Vector128<float> X;
+        public Vector128<float> InvS;
+        public Vector128<float> Dy2;
+        public Vector128<float> Op;
+        public Vector128<float> R;
+        public Vector128<float> G;
+        public Vector128<float> B;
+        public float ScalarX;
+        public float ScalarInvS;
+        public float ScalarDy2;
+        public float ScalarOp;
+        public float ScalarR;
+        public float ScalarG;
+        public float ScalarB;
+        public int XMin;
+        public int XMax;
+    }
+
+    private static void RenderToBitmapDirectSimd(
+        Bitmap bitmap,
+        int width,
+        int height,
+        float baseLinR,
+        float baseLinG,
+        float baseLinB,
+        ReadOnlySpan<GradientMeshRenderPoint> points,
+        ReadOnlySpan<float> invSpreads,
+        bool isBgra)
+    {
+        int count = points.Length;
+        float invW = 1f / width;
+        ref byte lut = ref MemoryMarshal.GetArrayDataReference(s_toSrgb);
+
+        Vector128<float> vZero = Vector128<float>.Zero;
+        Vector128<float> vOne = Vector128.Create(1f);
+        Vector128<float> vTwo = Vector128.Create(2f);
+        Vector128<float> vThree = Vector128.Create(3f);
+        Vector128<float> vHalf = Vector128.Create(0.5f);
+        Vector128<float> vLutMax = Vector128.Create((float)SrgbLutMax);
+        Vector128<float> vBaseR = Vector128.Create(baseLinR);
+        Vector128<float> vBaseG = Vector128.Create(baseLinG);
+        Vector128<float> vBaseB = Vector128.Create(baseLinB);
+        Vector128<float> vU0Start = (Vector128.Create(0f, 1f, 2f, 3f) + vHalf) * Vector128.Create(invW);
+        Vector128<float> vStep4 = Vector128.Create(4f * invW);
+
+        Span<ActiveLobeVec> lobes = stackalloc ActiveLobeVec[count];
+
+        for (int y = 0; y < height; y++)
+        {
+            float v = (y + 0.5f) / height;
+            int active = 0;
+            for (int i = 0; i < count; i++)
+            {
+                ref readonly var pt = ref points[i];
+                float invS = invSpreads[i];
+                float dy = (v - pt.Y) * invS;
+                float dy2 = dy * dy;
+                if (dy2 < 1f)
+                {
+                    float halfSpan = MathF.Sqrt(1f - dy2) * pt.Spread;
+                    int xMin = Math.Max(0, (int)MathF.Floor((pt.X - halfSpan) * width) - 1);
+                    int xMax = Math.Min(width, (int)MathF.Ceiling((pt.X + halfSpan) * width) + 1);
+                    if (xMin < xMax)
+                    {
+                        ref ActiveLobeVec lv = ref lobes[active++];
+                        lv.X = Vector128.Create(pt.X);
+                        lv.InvS = Vector128.Create(invS);
+                        lv.Dy2 = Vector128.Create(dy2);
+                        lv.Op = Vector128.Create(pt.Opacity);
+                        lv.R = Vector128.Create(pt.LinR);
+                        lv.G = Vector128.Create(pt.LinG);
+                        lv.B = Vector128.Create(pt.LinB);
+                        lv.ScalarX = pt.X;
+                        lv.ScalarInvS = invS;
+                        lv.ScalarDy2 = dy2;
+                        lv.ScalarOp = pt.Opacity;
+                        lv.ScalarR = pt.LinR;
+                        lv.ScalarG = pt.LinG;
+                        lv.ScalarB = pt.LinB;
+                        lv.XMin = xMin;
+                        lv.XMax = xMax;
+                    }
+                }
+            }
+
+            Span<uint> dstRow = MemoryMarshal.Cast<byte, uint>(bitmap.GetRow(y));
+            if (active == 0)
+            {
+                byte br = Unsafe.Add(ref lut, ClampLutIndex(baseLinR));
+                byte bg = Unsafe.Add(ref lut, ClampLutIndex(baseLinG));
+                byte bb = Unsafe.Add(ref lut, ClampLutIndex(baseLinB));
+                uint solid = isBgra
+                    ? 0xFF000000u | ((uint)br << 16) | ((uint)bg << 8) | bb
+                    : 0xFF000000u | ((uint)bb << 16) | ((uint)bg << 8) | br;
+                dstRow.Fill(solid);
+                continue;
+            }
+
+            ref uint dstRef = ref MemoryMarshal.GetReference(dstRow);
+            ref ActiveLobeVec lobeRef = ref MemoryMarshal.GetReference(lobes);
+            Vector128<float> vU = vU0Start;
+            int x = 0;
+
+            for (; x + 8 <= width; x += 8)
+            {
+                Vector128<float> vU1 = vU + vStep4;
+                Vector128<float> vR0 = vBaseR, vG0 = vBaseG, vB0 = vBaseB;
+                Vector128<float> vR1 = vBaseR, vG1 = vBaseG, vB1 = vBaseB;
+
+                for (int i = 0; i < active; i++)
+                {
+                    ref ActiveLobeVec lv = ref Unsafe.Add(ref lobeRef, i);
+                    if (x + 8 <= lv.XMin || x >= lv.XMax)
+                    {
+                        continue;
+                    }
+
+                    Vector128<float> vDx0 = (vU - lv.X) * lv.InvS;
+                    Vector128<float> vD20 = vDx0 * vDx0 + lv.Dy2;
+                    if (Vector128.LessThanAny(vD20, vOne))
+                    {
+                        Vector128<float> m0 = Vector128.LessThan(vD20, vOne);
+                        Vector128<float> vD0 = Vector128.Sqrt(vD20);
+                        Vector128<float> vW0 = Vector128.ConditionalSelect(m0, (vOne - vD20 * (vThree - vTwo * vD0)) * lv.Op, vZero);
+                        vR0 += (lv.R - vR0) * vW0;
+                        vG0 += (lv.G - vG0) * vW0;
+                        vB0 += (lv.B - vB0) * vW0;
+                    }
+
+                    Vector128<float> vDx1 = (vU1 - lv.X) * lv.InvS;
+                    Vector128<float> vD21 = vDx1 * vDx1 + lv.Dy2;
+                    if (Vector128.LessThanAny(vD21, vOne))
+                    {
+                        Vector128<float> m1 = Vector128.LessThan(vD21, vOne);
+                        Vector128<float> vD1 = Vector128.Sqrt(vD21);
+                        Vector128<float> vW1 = Vector128.ConditionalSelect(m1, (vOne - vD21 * (vThree - vTwo * vD1)) * lv.Op, vZero);
+                        vR1 += (lv.R - vR1) * vW1;
+                        vG1 += (lv.G - vG1) * vW1;
+                        vB1 += (lv.B - vB1) * vW1;
+                    }
+                }
+
+                WriteSrgb4(ref dstRef, x, ref lut, vR0, vG0, vB0, vZero, vOne, vLutMax, vHalf, isBgra);
+                WriteSrgb4(ref dstRef, x + 4, ref lut, vR1, vG1, vB1, vZero, vOne, vLutMax, vHalf, isBgra);
+                vU = vU1 + vStep4;
+            }
+
+            for (; x + 4 <= width; x += 4)
+            {
+                Vector128<float> vR0 = vBaseR, vG0 = vBaseG, vB0 = vBaseB;
+                for (int i = 0; i < active; i++)
+                {
+                    ref ActiveLobeVec lv = ref Unsafe.Add(ref lobeRef, i);
+                    if (x + 4 <= lv.XMin || x >= lv.XMax)
+                    {
+                        continue;
+                    }
+                    Vector128<float> vDx0 = (vU - lv.X) * lv.InvS;
+                    Vector128<float> vD20 = vDx0 * vDx0 + lv.Dy2;
+                    if (Vector128.LessThanAny(vD20, vOne))
+                    {
+                        Vector128<float> m0 = Vector128.LessThan(vD20, vOne);
+                        Vector128<float> vD0 = Vector128.Sqrt(vD20);
+                        Vector128<float> vW0 = Vector128.ConditionalSelect(m0, (vOne - vD20 * (vThree - vTwo * vD0)) * lv.Op, vZero);
+                        vR0 += (lv.R - vR0) * vW0;
+                        vG0 += (lv.G - vG0) * vW0;
+                        vB0 += (lv.B - vB0) * vW0;
+                    }
+                }
+                WriteSrgb4(ref dstRef, x, ref lut, vR0, vG0, vB0, vZero, vOne, vLutMax, vHalf, isBgra);
+                vU += vStep4;
+            }
+
+            for (; x < width; x++)
+            {
+                float u = (x + 0.5f) * invW;
+                float r = baseLinR, g = baseLinG, b = baseLinB;
+                for (int i = 0; i < active; i++)
+                {
+                    ref ActiveLobeVec lv = ref Unsafe.Add(ref lobeRef, i);
+                    float dx = (u - lv.ScalarX) * lv.ScalarInvS;
+                    float d2 = dx * dx + lv.ScalarDy2;
+                    if (d2 < 1f)
+                    {
+                        float d = MathF.Sqrt(d2);
+                        float w = (1f - d2 * (3f - 2f * d)) * lv.ScalarOp;
+                        r += (lv.ScalarR - r) * w;
+                        g += (lv.ScalarG - g) * w;
+                        b += (lv.ScalarB - b) * w;
+                    }
+                }
+                byte sr = Unsafe.Add(ref lut, ClampLutIndex(r));
+                byte sg = Unsafe.Add(ref lut, ClampLutIndex(g));
+                byte sb = Unsafe.Add(ref lut, ClampLutIndex(b));
+                Unsafe.Add(ref dstRef, x) = isBgra
+                    ? 0xFF000000u | ((uint)sr << 16) | ((uint)sg << 8) | sb
+                    : 0xFF000000u | ((uint)sb << 16) | ((uint)sg << 8) | sr;
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void WriteSrgb4(
+        ref uint dstRef,
+        int x,
+        ref byte lut,
+        Vector128<float> vR,
+        Vector128<float> vG,
+        Vector128<float> vB,
+        Vector128<float> vZero,
+        Vector128<float> vOne,
+        Vector128<float> vLutMax,
+        Vector128<float> vHalf,
+        bool isBgra)
+    {
+        Vector128<int> iR = Vector128.ConvertToInt32(Vector128.Min(vOne, Vector128.Max(vZero, vR)) * vLutMax + vHalf);
+        Vector128<int> iG = Vector128.ConvertToInt32(Vector128.Min(vOne, Vector128.Max(vZero, vG)) * vLutMax + vHalf);
+        Vector128<int> iB = Vector128.ConvertToInt32(Vector128.Min(vOne, Vector128.Max(vZero, vB)) * vLutMax + vHalf);
+        if (isBgra)
+        {
+            Unsafe.Add(ref dstRef, x)     = 0xFF000000u | ((uint)Unsafe.Add(ref lut, iR.GetElement(0)) << 16) | ((uint)Unsafe.Add(ref lut, iG.GetElement(0)) << 8) | Unsafe.Add(ref lut, iB.GetElement(0));
+            Unsafe.Add(ref dstRef, x + 1) = 0xFF000000u | ((uint)Unsafe.Add(ref lut, iR.GetElement(1)) << 16) | ((uint)Unsafe.Add(ref lut, iG.GetElement(1)) << 8) | Unsafe.Add(ref lut, iB.GetElement(1));
+            Unsafe.Add(ref dstRef, x + 2) = 0xFF000000u | ((uint)Unsafe.Add(ref lut, iR.GetElement(2)) << 16) | ((uint)Unsafe.Add(ref lut, iG.GetElement(2)) << 8) | Unsafe.Add(ref lut, iB.GetElement(2));
+            Unsafe.Add(ref dstRef, x + 3) = 0xFF000000u | ((uint)Unsafe.Add(ref lut, iR.GetElement(3)) << 16) | ((uint)Unsafe.Add(ref lut, iG.GetElement(3)) << 8) | Unsafe.Add(ref lut, iB.GetElement(3));
+        }
+        else
+        {
+            Unsafe.Add(ref dstRef, x)     = 0xFF000000u | ((uint)Unsafe.Add(ref lut, iB.GetElement(0)) << 16) | ((uint)Unsafe.Add(ref lut, iG.GetElement(0)) << 8) | Unsafe.Add(ref lut, iR.GetElement(0));
+            Unsafe.Add(ref dstRef, x + 1) = 0xFF000000u | ((uint)Unsafe.Add(ref lut, iB.GetElement(1)) << 16) | ((uint)Unsafe.Add(ref lut, iG.GetElement(1)) << 8) | Unsafe.Add(ref lut, iR.GetElement(1));
+            Unsafe.Add(ref dstRef, x + 2) = 0xFF000000u | ((uint)Unsafe.Add(ref lut, iB.GetElement(2)) << 16) | ((uint)Unsafe.Add(ref lut, iG.GetElement(2)) << 8) | Unsafe.Add(ref lut, iR.GetElement(2));
+            Unsafe.Add(ref dstRef, x + 3) = 0xFF000000u | ((uint)Unsafe.Add(ref lut, iB.GetElement(3)) << 16) | ((uint)Unsafe.Add(ref lut, iG.GetElement(3)) << 8) | Unsafe.Add(ref lut, iR.GetElement(3));
+        }
     }
 
     /// <summary>Renders a single scanline into an RGB24 buffer using row-hoisted lobe culling and portable SIMD.</summary>

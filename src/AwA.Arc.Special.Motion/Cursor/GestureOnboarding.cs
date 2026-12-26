@@ -90,6 +90,7 @@ public sealed partial class GestureOnboarding : Component
     private readonly GestureOnboardingStageRenderer _renderer = new();
 
     private IDisposable? _loopTimer;
+    private Action? _loopTickDelegate;
     private IDisposable? _advanceTimer;
     private bool _syncedOnce;
     private bool _readyFired;
@@ -1058,7 +1059,8 @@ public sealed partial class GestureOnboarding : Component
     private void EnsureLoop()
     {
         if (_loopTimer is not null || Root?.Clock is null || !IsMounted) return;
-        _loopTimer = Root.Clock.Schedule(s_frameTick, OnLoopTick);
+        _loopTickDelegate ??= OnLoopTick;
+        _loopTimer = Root.Clock.Schedule(s_frameTick, _loopTickDelegate);
     }
 
     private void StopLoop()

@@ -106,6 +106,8 @@ internal sealed class ReplyDraftOptionGlideEngine
         _vw = 0.0;
     }
 
+    private static readonly Stroke s_pillStroke = new(1f);
+
     public void Paint(DrawingContext dc, Rect bounds, ArcDesignTokens tokens)
     {
         PaintCount++;
@@ -129,7 +131,7 @@ internal sealed class ReplyDraftOptionGlideEngine
         dc.StrokeRoundRect(
             new RoundRect(pill, radius),
             ArcSpecialAiParts.WithAlpha(tokens.Border, dark ? 0.85f : 0.95f),
-            new Stroke(1f));
+            s_pillStroke);
     }
 }
 
@@ -140,6 +142,23 @@ internal sealed class ReplyDraftOptionGlideEngine
 /// </summary>
 internal sealed class ReplyDraftStatusEngine
 {
+    private static readonly Stroke s_stroke14 = new(1.4f);
+    private static readonly Stroke s_stroke13 = new(1.3f);
+    private static readonly Stroke s_stroke12 = new(1.2f);
+    private static readonly ParagraphStyle s_statusParaStyle = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = ReplyDraftToken.UiFonts,
+            FontSize = ReplyDraftToken.StatusFontSize,
+            FontWeight = FontWeight.Normal,
+            Color = Color.Black,
+        },
+        MaxLines = 1,
+        Ellipsis = "\u2026",
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
+
     private ReplyDraftStatusKind _kind = ReplyDraftStatusKind.Ready;
     private string _text = string.Empty;
     private string? _leavingText;
@@ -149,8 +168,10 @@ internal sealed class ReplyDraftStatusEngine
     private TextEngine? _engine;
     private TextLayout? _cachedLayout;
     private string? _cachedText;
-    private uint _cachedColor;
     private float _cachedRoom;
+    private TextLayout? _cachedLeaveLayout;
+    private string? _cachedLeaveText;
+    private float _cachedLeaveRoom;
 
     public ReplyDraftStatusKind Kind => _kind;
     public string Text => _text;
@@ -247,6 +268,7 @@ internal sealed class ReplyDraftStatusEngine
                 : tokens.TextMuted;
 
         float maxTextRoom = MathF.Max(1f, bounds.Width - glyphSize - ReplyDraftToken.StatusGap);
+        Color activeTextColor = baseTextColor;
         if (textEngine is not null && _text.Length > 0)
         {
             float inA = _fading ? (float)ReplyDraftToken.StandardEase(_fade) : 1f;
@@ -254,15 +276,13 @@ internal sealed class ReplyDraftStatusEngine
             {
                 float wave = 0.5f + 0.5f * MathF.Sin((float)(_shimmerPhase * Math.PI * 2.0));
                 Color shimmerColor = LerpColor(tokens.TextMuted, tokens.Foreground, 0.25f + 0.55f * wave);
-                activeLayout = CreateLayout(textEngine, _text, ArcSpecialAiParts.WithAlpha(shimmerColor, inA), maxTextRoom);
+                activeTextColor = ArcSpecialAiParts.WithAlpha(shimmerColor, inA);
             }
             else
             {
-                Color col = ArcSpecialAiParts.WithAlpha(baseTextColor, inA);
-                activeLayout = _fading
-                    ? CreateLayout(textEngine, _text, col, maxTextRoom)
-                    : GetCachedLayout(textEngine, _text, col, maxTextRoom);
+                activeTextColor = ArcSpecialAiParts.WithAlpha(baseTextColor, inA);
             }
+            activeLayout = GetCachedLayout(textEngine, _text, maxTextRoom);
             textWidth = activeLayout.MaxIntrinsicWidth > 0f
                 ? MathF.Min(maxTextRoom, activeLayout.MaxIntrinsicWidth)
                 : MathF.Min(maxTextRoom, activeLayout.Width);
@@ -291,21 +311,22 @@ internal sealed class ReplyDraftStatusEngine
             float outA = (float)(1.0 - ReplyDraftToken.StandardEase(_fade));
             if (outA > 0.01f)
             {
-                var outLayout = CreateLayout(textEngine, _leavingText, ArcSpecialAiParts.WithAlpha(tokens.TextMuted, outA), maxTextRoom);
+                var outLayout = GetCachedLeaveLayout(textEngine, _leavingText, maxTextRoom);
                 float outW = MathF.Min(maxTextRoom, outLayout.MaxIntrinsicWidth > 0f ? outLayout.MaxIntrinsicWidth : outLayout.Width);
-                outLayout.Paint(dc, new Point(MathF.Max(textX, bounds.Width - outW), (h - outLayout.Height) * 0.5f));
+                outLayout.Paint(dc, new Point(MathF.Max(textX, bounds.Width - outW), (h - outLayout.Height) * 0.5f),
+                    new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, outA)));
             }
         }
 
         if (activeLayout is not null)
         {
-            activeLayout.Paint(dc, new Point(textX, (h - activeLayout.Height) * 0.5f));
+            activeLayout.Paint(dc, new Point(textX, (h - activeLayout.Height) * 0.5f), new Paint(activeTextColor));
         }
     }
 
     private static void DrawStatusGlyph(DrawingContext dc, float cx, float cy, ReplyDraftStatusKind kind, Color color, double phase)
     {
-        var stroke = new Stroke(1.4f);
+        var stroke = s_stroke14;
         switch (kind)
         {
             case ReplyDraftStatusKind.Working:
@@ -330,7 +351,7 @@ internal sealed class ReplyDraftStatusEngine
             case ReplyDraftStatusKind.Ready:
             {
                 // CircleCheck
-                ArcSpecialAiParts.StrokeCircle(dc, cx, cy, 5.6f, color, new Stroke(1.3f));
+                ArcSpecialAiParts.StrokeCircle(dc, cx, cy, 5.6f, color, s_stroke13);
                 dc.DrawLine(new Point(cx - 2.4f, cy + 0.1f), new Point(cx - 0.5f, cy + 2.0f), color, stroke);
                 dc.DrawLine(new Point(cx - 0.5f, cy + 2.0f), new Point(cx + 2.8f, cy - 1.8f), color, stroke);
                 break;
@@ -347,7 +368,7 @@ internal sealed class ReplyDraftStatusEngine
             case ReplyDraftStatusKind.Failed:
             {
                 // CircleAlert
-                ArcSpecialAiParts.StrokeCircle(dc, cx, cy, 5.6f, color, new Stroke(1.3f));
+                ArcSpecialAiParts.StrokeCircle(dc, cx, cy, 5.6f, color, s_stroke13);
                 dc.DrawLine(new Point(cx, cy - 2.7f), new Point(cx, cy + 0.4f), color, stroke);
                 ArcSpecialAiParts.DrawCircle(dc, cx, cy + 2.5f, 0.9f, color);
                 break;
@@ -355,45 +376,45 @@ internal sealed class ReplyDraftStatusEngine
             default:
             {
                 // PenLine (Idle)
-                dc.DrawLine(new Point(cx - 4.4f, cy + 4.4f), new Point(cx + 4.4f, cy + 4.4f), color, new Stroke(1.2f));
+                dc.DrawLine(new Point(cx - 4.4f, cy + 4.4f), new Point(cx + 4.4f, cy + 4.4f), color, s_stroke12);
                 dc.DrawLine(new Point(cx - 3.0f, cy + 2.2f), new Point(cx + 2.8f, cy - 3.6f), color, stroke);
                 break;
             }
         }
     }
 
-    private TextLayout GetCachedLayout(TextEngine engine, string text, Color color, float room)
+    private TextLayout GetCachedLayout(TextEngine engine, string text, float room)
     {
-        uint stamp = ReplyDraftToken.PackRgba(color);
-        if (ReferenceEquals(_engine, engine)
-            && _cachedLayout is not null
-            && string.Equals(_cachedText, text, StringComparison.Ordinal)
-            && _cachedColor == stamp
-            && MathF.Abs(_cachedRoom - room) < 0.5f)
+        if (!ReferenceEquals(_engine, engine))
         {
-            return _cachedLayout;
+            _engine = engine;
+            _cachedLayout = null;
+            _cachedLeaveLayout = null;
         }
-        _cachedLayout = CreateLayout(engine, text, color, room);
-        _engine = engine;
-        _cachedText = text;
-        _cachedColor = stamp;
-        _cachedRoom = room;
+        if (_cachedLayout is null || !string.Equals(_cachedText, text, StringComparison.Ordinal) || MathF.Abs(_cachedRoom - room) >= 0.5f)
+        {
+            _cachedLayout = engine.CreateLayout(text, s_statusParaStyle, room);
+            _cachedText = text;
+            _cachedRoom = room;
+        }
         return _cachedLayout;
     }
 
-    private static TextLayout CreateLayout(TextEngine engine, string text, Color color, float room)
+    private TextLayout GetCachedLeaveLayout(TextEngine engine, string text, float room)
     {
-        var style = new TextStyle
+        if (!ReferenceEquals(_engine, engine))
         {
-            FontFamilies = ReplyDraftToken.UiFonts,
-            FontSize = ReplyDraftToken.StatusFontSize,
-            FontWeight = FontWeight.Normal,
-            Color = color,
-        };
-        return engine.CreateLayout(
-            text,
-            new ParagraphStyle { TextStyle = style, MaxLines = 1, Ellipsis = "\u2026", WhiteSpace = WhiteSpace.NoWrap },
-            room);
+            _engine = engine;
+            _cachedLayout = null;
+            _cachedLeaveLayout = null;
+        }
+        if (_cachedLeaveLayout is null || !string.Equals(_cachedLeaveText, text, StringComparison.Ordinal) || MathF.Abs(_cachedLeaveRoom - room) >= 0.5f)
+        {
+            _cachedLeaveLayout = engine.CreateLayout(text, s_statusParaStyle, room);
+            _cachedLeaveText = text;
+            _cachedLeaveRoom = room;
+        }
+        return _cachedLeaveLayout;
     }
 
     internal static Color LerpColor(Color a, Color b, float t)
@@ -679,6 +700,26 @@ internal sealed class ReplyDraftStreamEngine
         }
     }
 
+    private static readonly ParagraphStyle s_draftParaNormal = new()
+    {
+        TextStyle = CreateDraftStyle(Color.Black),
+        WhiteSpace = WhiteSpace.Normal,
+    };
+    private static readonly ParagraphStyle s_draftParaDefault = new()
+    {
+        TextStyle = CreateDraftStyle(Color.Black),
+    };
+
+    private TextLayout? _readingLayout;
+    private string? _readingLayoutText;
+    private float _readingLayoutWidth;
+    private TextEngine? _readingLayoutEngine;
+
+    private TextLayout? _crossfadeLayout;
+    private string? _crossfadeLayoutText;
+    private float _crossfadeLayoutWidth;
+    private TextEngine? _crossfadeLayoutEngine;
+
     private void PaintReading(DrawingContext dc, float room, ArcDesignTokens tokens, TextEngine textEngine, ArcMotionLevel level)
     {
         Color col = tokens.TextMuted;
@@ -688,11 +729,17 @@ internal sealed class ReplyDraftStreamEngine
             col = ReplyDraftStatusEngine.LerpColor(tokens.TextMuted, tokens.Foreground, 0.2f + 0.55f * wave);
         }
 
-        var style = CreateDraftStyle(col);
-        var para = new ParagraphStyle { TextStyle = style, WhiteSpace = WhiteSpace.Normal };
-        var layout = textEngine.CreateLayout(_readingText, para, room);
-        UpdateMeasuredHeight(MathF.Max(ReplyDraftToken.DraftMinHeight, layout.Height));
-        layout.Paint(dc, new Point(0f, 0f));
+        if (_readingLayout is null || !ReferenceEquals(_readingLayoutEngine, textEngine)
+            || !string.Equals(_readingLayoutText, _readingText, StringComparison.Ordinal)
+            || MathF.Abs(_readingLayoutWidth - room) >= 0.5f)
+        {
+            _readingLayout = textEngine.CreateLayout(_readingText, s_draftParaNormal, room);
+            _readingLayoutEngine = textEngine;
+            _readingLayoutText = _readingText;
+            _readingLayoutWidth = room;
+        }
+        UpdateMeasuredHeight(MathF.Max(ReplyDraftToken.DraftMinHeight, _readingLayout.Height));
+        _readingLayout.Paint(dc, new Point(0f, 0f), new Paint(col));
     }
 
     private void PaintStreaming(DrawingContext dc, float room, ArcDesignTokens tokens, TextEngine textEngine, ArcMotionLevel level)
@@ -757,10 +804,9 @@ internal sealed class ReplyDraftStreamEngine
             float alpha = (float)(ReplyDraftToken.DimOpacity * (1.0 - ReplyDraftToken.StandardEase(t)));
             if (alpha > 0.01f && _rewriteOutText.Length > 0)
             {
-                var style = CreateDraftStyle(ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha));
-                var layout = textEngine.CreateLayout(_rewriteOutText, new ParagraphStyle { TextStyle = style }, room);
+                var layout = GetCachedCrossfadeLayout(textEngine, _rewriteOutText, room);
                 UpdateMeasuredHeight(MathF.Max(ReplyDraftToken.DraftMinHeight, layout.Height));
-                layout.Paint(dc, new Point(0f, 0f));
+                layout.Paint(dc, new Point(0f, 0f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha)));
             }
         }
         else
@@ -771,12 +817,25 @@ internal sealed class ReplyDraftStreamEngine
             float riseY = ReplyDraftToken.RewriteRisePx * (1f - (float)eased);
             if (alpha > 0.01f && _rewriteInText.Length > 0)
             {
-                var style = CreateDraftStyle(ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha));
-                var layout = textEngine.CreateLayout(_rewriteInText, new ParagraphStyle { TextStyle = style }, room);
+                var layout = GetCachedCrossfadeLayout(textEngine, _rewriteInText, room);
                 UpdateMeasuredHeight(MathF.Max(ReplyDraftToken.DraftMinHeight, layout.Height));
-                layout.Paint(dc, new Point(0f, riseY));
+                layout.Paint(dc, new Point(0f, riseY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha)));
             }
         }
+    }
+
+    private TextLayout GetCachedCrossfadeLayout(TextEngine engine, string text, float room)
+    {
+        if (_crossfadeLayout is null || !ReferenceEquals(_crossfadeLayoutEngine, engine)
+            || !string.Equals(_crossfadeLayoutText, text, StringComparison.Ordinal)
+            || MathF.Abs(_crossfadeLayoutWidth - room) >= 0.5f)
+        {
+            _crossfadeLayout = engine.CreateLayout(text, s_draftParaDefault, room);
+            _crossfadeLayoutEngine = engine;
+            _crossfadeLayoutText = text;
+            _crossfadeLayoutWidth = room;
+        }
+        return _crossfadeLayout;
     }
 
     private void UpdateMeasuredHeight(double measured)
@@ -805,12 +864,31 @@ internal sealed class ReplyDraftStreamEngine
 /// </summary>
 internal sealed class ReplyDraftCopyEngine
 {
+    private static readonly Stroke s_copyStroke = new(1.3f);
+    private static readonly Stroke s_checkStroke = new(1.6f);
+    private static readonly ParagraphStyle s_copyParaStyle = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = ReplyDraftToken.UiFonts,
+            FontSize = ReplyDraftToken.ActionFontSize,
+            FontWeight = FontWeight.Medium,
+            Color = Color.Black,
+        },
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
+
     private bool _copied;
     private double _holdElapsed;
     private double _morph;
     private double _morphVel;
     private string _copyLabel = "Copy";
     private string _copiedLabel = "Copied";
+    private TextEngine? _cachedEngine;
+    private TextLayout? _cachedLayout;
+    private string? _cachedText;
+    private float _cachedRoom;
 
     public bool IsCopied => _copied;
     public double MorphProgress => _morph;
@@ -900,23 +978,21 @@ internal sealed class ReplyDraftCopyEngine
         if (copyA > 0.02f)
         {
             float s = 0.72f + 0.28f * copyA;
-            var stroke = new Stroke(1.3f);
             Color c = ArcSpecialAiParts.WithAlpha(copyCol, copyA);
             float rw = 6.8f * s;
             float rh = 7.4f * s;
-            dc.StrokeRoundRect(new RoundRect(new Rect(cx - 1.4f * s, cy - 1.8f * s, rw, rh), 1.6f * s), c, stroke);
-            dc.DrawLine(new Point(cx - 4.4f * s, cy + 2.2f * s), new Point(cx - 4.4f * s, cy - 4.6f * s), c, stroke);
-            dc.DrawLine(new Point(cx - 4.4f * s, cy - 4.6f * s), new Point(cx + 1.8f * s, cy - 4.6f * s), c, stroke);
+            dc.StrokeRoundRect(new RoundRect(new Rect(cx - 1.4f * s, cy - 1.8f * s, rw, rh), 1.6f * s), c, s_copyStroke);
+            dc.DrawLine(new Point(cx - 4.4f * s, cy + 2.2f * s), new Point(cx - 4.4f * s, cy - 4.6f * s), c, s_copyStroke);
+            dc.DrawLine(new Point(cx - 4.4f * s, cy - 4.6f * s), new Point(cx + 1.8f * s, cy - 4.6f * s), c, s_copyStroke);
         }
 
         // Morph Check icon in
         if (m > 0.02f)
         {
             float s = 0.72f + 0.28f * m;
-            var stroke = new Stroke(1.6f);
             Color c = ArcSpecialAiParts.WithAlpha(checkCol, m);
-            dc.DrawLine(new Point(cx - 3.6f * s, cy + 0.2f * s), new Point(cx - 1.0f * s, cy + 2.8f * s), c, stroke);
-            dc.DrawLine(new Point(cx - 1.0f * s, cy + 2.8f * s), new Point(cx + 4.0f * s, cy - 2.6f * s), c, stroke);
+            dc.DrawLine(new Point(cx - 3.6f * s, cy + 0.2f * s), new Point(cx - 1.0f * s, cy + 2.8f * s), c, s_checkStroke);
+            dc.DrawLine(new Point(cx - 1.0f * s, cy + 2.8f * s), new Point(cx + 4.0f * s, cy - 2.6f * s), c, s_checkStroke);
         }
 
         if (textEngine is null) return;
@@ -924,17 +1000,15 @@ internal sealed class ReplyDraftCopyEngine
         float room = MathF.Max(1f, bounds.Width - textX);
         string activeLabel = m >= 0.5f ? _copiedLabel : _copyLabel;
         Color textCol = m >= 0.5f ? checkCol : copyCol;
-        var style = new TextStyle
+        if (_cachedLayout is null || !ReferenceEquals(_cachedEngine, textEngine)
+            || !string.Equals(_cachedText, activeLabel, StringComparison.Ordinal)
+            || MathF.Abs(_cachedRoom - room) >= 0.5f)
         {
-            FontFamilies = ReplyDraftToken.UiFonts,
-            FontSize = ReplyDraftToken.ActionFontSize,
-            FontWeight = FontWeight.Medium,
-            Color = textCol,
-        };
-        var layout = textEngine.CreateLayout(
-            activeLabel,
-            new ParagraphStyle { TextStyle = style, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-            room);
-        layout.Paint(dc, new Point(textX, (h - layout.Height) * 0.5f));
+            _cachedEngine = textEngine;
+            _cachedLayout = textEngine.CreateLayout(activeLabel, s_copyParaStyle, room);
+            _cachedText = activeLabel;
+            _cachedRoom = room;
+        }
+        _cachedLayout.Paint(dc, new Point(textX, (h - _cachedLayout.Height) * 0.5f), new Paint(textCol));
     }
 }

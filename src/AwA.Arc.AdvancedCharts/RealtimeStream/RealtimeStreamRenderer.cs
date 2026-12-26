@@ -98,15 +98,20 @@ internal sealed class RealtimeStreamRenderer
     private static readonly BoxShadow s_floatingShadowLight2 = new(0f, 3f, 8f, -2f, new Color(0f, 0f, 0f, 0.06f));
     private static readonly BoxShadow s_floatingShadowDark = new(0f, 12f, 28f, -4f, new Color(0f, 0f, 0f, 0.45f));
 
-    private readonly Dictionary<(string Text, float Size, FontWeight Weight, bool Tabular, bool Display, float MaxW), TextLayout> _textCache = new();
-    private readonly List<(double Value, string Text, float Width, float Height)> _valueTicks = new(12);
+    private Dictionary<(string Text, float Size, FontWeight Weight, bool Tabular, bool Display, float MaxW), TextLayout>? _textCache;
+    private Dictionary<(string Text, float Size, FontWeight Weight, bool Tabular, bool Display, float MaxW), TextLayout>? _prevTextCache;
+    private Dictionary<(long Ticks, long OffsetTicks), string>? _timeLabelCache;
+    private int _timeLabelCacheStamp = -1;
+    private readonly List<(double Value, string Text, float Width, float Height)> _valueTicks = new();
 
-    // Scratch arrays reused across geometry builds to avoid per-build allocations
-    private float[] _splineX = new float[256];
-    private float[] _splineY = new float[256];
-    private float[] _splineM = new float[256];
-    private readonly List<Point> _polyScratch = new(256);
-    private readonly List<LineSegment> _lineScratch = new(16);
+    // Scratch arrays reused across geometry builds to avoid per-build allocations (lazy to keep ctor tiny on parent rebuild)
+    private float[] _splineX = [];
+    private float[] _splineY = [];
+    private float[] _splineM = [];
+    private PathBuilder? _linePb;
+    private PathBuilder? _areaPb;
+    private readonly List<Point> _polyScratch = new();
+    private readonly List<LineSegment> _lineScratch = new();
 
     private TextEngine? _lastTextEngine;
 
@@ -162,7 +167,9 @@ internal sealed class RealtimeStreamRenderer
 
     public void ResetText()
     {
-        _textCache.Clear();
+        _textCache?.Clear();
+        _prevTextCache?.Clear();
+        _timeLabelCache?.Clear();
         _valueTicks.Clear();
         _valueTicksDirty = true;
         _timeStepWidth = -1.0;
@@ -363,7 +370,7 @@ internal sealed class RealtimeStreamRenderer
             if (textEngine is not null)
             {
                 var layout = GetLayout(textEngine, tick.Text, xs, FontWeight.Normal, tabular: true, display: false, float.PositiveInfinity);
-                layout.Paint(dc, new Point(rect.Left - 8f - layout.Width, y - layout.Height * 0.5f), new Paint(tokens.TextMuted));
+                layout.PaintDirect(dc, new Point(rect.Left - 8f - layout.Width, y - layout.Height * 0.5f), new Paint(tokens.TextMuted));
             }
         }
         if (_lineScratch.Count > 0)
@@ -637,7 +644,7 @@ internal sealed class RealtimeStreamRenderer
 
         if (textLayout is not null)
         {
-            textLayout.Paint(dc, new Point(startX + iconW + gap, cy - textLayout.Height * 0.5f), new Paint(tokens.Foreground));
+            textLayout.PaintDirect(dc, new Point(startX + iconW + gap, cy - textLayout.Height * 0.5f), new Paint(tokens.Foreground));
         }
     }
 
@@ -673,7 +680,7 @@ internal sealed class RealtimeStreamRenderer
         if (availRight > 80f && !string.IsNullOrEmpty(hintText))
         {
             var hint = GetLayout(textEngine, hintText, MathF.Max(10.5f, xs - 1f), FontWeight.Normal, tabular: false, display: false, availRight);
-            hint.Paint(dc, new Point(box.Right - hint.Width, cy - hint.Height * 0.5f), new Paint(isHeld ? tokens.TextSecondary : tokens.TextMuted));
+            hint.PaintDirect(dc, new Point(box.Right - hint.Width, cy - hint.Height * 0.5f), new Paint(isHeld ? tokens.TextSecondary : tokens.TextMuted));
         }
     }
 
@@ -690,11 +697,11 @@ internal sealed class RealtimeStreamRenderer
         FontWeight valueWeight)
     {
         var lbl = GetLayout(textEngine, label, size, FontWeight.Normal, tabular: false, display: false, float.PositiveInfinity);
-        lbl.Paint(dc, new Point(x, cy - lbl.Height * 0.5f), new Paint(labelColor));
+        lbl.PaintDirect(dc, new Point(x, cy - lbl.Height * 0.5f), new Paint(labelColor));
         x += lbl.Width + 6f;
 
         var val = GetLayout(textEngine, value, size, valueWeight, tabular: true, display: false, float.PositiveInfinity);
-        val.Paint(dc, new Point(x, cy - val.Height * 0.5f), new Paint(valueColor));
+        val.PaintDirect(dc, new Point(x, cy - val.Height * 0.5f), new Paint(valueColor));
         return x + val.Width;
     }
 
@@ -800,8 +807,10 @@ internal sealed class RealtimeStreamRenderer
         double bucketWidth = Math.Max(3.0, state.LineThickness * 1.75);
         int maxDirect = Math.Max(64, (int)(rect.Width / bucketWidth));
 
-        var linePb = new PathBuilder();
-        var areaPb = new PathBuilder();
+        var linePb = _linePb ??= new PathBuilder();
+        var areaPb = _areaPb ??= new PathBuilder();
+        linePb.Clear();
+        areaPb.Clear();
 
         if (pointCount <= maxDirect || rect.Width < 2f)
         {
@@ -1149,13 +1158,29 @@ internal sealed class RealtimeStreamRenderer
         const float fadeRoom = 24f;
         long offset = state.OffsetTicks;
 
+        var timeCache = _timeLabelCache ??= new Dictionary<(long, long), string>();
+        if (_timeLabelCacheStamp != state.TextStamp)
+        {
+            _timeLabelCacheStamp = state.TextStamp;
+            timeCache.Clear();
+        }
+        else if (timeCache.Count > 128)
+        {
+            timeCache.Clear();
+        }
+
         long firstTick = (from + offset) / step * step - offset + step;
         _lineScratch.Clear();
         bool tickDrawable = float.IsFinite(baseline) && !state.Tokens.Border.IsTransparent;
         for (long t = firstTick; t <= head; t += step)
         {
             float x = (float)XOf(t, rect, head, window);
-            string label = state.FormatTime(t);
+            var timeKey = (t, offset);
+            if (!timeCache.TryGetValue(timeKey, out string? label))
+            {
+                label = state.FormatTime(t);
+                timeCache[timeKey] = label;
+            }
             TextLayout? layout = textEngine is not null
                 ? GetLayout(textEngine, label, xs, FontWeight.Normal, tabular: true, display: false, float.PositiveInfinity)
                 : null;
@@ -1180,7 +1205,7 @@ internal sealed class RealtimeStreamRenderer
                 var labelColor = fade < 0.995f
                     ? AdvChartParts.WithAlpha(state.Tokens.TextMuted, state.Tokens.TextMuted.A * fade)
                     : state.Tokens.TextMuted;
-                layout.Paint(dc, new Point(x - half, y), new Paint(labelColor));
+                layout.PaintDirect(dc, new Point(x - half, y), new Paint(labelColor));
             }
         }
         if (_lineScratch.Count > 0)
@@ -1424,7 +1449,8 @@ internal sealed class RealtimeStreamRenderer
         if (engine is not null && !ReferenceEquals(_lastTextEngine, engine))
         {
             _lastTextEngine = engine;
-            _textCache.Clear();
+            _textCache?.Clear();
+            _prevTextCache?.Clear();
             _valueTicksDirty = true;
             _timeStepWidth = -1.0;
         }
@@ -1439,15 +1465,24 @@ internal sealed class RealtimeStreamRenderer
         bool display,
         float maxWidth)
     {
+        var cache = _textCache ??= new Dictionary<(string, float, FontWeight, bool, bool, float), TextLayout>();
+        var prevCache = _prevTextCache ??= new Dictionary<(string, float, FontWeight, bool, bool, float), TextLayout>();
         float quantizedW = float.IsInfinity(maxWidth) ? float.PositiveInfinity : MathF.Round(maxWidth * 2f) * 0.5f;
         var key = (text, fontSize, weight, tabular, display, quantizedW);
-        if (_textCache.TryGetValue(key, out var cached))
+        if (cache.TryGetValue(key, out var cached))
         {
             return cached;
         }
-        if (_textCache.Count > 384)
+        if (prevCache.TryGetValue(key, out cached))
         {
-            _textCache.Clear();
+            cache[key] = cached;
+            return cached;
+        }
+        if (cache.Count >= 384)
+        {
+            prevCache.Clear();
+            (_textCache, _prevTextCache) = (prevCache, cache);
+            cache = _textCache;
         }
 
         var style = new TextStyle
@@ -1467,7 +1502,7 @@ internal sealed class RealtimeStreamRenderer
             Ellipsis = float.IsInfinity(quantizedW) ? null : ParagraphStyle.HorizontalEllipsis,
         };
         var layout = engine.CreateLayout(text, para, quantizedW);
-        _textCache[key] = layout;
+        cache[key] = layout;
         return layout;
     }
 

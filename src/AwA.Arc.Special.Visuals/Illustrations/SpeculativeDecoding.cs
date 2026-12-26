@@ -963,6 +963,9 @@ public sealed partial class SpeculativeDecoding : Component
         return false;
     }
 
+    private Action? _onTickAction;
+    private Action? _onSizeSyncAction;
+
     private void EnsureTickScheduled()
     {
         if (_timer is not null || !IsMounted || Root?.Clock is null || !NeedsTick())
@@ -971,7 +974,8 @@ public sealed partial class SpeculativeDecoding : Component
         }
         _lastClockNow = Root.Clock.Now;
         _hasClockNow = true;
-        _timer = Root.Clock.Schedule(s_frameStep, OnTick);
+        _onTickAction ??= OnTick;
+        _timer = Root.Clock.Schedule(s_frameStep, _onTickAction);
     }
 
     private void StopTimer()
@@ -1059,12 +1063,15 @@ public sealed partial class SpeculativeDecoding : Component
             return;
         }
         _sizeSyncQueued = true;
-        Root.Clock.Schedule(TimeSpan.FromMilliseconds(1), () =>
-        {
-            _sizeSyncQueued = false;
-            if (!IsMounted) return;
-            SyncMeasuredDimensions();
-        });
+        _onSizeSyncAction ??= OnSizeSyncTimer;
+        Root.Clock.Schedule(TimeSpan.FromMilliseconds(1), _onSizeSyncAction);
+    }
+
+    private void OnSizeSyncTimer()
+    {
+        _sizeSyncQueued = false;
+        if (!IsMounted) return;
+        SyncMeasuredDimensions();
     }
 
     private void SyncMeasuredDimensions()

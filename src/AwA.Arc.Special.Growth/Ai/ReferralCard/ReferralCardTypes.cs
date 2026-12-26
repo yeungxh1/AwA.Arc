@@ -168,6 +168,31 @@ public sealed class ReferralCardSimulation
             Beats = beats,
         };
     }
+
+    internal static bool ContentEquals(ReferralCardSimulation? a, ReferralCardSimulation? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        if (a.Referrals.Count != b.Referrals.Count || a.Beats.Count != b.Beats.Count) return false;
+        for (int i = 0; i < a.Referrals.Count; i++)
+        {
+            if (!Equals(a.Referrals[i], b.Referrals[i])) return false;
+        }
+        for (int i = 0; i < a.Beats.Count; i++)
+        {
+            var ba = a.Beats[i];
+            var bb = b.Beats[i];
+            if (ReferenceEquals(ba, bb)) continue;
+            if (ba.Delay != bb.Delay
+                || !string.Equals(ba.Id, bb.Id, StringComparison.Ordinal)
+                || ba.Stage != bb.Stage
+                || !string.Equals(ba.Name, bb.Name, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 }
 
 /// <summary>

@@ -30,11 +30,20 @@ public sealed record ExpandingButtonItem(
 /// </summary>
 public sealed partial class ExpandingButtonGroup : Component
 {
-    private State<string?> _hoveredId => field ??= new((string?)null);
-    private State<string?> _focusedId => field ??= new((string?)null);
     private State<string?> _doneId => field ??= new((string?)null);
     private State<string?> _busyId => field ??= new((string?)null);
+    private Ref<Element> _rootRef => field ??= new();
+    private Dictionary<string, State<bool>> _segmentExpanded => field ??= new(StringComparer.Ordinal);
+    private Dictionary<string, Action> _hoverEnterHandlers => field ??= new(StringComparer.Ordinal);
+    private Dictionary<string, Action> _focusEnterHandlers => field ??= new(StringComparer.Ordinal);
+    private Dictionary<string, Action> _focusExitHandlers => field ??= new(StringComparer.Ordinal);
+    private Dictionary<string, Action> _activateHandlers => field ??= new(StringComparer.Ordinal);
+    private Dictionary<string, ExpandingButtonItem> _itemsById => field ??= new(StringComparer.Ordinal);
 
+    private string? _hoveredId;
+    private string? _focusedId;
+    private string? _restId;
+    private string? _currentExpandedId;
     private IDisposable? _confirmTimer;
     private int _generation;
     private bool _unmounted;
@@ -62,52 +71,89 @@ public sealed partial class ExpandingButtonGroup : Component
         var items = Items ?? Array.Empty<ExpandingButtonItem>();
         bool small = Size == ControlSize.Small;
 
-        string? hovered = _hoveredId.Value;
-        string? focused = _focusedId.Value;
         string? doneId = _doneId.Value;
         string? busyId = _busyId.Value;
 
         string? restId = ResolveDefaultExpandedId(items, DefaultExpandedId);
-        string? expandedId = busyId ?? doneId ?? hovered ?? focused ?? restId;
+        _restId = restId;
+        string? expandedId = busyId ?? doneId ?? _hoveredId ?? _focusedId ?? restId;
+        _currentExpandedId = expandedId;
+        _itemsById.Clear();
 
         var children = new NodeList(items.Count);
         for (int i = 0; i < items.Count; i++)
         {
             var item = items[i];
             string id = item.Id.Length > 0 ? item.Id : i.ToString(CultureInfo.InvariantCulture);
+            _itemsById[id] = item;
             bool isExpanded = string.Equals(expandedId, id, StringComparison.Ordinal);
             bool isDone = string.Equals(doneId, id, StringComparison.Ordinal);
             bool isBusy = string.Equals(busyId, id, StringComparison.Ordinal);
+
+            if (!_segmentExpanded.TryGetValue(id, out var expState))
+            {
+                expState = new State<bool>(isExpanded);
+                _segmentExpanded[id] = expState;
+            }
+
+            if (!_hoverEnterHandlers.TryGetValue(id, out var onHoverEnter))
+            {
+                string cid = id;
+                onHoverEnter = () => SetHoveredId(cid);
+                _hoverEnterHandlers[id] = onHoverEnter;
+            }
+            if (!_focusEnterHandlers.TryGetValue(id, out var onFocusEnter))
+            {
+                string cid = id;
+                onFocusEnter = () => SetFocusedId(cid);
+                _focusEnterHandlers[id] = onFocusEnter;
+            }
+            if (!_focusExitHandlers.TryGetValue(id, out var onFocusExit))
+            {
+                string cid = id;
+                onFocusExit = () =>
+                {
+                    if (string.Equals(_focusedId, cid, StringComparison.Ordinal))
+                    {
+                        SetFocusedId(null);
+                    }
+                };
+                _focusExitHandlers[id] = onFocusExit;
+            }
+            if (!_activateHandlers.TryGetValue(id, out var onActivate))
+            {
+                string cid = id;
+                onActivate = () =>
+                {
+                    if (_itemsById.TryGetValue(cid, out var cur))
+                    {
+                        Activate(cur, cid);
+                    }
+                };
+                _activateHandlers[id] = onActivate;
+            }
 
             children.Add(new ExpandingButtonSegment
             {
                 Key = id,
                 Item = item,
                 Small = small,
-                IsExpanded = isExpanded,
+                ExpandedState = expState,
                 IsDone = isDone,
                 IsBusy = isBusy,
-                OnHoverEnter = () => _hoveredId.Value = id,
-                OnFocusEnter = () => _focusedId.Value = id,
-                OnFocusExit = () =>
-                {
-                    if (string.Equals(_focusedId.Peek(), id, StringComparison.Ordinal))
-                    {
-                        _focusedId.Value = null;
-                    }
-                },
-                OnActivate = () => Activate(item, id),
+                OnHoverEnter = onHoverEnter,
+                OnFocusEnter = onFocusEnter,
+                OnFocusExit = onFocusExit,
+                OnActivate = onActivate,
             });
         }
 
         var root = ArcParts.Style(
             new Div
             {
+                Ref = _rootRef,
                 Role = Role.Toolbar,
-                OnPointerLeave = _ =>
-                {
-                    if (_hoveredId.Peek() is not null) _hoveredId.Value = null;
-                },
+                OnPointerLeave = _ => SetHoveredId(null),
                 Children = children,
             },
             "arc-expanding-button-group",
@@ -117,7 +163,56 @@ public sealed partial class ExpandingButtonGroup : Component
 
         root.Attributes["aria-label"] ??= Label;
         root.Attributes["data-expanded"] = expandedId ?? "";
+
+        UseEffect(() =>
+        {
+            foreach (var kv in _segmentExpanded)
+            {
+                bool shouldExpand = string.Equals(kv.Key, _currentExpandedId, StringComparison.Ordinal);
+                if (kv.Value.Peek() != shouldExpand)
+                {
+                    kv.Value.Value = shouldExpand;
+                }
+            }
+            return null;
+        }, doneId, busyId, restId);
+
         return root;
+    }
+
+    private void SetHoveredId(string? id)
+    {
+        if (string.Equals(_hoveredId, id, StringComparison.Ordinal)) return;
+        _hoveredId = id;
+        SyncExpandedSegment();
+    }
+
+    private void SetFocusedId(string? id)
+    {
+        if (string.Equals(_focusedId, id, StringComparison.Ordinal)) return;
+        _focusedId = id;
+        SyncExpandedSegment();
+    }
+
+    private void SyncExpandedSegment()
+    {
+        string? nextExpanded = _busyId.Peek() ?? _doneId.Peek() ?? _hoveredId ?? _focusedId ?? _restId;
+        if (string.Equals(nextExpanded, _currentExpandedId, StringComparison.Ordinal))
+        {
+            return;
+        }
+        string? prev = _currentExpandedId;
+        _currentExpandedId = nextExpanded;
+
+        if (prev is not null && _segmentExpanded.TryGetValue(prev, out var prevState) && prevState.Peek())
+        {
+            prevState.Value = false;
+        }
+        if (nextExpanded is not null && _segmentExpanded.TryGetValue(nextExpanded, out var nextState) && !nextState.Peek())
+        {
+            nextState.Value = true;
+        }
+        _rootRef.Current?.SetAttributeOverride("data-expanded", nextExpanded ?? "");
     }
 
     private void Activate(ExpandingButtonItem item, string id)
@@ -240,6 +335,7 @@ internal sealed partial class ExpandingButtonSegment : Component
 
     public ExpandingButtonItem Item { get; set; } = null!;
     public bool Small { get; set; }
+    public State<bool>? ExpandedState { get; set; }
     public bool IsExpanded { get; set; }
     public bool IsDone { get; set; }
     public bool IsBusy { get; set; }
@@ -254,7 +350,8 @@ internal sealed partial class ExpandingButtonSegment : Component
     {
         if (_clipRef.Current is not { IsAttached: true } clip) return;
         double w = Math.Max(0.0, width);
-        double opacity = _naturalLabelWidth > 1.0 ? Math.Clamp(w / _naturalLabelWidth, 0.0, 1.0) : (IsExpanded ? 1.0 : 0.0);
+        bool expanded = ExpandedState?.Peek() ?? IsExpanded;
+        double opacity = _naturalLabelWidth > 1.0 ? Math.Clamp(w / _naturalLabelWidth, 0.0, 1.0) : (expanded ? 1.0 : 0.0);
         _clipStyleBuf[0] = new KeyValuePair<string, string>("width", FormattableString.Invariant($"{w:0.##}px"));
         _clipStyleBuf[1] = new KeyValuePair<string, string>("opacity", opacity.ToString("0.###", CultureInfo.InvariantCulture));
         clip.SetStyleOverrides(_clipStyleBuf);
@@ -266,7 +363,7 @@ internal sealed partial class ExpandingButtonSegment : Component
         _labelWidth.OnUpdate ??= ApplyClipOverride;
         var tokens = ArcThemeManager.Tokens;
         var item = Item;
-        bool expanded = IsExpanded;
+        bool expanded = ExpandedState is not null ? ExpandedState.Value : IsExpanded;
         bool done = IsDone;
         bool busy = IsBusy;
 

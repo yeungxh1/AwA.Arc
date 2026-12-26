@@ -77,12 +77,12 @@ public static partial class SpreadsheetDemo
 
     private sealed partial class SpreadsheetPreview : Component
     {
-        private readonly SpreadsheetWorkbook _workbook = CreateSampleWorkbook();
+        private SpreadsheetWorkbook? _workbook;
 
         protected override Node Build() => new AwA.Arc.Spreadsheet.Spreadsheet
         {
             Class = "w-full",
-            Workbook = _workbook,
+            Workbook = _workbook ??= CreateSampleWorkbook(),
             Height = 460f,
         };
     }

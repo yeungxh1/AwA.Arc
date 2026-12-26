@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -54,7 +55,8 @@ public sealed partial class ImageReveal : Component
     private readonly Action<DrawingSurfacePaintContext> _paintDelegate;
     private readonly Action _tickDelegate;
     private readonly Action<ArcThemeState> _themeChangedDelegate;
-    private readonly ConcurrentQueue<(CancellationTokenSource Job, ImageRevealProgress Report)> _pendingReports = new();
+    private static readonly ArcDesignTokens s_defaultTokens = ArcDesignTokens.Compute(ArcThemeState.Default);
+    private ConcurrentQueue<(CancellationTokenSource Job, ImageRevealProgress Report)>? _pendingReports;
 
     private IDisposable? _timer;
     private TimeSpan _lastClock;
@@ -80,7 +82,7 @@ public sealed partial class ImageReveal : Component
     private float _lastCanvasHeight;
     private float _lastCanvasScale = 1f;
 
-    private ArcDesignTokens _tokens = ArcDesignTokens.Compute(ArcThemeState.Default);
+    private ArcDesignTokens _tokens = s_defaultTokens;
     private ArcMotionLevel _effectiveMotionLevel = ArcMotionLevel.Full;
 
     // Backing fields for declarative + imperative property synchronization
@@ -134,6 +136,81 @@ public sealed partial class ImageReveal : Component
         _engine.StatusChanged += OnEngineStatusChanged;
         _engine.Completed += OnEngineCompleted;
         _engine.RunStarting += OnRunStarting;
+    }
+
+    protected override bool PropsEqual(Component other) => other is ImageReveal o
+        && ReferenceEquals(_source, o._source)
+        && string.Equals(_altText, o._altText, StringComparison.Ordinal)
+        && _status == o._status
+        && EqualityComparer<float?>.Default.Equals(_progress, o._progress)
+        && _duration == o._duration
+        && _steps == o._steps
+        && EqualityComparer<float>.Default.Equals(_aspectRatio, o._aspectRatio)
+        && EqualityComparer<float>.Default.Equals(_maxWidth, o._maxWidth)
+        && _size == o._size
+        && _ringColor == o._ringColor
+        && _showsProgress == o._showsProgress
+        && _showsSheen == o._showsSheen
+        && _showsControls == o._showsControls
+        && string.Equals(_queueLabel, o._queueLabel, StringComparison.Ordinal)
+        && string.Equals(_errorMessage, o._errorMessage, StringComparison.Ordinal)
+        && _allowsRetry == o._allowsRetry
+        && _autoPlay == o._autoPlay
+        && _isLooping == o._isLooping
+        && _isPaused == o._isPaused
+        && _startDelay == o._startDelay
+        && _queueDuration == o._queueDuration
+        && _holdDuration == o._holdDuration
+        && Equals(_runKey, o._runKey)
+        && _seed == o._seed
+        && _generator == o._generator
+        && ReferenceEquals(_simulation, o._simulation)
+        && ReferenceEquals(_labels, o._labels)
+        && _motionLevelOverride == o._motionLevelOverride
+        && OnStatusChanged == o.OnStatusChanged
+        && OnCompleted == o.OnCompleted
+        && OnRetry == o.OnRetry
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (ImageReveal)other;
+        Source = o._source;
+        AltText = o._altText;
+        Status = o._status;
+        Progress = o._progress;
+        Duration = o._duration;
+        Steps = o._steps;
+        AspectRatio = o._aspectRatio;
+        MaxWidth = o._maxWidth;
+        Size = o._size;
+        RingColor = o._ringColor;
+        ShowsProgress = o._showsProgress;
+        ShowsSheen = o._showsSheen;
+        ShowsControls = o._showsControls;
+        QueueLabel = o._queueLabel;
+        ErrorMessage = o._errorMessage;
+        AllowsRetry = o._allowsRetry;
+        AutoPlay = o._autoPlay;
+        IsLooping = o._isLooping;
+        IsPaused = o._isPaused;
+        StartDelay = o._startDelay;
+        QueueDuration = o._queueDuration;
+        HoldDuration = o._holdDuration;
+        RunKey = o._runKey;
+        Seed = o._seed;
+        Generator = o._generator;
+        Simulation = o._simulation;
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels!;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnStatusChanged = o.OnStatusChanged;
+        OnCompleted = o.OnCompleted;
+        OnRetry = o.OnRetry;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ------------------------------------------------------------------ Public API
@@ -732,7 +809,7 @@ public sealed partial class ImageReveal : Component
     protected override Node Build()
     {
         _buildCount++;
-        _ = Labels is null ? ImageRevealLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? ImageRevealLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         _ = _chromeVersion.Value;
 
@@ -1225,11 +1302,12 @@ public sealed partial class ImageReveal : Component
 
     private void EnqueueReport(CancellationTokenSource job, ImageRevealProgress report)
     {
-        _pendingReports.Enqueue((job, report));
+        (_pendingReports ??= new()).Enqueue((job, report));
     }
 
     private void DrainPendingJobReports()
     {
+        if (_pendingReports is null) return;
         while (_pendingReports.TryDequeue(out var item))
         {
             Report(item.Job, item.Report);

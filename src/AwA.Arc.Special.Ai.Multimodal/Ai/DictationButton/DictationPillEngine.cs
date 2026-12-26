@@ -48,7 +48,7 @@ internal sealed class DictationPillEngine
     private static readonly Stroke s_ringStroke = new(1.5f, StrokeCap.Round, StrokeJoin.Round);
 
     private readonly DictationWaveformEngine _waveform = new();
-    private readonly Dictionary<string, TextLayout> _timerLayouts = new(64);
+    private Dictionary<string, TextLayout>? _timerLayouts;
     private TextEngine? _textEngine;
     private string _cachedRetryText = string.Empty;
     private TextLayout? _cachedRetryLayout;
@@ -476,7 +476,7 @@ internal sealed class DictationPillEngine
         if (!ReferenceEquals(_textEngine, engine))
         {
             _textEngine = engine;
-            _timerLayouts.Clear();
+            _timerLayouts?.Clear();
             _cachedRetryLayout = null;
         }
     }
@@ -513,13 +513,14 @@ internal sealed class DictationPillEngine
 
     private TextLayout GetTimerLayout(TextEngine engine, string text)
     {
-        if (_timerLayouts.TryGetValue(text, out var cached))
+        var layouts = _timerLayouts ??= new Dictionary<string, TextLayout>(64);
+        if (layouts.TryGetValue(text, out var cached))
         {
             return cached;
         }
-        if (_timerLayouts.Count > 128)
+        if (layouts.Count > 128)
         {
-            _timerLayouts.Clear();
+            layouts.Clear();
         }
         var para = new ParagraphStyle
         {
@@ -535,7 +536,7 @@ internal sealed class DictationPillEngine
             WhiteSpace = WhiteSpace.NoWrap,
         };
         var layout = engine.CreateLayout(text, para, float.PositiveInfinity);
-        _timerLayouts[text] = layout;
+        layouts[text] = layout;
         return layout;
     }
 

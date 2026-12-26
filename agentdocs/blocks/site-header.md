@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Blocks.Marketing`
 - Gallery: https://awaui.com/arc/blocks/site-header
 - Canonical markdown: https://awaui.com/arc/blocks/site-header.md
-- Generated from AwA.Arc `0.3.9`
+- Generated from AwA.Arc `0.3.10`
 
 ## Agent selection contract
 
@@ -57,16 +57,18 @@ new SiteHeader
 | --- | --- | --- | --- | --- | --- |
 | `BrandHref` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's brand href content. |
 | `BrandName` | `string` | `"Arc"` | `set` | `configuration` | Brand name beside the Arc arch mark. |
-| `CompactLayout` | `bool` | `false` | `set` | `configuration` | Collapses links into the mobile Menu/X accordion sheet. |
+| `CollapseBelow` | `double` | `760` | `set` | `configuration` | Width below which navigation automatically folds into the menu sheet (0 disables). |
+| `CompactLayout` | `bool` | `false` | `set` | `configuration` | Forces the mobile Menu/X accordion sheet regardless of container width. |
 | `InitialCurrent` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's initial current content. |
 | `IsPrimaryActionVisible` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the primary action visible state. |
 | `IsSecondaryActionVisible` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the secondary action visible state. |
-| `IsSticky` | `bool` | `true` | `set` | `configuration` | Controls whether the component is in the sticky state. |
+| `IsSticky` | `bool` | `true` | `set` | `configuration` | Sticks to the top of the nearest scroll container and turns solid once that container scrolls past ScrollThreshold. |
 | `MotionLevel` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Overrides or selects the Arc motion intensity used by this component. |
 | `PrimaryActionHref` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's primary action href content. |
 | `PrimaryActionLabel` | `string` | `"Get Arc"` | `set` | `configuration` | Primary action label on the right. |
 | `PrimaryCta` | `string?` | `null` | `set` | `configuration` | Legacy alias for PrimaryActionLabel. |
 | `ScrollThreshold` | `double` | `8` | `set` | `configuration` | Controls the scroll threshold setting. |
+| `Scroller` | `ScrollController?` | `null` | `set` | `configuration` | Optional external scroll container to follow for the solid-on-scroll transition. |
 | `SecondaryActionHref` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's secondary action href content. |
 | `SecondaryActionLabel` | `string` | `"Sign in"` | `set` | `configuration` | Secondary action label (wide layout). |
 | `ShowShadowWhenSolid` | `bool` | `true` | `set` | `configuration` | Controls whether the shadow when solid is visible. |
@@ -168,7 +170,7 @@ Presentation variant of SiteHeader.
 
 ## Implementation notes
 
-Faithful marketing site header matching official `uiarc.dev/components/blocks/site-header`: Mega, Simple, and Centered layouts, scroll-hysteresis solid background transition, spring-gliding hover pill (`GLIDE 0.30s`), morphing active indicator (`MORPH 0.42s`), spring-height mega panel (`GROW 0.44s` / `SHRINK 0.34s`) with 70ms hover intent &amp; 180ms leave grace and directional horizontal face slide (`SLIDE 0.40s`), featured 16:10 facade card, and responsive collapsible mobile sheet with staggered rows.
+Marketing site header ported from Arc's site-header block: Mega, Simple and Centered layouts, a background that turns solid with scroll hysteresis, a gliding hover pill, a morphing current indicator, a mega panel that floats over the page while its sections cross-fade in the direction you moved, and a menu sheet for narrow containers.
 
 ## Accessibility and interaction
 
@@ -177,12 +179,12 @@ Faithful marketing site header matching official `uiarc.dev/components/blocks/si
 ## Motion
 
 - A sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.
-- Faithful marketing site header matching official `uiarc.dev/components/blocks/site-header`: Mega, Simple, and Centered layouts, scroll-hysteresis solid background transition, spring-gliding hover pill (`GLIDE 0.30s`), morphing active indicator (`MORPH 0.42s`), spring-height mega panel (`GROW 0.44s` / `SHRINK 0.34s`) with 70ms hover intent &amp; 180ms leave grace and directional horizontal face slide (`SLIDE 0.40s`), featured 16:10 facade card, and responsive collapsible mobile sheet with staggered rows.
+- Marketing site header ported from Arc's site-header block: Mega, Simple and Centered layouts, a background that turns solid with scroll hysteresis, a gliding hover pill, a morphing current indicator, a mega panel that floats over the page while its sections cross-fade in the direction you moved, and a menu sheet for narrow containers.
 
 ## Responsive and platform behavior
 
 - A sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.
-- Faithful marketing site header matching official `uiarc.dev/components/blocks/site-header`: Mega, Simple, and Centered layouts, scroll-hysteresis solid background transition, spring-gliding hover pill (`GLIDE 0.30s`), morphing active indicator (`MORPH 0.42s`), spring-height mega panel (`GROW 0.44s` / `SHRINK 0.34s`) with 70ms hover intent &amp; 180ms leave grace and directional horizontal face slide (`SLIDE 0.40s`), featured 16:10 facade card, and responsive collapsible mobile sheet with staggered rows.
+- Marketing site header ported from Arc's site-header block: Mega, Simple and Centered layouts, a background that turns solid with scroll hysteresis, a gliding hover pill, a morphing current indicator, a mega panel that floats over the page while its sections cross-fade in the direction you moved, and a menu sheet for narrow containers.
 
 ## Performance
 
@@ -258,4 +260,4 @@ new SiteHeader
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.9. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.10. Do not edit this file directly; update the generator or its curated metadata.

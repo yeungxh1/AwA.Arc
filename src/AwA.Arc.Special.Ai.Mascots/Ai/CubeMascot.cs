@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Platform;
@@ -29,9 +30,81 @@ public sealed partial class CubeMascot : Component
 
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    private readonly CubeMascotEngine _engine = new();
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _surfaceRef = new();
+    private CubeMascotEngine? _engine;
+    private Ref<Element>? _rootRef;
+    private Ref<Element>? _surfaceRef;
+
+    private CubeMascotEngine EnsureEngine()
+    {
+        if (_engine is null)
+        {
+            var e = new CubeMascotEngine();
+            if (_status is not null) e.SetRequestedStatus(_status);
+            if (_size != DefaultSize) e.SetSize(_size);
+            if (!_showsGround) e.SetShowsGround(_showsGround);
+            if (_isPaused) e.SetPaused(_isPaused);
+            if (!_enablePointerInteraction) e.SetPointerEnabled(_enablePointerInteraction);
+            _engine = e;
+        }
+        return _engine;
+    }
+
+    protected override bool PropsEqual(Component other) => other is CubeMascot o
+        && _status == o._status
+        && _size == o._size
+        && _bodyColor == o._bodyColor
+        && _faceColor == o._faceColor
+        && _topColor == o._topColor
+        && _frontColor == o._frontColor
+        && _sideColor == o._sideColor
+        && _lineColor == o._lineColor
+        && _shadowColor == o._shadowColor
+        && _sparkleColor == o._sparkleColor
+        && _showsGround == o._showsGround
+        && _isPaused == o._isPaused
+        && _enablePointerInteraction == o._enablePointerInteraction
+        && string.Equals(_assistantName, o._assistantName, StringComparison.Ordinal)
+        && string.Equals(_accessibleName, o._accessibleName, StringComparison.Ordinal)
+        && _announce == o._announce
+        && ReferenceEquals(_labels, o._labels)
+        && _motionLevelOverride == o._motionLevelOverride
+        && OnStatusChanged == o.OnStatusChanged
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && string.Equals(Style, o.Style, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (CubeMascot)other;
+        Status = o._status;
+        Size = o._size;
+        BodyColor = o._bodyColor;
+        FaceColor = o._faceColor;
+        TopColor = o._topColor;
+        FrontColor = o._frontColor;
+        SideColor = o._sideColor;
+        LineColor = o._lineColor;
+        ShadowColor = o._shadowColor;
+        SparkleColor = o._sparkleColor;
+        ShowsGround = o._showsGround;
+        IsPaused = o._isPaused;
+        EnablePointerInteraction = o._enablePointerInteraction;
+        AssistantName = o._assistantName;
+        AccessibleName = o._accessibleName;
+        Announce = o._announce;
+        if (!ReferenceEquals(_labels, o._labels))
+        {
+            _labels = o._labels;
+            if (IsMounted) SyncRootAttributes();
+        }
+        MotionLevelOverride = o._motionLevelOverride;
+        OnStatusChanged = o.OnStatusChanged;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Style = o.Style;
+        Rest = o.Rest;
+    }
 
     private Action<DrawingSurfacePaintContext>? _drawDelegate;
     private Action<PointerEvent>? _pointerMoveDelegate;
@@ -81,9 +154,13 @@ public sealed partial class CubeMascot : Component
                 return;
             }
             _status = value;
-            bool changed = _engine.SetRequestedStatus(value);
+            bool changed = _engine is not null && _engine.SetRequestedStatus(value);
             if (IsMounted)
             {
+                if (_engine is null)
+                {
+                    changed = EnsureEngine().SetRequestedStatus(value);
+                }
                 if (changed)
                 {
                     SyncRootAttributes();
@@ -110,10 +187,10 @@ public sealed partial class CubeMascot : Component
                 return;
             }
             _size = clean;
-            _engine.SetSize(clean);
+            _engine?.SetSize(clean);
             if (IsMounted)
             {
-                if (_surfaceRef.Current is DrawingSurfaceElement surface)
+                if (_surfaceRef?.Current is DrawingSurfaceElement surface)
                 {
                     surface.SetStyleOverride("width", FormattableString.Invariant($"{clean:0.##}px"));
                     surface.SetStyleOverride("height", FormattableString.Invariant($"{clean:0.##}px"));
@@ -192,7 +269,7 @@ public sealed partial class CubeMascot : Component
                 return;
             }
             _showsGround = value;
-            _engine.SetShowsGround(value);
+            _engine?.SetShowsGround(value);
             if (IsMounted)
             {
                 InvalidateSurface();
@@ -211,7 +288,7 @@ public sealed partial class CubeMascot : Component
                 return;
             }
             _isPaused = value;
-            _engine.SetPaused(value);
+            _engine?.SetPaused(value);
             if (IsMounted)
             {
                 EnsureLoop();
@@ -230,7 +307,7 @@ public sealed partial class CubeMascot : Component
                 return;
             }
             _enablePointerInteraction = value;
-            _engine.SetPointerEnabled(value);
+            _engine?.SetPointerEnabled(value);
             if (IsMounted)
             {
                 InvalidateSurface();
@@ -325,7 +402,7 @@ public sealed partial class CubeMascot : Component
             _motionLevelOverride = value;
             if (IsMounted)
             {
-                _engine.SetMotionLevel(EffectiveMotionLevel);
+                EnsureEngine().SetMotionLevel(EffectiveMotionLevel);
                 InvalidateSurface();
                 EnsureLoop();
             }
@@ -352,7 +429,7 @@ public sealed partial class CubeMascot : Component
     // ------------------------------------------------------------------ Read-Only State & Commands
 
     /// <summary>The status the cube currently shows: <see cref="Status"/>, or the active self-play step while unset.</summary>
-    public CubeMascotStatus EffectiveStatus => _engine.EffectiveStatus;
+    public CubeMascotStatus EffectiveStatus => _engine is not null ? _engine.EffectiveStatus : (_status ?? CubeMascotSamples.StatusAt(0));
 
     private CubeMascotLabels EffectiveLabels =>
         _labels ?? CubeMascotLabels.ResolveCached(ArcLocalization.ResolveManager(this));
@@ -361,16 +438,17 @@ public sealed partial class CubeMascot : Component
     public string SpokenName => string.IsNullOrEmpty(_accessibleName)
         ? EffectiveLabels.LabelFor(
             string.IsNullOrEmpty(_assistantName) ? "Assistant" : _assistantName,
-            _engine.EffectiveStatus)
+            EffectiveStatus)
         : _accessibleName;
 
     /// <summary>Triggers the playful tap dip/rebound impulse (and advances self-play if <see cref="Status"/> is unset).</summary>
     public void TriggerTap()
     {
-        bool changed = _engine.TriggerTap();
+        var engine = EnsureEngine();
+        bool changed = engine.TriggerTap();
         if (IsSelfPlaying)
         {
-            var next = _engine.AdvanceSelfPlayStep();
+            var next = engine.AdvanceSelfPlayStep();
             SyncRootAttributes();
             NotifyStatusChanged(next);
             changed = true;
@@ -385,7 +463,7 @@ public sealed partial class CubeMascot : Component
     /// <summary>Advances the simulation clock deterministically by <paramref name="seconds"/> and returns whether more frames are needed.</summary>
     public bool Advance(double seconds)
     {
-        bool keepRunning = _engine.Step(seconds, out var selfPlayChangedTo);
+        bool keepRunning = EnsureEngine().Step(seconds, out var selfPlayChangedTo);
         if (selfPlayChangedTo is { } next)
         {
             SyncRootAttributes();
@@ -402,34 +480,34 @@ public sealed partial class CubeMascot : Component
     // ------------------------------------------------------------------ Internal Test & Diagnostics Hooks
 
     internal ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
-    internal bool IsSelfPlaying => _engine.IsSelfPlaying;
+    internal bool IsSelfPlaying => _engine is not null ? _engine.IsSelfPlaying : _status is null;
     internal bool IsTimerActive => _timer is not null;
     internal bool IsLooping => _timer is not null;
-    internal bool IsBlending => _engine.IsBlending;
-    internal bool IsTurning => _engine.IsTurning;
-    internal bool IsCompact => _engine.IsCompact;
-    internal double Yaw => _engine.Yaw;
-    internal double ShakeNow => _engine.ShakeNow;
-    internal double DipNow => _engine.DipNow;
-    internal double TapImpulseNow => _engine.TapImpulseNow;
-    internal double PointerTiltYaw => _engine.PointerTiltYaw;
-    internal double PointerTiltPitch => _engine.PointerTiltPitch;
-    internal ReadOnlySpan<double> Pose => _engine.Pose;
-    internal CubeMascotScene Scene => _engine.Scene;
-    internal ReadOnlySpan<double> SideVisibility => _engine.SideVisibility;
-    internal ReadOnlySpan<double> LineOpacities => _engine.LineOpacities;
-    internal Color FaceColorAt(int face) => _engine.FaceColorAt(face);
-    internal Color InkColor => _engine.InkColor;
+    internal bool IsBlending => _engine?.IsBlending ?? false;
+    internal bool IsTurning => _engine?.IsTurning ?? false;
+    internal bool IsCompact => _engine is not null ? _engine.IsCompact : _size < 56f;
+    internal double Yaw => EnsureEngine().Yaw;
+    internal double ShakeNow => EnsureEngine().ShakeNow;
+    internal double DipNow => EnsureEngine().DipNow;
+    internal double TapImpulseNow => EnsureEngine().TapImpulseNow;
+    internal double PointerTiltYaw => EnsureEngine().PointerTiltYaw;
+    internal double PointerTiltPitch => EnsureEngine().PointerTiltPitch;
+    internal ReadOnlySpan<double> Pose => EnsureEngine().Pose;
+    internal CubeMascotScene Scene => EnsureEngine().Scene;
+    internal ReadOnlySpan<double> SideVisibility => EnsureEngine().SideVisibility;
+    internal ReadOnlySpan<double> LineOpacities => EnsureEngine().LineOpacities;
+    internal Color FaceColorAt(int face) => EnsureEngine().FaceColorAt(face);
+    internal Color InkColor => EnsureEngine().InkColor;
     internal int BuildCount { get; private set; }
     internal int PaintCount => _paintCount;
-    internal bool NeedsFrames() => _engine.NeedsFrames();
+    internal bool NeedsFrames() => EnsureEngine().NeedsFrames();
 
     // ------------------------------------------------------------------ Lifecycle & Zero-Rebuild Clock Loop
 
     protected override void OnMount()
     {
         base.OnMount();
-        _engine.SetMounted(true, EffectiveMotionLevel);
+        EnsureEngine().SetMounted(true, EffectiveMotionLevel);
         SyncColors(ArcThemeManager.PeekTokens());
         SyncRootAttributes();
         InvalidateSurface();
@@ -446,7 +524,7 @@ public sealed partial class CubeMascot : Component
     protected override void OnUnmount()
     {
         StopLoop();
-        _engine.SetMounted(false, ArcMotionLevel.Off);
+        _engine?.SetMounted(false, ArcMotionLevel.Off);
         base.OnUnmount();
     }
 
@@ -473,7 +551,7 @@ public sealed partial class CubeMascot : Component
         }
         _lastThemeTokens = tokens;
         _colorsDirty = false;
-        _engine.UpdateColors(
+        EnsureEngine().UpdateColors(
             tokens,
             _bodyColor,
             _faceColor,
@@ -487,12 +565,13 @@ public sealed partial class CubeMascot : Component
 
     private void SyncRootAttributes()
     {
-        if (_rootRef.Current is not { } el)
+        if (_rootRef?.Current is not { } el)
         {
             return;
         }
-        el.SetAttributeOverride("data-status", StatusKey(_engine.EffectiveStatus));
-        el.SetAttributeOverride("data-compact", _engine.IsCompact ? "true" : "false");
+        var engine = EnsureEngine();
+        el.SetAttributeOverride("data-status", StatusKey(engine.EffectiveStatus));
+        el.SetAttributeOverride("data-compact", engine.IsCompact ? "true" : "false");
         el.SetAttributeOverride("aria-label", SpokenName);
         el.SetAttributeOverride("aria-live", _announce ? "polite" : "off");
     }
@@ -505,7 +584,7 @@ public sealed partial class CubeMascot : Component
 
     private void InvalidateSurface()
     {
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_surfaceRef?.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void StopLoop()
@@ -517,7 +596,7 @@ public sealed partial class CubeMascot : Component
 
     private void EnsureLoop()
     {
-        if (!IsMounted || _isPaused || Root?.Clock is not { } clock || !_engine.NeedsFrames())
+        if (!IsMounted || _isPaused || Root?.Clock is not { } clock || !EnsureEngine().NeedsFrames())
         {
             StopLoop();
             return;
@@ -548,7 +627,7 @@ public sealed partial class CubeMascot : Component
             dt = 1.0 / 60.0;
         }
 
-        bool keepRunning = _engine.Step(dt, out var selfPlayChangedTo);
+        bool keepRunning = EnsureEngine().Step(dt, out var selfPlayChangedTo);
         if (selfPlayChangedTo is { } next)
         {
             SyncRootAttributes();
@@ -571,13 +650,13 @@ public sealed partial class CubeMascot : Component
 
     private void OnStagePointerMove(PointerEvent e)
     {
-        if (!_enablePointerInteraction || _surfaceRef.Current is not { } el)
+        if (!_enablePointerInteraction || _surfaceRef?.Current is not { } el)
         {
             return;
         }
         var rect = el.GetBoundingClientRect();
         var local = new Point(e.Position.X - rect.X, e.Position.Y - rect.Y);
-        if (_engine.OnPointerMove(local, rect.Width > 0 ? rect.Width : _size, rect.Height > 0 ? rect.Height : _size))
+        if (EnsureEngine().OnPointerMove(local, rect.Width > 0 ? rect.Width : _size, rect.Height > 0 ? rect.Height : _size))
         {
             InvalidateSurface();
             EnsureLoop();
@@ -586,7 +665,7 @@ public sealed partial class CubeMascot : Component
 
     private void OnStagePointerLeave(PointerEvent _)
     {
-        if (_engine.OnPointerLeave())
+        if (EnsureEngine().OnPointerLeave())
         {
             InvalidateSurface();
             EnsureLoop();
@@ -611,22 +690,23 @@ public sealed partial class CubeMascot : Component
     private void PaintStage(DrawingSurfacePaintContext ctx)
     {
         _paintCount++;
-        _engine.Paint(ctx);
+        EnsureEngine().Paint(ctx);
     }
 
     protected override Node Build()
     {
         BuildCount++;
-        _ = Labels is null ? CubeMascotLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? CubeMascotLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
 
         // Subscribe to theme and motion level changes so appearance/accent/motion updates propagate immediately.
         var tokens = ArcThemeManager.Tokens;
         var effectiveLevel = _motionLevelOverride ?? ArcThemeManager.MotionLevel;
+        var engine = EnsureEngine();
 
         SyncColors(tokens);
         if (IsMounted)
         {
-            _engine.SetMotionLevel(effectiveLevel);
+            engine.SetMotionLevel(effectiveLevel);
             SyncRootAttributes();
             InvalidateSurface();
             EnsureLoop();
@@ -636,6 +716,8 @@ public sealed partial class CubeMascot : Component
         _pointerMoveDelegate ??= OnStagePointerMove;
         _pointerLeaveDelegate ??= OnStagePointerLeave;
         _pointerDownDelegate ??= OnStagePointerDown;
+        _rootRef ??= new Ref<Element>();
+        _surfaceRef ??= new Ref<Element>();
 
         float px = _size;
         var stage = new DrawingSurface(_drawDelegate)
@@ -660,8 +742,8 @@ public sealed partial class CubeMascot : Component
             Style = Style,
             Children = [stage],
         };
-        root.Attributes["data-status"] = StatusKey(_engine.EffectiveStatus);
-        root.Attributes["data-compact"] = _engine.IsCompact ? "true" : "false";
+        root.Attributes["data-status"] = StatusKey(engine.EffectiveStatus);
+        root.Attributes["data-compact"] = engine.IsCompact ? "true" : "false";
         root.Attributes["aria-live"] = _announce ? "polite" : "off";
 
         return ArcSpecialAiParts.Style(

@@ -196,6 +196,72 @@ internal sealed class StarterPromptsShuffleEngine
 /// </summary>
 internal sealed class StarterPromptsCardEngine
 {
+    private static readonly Stroke s_focusRingStroke = new(2f);
+    private static readonly Stroke s_cardBorderStroke = new(1f);
+    private static readonly ParagraphStyle s_letterPara = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = StarterPromptsToken.UiFonts,
+            FontSize = 11f,
+            FontWeight = FontWeight.SemiBold,
+            Color = Color.Black,
+        },
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
+    private static readonly ParagraphStyle s_appPara = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = StarterPromptsToken.UiFonts,
+            FontSize = StarterPromptsToken.AppFontSize,
+            FontWeight = FontWeight.Medium,
+            Color = Color.Black,
+        },
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
+    private static readonly ParagraphStyle s_titlePara = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = StarterPromptsToken.UiFonts,
+            FontSize = StarterPromptsToken.TitleFontSize,
+            LineHeight = new AwAUI.Text.LineHeight(new PixelLineHeight(StarterPromptsToken.TitleLineHeight)),
+            FontWeight = FontWeight.Medium,
+            Color = Color.Black,
+        },
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
+    private static readonly ParagraphStyle s_descPara = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = StarterPromptsToken.UiFonts,
+            FontSize = StarterPromptsToken.CardDescriptionFontSize,
+            LineHeight = new AwAUI.Text.LineHeight(new PixelLineHeight(StarterPromptsToken.CardDescriptionLineHeight)),
+            FontWeight = FontWeight.Normal,
+            Color = Color.Black,
+        },
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
+
+    private TextEngine? _cachedEngine;
+    private TextLayout? _letterLayout;
+    private string? _cachedLetter;
+    private TextLayout? _appLayout;
+    private string? _cachedAppName;
+    private float _cachedAppRoom = float.NaN;
+    private TextLayout? _titleLayout;
+    private string? _cachedTitle;
+    private float _cachedTitleW = float.NaN;
+    private TextLayout? _descLayout;
+    private string? _cachedDesc;
+    private float _cachedDescW = float.NaN;
+
     private enum SwapPhase
     {
         Idle,
@@ -485,7 +551,7 @@ internal sealed class StarterPromptsCardEngine
             dc.StrokeRoundRect(
                 new RoundRect(ringRect, StarterPromptsToken.CardFocusRingRadius),
                 tokens.FocusRing,
-                new Stroke(2f));
+                s_focusRingStroke);
         }
 
         // Card frame fill + border
@@ -515,7 +581,7 @@ internal sealed class StarterPromptsCardEngine
         }
 
         dc.FillRoundRect(new RoundRect(frameRect, radius), bg);
-        dc.StrokeRoundRect(new RoundRect(frameRect, radius), border, new Stroke(1f));
+        dc.StrokeRoundRect(new RoundRect(frameRect, radius), border, s_cardBorderStroke);
 
         float innerX = frameRect.X + StarterPromptsToken.CardPaddingX;
         float innerY = frameRect.Y + StarterPromptsToken.CardPaddingY;
@@ -551,6 +617,15 @@ internal sealed class StarterPromptsCardEngine
             ? app!.Mark
             : _displayedCategory?.Icon ?? StarterPromptsPresets.FallbackCategoryIcon(prompt.Category);
 
+        if (textEngine is not null && !ReferenceEquals(_cachedEngine, textEngine))
+        {
+            _cachedEngine = textEngine;
+            _letterLayout = null;
+            _appLayout = null;
+            _titleLayout = null;
+            _descLayout = null;
+        }
+
         if (markDoc is not null)
         {
             float gs = StarterPromptsToken.MarkGlyphSize;
@@ -564,22 +639,17 @@ internal sealed class StarterPromptsCardEngine
         else if (hasApp && !string.IsNullOrEmpty(app!.Name) && textEngine is not null)
         {
             string letter = app.Name.Substring(0, 1).ToUpperInvariant();
-            var letterStyle = new TextStyle
+            if (_letterLayout is null || !string.Equals(_cachedLetter, letter, StringComparison.Ordinal))
             {
-                FontFamilies = StarterPromptsToken.UiFonts,
-                FontSize = 11f,
-                FontWeight = FontWeight.SemiBold,
-                Color = ArcSpecialAiParts.WithAlpha(tokens.Accent, alpha),
-            };
-            var letterLayout = textEngine.CreateLayout(
-                letter,
-                new ParagraphStyle { TextStyle = letterStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-                markSize);
-            letterLayout.Paint(
+                _letterLayout = textEngine.CreateLayout(letter, s_letterPara, markSize);
+                _cachedLetter = letter;
+            }
+            _letterLayout.Paint(
                 dc,
                 new Point(
-                    markRect.X + (markSize - letterLayout.Width) * 0.5f,
-                    markRect.Y + (markSize - letterLayout.Height) * 0.5f));
+                    markRect.X + (markSize - _letterLayout.Width) * 0.5f,
+                    markRect.Y + (markSize - _letterLayout.Height) * 0.5f),
+                new Paint(ArcSpecialAiParts.WithAlpha(tokens.Accent, alpha)));
         }
 
         // Top-right hover arrow (ArrowUpRight) glides in (-4px -> 0px) and fades in (0 -> 1)
@@ -603,56 +673,41 @@ internal sealed class StarterPromptsCardEngine
         {
             float appX = innerX + markSize + 8f;
             float appRoom = MathF.Max(1f, innerW - markSize - 8f - arrowSpace);
-            var appStyle = new TextStyle
+            if (_appLayout is null || !string.Equals(_cachedAppName, app.Name, StringComparison.Ordinal) || MathF.Abs(_cachedAppRoom - appRoom) >= 0.5f)
             {
-                FontFamilies = StarterPromptsToken.UiFonts,
-                FontSize = StarterPromptsToken.AppFontSize,
-                FontWeight = FontWeight.Medium,
-                Color = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha),
-            };
-            var appLayout = textEngine.CreateLayout(
-                app.Name,
-                new ParagraphStyle { TextStyle = appStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-                appRoom);
-            appLayout.Paint(dc, new Point(appX, markRect.Y + (markSize - appLayout.Height) * 0.5f));
+                _appLayout = textEngine.CreateLayout(app.Name, s_appPara, appRoom);
+                _cachedAppName = app.Name;
+                _cachedAppRoom = appRoom;
+            }
+            _appLayout.Paint(dc, new Point(appX, markRect.Y + (markSize - _appLayout.Height) * 0.5f),
+                new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha)));
         }
 
         if (textEngine is null) return;
 
         // 2. Title (14/20 medium, single-line ellipsis, 10px under mark)
         float titleY = innerY + markSize + StarterPromptsToken.TitleMarginTop + riseY;
-        var titleStyle = new TextStyle
+        string titleText = prompt.Title ?? string.Empty;
+        if (_titleLayout is null || !string.Equals(_cachedTitle, titleText, StringComparison.Ordinal) || MathF.Abs(_cachedTitleW - innerW) >= 0.5f)
         {
-            FontFamilies = StarterPromptsToken.UiFonts,
-            FontSize = StarterPromptsToken.TitleFontSize,
-            LineHeight = new AwAUI.Text.LineHeight(new PixelLineHeight(StarterPromptsToken.TitleLineHeight)),
-            FontWeight = FontWeight.Medium,
-            Color = ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha),
-        };
-        var titleLayout = textEngine.CreateLayout(
-            prompt.Title ?? string.Empty,
-            new ParagraphStyle { TextStyle = titleStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-            innerW);
-        titleLayout.Paint(dc, new Point(innerX, titleY));
+            _titleLayout = textEngine.CreateLayout(titleText, s_titlePara, innerW);
+            _cachedTitle = titleText;
+            _cachedTitleW = innerW;
+        }
+        _titleLayout.Paint(dc, new Point(innerX, titleY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha)));
 
         // 3. Description (13/18 muted, single-line ellipsis)
         string desc = !string.IsNullOrEmpty(prompt.Description) ? prompt.Description! : prompt.Prompt;
         if (!string.IsNullOrEmpty(desc))
         {
             float descY = titleY + StarterPromptsToken.TitleLineHeight + 2f;
-            var descStyle = new TextStyle
+            if (_descLayout is null || !string.Equals(_cachedDesc, desc, StringComparison.Ordinal) || MathF.Abs(_cachedDescW - innerW) >= 0.5f)
             {
-                FontFamilies = StarterPromptsToken.UiFonts,
-                FontSize = StarterPromptsToken.CardDescriptionFontSize,
-                LineHeight = new AwAUI.Text.LineHeight(new PixelLineHeight(StarterPromptsToken.CardDescriptionLineHeight)),
-                FontWeight = FontWeight.Normal,
-                Color = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha),
-            };
-            var descLayout = textEngine.CreateLayout(
-                desc,
-                new ParagraphStyle { TextStyle = descStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap },
-                innerW);
-            descLayout.Paint(dc, new Point(innerX, descY));
+                _descLayout = textEngine.CreateLayout(desc, s_descPara, innerW);
+                _cachedDesc = desc;
+                _cachedDescW = innerW;
+            }
+            _descLayout.Paint(dc, new Point(innerX, descY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha)));
         }
     }
 

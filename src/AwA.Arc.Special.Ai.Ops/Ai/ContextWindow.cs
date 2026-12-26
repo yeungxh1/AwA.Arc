@@ -34,55 +34,126 @@ public sealed partial class ContextWindow : Component
 {
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    // Retained element refs (0 per-frame DOM rebuilds)
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _headerRef = new();
-    private readonly Ref<Element> _readoutSurfaceRef = new();
-    private readonly Ref<Element> _pillWrapRef = new();
-    private readonly Ref<Element> _pillBtnRef = new();
-    private readonly Ref<Element> _pillSurfaceRef = new();
-    private readonly Ref<Element> _menuRef = new();
-    private readonly Ref<Element> _bodyRef = new();
-    private readonly Ref<Element> _gridSurfaceRef = new();
-    private readonly Ref<Element> _legendSurfaceRef = new();
-    private readonly Ref<Element> _footerRef = new();
-    private readonly Ref<Element> _sendBtnRef = new();
-    private readonly Ref<Element> _attachBtnRef = new();
-    private readonly Ref<Element> _trimBtnRef = new();
-    private readonly Ref<Element> _clearBtnRef = new();
-    private readonly Ref<Element> _compactBtnRef = new();
-    private readonly Ref<Element> _statusSurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
-    private readonly Ref<Element> _focusHolderRef = new();
+    private sealed class RuntimeState
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> HeaderRef = new();
+        public readonly Ref<Element> ReadoutSurfaceRef = new();
+        public readonly Ref<Element> PillWrapRef = new();
+        public readonly Ref<Element> PillBtnRef = new();
+        public readonly Ref<Element> PillSurfaceRef = new();
+        public readonly Ref<Element> MenuRef = new();
+        public readonly Ref<Element> BodyRef = new();
+        public readonly Ref<Element> GridSurfaceRef = new();
+        public readonly Ref<Element> LegendSurfaceRef = new();
+        public readonly Ref<Element> FooterRef = new();
+        public readonly Ref<Element> SendBtnRef = new();
+        public readonly Ref<Element> AttachBtnRef = new();
+        public readonly Ref<Element> TrimBtnRef = new();
+        public readonly Ref<Element> ClearBtnRef = new();
+        public readonly Ref<Element> CompactBtnRef = new();
+        public readonly Ref<Element> StatusSurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
+        public readonly Ref<Element> FocusHolderRef = new();
 
-    // Retained visual engines
-    private readonly ContextWindowReadoutEngine _readout = new();
-    private readonly ContextWindowGridEngine _grid = new();
-    private readonly ContextWindowLegendEngine _legend = new();
-    private readonly ContextWindowStatusEngine _status = new();
-    private readonly ContextWindowModelPillEngine _pill = new();
+        public readonly ContextWindowReadoutEngine Readout = new();
+        public readonly ContextWindowGridEngine Grid = new();
+        public readonly ContextWindowLegendEngine Legend = new();
+        public readonly ContextWindowStatusEngine Status = new();
+        public readonly ContextWindowModelPillEngine Pill = new();
+
+        public readonly ContextWindowRollValue[] PartValues = new ContextWindowRollValue[7];
+        public readonly long[] SumScratch = new long[5];
+        public readonly double[] BarScratch = new double[7];
+        public readonly List<string> Announcements = new(16);
+        public readonly List<Ref<Element>> MenuOptionRefs = new(8);
+
+        public IContextWindowTimers Timers = null!;
+        public Action StepFrameAction = null!;
+        public Action<ArcThemeState> OnThemeChanged = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureReadout = null!;
+        public Action<DrawingSurfacePaintContext> PaintReadout = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasurePill = null!;
+        public Action<DrawingSurfacePaintContext> PaintPill = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureGrid = null!;
+        public Action<DrawingSurfacePaintContext> PaintGrid = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureLegend = null!;
+        public Action<DrawingSurfacePaintContext> PaintLegend = null!;
+        public Func<DrawingSurfaceMeasureContext, Size> MeasureStatus = null!;
+        public Action<DrawingSurfacePaintContext> PaintStatus = null!;
+    }
+
+    private RuntimeState? _rt;
+    private RuntimeState Rt => _rt ??= CreateRuntime();
+
+    private RuntimeState CreateRuntime()
+    {
+        var rt = new RuntimeState();
+        rt.Grid.ShowBudgetBar = _showBudgetBar;
+        rt.Timers = _timersOverride ?? new ContextWindowUiClockTimers(() => Root?.Clock);
+        rt.StepFrameAction = StepFrame;
+        rt.OnThemeChanged = HandleThemeChanged;
+
+        rt.MeasureReadout = ctx => rt.Readout.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        rt.PaintReadout = ctx => rt.Readout.Paint(ctx, ArcThemeManager.PeekTokens());
+        rt.MeasurePill = ctx => rt.Pill.Measure(ctx.TextEngine);
+        rt.PaintPill = ctx => rt.Pill.Paint(ctx, ArcThemeManager.PeekTokens());
+        rt.MeasureGrid = ctx => rt.Grid.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        rt.PaintGrid = ctx => rt.Grid.Paint(ctx, ArcThemeManager.PeekTokens());
+        rt.MeasureLegend = ctx => rt.Legend.Measure(ctx.AvailableWidth, _stacked);
+        rt.PaintLegend = ctx => rt.Legend.Paint(ctx, rt.Grid, ArcThemeManager.PeekTokens());
+        rt.MeasureStatus = ctx => rt.Status.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        rt.PaintStatus = ctx => rt.Status.Paint(ctx, ArcThemeManager.PeekTokens());
+        return rt;
+    }
+
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _headerRef => Rt.HeaderRef;
+    private Ref<Element> _readoutSurfaceRef => Rt.ReadoutSurfaceRef;
+    private Ref<Element> _pillWrapRef => Rt.PillWrapRef;
+    private Ref<Element> _pillBtnRef => Rt.PillBtnRef;
+    private Ref<Element> _pillSurfaceRef => Rt.PillSurfaceRef;
+    private Ref<Element> _menuRef => Rt.MenuRef;
+    private Ref<Element> _bodyRef => Rt.BodyRef;
+    private Ref<Element> _gridSurfaceRef => Rt.GridSurfaceRef;
+    private Ref<Element> _legendSurfaceRef => Rt.LegendSurfaceRef;
+    private Ref<Element> _footerRef => Rt.FooterRef;
+    private Ref<Element> _sendBtnRef => Rt.SendBtnRef;
+    private Ref<Element> _attachBtnRef => Rt.AttachBtnRef;
+    private Ref<Element> _trimBtnRef => Rt.TrimBtnRef;
+    private Ref<Element> _clearBtnRef => Rt.ClearBtnRef;
+    private Ref<Element> _compactBtnRef => Rt.CompactBtnRef;
+    private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+    private Ref<Element> _focusHolderRef => Rt.FocusHolderRef;
+
+    private ContextWindowReadoutEngine _readout => Rt.Readout;
+    private ContextWindowGridEngine _grid => Rt.Grid;
+    private ContextWindowLegendEngine _legend => Rt.Legend;
+    private ContextWindowStatusEngine _status => Rt.Status;
+    private ContextWindowModelPillEngine _pill => Rt.Pill;
 
     // Rolling numbers (1 used + 7 legend parts) & pre-allocated scratch buffers
     private ContextWindowRollValue _usedValue;
-    private readonly ContextWindowRollValue[] _partValues = new ContextWindowRollValue[7];
-    private readonly long[] _sumScratch = new long[5];
-    private readonly double[] _barScratch = new double[7];
+    private ContextWindowRollValue[] _partValues => Rt.PartValues;
+    private long[] _sumScratch => Rt.SumScratch;
+    private double[] _barScratch => Rt.BarScratch;
     private double _numbersNow;
     private double _shownWindow;
 
     // Cached delegates (zero per-build closure allocations)
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureReadout;
-    private readonly Action<DrawingSurfacePaintContext> _paintReadout;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measurePill;
-    private readonly Action<DrawingSurfacePaintContext> _paintPill;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureGrid;
-    private readonly Action<DrawingSurfacePaintContext> _paintGrid;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureLegend;
-    private readonly Action<DrawingSurfacePaintContext> _paintLegend;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureStatus;
-    private readonly Action<DrawingSurfacePaintContext> _paintStatus;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureReadout => Rt.MeasureReadout;
+    private Action<DrawingSurfacePaintContext> _paintReadout => Rt.PaintReadout;
+    private Func<DrawingSurfaceMeasureContext, Size> _measurePill => Rt.MeasurePill;
+    private Action<DrawingSurfacePaintContext> _paintPill => Rt.PaintPill;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureGrid => Rt.MeasureGrid;
+    private Action<DrawingSurfacePaintContext> _paintGrid => Rt.PaintGrid;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureLegend => Rt.MeasureLegend;
+    private Action<DrawingSurfacePaintContext> _paintLegend => Rt.PaintLegend;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureStatus => Rt.MeasureStatus;
+    private Action<DrawingSurfacePaintContext> _paintStatus => Rt.PaintStatus;
 
     // Backing fields for public properties
     private IReadOnlyList<ContextWindowModel>? _modelsProp;
@@ -135,12 +206,21 @@ public sealed partial class ContextWindow : Component
     private bool _readyFired;
     private int _buildCount;
     private int _renderedModelCount = -1;
-    private readonly List<string> _announcements = new(16);
-    private readonly List<Ref<Element>> _menuOptionRefs = new(8);
+    private List<string> _announcements => Rt.Announcements;
+    private List<Ref<Element>> _menuOptionRefs => Rt.MenuOptionRefs;
     private Element? _restoreFocusEl;
 
     // Single frame clock + action timers
-    private IContextWindowTimers _timers;
+    private IContextWindowTimers? _timersOverride;
+    private IContextWindowTimers _timers
+    {
+        get => Rt.Timers;
+        set
+        {
+            _timersOverride = value;
+            if (_rt is not null) _rt.Timers = value;
+        }
+    }
     private IDisposable? _frameTimer;
     private TimeSpan _lastClock;
     private bool _hasClock;
@@ -149,20 +229,79 @@ public sealed partial class ContextWindow : Component
 
     public ContextWindow()
     {
-        _timers = new ContextWindowUiClockTimers(() => Root?.Clock);
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = HandleThemeChanged;
+    }
 
-        _measureReadout = ctx => _readout.Measure(ctx.TextEngine, ctx.AvailableWidth);
-        _paintReadout = ctx => _readout.Paint(ctx, ArcThemeManager.PeekTokens());
-        _measurePill = ctx => _pill.Measure(ctx.TextEngine);
-        _paintPill = ctx => _pill.Paint(ctx, ArcThemeManager.PeekTokens());
-        _measureGrid = ctx => _grid.Measure(ctx.TextEngine, ctx.AvailableWidth);
-        _paintGrid = ctx => _grid.Paint(ctx, ArcThemeManager.PeekTokens());
-        _measureLegend = ctx => _legend.Measure(ctx.AvailableWidth, _stacked);
-        _paintLegend = ctx => _legend.Paint(ctx, _grid, ArcThemeManager.PeekTokens());
-        _measureStatus = ctx => _status.Measure(ctx.TextEngine, ctx.AvailableWidth);
-        _paintStatus = ctx => _status.Paint(ctx, ArcThemeManager.PeekTokens());
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not ContextWindow o) return false;
+        return _modelsExplicit == o._modelsExplicit
+            && SeqEquals(_modelsProp, o._modelsProp)
+            && Equals(_selectedModelProp, o._selectedModelProp)
+            && _initialItemsExplicit == o._initialItemsExplicit
+            && SeqEquals(_initialItemsProp, o._initialItemsProp)
+            && _itemsExplicit == o._itemsExplicit
+            && SeqEquals(_itemsProp, o._itemsProp)
+            && _turnsExplicit == o._turnsExplicit
+            && SeqEquals(_turnsProp, o._turnsProp)
+            && _filesExplicit == o._filesExplicit
+            && SeqEquals(_filesProp, o._filesProp)
+            && Math.Abs(_threshold - o._threshold) < 1e-9
+            && Equals(_summarizer, o._summarizer)
+            && _keepRecentMessages == o._keepRecentMessages
+            && _autoCompact == o._autoCompact
+            && ContextWindowLabels.ContentEquals(_labels, o._labels)
+            && _showBudgetBar == o._showBudgetBar
+            && _showTrimAction == o._showTrimAction
+            && _showClearAction == o._showClearAction
+            && _motionLevelOverride == o._motionLevelOverride
+            && _containerWidthOverride == o._containerWidthOverride
+            && Equals(OnModelChanged, o.OnModelChanged)
+            && Equals(OnCompacted, o.OnCompacted)
+            && Equals(OnCompactedDetail, o.OnCompactedDetail)
+            && Equals(OnItemsChanged, o.OnItemsChanged)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (ContextWindow)other;
+        if (_modelsExplicit != o._modelsExplicit || !SeqEquals(_modelsProp, o._modelsProp)) Models = o._modelsProp;
+        if (!Equals(_selectedModelProp, o._selectedModelProp)) SelectedModel = o._selectedModelProp;
+        if (_initialItemsExplicit != o._initialItemsExplicit || !SeqEquals(_initialItemsProp, o._initialItemsProp)) InitialItems = o._initialItemsProp;
+        if (_itemsExplicit != o._itemsExplicit || !SeqEquals(_itemsProp, o._itemsProp)) Items = o._itemsProp;
+        if (_turnsExplicit != o._turnsExplicit || !SeqEquals(_turnsProp, o._turnsProp)) Turns = o._turnsProp;
+        if (_filesExplicit != o._filesExplicit || !SeqEquals(_filesProp, o._filesProp)) Files = o._filesProp;
+        Threshold = o._threshold;
+        Summarizer = o._summarizer;
+        KeepRecentMessages = o._keepRecentMessages;
+        AutoCompact = o._autoCompact;
+        if (!ContextWindowLabels.ContentEquals(_labels, o._labels)) Labels = o._labels;
+        ShowBudgetBar = o._showBudgetBar;
+        ShowTrimAction = o._showTrimAction;
+        ShowClearAction = o._showClearAction;
+        MotionLevelOverride = o._motionLevelOverride;
+        ContainerWidthOverride = o._containerWidthOverride;
+        OnModelChanged = o.OnModelChanged;
+        OnCompacted = o.OnCompacted;
+        OnCompactedDetail = o.OnCompactedDetail;
+        OnItemsChanged = o.OnItemsChanged;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
+
+    private static bool SeqEquals<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        var cmp = EqualityComparer<T>.Default;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!cmp.Equals(a[i], b[i])) return false;
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
@@ -332,7 +471,7 @@ public sealed partial class ContextWindow : Component
         {
             if (_showBudgetBar == value) return;
             _showBudgetBar = value;
-            _grid.ShowBudgetBar = value;
+            if (_rt is not null) _rt.Grid.ShowBudgetBar = value;
             if (IsMounted)
             {
                 (_gridSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();

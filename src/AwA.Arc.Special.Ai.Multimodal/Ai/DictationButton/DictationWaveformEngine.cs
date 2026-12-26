@@ -26,8 +26,8 @@ internal sealed class DictationWaveformEngine
     /// <summary>Exponential bar easing time constant (seconds).</summary>
     private const double EaseTime = 0.07;
 
-    private readonly double[] _samples = new double[Capacity];
-    private readonly double[] _shown = new double[Capacity];
+    private double[]? _samples;
+    private double[]? _shown;
     private int _head;
     private double _clock;
     private double _smoothed;
@@ -55,13 +55,14 @@ internal sealed class DictationWaveformEngine
 
     /// <summary>Height fraction (0..1) bar <paramref name="fromRight"/> shows (0 = newest at the right).</summary>
     public double Shown(int fromRight) =>
-        (uint)fromRight < Capacity ? _shown[fromRight] : 0.0;
+        _shown is not null && (uint)fromRight < Capacity ? _shown[fromRight] : 0.0;
 
     /// <summary>True when every bar rests as a dot.</summary>
     public bool IsSettled
     {
         get
         {
+            if (_shown is null) return true;
             for (int i = 0; i < Capacity; i++)
             {
                 if (_shown[i] > 0.002)
@@ -86,8 +87,8 @@ internal sealed class DictationWaveformEngine
     /// <summary>Immediately resets all samples and bar heights to dots.</summary>
     public void Reset()
     {
-        Array.Clear(_samples);
-        Array.Clear(_shown);
+        if (_samples is not null) Array.Clear(_samples);
+        if (_shown is not null) Array.Clear(_shown);
         _head = 0;
         _clock = 0.0;
         _smoothed = 0.0;
@@ -105,6 +106,9 @@ internal sealed class DictationWaveformEngine
             return false;
         }
 
+        var samples = _samples ??= new double[Capacity];
+        var shown = _shown ??= new double[Capacity];
+
         double clampedDt = Math.Clamp(dt, 0.0, 0.1);
         bool live = IsLive;
         double level = live ? Shape(LevelSource?.Invoke() ?? 0.0) : 0.0;
@@ -119,7 +123,7 @@ internal sealed class DictationWaveformEngine
                 _clock -= SampleInterval;
                 _smoothed += (level - _smoothed) * 0.65;
                 _head = (_head + 1) % Capacity;
-                _samples[_head] = _smoothed;
+                samples[_head] = _smoothed;
             }
         }
         else
@@ -138,15 +142,15 @@ internal sealed class DictationWaveformEngine
             }
             else if (travels)
             {
-                target = _samples[(_head - r + Capacity) % Capacity];
+                target = samples[(_head - r + Capacity) % Capacity];
             }
             else
             {
                 target = _smoothed * Profile(r, count);
             }
 
-            _shown[r] += (target - _shown[r]) * k;
-            if (Math.Abs(_shown[r] - target) > 0.002 || _shown[r] > 0.002)
+            shown[r] += (target - shown[r]) * k;
+            if (Math.Abs(shown[r] - target) > 0.002 || shown[r] > 0.002)
             {
                 settled = false;
             }
@@ -185,7 +189,7 @@ internal sealed class DictationWaveformEngine
 
         for (int i = 0; i < count; i++)
         {
-            double value = _shown[count - 1 - i];
+            double value = _shown is not null ? _shown[count - 1 - i] : 0.0;
             float h = MathF.Max(minH, (float)Math.Min(1.0, value) * bounds.Height);
             float y = bounds.Y + (bounds.Height - h) * 0.5f;
             var rr = new RoundRect(new Rect(x0 + i * pitch, y, bar, h), radius);

@@ -33,10 +33,10 @@ internal static class TreeTableRowRenderer
         Action<string, bool> onSetExpanded,
         Action<string> onToggleSelection,
         Action<TreeTableRow> onRowClick,
-        Action<string, bool> onRowHover,
         Action<KeyEvent, int> onRowKeyDown,
         Ref<Element>? rowRef = null,
-        bool isExiting = false)
+        bool isExiting = false,
+        Action<string, Ref<Element>>? onRegisterGuideRef = null)
     {
         var row = line.Row;
         int depth = line.Depth;
@@ -135,8 +135,15 @@ internal static class TreeTableRowRenderer
                     bool isActiveGuide = activeBranchId is not null
                         && string.Equals(line.AncestorIds[level], activeBranchId, StringComparison.Ordinal);
                     double guideX = Math.Round(palette.TreeCellMargin + level * palette.IndentWidth + palette.ChevronExtent * 0.5);
+                    Ref<Element>? guideRef = null;
+                    if (!isExiting && onRegisterGuideRef is not null)
+                    {
+                        guideRef = new Ref<Element>();
+                        onRegisterGuideRef(line.AncestorIds[level], guideRef);
+                    }
                     var guide = new Div
                     {
+                        Ref = guideRef,
                         Class = "pointer-events-none absolute top-0 bottom-0",
                         Style = string.Format(
                             CultureInfo.InvariantCulture,
@@ -293,8 +300,6 @@ internal static class TreeTableRowRenderer
                 !isExiting && isFocused ? "ring-1 ring-inset ring-accent/45" : null),
             Style = rowStyle,
             OnClick = isExiting ? null : _ => onRowClick(currentRow),
-            OnPointerEnter = isExiting ? null : _ => onRowHover(currentRowId, true),
-            OnPointerLeave = isExiting ? null : _ => onRowHover(currentRowId, false),
             OnKeyDown = isExiting ? null : e => onRowKeyDown(e, rowIndex),
             Children = rowCells,
         };

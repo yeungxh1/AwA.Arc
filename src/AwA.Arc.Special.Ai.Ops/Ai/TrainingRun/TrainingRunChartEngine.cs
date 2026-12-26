@@ -50,6 +50,8 @@ internal sealed class TrainingRunChartEngine
     // TextLayout caches
     private TextEngine? _lastTextEngine;
     private readonly Dictionary<(string Text, float Size, FontWeight Weight, bool Tabular, float MaxW), TextLayout> _textCache = new(64);
+    private TrainingRunLabels? _cachedEpochLabelsSource;
+    private string[]? _cachedEpochLabels;
 
     // Run & easing state
     private double? _yTop;
@@ -624,6 +626,16 @@ internal sealed class TrainingRunChartEngine
         float segment = MathF.Max(0f, (plot.Width - gap * (_epochs - 1)) / _epochs);
         float radius = barH * 0.5f;
 
+        if (!ReferenceEquals(_cachedEpochLabelsSource, _labels) || _cachedEpochLabels is null || _cachedEpochLabels.Length < _epochs)
+        {
+            _cachedEpochLabelsSource = _labels;
+            _cachedEpochLabels = new string[_epochs];
+            for (int e = 0; e < _epochs; e++)
+            {
+                _cachedEpochLabels[e] = _labels.Epoch(e + 1);
+            }
+        }
+
         for (int e = 0; e < _epochs; e++)
         {
             float x0 = plot.X + e * (segment + gap);
@@ -636,7 +648,7 @@ internal sealed class TrainingRunChartEngine
                 dc.FillRoundRect(new RoundRect(new Rect(x0, barY, fillW, barH), radius), tokens.Accent);
             }
 
-            string epochStr = _labels.Epoch(e + 1);
+            string epochStr = _cachedEpochLabels[e];
             var epochLayout = GetLayout(text, epochStr, TrainingRunTokens.ChartLabelFontSize, FontWeight.Normal, tabular: false, maxW: MathF.Max(1f, segment));
             epochLayout.Paint(dc, new Point(x0, barY + barH + 6f), new Paint(tokens.TextMuted));
         }

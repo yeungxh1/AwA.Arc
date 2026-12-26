@@ -2,6 +2,42 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.10] - 2026-12-26
+
+**AwA.Arc 0.3.10 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.23`**；完成全库 505 个组件的系统性性能优化与多处定时器/重建状态缺陷修复；改进代码编辑器的行内提示布局并新增 NativeAOT 安全的 TextMate 语法与语义高亮 API；重写营销页眉与页脚区块动画；同步更新 `agentdocs/` 至 `0.3.10`。没有破坏性公开 API 变更。
+
+### 依赖
+
+- 全部 20 个 `AwAUI.*` 依赖由 `0.3.20` 升级至 **`0.3.23`**，随之而来的变化：
+  - 修复 Windows 10 上无边框窗口点击任务栏图标无法最小化，以及扩展标题栏窗口上方多出原生标题栏的问题。
+  - 修复 Windows 上韩文输入法组合期间吞 ASCII 字符、混合 BiDi 文本行尾按右键死循环、DirectWrite 下裸 Emoji 单色回退，以及 `State<T>(null)` 构造歧义。
+  - 带来 GPU 胶囊线段实例流、软件光栅 SIMD 与 macOS / Win32 局部呈现性能优化，以及 `AutoStartService`、`Window.Icon`、扩展 Lucide 图标等框架新能力。
+
+### 新特性
+
+- **代码编辑器 TextMate 语法与语义高亮（`AwA.Arc.Editor` / `AwA.Arc.Editor.Controls`）**：新增 NativeAOT 安全的 TextMate 语法解析与分词器（支持 JSON 与 Plist XML、`injectTo` 与 Oniguruma 正则转译），新增 `CodeEditorLanguages.RegisterLanguage` / `RegisterTextMateGrammar` 与 `EditorDocument.RegisterSemanticTokensProvider`。
+- **营销页眉与页脚区块（`AwA.Arc.Blocks.Marketing`）**：重写 `SiteHeader` 并完善 `CtaSection`、`FooterMarquee`、`NewsletterSignup`、`SiteFooter` 与文档示例，悬停滑块、当前项指示条、双半片拆分 Mega 面板与移动端抽屉均由合成器槽位驱动，交互与滚动零组件重建。
+
+### 修复
+
+- **代码编辑器行内提示与 CJK 宽度**：`InlayHintsController` 迁移至装饰器注入文本，使行内提示占据真实水平空间、不再遮挡源码；按实际字形前进宽度度量，修复中文等宽字符在行内提示与 Git Inline Blame 胶囊中被截断的问题。
+- **重入定时器风暴**：修复 `RealtimeStream`、`PiiRedaction`、`SocialProofToast`、`ProviderStatus`、`CodeSuggestion`、`GhostText` 等组件在帧回调中清空定时器句柄后重入调度导致的定时器指数级倍增问题。
+- **父级重建状态丢失与死循环**：为受影响的 AI、分析展示与基础组件补齐字段级 `PropsEqual` / `AdoptProps`，修复父级重建时重置或清空活状态（如 `ContextWindow`、`ProviderKeys`、`TrainingRun`、`AgentTimeline`、`AgentPlan`、`ToneTuner`）的问题；修复 `PromptCache` 估算高度与实测高度振荡死循环、以及 `ToneTuner` 高度缓存被启发式值污染导致末行被裁切的问题。
+- **测试稳定性**：修复 `DateRangePicker` 测试在每月 26–31 日因预设区间撞上月初关闭期而误报失败的问题。
+
+### 性能
+
+- 全库 956 个 Gallery 示例基准汇总（对比 0.3.9 基线）：父级重建总分配 **-64.6%**（总 CPU **-53.5%**），空闲/指针触发组件重建次数 **-75.1% / -80.5%**，空闲帧总分配/CPU **-27.0% / -30.4%**，指针帧总分配/CPU **-22.4% / -27.4%**，热挂载总内存 **-7.1%（省 57 MB）**。
+- **合成器槽位零分配动画**：`GravityWell`、`LightboxGallery`、`WalletStack`、`LogoMarquee`、`WorkflowCanvas`、`RichTextEditor` 手柄、`MegaMenuMorph`、`PresenceStack`、`CursorTrailDraw` 等迁移至 `Element.SetVisualOverride`，其中 `WorkflowCanvas` 与 `LogoMarquee` 空闲帧分配降 **-99% ~ -100%** 并转为纯合成零重绘，`GravityWell` 指针帧分配降 **-67%**。
+- **消除悬停与空闲整树重建**：`JsonViewer`、`TreeTable`、`BarChart`、`SplitBar`、`EmojiPicker`、`MrrWaterfall`、`MetricExplorer`、`ChoroplethExplorer`、`SpotlightGrid`、`CodeEditor`、`ExpandingButtonGroup`、`WindowRange`、`SourceCards` 等将状态局部化或改为命令式更新，悬停/指针期重建次数降 **-98% ~ -100%**。
+- **惰性载体初始化与结构化 Props 判等**：`AwA.Arc.Special.Ai.*`、`AwA.Arc.Special.Growth`、`AwA.Arc.Blocks.Analytics` 展示块、`AwA.Arc.Graphics3D`、`AwA.Arc.A2UI`、`AwA.Arc.DataGrid` 等延迟初始化丢弃载体未使用的引擎与缓存，父级重建分配普遍降 **-90% ~ -100%**。
+- **CPU 像素模拟 SIMD 与 3D 资产流式解码**：`InkFluid`、`VoiceOrb`、`GradientMesh` 引入 NativeAOT 安全的 `Vector128<float>` 向量化与直写 `Bitmap`（保留完整标量回退），空闲/指针 CPU 降 **-56% ~ -69%**；`AwA.Arc.Graphics3D` 改为流式基线 JPEG 解码、glTF 非稀疏 accessor 零拷贝切片与复用 GL 回读缓冲，模型热挂载内存降 **-73%**、耗时降 **-64%**。
+- **高频绘制批处理与分层缓存**：`ActivityHeatmap` 拆分静态底图与悬浮叠层（指针分配 **-53% ~ -79%**），`FunnelChart`、`WindRoseChart`、`SankeyFlow`、`KeycapKeyboard`、`PhotoGrid`、`ChargeSession`、`SpoilerDust`、`MultiRegionFailover` 等增加静态 `DisplayList` / 路径 / `TextLayout` / `Stroke` 缓存与批量图元绘制。
+
+### 验证范围
+
+- 在 macOS（Apple Silicon）上完成 `AwA.Arc.slnx` 双目标（`net10.0` + `net11.0`）Release 构建（0 警告、0 错误）、全部 11 组单元测试（**3,642 / 3,642 通过**）、全部 505 组件 / 956 示例基线对比与像素快照校验。x86-64 SIMD 与 Windows/Linux 真机构建将由 CI 与发布流水线验证。
+
 ## [0.3.9] - 2026-12-25
 
 **AwA.Arc 0.3.9 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.20`**；同步更新 `agentdocs/` 至 `0.3.9`。组件代码与 0.3.8 相同，没有公开 API 变化。

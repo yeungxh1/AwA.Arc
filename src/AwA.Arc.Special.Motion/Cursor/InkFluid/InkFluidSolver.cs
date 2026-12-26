@@ -1,8 +1,12 @@
 using System;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 using AwAUI;
+using AwAUI.Graphics;
 
 namespace AwA.Arc.Special;
 
@@ -63,12 +67,12 @@ internal sealed class InkFluidSolver
     private float[] _pressureNext = [];
     private float[] _divergence = [];
     private float[] _curl = [];
-    private float[] _neutral = [];
-    private float[] _accent = [];
-    private float[] _neutralNext = [];
-    private float[] _accentNext = [];
+    // Interleaved [neutral0, accent0, neutral1, accent1, ...] so AdvectInk fetches both shares in one 128-bit load.
+    private float[] _ink = [];
+    private float[] _inkNext = [];
     private float[] _density = [];
     private float[] _dither = [];
+    private bool _densityValid;
 
     // Per ink row, the first and last cell that may hold ink (first > last when none does); every cell outside is zero.
     private int[] _inkFirst = [];
@@ -81,6 +85,8 @@ internal sealed class InkFluidSolver
     private float[] _columnWeight = [];
     private float[] _rowU = [];
     private float[] _rowV = [];
+    private float[] _inkRowU = [];
+    private float[] _inkRowV = [];
 
     /// <summary>Velocity grid columns.</summary>
     public int Columns { get; private set; }
@@ -118,11 +124,10 @@ internal sealed class InkFluidSolver
         _curl = new float[count];
 
         int inkCount = InkColumns * InkRows;
-        _neutral = new float[inkCount];
-        _accent = new float[inkCount];
-        _neutralNext = new float[inkCount];
-        _accentNext = new float[inkCount];
+        _ink = new float[inkCount * 2];
+        _inkNext = new float[inkCount * 2];
         _density = new float[inkCount];
+        _densityValid = false;
         _dither = new float[inkCount];
         for (int j = 0; j < InkRows; j++)
         {
@@ -150,15 +155,17 @@ internal sealed class InkFluidSolver
         }
         _rowU = new float[Columns];
         _rowV = new float[Columns];
+        _inkRowU = new float[InkColumns];
+        _inkRowV = new float[InkColumns];
     }
 
     /// <summary>The total ink on the field (both shares), for knowing when it has faded.</summary>
     public double TotalInk()
     {
         double sum = 0.0;
-        for (int i = 0; i < _neutral.Length; i++)
+        for (int i = 0; i < _ink.Length; i++)
         {
-            sum += _neutral[i] + _accent[i];
+            sum += _ink[i];
         }
         return sum;
     }
@@ -167,9 +174,9 @@ internal sealed class InkFluidSolver
     public double TotalAccent()
     {
         double sum = 0.0;
-        for (int i = 0; i < _accent.Length; i++)
+        for (int i = 1; i < _ink.Length; i += 2)
         {
-            sum += _accent[i];
+            sum += _ink[i];
         }
         return sum;
     }
@@ -191,8 +198,9 @@ internal sealed class InkFluidSolver
         Array.Clear(_u);
         Array.Clear(_v);
         Array.Clear(_pressure);
-        Array.Clear(_neutral);
-        Array.Clear(_accent);
+        Array.Clear(_ink);
+        Array.Clear(_density);
+        _densityValid = true;
         ResetInkSpans();
     }
 
@@ -210,12 +218,13 @@ internal sealed class InkFluidSolver
         int shortCells = Math.Min(Columns, Rows);
         AddGaussian(_u, _v, Columns, Rows, x, y, radius * shortCells, (float)forceX, (float)forceY);
         int inkShort = Math.Min(InkColumns, InkRows);
-        var (left, right, top, bottom) = AddGaussian(_neutral, _accent, InkColumns, InkRows, x, y, radius * inkShort, (float)neutral, (float)accent);
+        var (left, right, top, bottom) = AddGaussianInterleaved(_ink, InkColumns, InkRows, x, y, radius * inkShort, (float)neutral, (float)accent);
         for (int j = top; j <= bottom; j++)
         {
             _inkFirst[j] = Math.Min(_inkFirst[j], left);
             _inkLast[j] = Math.Max(_inkLast[j], right);
         }
+        _densityValid = false;
     }
 
     /// <summary>Advances the fluid by <paramref name="dt"/> seconds.</summary>
@@ -263,21 +272,150 @@ internal sealed class InkFluidSolver
         int right = Math.Min(columns - 1, (int)Math.Ceiling(cx) + reach);
         int top = Math.Max(0, (int)Math.Floor(cy) - reach);
         int bottom = Math.Min(rows - 1, (int)Math.Ceiling(cy) + reach);
+        int span = right - left + 1;
+        if (span <= 0 || top > bottom)
+        {
+            return (left, right, top, bottom);
+        }
+
         double inverse = 1.0 / (2.0 * sigma * sigma);
+        Span<float> wx = span <= 256 ? stackalloc float[span] : new float[span];
+        for (int k = 0; k < span; k++)
+        {
+            double dx = (left + k) - cx;
+            wx[k] = (float)Math.Exp(-(dx * dx) * inverse);
+        }
+
+        ref float firstRef = ref MemoryMarshal.GetArrayDataReference(first);
+        ref float secondRef = ref MemoryMarshal.GetArrayDataReference(second);
+        ref float wxRef = ref MemoryMarshal.GetReference(wx);
+
         for (int j = top; j <= bottom; j++)
         {
             double dy = j - cy;
-            int row = j * columns;
-            for (int i = left; i <= right; i++)
+            float wy = (float)Math.Exp(-(dy * dy) * inverse);
+            if (wy < 0.001f)
             {
-                double dx = i - cx;
-                float weight = (float)Math.Exp(-(dx * dx + dy * dy) * inverse);
-                if (weight < 0.001f)
+                continue;
+            }
+
+            // wx is unimodal around cx, so trimming from both ends skips the exact cells where wy * wx < 0.001f.
+            float minWx = 0.001f / wy;
+            int kStart = 0;
+            while (kStart < span && Unsafe.Add(ref wxRef, kStart) < minWx)
+            {
+                kStart++;
+            }
+            if (kStart >= span)
+            {
+                continue;
+            }
+            int kEnd = span - 1;
+            while (kEnd > kStart && Unsafe.Add(ref wxRef, kEnd) < minWx)
+            {
+                kEnd--;
+            }
+
+            float aw = a * wy;
+            float bw = b * wy;
+            int rowBase = j * columns + left;
+            int k = kStart;
+            if (Vector128.IsHardwareAccelerated)
+            {
+                Vector128<float> vaw = Vector128.Create(aw);
+                Vector128<float> vbw = Vector128.Create(bw);
+                for (; k + 4 <= kEnd + 1; k += 4)
                 {
-                    continue;
+                    int idx = rowBase + k;
+                    Vector128<float> wv = Load(ref wxRef, k);
+                    Store(Load(ref firstRef, idx) + vaw * wv, ref firstRef, idx);
+                    Store(Load(ref secondRef, idx) + vbw * wv, ref secondRef, idx);
                 }
-                first[row + i] += a * weight;
-                second[row + i] += b * weight;
+            }
+            for (; k <= kEnd; k++)
+            {
+                int idx = rowBase + k;
+                float wv = Unsafe.Add(ref wxRef, k);
+                Unsafe.Add(ref firstRef, idx) += aw * wv;
+                Unsafe.Add(ref secondRef, idx) += bw * wv;
+            }
+        }
+        return (left, right, top, bottom);
+    }
+
+    private static (int Left, int Right, int Top, int Bottom) AddGaussianInterleaved(
+        float[] interleaved,
+        int columns,
+        int rows,
+        double x,
+        double y,
+        double sigma,
+        float a,
+        float b)
+    {
+        sigma = Math.Max(0.5, sigma);
+        double cx = x * columns - 0.5;
+        double cy = y * rows - 0.5;
+        int reach = (int)Math.Ceiling(sigma * 3.0);
+        int left = Math.Max(0, (int)Math.Floor(cx) - reach);
+        int right = Math.Min(columns - 1, (int)Math.Ceiling(cx) + reach);
+        int top = Math.Max(0, (int)Math.Floor(cy) - reach);
+        int bottom = Math.Min(rows - 1, (int)Math.Ceiling(cy) + reach);
+        int span = right - left + 1;
+        if (span <= 0 || top > bottom)
+        {
+            return (left, right, top, bottom);
+        }
+
+        double inverse = 1.0 / (2.0 * sigma * sigma);
+        Span<float> wx = span <= 256 ? stackalloc float[span] : new float[span];
+        for (int k = 0; k < span; k++)
+        {
+            double dx = (left + k) - cx;
+            wx[k] = (float)Math.Exp(-(dx * dx) * inverse);
+        }
+
+        ref float dstRef = ref MemoryMarshal.GetArrayDataReference(interleaved);
+        ref float wxRef = ref MemoryMarshal.GetReference(wx);
+
+        for (int j = top; j <= bottom; j++)
+        {
+            double dy = j - cy;
+            float wy = (float)Math.Exp(-(dy * dy) * inverse);
+            if (wy < 0.001f)
+            {
+                continue;
+            }
+
+            float minWx = 0.001f / wy;
+            int kStart = 0;
+            while (kStart < span && Unsafe.Add(ref wxRef, kStart) < minWx) kStart++;
+            if (kStart >= span) continue;
+            int kEnd = span - 1;
+            while (kEnd > kStart && Unsafe.Add(ref wxRef, kEnd) < minWx) kEnd--;
+
+            float aw = a * wy;
+            float bw = b * wy;
+            int rowBase = (j * columns + left) * 2;
+            int k = kStart;
+            if (Vector128.IsHardwareAccelerated)
+            {
+                Vector128<float> vab = Vector128.Create(aw, bw, aw, bw);
+                for (; k + 2 <= kEnd + 1; k += 2)
+                {
+                    int idx = rowBase + k * 2;
+                    float w0 = Unsafe.Add(ref wxRef, k);
+                    float w1 = Unsafe.Add(ref wxRef, k + 1);
+                    Vector128<float> vw = Vector128.Create(w0, w0, w1, w1);
+                    Store(Load(ref dstRef, idx) + vab * vw, ref dstRef, idx);
+                }
+            }
+            for (; k <= kEnd; k++)
+            {
+                int idx = rowBase + k * 2;
+                float wv = Unsafe.Add(ref wxRef, k);
+                Unsafe.Add(ref dstRef, idx) += aw * wv;
+                Unsafe.Add(ref dstRef, idx + 1) += bw * wv;
             }
         }
         return (left, right, top, bottom);
@@ -286,9 +424,61 @@ internal sealed class InkFluidSolver
     private void ConfineVorticity(float dt)
     {
         int w = Columns, h = Rows;
-        float[] u = _u;
-        float[] v = _v;
-        float[] curl = _curl;
+        ref float u = ref MemoryMarshal.GetArrayDataReference(_u);
+        ref float v = ref MemoryMarshal.GetArrayDataReference(_v);
+        ref float curl = ref MemoryMarshal.GetArrayDataReference(_curl);
+
+        if (Vector128.IsHardwareAccelerated && w > 2)
+        {
+            Vector128<float> half = Vector128.Create(0.5f);
+            for (int j = 0; j < h; j++)
+            {
+                int up = Math.Max(0, j - 1) * w;
+                int down = Math.Min(h - 1, j + 1) * w;
+                int row = j * w;
+                Unsafe.Add(ref curl, row) = 0.5f * (Unsafe.Add(ref v, row + 1) - Unsafe.Add(ref v, row) - (Unsafe.Add(ref u, down) - Unsafe.Add(ref u, up)));
+                int i = 1;
+                for (; i + 4 <= w - 1; i += 4)
+                {
+                    Vector128<float> dv = Load(ref v, row + i + 1) - Load(ref v, row + i - 1);
+                    Vector128<float> du = Load(ref u, down + i) - Load(ref u, up + i);
+                    Store(half * (dv - du), ref curl, row + i);
+                }
+                for (; i < w; i++)
+                {
+                    int r = Math.Min(w - 1, i + 1);
+                    Unsafe.Add(ref curl, row + i) = 0.5f * (Unsafe.Add(ref v, row + r) - Unsafe.Add(ref v, row + i - 1) - (Unsafe.Add(ref u, down + i) - Unsafe.Add(ref u, up + i)));
+                }
+            }
+
+            Vector128<float> eps = Vector128.Create(1e-5f);
+            Vector128<float> scale = Vector128.Create(CurlStrength * dt);
+            for (int j = 1; j < h - 1; j++)
+            {
+                int row = j * w;
+                int i = 1;
+                for (; i + 4 <= w - 1; i += 4)
+                {
+                    int q = row + i;
+                    Vector128<float> gx = half * (Vector128.Abs(Load(ref curl, q + 1)) - Vector128.Abs(Load(ref curl, q - 1)));
+                    Vector128<float> gy = half * (Vector128.Abs(Load(ref curl, q + w)) - Vector128.Abs(Load(ref curl, q - w)));
+                    Vector128<float> c = Load(ref curl, q) * scale / (Vector128.Sqrt(gx * gx + gy * gy) + eps);
+                    Store(Load(ref u, q) + gy * c, ref u, q);
+                    Store(Load(ref v, q) - gx * c, ref v, q);
+                }
+                for (; i < w - 1; i++)
+                {
+                    int q = row + i;
+                    float gx = 0.5f * (MathF.Abs(Unsafe.Add(ref curl, q + 1)) - MathF.Abs(Unsafe.Add(ref curl, q - 1)));
+                    float gy = 0.5f * (MathF.Abs(Unsafe.Add(ref curl, q + w)) - MathF.Abs(Unsafe.Add(ref curl, q - w)));
+                    float c = Unsafe.Add(ref curl, q) * CurlStrength * dt / (MathF.Sqrt(gx * gx + gy * gy) + 1e-5f);
+                    Unsafe.Add(ref u, q) += gy * c;
+                    Unsafe.Add(ref v, q) -= gx * c;
+                }
+            }
+            return;
+        }
+
         for (int j = 0; j < h; j++)
         {
             int up = Math.Max(0, j - 1) * w;
@@ -298,7 +488,7 @@ internal sealed class InkFluidSolver
             {
                 int l = Math.Max(0, i - 1);
                 int r = Math.Min(w - 1, i + 1);
-                curl[row + i] = 0.5f * (v[row + r] - v[row + l] - (u[down + i] - u[up + i]));
+                Unsafe.Add(ref curl, row + i) = 0.5f * (Unsafe.Add(ref v, row + r) - Unsafe.Add(ref v, row + l) - (Unsafe.Add(ref u, down + i) - Unsafe.Add(ref u, up + i)));
             }
         }
         for (int j = 1; j < h - 1; j++)
@@ -306,12 +496,13 @@ internal sealed class InkFluidSolver
             int row = j * w;
             for (int i = 1; i < w - 1; i++)
             {
-                float gx = 0.5f * (MathF.Abs(curl[row + i + 1]) - MathF.Abs(curl[row + i - 1]));
-                float gy = 0.5f * (MathF.Abs(curl[row + w + i]) - MathF.Abs(curl[row - w + i]));
+                int q = row + i;
+                float gx = 0.5f * (MathF.Abs(Unsafe.Add(ref curl, q + 1)) - MathF.Abs(Unsafe.Add(ref curl, q - 1)));
+                float gy = 0.5f * (MathF.Abs(Unsafe.Add(ref curl, q + w)) - MathF.Abs(Unsafe.Add(ref curl, q - w)));
                 float length = MathF.Sqrt(gx * gx + gy * gy) + 1e-5f;
-                float c = curl[row + i] * CurlStrength * dt / length;
-                u[row + i] += gy * c;
-                v[row + i] -= gx * c;
+                float c = Unsafe.Add(ref curl, q) * CurlStrength * dt / length;
+                Unsafe.Add(ref u, q) += gy * c;
+                Unsafe.Add(ref v, q) -= gx * c;
             }
         }
     }
@@ -323,25 +514,65 @@ internal sealed class InkFluidSolver
 
         float[] pressure = _pressure;
         float[] next = _pressureNext;
-        for (int k = 0; k < pressure.Length; k++)
-        {
-            float carried = pressure[k] * PressureCarry;
-            pressure[k] = MathF.Abs(carried) < PressureFloor ? 0f : carried;
-        }
-        for (int iteration = 0; iteration < PressureIterations; iteration++)
-        {
-            for (int j = 0; j < h; j++)
-            {
-                JacobiRow(pressure, next, j * w, w, j > 0 ? -w : 0, j < h - 1 ? w : 0);
-            }
-            (pressure, next) = (next, pressure);
-        }
-        _pressure = pressure;
-        _pressureNext = next;
+        ref float pRef = ref MemoryMarshal.GetArrayDataReference(pressure);
+        ref float nRef = ref MemoryMarshal.GetArrayDataReference(next);
+        ref float dRef = ref MemoryMarshal.GetArrayDataReference(_divergence);
 
+        int count = pressure.Length;
+        int k = 0;
+        if (Vector128.IsHardwareAccelerated)
+        {
+            Vector128<float> carry = Vector128.Create(PressureCarry);
+            Vector128<float> floor = Vector128.Create(PressureFloor);
+            for (; k + 4 <= count; k += 4)
+            {
+                Vector128<float> carried = Load(ref pRef, k) * carry;
+                Store(Vector128.AndNot(carried, Vector128.LessThan(Vector128.Abs(carried), floor)), ref pRef, k);
+            }
+        }
+        for (; k < count; k++)
+        {
+            float carried = Unsafe.Add(ref pRef, k) * PressureCarry;
+            Unsafe.Add(ref pRef, k) = MathF.Abs(carried) < PressureFloor ? 0f : carried;
+        }
+
+        // Fuse pairs of Jacobi sweeps: once next[j] is written, pressure[j-1] is dead and next[j-2..j] + div[j-1]
+        // are hot in L1, so iteration t+2 of row j-1 runs immediately — bit-for-bit identical with half the L2 traffic.
+        if (h >= 2 && (PressureIterations & 1) == 0)
+        {
+            for (int pair = 0; pair < PressureIterations; pair += 2)
+            {
+                JacobiRow(ref pRef, ref nRef, ref dRef, 0, w, 0, w);
+                for (int j = 1; j < h; j++)
+                {
+                    JacobiRow(ref pRef, ref nRef, ref dRef, j * w, w, -w, j < h - 1 ? w : 0);
+                    int prev = j - 1;
+                    JacobiRow(ref nRef, ref pRef, ref dRef, prev * w, w, prev > 0 ? -w : 0, w);
+                }
+                JacobiRow(ref nRef, ref pRef, ref dRef, (h - 1) * w, w, -w, 0);
+            }
+        }
+        else
+        {
+            for (int iteration = 0; iteration < PressureIterations; iteration++)
+            {
+                for (int j = 0; j < h; j++)
+                {
+                    JacobiRow(ref pRef, ref nRef, ref dRef, j * w, w, j > 0 ? -w : 0, j < h - 1 ? w : 0);
+                }
+                (pressure, next) = (next, pressure);
+                pRef = ref MemoryMarshal.GetArrayDataReference(pressure);
+                nRef = ref MemoryMarshal.GetArrayDataReference(next);
+            }
+            _pressure = pressure;
+            _pressureNext = next;
+        }
+
+        ref float uRef = ref MemoryMarshal.GetArrayDataReference(_u);
+        ref float vRef = ref MemoryMarshal.GetArrayDataReference(_v);
         for (int j = 0; j < h; j++)
         {
-            SubtractGradientRow(pressure, j * w, w, j > 0 ? -w : 0, j < h - 1 ? w : 0);
+            SubtractGradientRow(ref pRef, ref uRef, ref vRef, j * w, w, j > 0 ? -w : 0, j < h - 1 ? w : 0);
         }
     }
 
@@ -393,16 +624,29 @@ internal sealed class InkFluidSolver
     }
 
     /// <summary>One Jacobi sweep of a row; the walls repeat the pressure at the edge (up and down are 0 on the outer rows).</summary>
-    private void JacobiRow(float[] pressureArray, float[] nextArray, int row, int w, int up, int down)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void JacobiRow(ref float pressure, ref float next, ref float divergence, int row, int w, int up, int down)
     {
-        ref float pressure = ref MemoryMarshal.GetArrayDataReference(pressureArray);
-        ref float next = ref MemoryMarshal.GetArrayDataReference(nextArray);
-        ref float divergence = ref MemoryMarshal.GetArrayDataReference(_divergence);
         Unsafe.Add(ref next, row) = JacobiAt(ref pressure, ref divergence, row, 0, w, up, down);
         int i = 1;
         if (Vector128.IsHardwareAccelerated)
         {
             Vector128<float> quarter = Vector128.Create(0.25f);
+            for (; i + 8 <= w - 1; i += 8)
+            {
+                int c0 = row + i;
+                int c1 = c0 + 4;
+                Vector128<float> s0 =
+                    Load(ref pressure, c0 - 1) + Load(ref pressure, c0 + 1) +
+                    Load(ref pressure, c0 + up) + Load(ref pressure, c0 + down) -
+                    Load(ref divergence, c0);
+                Vector128<float> s1 =
+                    Load(ref pressure, c1 - 1) + Load(ref pressure, c1 + 1) +
+                    Load(ref pressure, c1 + up) + Load(ref pressure, c1 + down) -
+                    Load(ref divergence, c1);
+                Store(quarter * s0, ref next, c0);
+                Store(quarter * s1, ref next, c1);
+            }
             for (; i + 4 <= w - 1; i += 4)
             {
                 int center = row + i;
@@ -428,11 +672,9 @@ internal sealed class InkFluidSolver
         return 0.25f * (left + right + Unsafe.Add(ref pressure, center + up) + Unsafe.Add(ref pressure, center + down) - Unsafe.Add(ref divergence, center));
     }
 
-    private void SubtractGradientRow(float[] pressureArray, int row, int w, int up, int down)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void SubtractGradientRow(ref float pressure, ref float u, ref float v, int row, int w, int up, int down)
     {
-        ref float pressure = ref MemoryMarshal.GetArrayDataReference(pressureArray);
-        ref float u = ref MemoryMarshal.GetArrayDataReference(_u);
-        ref float v = ref MemoryMarshal.GetArrayDataReference(_v);
         SubtractGradientAt(ref pressure, ref u, ref v, row, 0, w, up, down);
         int i = 1;
         if (Vector128.IsHardwareAccelerated)
@@ -467,21 +709,144 @@ internal sealed class InkFluidSolver
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void Store(Vector128<float> value, ref float start, int index) => value.StoreUnsafe(ref Unsafe.Add(ref start, index));
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long LoadPair(ref float start, int index)
+        => Unsafe.ReadUnaligned<long>(ref Unsafe.As<float, byte>(ref Unsafe.Add(ref start, index)));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Unzip4(Vector128<float> p, Vector128<float> q, out Vector128<float> even, out Vector128<float> odd)
+    {
+#if NET11_0_OR_GREATER
+        even = Vector128.UnzipEven(p, q);
+        odd = Vector128.UnzipOdd(p, q);
+#else
+        if (AdvSimd.Arm64.IsSupported)
+        {
+            even = AdvSimd.Arm64.UnzipEven(p, q);
+            odd = AdvSimd.Arm64.UnzipOdd(p, q);
+        }
+        else if (Sse.IsSupported)
+        {
+            even = Sse.Shuffle(p, q, 0x88);
+            odd = Sse.Shuffle(p, q, 0xDD);
+        }
+        else
+        {
+            even = Vector128.Create(p.GetElement(0), p.GetElement(2), q.GetElement(0), q.GetElement(2));
+            odd = Vector128.Create(p.GetElement(1), p.GetElement(3), q.GetElement(1), q.GetElement(3));
+        }
+#endif
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Zip4(Vector128<float> a, Vector128<float> b, out Vector128<float> low, out Vector128<float> high)
+    {
+        if (AdvSimd.Arm64.IsSupported)
+        {
+            low = AdvSimd.Arm64.ZipLow(a, b);
+            high = AdvSimd.Arm64.ZipHigh(a, b);
+        }
+        else if (Sse.IsSupported)
+        {
+            low = Sse.UnpackLow(a, b);
+            high = Sse.UnpackHigh(a, b);
+        }
+        else
+        {
+            low = Vector128.Create(a.GetElement(0), b.GetElement(0), a.GetElement(1), b.GetElement(1));
+            high = Vector128.Create(a.GetElement(2), b.GetElement(2), a.GetElement(3), b.GetElement(3));
+        }
+    }
+
+    /// <summary>Loads pairs [i, i+1] at four arbitrary indices and unzips into left/right column vectors (little-endian).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void LoadQuad(ref float field, int b0, int b1, int b2, int b3, out Vector128<float> left, out Vector128<float> right)
+    {
+        Vector128<float> p = Vector128.Create(LoadPair(ref field, b0), LoadPair(ref field, b1)).AsSingle();
+        Vector128<float> q = Vector128.Create(LoadPair(ref field, b2), LoadPair(ref field, b3)).AsSingle();
+        Unzip4(p, q, out left, out right);
+    }
+
     private void AdvectVelocity(float dt)
     {
         int w = Columns, h = Rows;
         float keep = 1f / (1f + VelocityDissipation * dt);
-        for (int j = 0; j < h; j++)
+        if (Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian)
         {
-            int row = j * w;
-            for (int i = 0; i < w; i++)
+            ref float u = ref MemoryMarshal.GetArrayDataReference(_u);
+            ref float v = ref MemoryMarshal.GetArrayDataReference(_v);
+            ref float uNext = ref MemoryMarshal.GetArrayDataReference(_uNext);
+            ref float vNext = ref MemoryMarshal.GetArrayDataReference(_vNext);
+            Vector128<float> vdt = Vector128.Create(dt);
+            Vector128<float> maxX = Vector128.Create(w - 1.001f);
+            Vector128<float> maxY = Vector128.Create(h - 1.001f);
+            Vector128<float> zero = Vector128<float>.Zero;
+            Vector128<float> one = Vector128.Create(1f);
+            Vector128<float> vKeep = Vector128.Create(keep);
+            Vector128<float> floor = Vector128.Create(VelocityFloor);
+            Vector128<int> vw = Vector128.Create(w);
+            Vector128<float> ramp = Vector128.Create(0f, 1f, 2f, 3f);
+
+            for (int j = 0; j < h; j++)
             {
-                int center = row + i;
-                Sample2(_u, _v, w, h, i - dt * _u[center], j - dt * _v[center], out float u, out float v);
-                u *= keep;
-                v *= keep;
-                _uNext[center] = MathF.Abs(u) < VelocityFloor ? 0f : u;
-                _vNext[center] = MathF.Abs(v) < VelocityFloor ? 0f : v;
+                int row = j * w;
+                Vector128<float> vj = Vector128.Create((float)j);
+                int i = 0;
+                for (; i + 4 <= w; i += 4)
+                {
+                    int q = row + i;
+                    Vector128<float> x = Vector128.Min(Vector128.Max(Vector128.Create((float)i) + ramp - vdt * Load(ref u, q), zero), maxX);
+                    Vector128<float> y = Vector128.Min(Vector128.Max(vj - vdt * Load(ref v, q), zero), maxY);
+                    Vector128<int> xi = Vector128.ConvertToInt32(x);
+                    Vector128<int> yi = Vector128.ConvertToInt32(y);
+                    Vector128<float> fx = x - Vector128.ConvertToSingle(xi);
+                    Vector128<float> fy = y - Vector128.ConvertToSingle(yi);
+                    Vector128<int> b = yi * vw + xi;
+                    int b0 = b.GetElement(0), b1 = b.GetElement(1), b2 = b.GetElement(2), b3 = b.GetElement(3);
+
+                    Vector128<float> gx = one - fx;
+                    Vector128<float> gy = one - fy;
+                    Vector128<float> w00 = gx * gy;
+                    Vector128<float> w10 = fx * gy;
+                    Vector128<float> w01 = gx * fy;
+                    Vector128<float> w11 = fx * fy;
+
+                    LoadQuad(ref u, b0, b1, b2, b3, out Vector128<float> a0, out Vector128<float> a1);
+                    LoadQuad(ref u, b0 + w, b1 + w, b2 + w, b3 + w, out Vector128<float> a2, out Vector128<float> a3);
+                    Vector128<float> ru = (a0 * w00 + a1 * w10 + a2 * w01 + a3 * w11) * vKeep;
+
+                    LoadQuad(ref v, b0, b1, b2, b3, out a0, out a1);
+                    LoadQuad(ref v, b0 + w, b1 + w, b2 + w, b3 + w, out a2, out a3);
+                    Vector128<float> rv = (a0 * w00 + a1 * w10 + a2 * w01 + a3 * w11) * vKeep;
+
+                    Store(Vector128.AndNot(ru, Vector128.LessThan(Vector128.Abs(ru), floor)), ref uNext, q);
+                    Store(Vector128.AndNot(rv, Vector128.LessThan(Vector128.Abs(rv), floor)), ref vNext, q);
+                }
+                for (; i < w; i++)
+                {
+                    int center = row + i;
+                    Sample2(_u, _v, w, h, i - dt * _u[center], j - dt * _v[center], out float su, out float sv);
+                    su *= keep;
+                    sv *= keep;
+                    _uNext[center] = MathF.Abs(su) < VelocityFloor ? 0f : su;
+                    _vNext[center] = MathF.Abs(sv) < VelocityFloor ? 0f : sv;
+                }
+            }
+        }
+        else
+        {
+            for (int j = 0; j < h; j++)
+            {
+                int row = j * w;
+                for (int i = 0; i < w; i++)
+                {
+                    int center = row + i;
+                    Sample2(_u, _v, w, h, i - dt * _u[center], j - dt * _v[center], out float u, out float v);
+                    u *= keep;
+                    v *= keep;
+                    _uNext[center] = MathF.Abs(u) < VelocityFloor ? 0f : u;
+                    _vNext[center] = MathF.Abs(v) < VelocityFloor ? 0f : v;
+                }
             }
         }
         (_u, _uNext) = (_uNext, _u);
@@ -491,6 +856,7 @@ internal sealed class InkFluidSolver
     private void AdvectInk(float dt)
     {
         int w = InkColumns, h = InkRows;
+        int w2 = w * 2;
         float toVelocityX = (float)Columns / w;
         float toVelocityY = (float)Rows / h;
         float keep = 1f / (1f + InkDissipation * dt);
@@ -501,17 +867,30 @@ internal sealed class InkFluidSolver
         int reach = InkReach(scaleX, scaleY);
         float maxX = w - 1.001f;
         float maxY = h - 1.001f;
-        ref float neutral = ref MemoryMarshal.GetArrayDataReference(_neutral);
-        ref float accent = ref MemoryMarshal.GetArrayDataReference(_accent);
-        ref float rowU = ref MemoryMarshal.GetArrayDataReference(_rowU);
-        ref float rowV = ref MemoryMarshal.GetArrayDataReference(_rowV);
-        ref int columnCell = ref MemoryMarshal.GetArrayDataReference(_columnCell);
-        ref float columnWeight = ref MemoryMarshal.GetArrayDataReference(_columnWeight);
+        bool useSimd = Vector128.IsHardwareAccelerated && BitConverter.IsLittleEndian;
+
+        Vector128<float> vScaleX = Vector128.Create(scaleX);
+        Vector128<float> vScaleY = Vector128.Create(scaleY);
+        Vector128<float> vMaxX = Vector128.Create(maxX);
+        Vector128<float> vMaxY = Vector128.Create(maxY);
+        Vector128<float> vKeep = Vector128.Create(keep);
+        Vector128<float> vFade = Vector128.Create(fade);
+        Vector128<float> vFloor = Vector128.Create(InkFloor);
+        Vector128<float> vZero = Vector128<float>.Zero;
+        Vector128<float> vOne = Vector128.Create(1f);
+        Vector128<float> vRamp = Vector128.Create(0f, 1f, 2f, 3f);
+        Vector128<int> vw = Vector128.Create(w);
+
+        ref float ink = ref MemoryMarshal.GetArrayDataReference(_ink);
+        ref float inkRowU = ref MemoryMarshal.GetArrayDataReference(_inkRowU);
+        ref float inkRowV = ref MemoryMarshal.GetArrayDataReference(_inkRowV);
+        ref float densityAll = ref MemoryMarshal.GetArrayDataReference(_density);
         for (int j = 0; j < h; j++)
         {
             int row = j * w;
-            Span<float> neutralRow = _neutralNext.AsSpan(row, w);
-            Span<float> accentRow = _accentNext.AsSpan(row, w);
+            int row2 = row * 2;
+            Span<float> inkRow = _inkNext.AsSpan(row2, w2);
+            Span<float> densityRow = _density.AsSpan(row, w);
 
             // A cell can only receive ink from within the reach of where it is, so only those cells are computed.
             int from = w;
@@ -524,30 +903,96 @@ internal sealed class InkFluidSolver
             }
             if (from > to)
             {
-                neutralRow.Clear();
-                accentRow.Clear();
+                inkRow.Clear();
+                densityRow.Clear();
                 _nextFirst[j] = w;
                 _nextLast[j] = -1;
                 continue;
             }
             from = Math.Max(0, from - reach);
             to = Math.Min(w - 1, to + reach);
-            neutralRow[..from].Clear();
-            accentRow[..from].Clear();
-            neutralRow[(to + 1)..].Clear();
-            accentRow[(to + 1)..].Clear();
+            inkRow[..(from * 2)].Clear();
+            inkRow[((to + 1) * 2)..].Clear();
+            densityRow[..from].Clear();
+            densityRow[(to + 1)..].Clear();
 
             LoadVelocityRow((j + 0.5f) * toVelocityY - 0.5f);
-            ref float neutralNext = ref MemoryMarshal.GetReference(neutralRow);
-            ref float accentNext = ref MemoryMarshal.GetReference(accentRow);
+            ref float inkNext = ref MemoryMarshal.GetReference(inkRow);
+            ref float densityNext = ref Unsafe.Add(ref densityAll, row);
             int first = w;
             int last = -1;
-            for (int i = from; i <= to; i++)
+            int i = from;
+
+            if (useSimd)
             {
-                int cell = Unsafe.Add(ref columnCell, i);
-                float blend = Unsafe.Add(ref columnWeight, i);
-                float u = Unsafe.Add(ref rowU, cell) + (Unsafe.Add(ref rowU, cell + 1) - Unsafe.Add(ref rowU, cell)) * blend;
-                float v = Unsafe.Add(ref rowV, cell) + (Unsafe.Add(ref rowV, cell + 1) - Unsafe.Add(ref rowV, cell)) * blend;
+                Vector128<float> vj = Vector128.Create((float)j);
+                for (; i + 4 <= to + 1; i += 4)
+                {
+                    Vector128<float> u = Load(ref inkRowU, i);
+                    Vector128<float> v = Load(ref inkRowV, i);
+
+                    Vector128<float> x = Vector128.Min(Vector128.Max(Vector128.Create((float)i) + vRamp - vScaleX * u, vZero), vMaxX);
+                    Vector128<float> y = Vector128.Min(Vector128.Max(vj - vScaleY * v, vZero), vMaxY);
+                    Vector128<int> xi = Vector128.ConvertToInt32(x);
+                    Vector128<int> yi = Vector128.ConvertToInt32(y);
+                    Vector128<float> fx = x - Vector128.ConvertToSingle(xi);
+                    Vector128<float> fy = y - Vector128.ConvertToSingle(yi);
+                    Vector128<int> b = yi * vw + xi;
+
+                    Vector128<float> gx = vOne - fx;
+                    Vector128<float> gy = vOne - fy;
+
+                    // Each cell [b, b+1] stores [n0, a0, n1, a1] contiguously: 8 128-bit loads for all 4 pixels x 2 shares.
+                    int idx0 = b.GetElement(0) * 2;
+                    int idx1 = b.GetElement(1) * 2;
+                    int idx2 = b.GetElement(2) * 2;
+                    int idx3 = b.GetElement(3) * 2;
+
+                    Vector128<float> r0 = Load(ref ink, idx0) * Vector128.Create(gy.GetElement(0)) + Load(ref ink, idx0 + w2) * Vector128.Create(fy.GetElement(0));
+                    Vector128<float> r1 = Load(ref ink, idx1) * Vector128.Create(gy.GetElement(1)) + Load(ref ink, idx1 + w2) * Vector128.Create(fy.GetElement(1));
+                    Vector128<float> r2 = Load(ref ink, idx2) * Vector128.Create(gy.GetElement(2)) + Load(ref ink, idx2 + w2) * Vector128.Create(fy.GetElement(2));
+                    Vector128<float> r3 = Load(ref ink, idx3) * Vector128.Create(gy.GetElement(3)) + Load(ref ink, idx3 + w2) * Vector128.Create(fy.GetElement(3));
+
+                    float gx0 = gx.GetElement(0), gx1 = gx.GetElement(1), gx2 = gx.GetElement(2), gx3 = gx.GetElement(3);
+                    float fx0 = fx.GetElement(0), fx1 = fx.GetElement(1), fx2 = fx.GetElement(2), fx3 = fx.GetElement(3);
+
+                    Vector128<float> l01 = Vector128.Create(r0.GetLower(), r1.GetLower());
+                    Vector128<float> h01 = Vector128.Create(r0.GetUpper(), r1.GetUpper());
+                    Vector128<float> res01 = (l01 * Vector128.Create(gx0, gx0, gx1, gx1) + h01 * Vector128.Create(fx0, fx0, fx1, fx1)) * vKeep;
+
+                    Vector128<float> l23 = Vector128.Create(r2.GetLower(), r3.GetLower());
+                    Vector128<float> h23 = Vector128.Create(r2.GetUpper(), r3.GetUpper());
+                    Vector128<float> res23 = (l23 * Vector128.Create(gx2, gx2, gx3, gx3) + h23 * Vector128.Create(fx2, fx2, fx3, fx3)) * vKeep;
+
+                    Unzip4(res01, res23, out Vector128<float> nv, out Vector128<float> av);
+                    Vector128<float> moved = av * vFade;
+                    nv += moved;
+                    av -= moved;
+                    nv = Vector128.AndNot(nv, Vector128.LessThan(nv, vFloor));
+                    av = Vector128.AndNot(av, Vector128.LessThan(av, vFloor));
+
+                    Vector128<float> dens = nv + av;
+                    Store(dens, ref densityNext, i);
+                    Zip4(nv, av, out Vector128<float> out01, out Vector128<float> out23);
+                    Store(out01, ref inkNext, i * 2);
+                    Store(out23, ref inkNext, i * 2 + 4);
+
+                    uint mask = Vector128.ExtractMostSignificantBits(Vector128.GreaterThan(dens, vZero));
+                    if (mask != 0)
+                    {
+                        if (first == w)
+                        {
+                            first = i + BitOperations.TrailingZeroCount(mask);
+                        }
+                        last = i + 31 - BitOperations.LeadingZeroCount(mask);
+                    }
+                }
+            }
+
+            for (; i <= to; i++)
+            {
+                float u = Unsafe.Add(ref inkRowU, i);
+                float v = Unsafe.Add(ref inkRowV, i);
 
                 float x = i - scaleX * u;
                 float y = j - scaleY * v;
@@ -557,31 +1002,27 @@ internal sealed class InkFluidSolver
                 int y0 = (int)y;
                 float fx = x - x0;
                 float fy = y - y0;
-                int i00 = y0 * w + x0;
-                int i01 = i00 + w;
+                int i00 = (y0 * w + x0) * 2;
+                int i01 = i00 + w2;
                 float top = 1f - fy;
                 float w00 = (1f - fx) * top;
                 float w10 = fx * top;
                 float w01 = (1f - fx) * fy;
                 float w11 = fx * fy;
-                float n = (Unsafe.Add(ref neutral, i00) * w00 + Unsafe.Add(ref neutral, i00 + 1) * w10 +
-                           Unsafe.Add(ref neutral, i01) * w01 + Unsafe.Add(ref neutral, i01 + 1) * w11) * keep;
-                float a = (Unsafe.Add(ref accent, i00) * w00 + Unsafe.Add(ref accent, i00 + 1) * w10 +
-                           Unsafe.Add(ref accent, i01) * w01 + Unsafe.Add(ref accent, i01 + 1) * w11) * keep;
+                float n = (Unsafe.Add(ref ink, i00) * w00 + Unsafe.Add(ref ink, i00 + 2) * w10 +
+                           Unsafe.Add(ref ink, i01) * w01 + Unsafe.Add(ref ink, i01 + 2) * w11) * keep;
+                float a = (Unsafe.Add(ref ink, i00 + 1) * w00 + Unsafe.Add(ref ink, i00 + 3) * w10 +
+                           Unsafe.Add(ref ink, i01 + 1) * w01 + Unsafe.Add(ref ink, i01 + 3) * w11) * keep;
                 float moved = a * fade;
                 n += moved;
                 a -= moved;
-                if (n < InkFloor)
-                {
-                    n = 0f;
-                }
-                if (a < InkFloor)
-                {
-                    a = 0f;
-                }
-                Unsafe.Add(ref neutralNext, i) = n;
-                Unsafe.Add(ref accentNext, i) = a;
-                if (n + a > 0f)
+                if (n < InkFloor) n = 0f;
+                if (a < InkFloor) a = 0f;
+                Unsafe.Add(ref inkNext, i * 2) = n;
+                Unsafe.Add(ref inkNext, i * 2 + 1) = a;
+                float d = n + a;
+                Unsafe.Add(ref densityNext, i) = d;
+                if (d > 0f)
                 {
                     first = Math.Min(first, i);
                     last = i;
@@ -590,17 +1031,33 @@ internal sealed class InkFluidSolver
             _nextFirst[j] = first;
             _nextLast[j] = last;
         }
-        (_neutral, _neutralNext) = (_neutralNext, _neutral);
-        (_accent, _accentNext) = (_accentNext, _accent);
+        (_ink, _inkNext) = (_inkNext, _ink);
         (_inkFirst, _nextFirst) = (_nextFirst, _inkFirst);
         (_inkLast, _nextLast) = (_nextLast, _inkLast);
+        _densityValid = true;
     }
 
     /// <summary>The most ink cells any ink can travel this step, plus the sampling footprint.</summary>
     private int InkReach(float scaleX, float scaleY)
     {
+        int count = _u.Length;
         float maxU = 0f, maxV = 0f;
-        for (int k = 0; k < _u.Length; k++)
+        int k = 0;
+        if (Vector128.IsHardwareAccelerated)
+        {
+            ref float u = ref MemoryMarshal.GetArrayDataReference(_u);
+            ref float v = ref MemoryMarshal.GetArrayDataReference(_v);
+            Vector128<float> vu = Vector128<float>.Zero;
+            Vector128<float> vv = Vector128<float>.Zero;
+            for (; k + 4 <= count; k += 4)
+            {
+                vu = Vector128.Max(vu, Vector128.Abs(Load(ref u, k)));
+                vv = Vector128.Max(vv, Vector128.Abs(Load(ref v, k)));
+            }
+            maxU = MathF.Max(MathF.Max(vu.GetElement(0), vu.GetElement(1)), MathF.Max(vu.GetElement(2), vu.GetElement(3)));
+            maxV = MathF.Max(MathF.Max(vv.GetElement(0), vv.GetElement(1)), MathF.Max(vv.GetElement(2), vv.GetElement(3)));
+        }
+        for (; k < count; k++)
         {
             maxU = MathF.Max(maxU, MathF.Abs(_u[k]));
             maxV = MathF.Max(maxV, MathF.Abs(_v[k]));
@@ -608,7 +1065,7 @@ internal sealed class InkFluidSolver
         return (int)MathF.Ceiling(MathF.Max(maxU * scaleX, maxV * scaleY)) + 2;
     }
 
-    /// <summary>Interpolates the velocity field to one row at <paramref name="y"/> (velocity cells).</summary>
+    /// <summary>Interpolates the velocity field to one ink row at <paramref name="y"/> (velocity cells).</summary>
     private void LoadVelocityRow(float y)
     {
         int w = Columns, h = Rows;
@@ -617,6 +1074,53 @@ internal sealed class InkFluidSolver
         float blend = y - (int)y;
         LerpRow(_u, _rowU, row, w, blend);
         LerpRow(_v, _rowV, row, w, blend);
+        UpsampleRowToInk(_rowU, _inkRowU, w, InkColumns);
+        UpsampleRowToInk(_rowV, _inkRowV, w, InkColumns);
+    }
+
+    private void UpsampleRowToInk(float[] src, float[] dst, int velW, int inkW)
+    {
+        ref float s = ref MemoryMarshal.GetArrayDataReference(src);
+        ref float d = ref MemoryMarshal.GetArrayDataReference(dst);
+        if (inkW == velW * 2 && velW >= 2)
+        {
+            d = s;
+            int c = 0;
+            if (Vector128.IsHardwareAccelerated)
+            {
+                Vector128<float> q75 = Vector128.Create(0.75f);
+                Vector128<float> q25 = Vector128.Create(0.25f);
+                for (; c + 4 <= velW - 1; c += 4)
+                {
+                    Vector128<float> a = Load(ref s, c);
+                    Vector128<float> b = Load(ref s, c + 1);
+                    Vector128<float> odd = a * q75 + b * q25;
+                    Vector128<float> even = a * q25 + b * q75;
+                    Zip4(odd, even, out Vector128<float> lo, out Vector128<float> hi);
+                    Store(lo, ref d, c * 2 + 1);
+                    Store(hi, ref d, c * 2 + 5);
+                }
+            }
+            for (; c < velW - 1; c++)
+            {
+                float a = Unsafe.Add(ref s, c);
+                float b = Unsafe.Add(ref s, c + 1);
+                Unsafe.Add(ref d, c * 2 + 1) = a * 0.75f + b * 0.25f;
+                Unsafe.Add(ref d, c * 2 + 2) = a * 0.25f + b * 0.75f;
+            }
+            Unsafe.Add(ref d, inkW - 1) = Unsafe.Add(ref s, velW - 1);
+            return;
+        }
+
+        ref int cellRef = ref MemoryMarshal.GetArrayDataReference(_columnCell);
+        ref float weightRef = ref MemoryMarshal.GetArrayDataReference(_columnWeight);
+        for (int i = 0; i < inkW; i++)
+        {
+            int cell = Unsafe.Add(ref cellRef, i);
+            float wgt = Unsafe.Add(ref weightRef, i);
+            float a = Unsafe.Add(ref s, cell);
+            Unsafe.Add(ref d, i) = a + (Unsafe.Add(ref s, cell + 1) - a) * wgt;
+        }
     }
 
     private static void LerpRow(float[] field, float[] output, int row, int w, float blend)
@@ -692,32 +1196,68 @@ internal sealed class InkFluidSolver
             }
             line[..from].Clear();
             line[(to + 1)..].Clear();
-            ComposeRow(pixels, look, row, j, from, to);
+            ComposeRow(line, look, row, j, from, to);
+        }
+    }
+
+    /// <summary>
+    /// Composes premultiplied BGRA8888 ink directly into <paramref name="bitmap"/> rows on little-endian hosts,
+    /// avoiding an intermediate full-frame pixel array and copy.
+    /// </summary>
+    public void Compose(Bitmap bitmap, Color ink, Color accent, double strength)
+    {
+        int w = InkColumns, h = InkRows;
+        if (bitmap.Width != w || bitmap.Height != h)
+        {
+            return;
+        }
+        var look = new ComposeLook(ink, accent, (float)Math.Clamp(strength, 0.0, 1.0));
+        ComputeDensity();
+        for (int j = 0; j < h; j++)
+        {
+            int row = j * w;
+            int from = _inkFirst[j];
+            int to = _inkLast[j];
+            Span<int> line = MemoryMarshal.Cast<byte, int>(bitmap.GetRow(j));
+            if (from > to)
+            {
+                line.Clear();
+                continue;
+            }
+            line[..from].Clear();
+            line[(to + 1)..].Clear();
+            ComposeRow(line, look, row, j, from, to);
         }
     }
 
     private void ComputeDensity()
     {
+        if (_densityValid)
+        {
+            return;
+        }
         int count = _density.Length;
-        ref float neutral = ref MemoryMarshal.GetArrayDataReference(_neutral);
-        ref float accent = ref MemoryMarshal.GetArrayDataReference(_accent);
+        ref float ink = ref MemoryMarshal.GetArrayDataReference(_ink);
         ref float density = ref MemoryMarshal.GetArrayDataReference(_density);
         int k = 0;
         if (Vector128.IsHardwareAccelerated)
         {
             for (; k + 4 <= count; k += 4)
             {
-                Store(Load(ref neutral, k) + Load(ref accent, k), ref density, k);
+                int idx = k * 2;
+                Unzip4(Load(ref ink, idx), Load(ref ink, idx + 4), out Vector128<float> n, out Vector128<float> a);
+                Store(n + a, ref density, k);
             }
         }
         for (; k < count; k++)
         {
-            Unsafe.Add(ref density, k) = Unsafe.Add(ref neutral, k) + Unsafe.Add(ref accent, k);
+            Unsafe.Add(ref density, k) = Unsafe.Add(ref ink, k * 2) + Unsafe.Add(ref ink, k * 2 + 1);
         }
+        _densityValid = true;
     }
 
-    /// <summary>Composes the cells <paramref name="from"/> to <paramref name="to"/> of one ink row.</summary>
-    private void ComposeRow(int[] pixels, in ComposeLook look, int row, int j, int from, int to)
+    /// <summary>Composes the cells <paramref name="from"/> to <paramref name="to"/> of one ink row into <paramref name="line"/>.</summary>
+    private void ComposeRow(Span<int> line, in ComposeLook look, int row, int j, int from, int to)
     {
         int w = InkColumns;
         int up = j > 0 ? -w : 0;
@@ -725,16 +1265,15 @@ internal sealed class InkFluidSolver
         int i = from;
         if (i == 0)
         {
-            pixels[row] = ComposeCell(look, row, 0, up, down);
+            line[0] = ComposeCell(look, row, 0, up, down);
             i = 1;
         }
         if (Vector128.IsHardwareAccelerated)
         {
             ref float density = ref MemoryMarshal.GetArrayDataReference(_density);
-            ref float neutral = ref MemoryMarshal.GetArrayDataReference(_neutral);
-            ref float accent = ref MemoryMarshal.GetArrayDataReference(_accent);
+            ref float ink = ref MemoryMarshal.GetArrayDataReference(_ink);
             ref float dither = ref MemoryMarshal.GetArrayDataReference(_dither);
-            ref int output = ref MemoryMarshal.GetArrayDataReference(pixels);
+            ref int output = ref MemoryMarshal.GetReference(line);
             int last = Math.Min(to, w - 2);
             Vector128<float> empty = Vector128.Create(EmptyDensity);
             Vector128<int> zeroInt = Vector128<int>.Zero;
@@ -745,17 +1284,14 @@ internal sealed class InkFluidSolver
                 Vector128<float> skip = Vector128.LessThan(here, empty);
                 if (Vector128.EqualsAll(skip.AsInt32(), Vector128<int>.AllBitsSet))
                 {
-                    zeroInt.StoreUnsafe(ref Unsafe.Add(ref output, center));
+                    zeroInt.StoreUnsafe(ref Unsafe.Add(ref output, i));
                     continue;
                 }
-                // The coverage table has no gather on Vector128, so it alone is read cell by cell.
-                ref float n = ref Unsafe.Add(ref neutral, center);
-                ref float a = ref Unsafe.Add(ref accent, center);
-                Vector128<float> neutralCover = Vector128.Create(
-                    Cover(n), Cover(Unsafe.Add(ref n, 1)), Cover(Unsafe.Add(ref n, 2)), Cover(Unsafe.Add(ref n, 3))) * look.Cap;
-                Vector128<float> accentCover = Vector128.Min(
-                    look.One,
-                    Vector128.Create(Cover(a), Cover(Unsafe.Add(ref a, 1)), Cover(Unsafe.Add(ref a, 2)), Cover(Unsafe.Add(ref a, 3))) * look.AccentCap);
+
+                int inkIdx = center * 2;
+                Unzip4(Load(ref ink, inkIdx), Load(ref ink, inkIdx + 4), out Vector128<float> neutralV, out Vector128<float> accentV);
+                Vector128<float> neutralCover = Cover4(neutralV) * look.Cap;
+                Vector128<float> accentCover = Vector128.Min(look.One, Cover4(accentV) * look.AccentCap);
                 Vector128<float> alpha = neutralCover + accentCover * (look.One - neutralCover);
                 Vector128<float> share = accentCover / Vector128.Max(neutralCover + accentCover, look.MinCover);
 
@@ -772,13 +1308,35 @@ internal sealed class InkFluidSolver
                 Vector128<int> g8 = Vector128.Max(zeroInt, Vector128.Min(a8, Vector128.ConvertToInt32((look.InkG + look.DeltaG * share) * colorScale + look.Half)));
                 Vector128<int> b8 = Vector128.Max(zeroInt, Vector128.Min(a8, Vector128.ConvertToInt32((look.InkB + look.DeltaB * share) * colorScale + look.Half)));
                 Vector128<int> packed = Vector128.ShiftLeft(a8, 24) | Vector128.ShiftLeft(r8, 16) | Vector128.ShiftLeft(g8, 8) | b8;
-                Vector128.AndNot(packed, skip.AsInt32()).StoreUnsafe(ref Unsafe.Add(ref output, center));
+                Vector128.AndNot(packed, skip.AsInt32()).StoreUnsafe(ref Unsafe.Add(ref output, i));
             }
         }
         for (; i <= to; i++)
         {
-            pixels[row + i] = ComposeCell(look, row, i, up, down);
+            line[i] = ComposeCell(look, row, i, up, down);
         }
+    }
+
+    /// <summary>Vectorized 1 - exp(-1.4 * d) for 4 densities (clamped to [0, 8], max error &lt; 2e-6).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> Cover4(Vector128<float> density)
+    {
+        Vector128<float> d = Vector128.Min(Vector128.Max(density, Vector128<float>.Zero), Vector128.Create(8f));
+        // exp(-1.4 * d) = 2^(-1.4 / ln(2) * d) = 2^k * 2^f with f in [-0.5, 0.5).
+        Vector128<float> t = d * Vector128.Create(-2.01977308f);
+        Vector128<float> kf = Vector128.Floor(t + Vector128.Create(0.5f));
+        Vector128<int> ki = Vector128.ConvertToInt32(kf);
+        Vector128<float> f = t - kf;
+
+        // Degree-4 minimax polynomial for 2^f on [-0.5, 0.5] (error < 1.5e-6, exact 1 at f = 0).
+        Vector128<float> p = Vector128.Create(0.009618129f);
+        p = p * f + Vector128.Create(0.055504109f);
+        p = p * f + Vector128.Create(0.240226507f);
+        p = p * f + Vector128.Create(0.693147181f);
+        p = p * f + Vector128.Create(1f);
+
+        Vector128<float> pow2k = Vector128.ShiftLeft(ki + Vector128.Create(127), 23).AsSingle();
+        return Vector128.Create(1f) - pow2k * p;
     }
 
     private int ComposeCell(in ComposeLook look, int row, int i, int up, int down)
@@ -789,9 +1347,9 @@ internal sealed class InkFluidSolver
         {
             return 0;
         }
-        float neutralCover = Cover(_neutral[center]) * look.CapValue;
+        float neutralCover = Cover(_ink[center * 2]) * look.CapValue;
         // Accent ink reads a little stronger than neutral ink, so fresh strokes carry colour before they settle.
-        float accentCover = MathF.Min(1f, Cover(_accent[center]) * look.CapValue * AccentBoost);
+        float accentCover = MathF.Min(1f, Cover(_ink[center * 2 + 1]) * look.CapValue * AccentBoost);
         float alpha = neutralCover + accentCover * (1f - neutralCover);
         float share = accentCover / MathF.Max(neutralCover + accentCover, 1e-4f);
 

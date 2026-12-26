@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 
@@ -12,6 +13,7 @@ namespace AwA.Arc.Special.Ai;
 public static class SourceCardsFormat
 {
     private const long TenthsPerMinute = 600;
+    private static readonly SearchValues<char> s_hostDelims = SearchValues.Create("/?#:");
 
     /// <summary>Below this width (px) the grid has two columns (Arc's container query).</summary>
     public const double NarrowWidth = 540.0;
@@ -23,7 +25,39 @@ public static class SourceCardsFormat
         {
             return string.Empty;
         }
-        string text = url.Trim();
+        ReadOnlySpan<char> span = url.AsSpan().Trim();
+        // Fast path for standard http(s)://host/... URLs (avoids System.Uri + UriInfo allocations)
+        int schemeIdx = span.IndexOf("://", StringComparison.Ordinal);
+        if (schemeIdx > 0)
+        {
+            ReadOnlySpan<char> scheme = span[..schemeIdx];
+            if (scheme.Equals("https", StringComparison.OrdinalIgnoreCase)
+                || scheme.Equals("http", StringComparison.OrdinalIgnoreCase))
+            {
+                ReadOnlySpan<char> rest = span[(schemeIdx + 3)..];
+                int end = rest.IndexOfAny(s_hostDelims);
+                ReadOnlySpan<char> hostSpan = end < 0 ? rest : rest[..end];
+                if (hostSpan.Length > 0 && !hostSpan.Contains('@') && !hostSpan.Contains('['))
+                {
+                    if (hostSpan.StartsWith("www.", StringComparison.OrdinalIgnoreCase))
+                    {
+                        hostSpan = hostSpan[4..];
+                    }
+                    bool hasUpper = false;
+                    for (int i = 0; i < hostSpan.Length; i++)
+                    {
+                        if ((uint)(hostSpan[i] - 'A') <= ('Z' - 'A'))
+                        {
+                            hasUpper = true;
+                            break;
+                        }
+                    }
+                    return hasUpper ? hostSpan.ToString().ToLowerInvariant() : hostSpan.ToString();
+                }
+            }
+        }
+
+        string text = span.Length == url.Length ? url : span.ToString();
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
         {
             Uri.TryCreate("https://" + text, UriKind.Absolute, out uri);

@@ -1,8 +1,8 @@
 {
   "name": "awa-arc",
   "homepage": "https://awaui.com/arc",
-  "generatedAt": "2026-12-25T00:43:40.7063660Z",
-  "version": "0.3.9",
+  "generatedAt": "2026-12-25T18:21:22.8627010Z",
+  "version": "0.3.10",
   "description": "AwA.Arc machine-readable agent catalog: Native AOT-safe AwAUI/C# components, blocks, screens, mobile controls, and special AI/motion widgets.",
   "install": "dotnet add package AwAUI.Arc",
   "llms": "https://awaui.com/arc/llms.txt",
@@ -106743,11 +106743,11 @@
       "accessibility": [],
       "motion": [
         "A sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.",
-        "Faithful marketing site header matching official \u0060uiarc.dev/components/blocks/site-header\u0060: Mega, Simple, and Centered layouts, scroll-hysteresis solid background transition, spring-gliding hover pill (\u0060GLIDE 0.30s\u0060), morphing active indicator (\u0060MORPH 0.42s\u0060), spring-height mega panel (\u0060GROW 0.44s\u0060 / \u0060SHRINK 0.34s\u0060) with 70ms hover intent \u0026amp; 180ms leave grace and directional horizontal face slide (\u0060SLIDE 0.40s\u0060), featured 16:10 facade card, and responsive collapsible mobile sheet with staggered rows."
+        "Marketing site header ported from Arc\u0027s site-header block: Mega, Simple and Centered layouts, a background that turns solid with scroll hysteresis, a gliding hover pill, a morphing current indicator, a mega panel that floats over the page while its sections cross-fade in the direction you moved, and a menu sheet for narrow containers."
       ],
       "responsive": [
         "A sticky website header that turns solid on scroll, with a gliding active link, mega menu panels, and a mobile sheet.",
-        "Faithful marketing site header matching official \u0060uiarc.dev/components/blocks/site-header\u0060: Mega, Simple, and Centered layouts, scroll-hysteresis solid background transition, spring-gliding hover pill (\u0060GLIDE 0.30s\u0060), morphing active indicator (\u0060MORPH 0.42s\u0060), spring-height mega panel (\u0060GROW 0.44s\u0060 / \u0060SHRINK 0.34s\u0060) with 70ms hover intent \u0026amp; 180ms leave grace and directional horizontal face slide (\u0060SLIDE 0.40s\u0060), featured 16:10 facade card, and responsive collapsible mobile sheet with staggered rows."
+        "Marketing site header ported from Arc\u0027s site-header block: Mega, Simple and Centered layouts, a background that turns solid with scroll hysteresis, a gliding hover pill, a morphing current indicator, a mega panel that floats over the page while its sections cross-fade in the direction you moved, and a menu sheet for narrow containers."
       ],
       "performance": [],
       "aiNotes": [
@@ -106762,7 +106762,7 @@
         "footer-marquee"
       ],
       "childrenItems": [],
-      "implementationNotes": "Faithful marketing site header matching official \u0060uiarc.dev/components/blocks/site-header\u0060: Mega, Simple, and Centered layouts, scroll-hysteresis solid background transition, spring-gliding hover pill (\u0060GLIDE 0.30s\u0060), morphing active indicator (\u0060MORPH 0.42s\u0060), spring-height mega panel (\u0060GROW 0.44s\u0060 / \u0060SHRINK 0.34s\u0060) with 70ms hover intent \u0026amp; 180ms leave grace and directional horizontal face slide (\u0060SLIDE 0.40s\u0060), featured 16:10 facade card, and responsive collapsible mobile sheet with staggered rows.",
+      "implementationNotes": "Marketing site header ported from Arc\u0027s site-header block: Mega, Simple and Centered layouts, a background that turns solid with scroll hysteresis, a gliding hover pill, a morphing current indicator, a mega panel that floats over the page while its sections cross-fade in the direction you moved, and a menu sheet for narrow containers.",
       "api": [
         {
           "name": "BrandHref",
@@ -106781,12 +106781,20 @@
           "description": "Brand name beside the Arc arch mark."
         },
         {
+          "name": "CollapseBelow",
+          "type": "double",
+          "defaultValue": "760",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Width below which navigation automatically folds into the menu sheet (0 disables)."
+        },
+        {
           "name": "CompactLayout",
           "type": "bool",
           "defaultValue": "false",
           "access": "set",
           "kind": "configuration",
-          "description": "Collapses links into the mobile Menu/X accordion sheet."
+          "description": "Forces the mobile Menu/X accordion sheet regardless of container width."
         },
         {
           "name": "InitialCurrent",
@@ -106818,7 +106826,7 @@
           "defaultValue": "true",
           "access": "set",
           "kind": "configuration",
-          "description": "Controls whether the component is in the sticky state."
+          "description": "Sticks to the top of the nearest scroll container and turns solid once that container scrolls past ScrollThreshold."
         },
         {
           "name": "MotionLevel",
@@ -106859,6 +106867,14 @@
           "access": "set",
           "kind": "configuration",
           "description": "Controls the scroll threshold setting."
+        },
+        {
+          "name": "Scroller",
+          "type": "ScrollController?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Optional external scroll container to follow for the solid-on-scroll transition."
         },
         {
           "name": "SecondaryActionHref",
@@ -107245,9 +107261,7 @@
         "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
       ],
       "accessibility": [],
-      "motion": [
-        "Faithful marketing website footer matching official \u0060uiarc.dev/components/blocks/site-footer\u0060: Columns, Minimal, and Logo (with 900ms rising oversized fading brand-gradient arch mark), inline validated newsletter signup with loading and confirmation morph, status dot with halo ring, and outward-nudging external arrows."
-      ],
+      "motion": [],
       "responsive": [
         "A website footer with link columns and newsletter, a minimal layout, and a large fading Arc mark."
       ],
@@ -107264,7 +107278,7 @@
         "footer-marquee"
       ],
       "childrenItems": [],
-      "implementationNotes": "Faithful marketing website footer matching official \u0060uiarc.dev/components/blocks/site-footer\u0060: Columns, Minimal, and Logo (with 900ms rising oversized fading brand-gradient arch mark), inline validated newsletter signup with loading and confirmation morph, status dot with halo ring, and outward-nudging external arrows.",
+      "implementationNotes": "Marketing website footer ported from Arc\u0027s site-footer block: link columns beside an inline newsletter signup (Columns), two quiet rows (Minimal), or a closing arch that rises in when it scrolls into view (Logo). It adapts to the width of its container.",
       "api": [
         {
           "name": "BrandHref",
@@ -107725,9 +107739,7 @@
         "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
       ],
       "accessibility": [],
-      "motion": [
-        "Faithful call-to-action block matching official \u0060uiarc.dev/components/blocks/cta-section\u0060: Centered with overlapping portrait faces, Split with the self-completing \u0060Northwind\u0060 workspace setup card (\u0060520 \u002B i \u00D7 620ms\u0060 timeline, dashed\u2192solid\u2192green checkmark, progress line, staggered teammate avatars, and \u0060Setting up\u0060 \u2194 \u0060Ready\u0060 swap), and Banner with smooth spring height collapse dismissal (\u0060Smooth 0.40s\u0060)."
-      ],
+      "motion": [],
       "responsive": [],
       "performance": [],
       "aiNotes": [
@@ -107742,7 +107754,7 @@
         "footer-marquee"
       ],
       "childrenItems": [],
-      "implementationNotes": "Faithful call-to-action block matching official \u0060uiarc.dev/components/blocks/cta-section\u0060: Centered with overlapping portrait faces, Split with the self-completing \u0060Northwind\u0060 workspace setup card (\u0060520 \u002B i \u00D7 620ms\u0060 timeline, dashed\u2192solid\u2192green checkmark, progress line, staggered teammate avatars, and \u0060Setting up\u0060 \u2194 \u0060Ready\u0060 swap), and Banner with smooth spring height collapse dismissal (\u0060Smooth 0.40s\u0060).",
+      "implementationNotes": "Call to action ported from Arc\u0027s cta-section block: a closing card (Centered), copy beside a setup card that completes itself once it is in view (Split), and a banner that closes its gap when dismissed (Banner). It adapts to the width of its container.",
       "api": [
         {
           "name": "CompactLayout",
@@ -108097,12 +108109,8 @@
         "Do not choose this only for visual novelty when a simpler sibling primitive or block satisfies the same user intent."
       ],
       "accessibility": [],
-      "motion": [
-        "Faithful newsletter signup block matching official \u0060uiarc.dev/components/blocks/newsletter-signup\u0060: Inline and Card layouts, the \u0060\u0022Margins\u0022\u0060 3-card stacked issue deck (\u0060Y = -12d\u0060, \u0060scale = 1 - 0.045d\u0060 on \u0060Smooth 0.40s\u0060 springs) where subscribing drops Issue 149 addressed to the subscriber from \u0060Y \u002B56px\u0060 onto the front of the stack, capsule form with 360ms error shake (\u00600, -6, 5, -3, 1, 0\u0060), 4-state pill button, async failure/retry flow, reader counter increment (\u006012,480 \u2192 12,481, including you\u0060), and reset (\u0022Use a different email\u0022)."
-      ],
-      "responsive": [
-        "Faithful newsletter signup block matching official \u0060uiarc.dev/components/blocks/newsletter-signup\u0060: Inline and Card layouts, the \u0060\u0022Margins\u0022\u0060 3-card stacked issue deck (\u0060Y = -12d\u0060, \u0060scale = 1 - 0.045d\u0060 on \u0060Smooth 0.40s\u0060 springs) where subscribing drops Issue 149 addressed to the subscriber from \u0060Y \u002B56px\u0060 onto the front of the stack, capsule form with 360ms error shake (\u00600, -6, 5, -3, 1, 0\u0060), 4-state pill button, async failure/retry flow, reader counter increment (\u006012,480 \u2192 12,481, including you\u0060), and reset (\u0022Use a different email\u0022)."
-      ],
+      "motion": [],
+      "responsive": [],
       "performance": [],
       "aiNotes": [
         "Use the exact PascalCase C# component and property names shown in the API table; do not translate them into React JSX, camelCase props, HTML attributes, or npm packages.",
@@ -108116,7 +108124,7 @@
         "footer-marquee"
       ],
       "childrenItems": [],
-      "implementationNotes": "Faithful newsletter signup block matching official \u0060uiarc.dev/components/blocks/newsletter-signup\u0060: Inline and Card layouts, the \u0060\u0022Margins\u0022\u0060 3-card stacked issue deck (\u0060Y = -12d\u0060, \u0060scale = 1 - 0.045d\u0060 on \u0060Smooth 0.40s\u0060 springs) where subscribing drops Issue 149 addressed to the subscriber from \u0060Y \u002B56px\u0060 onto the front of the stack, capsule form with 360ms error shake (\u00600, -6, 5, -3, 1, 0\u0060), 4-state pill button, async failure/retry flow, reader counter increment (\u006012,480 \u2192 12,481, including you\u0060), and reset (\u0022Use a different email\u0022).",
+      "implementationNotes": "Newsletter signup ported from Arc\u0027s newsletter-signup block, as a two-column band (Inline) or a card (Card). Subscribing deals the upcoming issue, addressed to the subscriber, onto the front of the stack. An invalid or failed submission shakes the form and keeps the address.",
       "api": [
         {
           "name": "ButtonLabel",
@@ -108512,12 +108520,9 @@
       "motion": [],
       "responsive": [
         "A footer with a giant wordmark marquee that accelerates and leans with scroll, scrubs and throws under a drag, and slows to a crawl on hover.",
-        "Faithful editorial marketing footer with kinetic wordmark marquee matching official \u0060FooterMarquee\u0060: brand intro with concave 4-point star, tagline, and live headquarters local clock (\u0060Zurich \u00B7 HH:mm\u0060), 4 responsive link columns with badges and external arrows, legal \u0026amp; utility bar (Pause/Play \u002B Back to top), and a full-bleed zero-allocation DrawingSurface wordmark strip featuring cached TextLayouts, rotating concave editorial star separators (\u00600.008 rad/px\u0060), fine-pointer hover slowdown (\u00600.18\u00D7\u0060), 1:1 horizontal pointer drag \u0026amp; momentum fling (\u0060\u03C4=0.55s\u0060, up to \u00603600 px/s\u0060), wheel scroll boost (\u0060k=180, c=26\u0060), and velocity-coupled dynamic horizontal skew (\u0060k=220, c=26\u0060, \u00B112\u00B0)."
+        "Marketing footer that closes with a moving wordmark: brand intro with a local clock, link columns, a legal row, and a strip that cruises, slows under the pointer, follows drags and flings, speeds up with the page scroll, and leans with its velocity."
       ],
-      "performance": [
-        "Faithful editorial marketing footer with kinetic wordmark marquee matching official \u0060FooterMarquee\u0060: brand intro with concave 4-point star, tagline, and live headquarters local clock (\u0060Zurich \u00B7 HH:mm\u0060), 4 responsive link columns with badges and external arrows, legal \u0026amp; utility bar (Pause/Play \u002B Back to top), and a full-bleed zero-allocation DrawingSurface wordmark strip featuring cached TextLayouts, rotating concave editorial star separators (\u00600.008 rad/px\u0060), fine-pointer hover slowdown (\u00600.18\u00D7\u0060), 1:1 horizontal pointer drag \u0026amp; momentum fling (\u0060\u03C4=0.55s\u0060, up to \u00603600 px/s\u0060), wheel scroll boost (\u0060k=180, c=26\u0060), and velocity-coupled dynamic horizontal skew (\u0060k=220, c=26\u0060, \u00B112\u00B0).",
-        "Below Full, renders one centered upright wordmark with zero idle timers."
-      ],
+      "performance": [],
       "aiNotes": [
         "Use the exact PascalCase C# component and property names shown in the API table; do not translate them into React JSX, camelCase props, HTML attributes, or npm packages.",
         "Register Arc styles before mounting UI and compose with AwAUI Node, State\u003CT\u003E, callbacks, and semantic Arc tokens.",
@@ -108530,7 +108535,7 @@
         "newsletter-signup"
       ],
       "childrenItems": [],
-      "implementationNotes": "Faithful editorial marketing footer with kinetic wordmark marquee matching official \u0060FooterMarquee\u0060: brand intro with concave 4-point star, tagline, and live headquarters local clock (\u0060Zurich \u00B7 HH:mm\u0060), 4 responsive link columns with badges and external arrows, legal \u0026amp; utility bar (Pause/Play \u002B Back to top), and a full-bleed zero-allocation DrawingSurface wordmark strip featuring cached TextLayouts, rotating concave editorial star separators (\u00600.008 rad/px\u0060), fine-pointer hover slowdown (\u00600.18\u00D7\u0060), 1:1 horizontal pointer drag \u0026amp; momentum fling (\u0060\u03C4=0.55s\u0060, up to \u00603600 px/s\u0060), wheel scroll boost (\u0060k=180, c=26\u0060), and velocity-coupled dynamic horizontal skew (\u0060k=220, c=26\u0060, \u00B112\u00B0). Below Full, renders one centered upright wordmark with zero idle timers.",
+      "implementationNotes": "Marketing footer that closes with a moving wordmark: brand intro with a local clock, link columns, a legal row, and a strip that cruises, slows under the pointer, follows drags and flings, speeds up with the page scroll, and leans with its velocity. Below Full the strip is one still wordmark.",
       "api": [
         {
           "name": "BaseSpeed",

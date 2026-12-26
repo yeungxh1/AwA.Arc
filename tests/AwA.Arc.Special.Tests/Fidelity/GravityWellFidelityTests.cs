@@ -260,13 +260,12 @@ public sealed class GravityWellFidelityTests
         var tilesMid = host.FindAllBySlot("arc-gravity-well-tile");
         Assert.Same(tilesBefore[17], tilesMid[17]);
 
-        string? tf = tilesMid[17].GetStyleOverride("transform");
-        string? op = tilesMid[17].GetStyleOverride("opacity");
+        Assert.True(tilesMid[17].HasVisualOverride, "Expected visual override on tile 17");
+        Assert.Null(tilesMid[17].GetStyleOverride("transform"));
+        Assert.Null(tilesMid[17].GetStyleOverride("opacity"));
+        Assert.True(tilesMid[17].VisualOverride.ScaleX < 0.85f, $"Expected shrunken tile 17, got scale={tilesMid[17].VisualOverride.ScaleX}");
+        Assert.True(tilesMid[17].VisualOverride.Opacity < 0.80f, $"Expected dimmed tile 17, got opacity={tilesMid[17].VisualOverride.Opacity}");
         string? z = tilesMid[17].GetStyleOverride("z-index");
-        Assert.NotNull(tf);
-        Assert.Contains("scale(", tf, StringComparison.Ordinal);
-        Assert.NotNull(op);
-        Assert.True(double.Parse(op!, CultureInfo.InvariantCulture) < 0.80, $"Expected dimmed tile 17, got opacity={op}");
         Assert.NotNull(z);
         Assert.True(int.Parse(z!, CultureInfo.InvariantCulture) < 10, $"Expected sunken tile 17 z-index < 10, got z={z}");
 
@@ -356,6 +355,7 @@ public sealed class GravityWellFidelityTests
             host.ClickAt(tile.BoundingRect.Center);
             host.AdvanceClock(16);
 
+            Assert.False(tile.HasVisualOverride);
             Assert.Null(tile.GetStyleOverride("transform"));
             string? ringOp = ring.GetStyleOverride("opacity");
             Assert.NotNull(ringOp);
@@ -382,6 +382,7 @@ public sealed class GravityWellFidelityTests
             host.AdvanceClock(16);
 
             Assert.Equal(1, count);
+            Assert.False(tile.HasVisualOverride);
             Assert.Null(tile.GetStyleOverride("transform"));
             Assert.True(ring.GetStyleOverride("opacity") is null or "0");
             Assert.Empty(host.Diagnostics);

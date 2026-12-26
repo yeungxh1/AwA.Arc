@@ -11,7 +11,7 @@ summary: "A website footer with link columns and newsletter, a minimal layout, a
 
 - **A product website with release notes signup**: `SiteFooterVariant.Columns` pairs your brand mark, tagline, and an inline validated email signup beside three navigation columns and a legal/status bar.
 - **A documentation or help center footer**: `SiteFooterVariant.Minimal` condenses navigation into one quiet row of links above a compact copyright, tagline, status, and social row.
-- **A flagship landing page ending with the brand**: `SiteFooterVariant.Logo` omits the newsletter form and finishes with an oversized, vertically fading Arc arch mark rendered on a `DrawingSurface` that rises smoothly into view.
+- **A flagship landing page ending with the brand**: `SiteFooterVariant.Logo` omits the newsletter form and finishes with an oversized, bottom-cropped (`64/30`), vertically fading Arc arch mark rendered on a `DrawingSurface` that rises smoothly when scrolled into view.
 
 ## When not to use
 
@@ -82,7 +82,7 @@ Attach `SubscribeAsync` to connect the inline newsletter form to your API. Throw
 
 ### Narrow container
 
-Set `CompactLayout = true` to stack the brand intro above a two-column link grid, expand the newsletter pill to full width, and stack the copyright, legal, status, and social bar vertically.
+Container queries adapt the layout automatically below `760 px` and `520 px`, or set `CompactLayout = true` to force narrow stacking: the brand intro stacks above a two-column link grid, the newsletter pill expands to full width, and the copyright, legal, status, and social bar stacks vertically.
 
 <Demo name="Narrow container" />
 
@@ -94,7 +94,7 @@ Set `CompactLayout = true` to stack the brand intro above a two-column link grid
 | --- | --- |
 | `Columns` | Brand intro (`ArcMarkSvg` + `BrandName` + `Tagline` + inline newsletter), 3-column link grid, and bottom legal/status/social bar. |
 | `Minimal` | Compact two-row bar: brand + single flat link row (`Links`, or auto-picked links from `Columns` and `LegalLinks`), followed by copyright + tagline + status + social links. |
-| `Logo` | Same top grid and legal bar as `Columns` (without the newsletter form), closing with an oversized `270 px`-tall fading Arc arch mark. |
+| `Logo` | Same top grid and legal bar as `Columns` (without the newsletter form), closing with an oversized `64/30` bottom-cropped fading Arc arch mark. |
 
 ### Navigation events (`OnNavigate`)
 
@@ -122,14 +122,14 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- **Logo arch reveal**: In `SiteFooterVariant.Logo`, the `DrawingSurface` arch animates over `900 ms` using `SiteMotion.EaseEnter`, fading opacity from `0` to `1` while rising `40 px` into place (`SiteArtwork.PaintFooterLogoArch`).
+- **Logo arch reveal**: In `SiteFooterVariant.Logo`, once at least `30%` of the arch enters view, it animates on compositor slots over `900 ms` using `SiteEase.Enter`, fading opacity from `0` to `1` while rising `40 px` into place.
 - **CSS transitions**: Link colors, button backgrounds, and input border tones transition smoothly on hover, focus, and validation states.
 - **Reduced / Off motion**: When `MotionLevel` or `ArcThemeManager.MotionLevel` is below `Full`, the `Logo` arch paints immediately at full opacity and resting offset with no frame loop.
 
 ## Accessibility and keyboard
 
 - **Native interactive buttons**: Brand button, column/legal/social links, status badge, and newsletter submit all render as `<button type="button">` elements so keyboard activation works consistently.
-- **Input semantics**: The inline email `Input` uses `InputType = "email"` and disables editing while `Sending` or `Done`.
+- **Input semantics**: The inline email `Input` uses `InputType = "email"`, submits on `Enter`, and sets `ReadOnly = true` while `Sending` or `Done`.
 - **Landmark extensibility**: Forward `role="contentinfo"` or a custom `aria-label` via `Rest` if your page layout wraps multiple footer regions.
 
 ### Keyboard interaction

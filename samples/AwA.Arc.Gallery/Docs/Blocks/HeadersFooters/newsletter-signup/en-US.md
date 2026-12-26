@@ -78,7 +78,7 @@ Set `IsPublicationVisible = false` and `IsReadersVisible = false` to hide the is
 
 ### Narrow container
 
-With `CompactLayout = true`, the `Inline` two-column grid collapses into a vertical stack, the capsule form splits into a full-width `52 px` input above a `48 px` submit button, and story reading times hide on the issue cards.
+Container queries automatically collapse the `Inline` two-column grid into a single column below `860 px` and tighten horizontal padding below `560 px`; setting `CompactLayout = true` also splits the capsule form into a full-width `52 px` input above a `48 px` submit button and hides story reading times on the issue cards.
 
 <Demo name="Narrow container" />
 
@@ -89,7 +89,7 @@ With `CompactLayout = true`, the `Inline` two-column grid collapses into a verti
 | Phase | Form behavior |
 | --- | --- |
 | `Idle` | Editable email `Input`, `"Subscribe"` pill button (switches to `"Try again"` after a failed `SubscribeAsync` attempt), and `PrivacyNote` + optional privacy link. |
-| `Sending` | Input becomes `Disabled`, button displays `"Subscribing…"`, and duplicate submissions are ignored. |
+| `Sending` | Input becomes `ReadOnly`, button enters its `IsLoading` spinner state, and duplicate submissions are ignored. |
 | `Done` | Pill button turns green (`"Subscribed"` with checkmark), message line swaps to `"Check your inbox to confirm."` with `"Use a different email"` (`Reset()`), the upcoming issue drops onto depth `0` addressed `To {email}`, and `ReaderCount` increments (`"12,481 readers, including you"`). |
 
 ### Validation and async submission
@@ -120,7 +120,7 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Accessibility and keyboard
 
-- **Disabled state during submit**: The `Input` sets `Disabled = true` while `Phase` is `Sending` or `Done` to prevent accidental edits during async network requests.
+- **Read-only state during submit**: The `Input` sets `ReadOnly = true` while `Phase` is `Sending` or `Done` to prevent accidental edits during async network requests, and submits directly when pressing `Enter`.
 - **Native form controls**: Uses Arc's `Input` (`InputType = "email"`) and native `<button type="button">` elements for submit, `"Use a different email"` reset, and the privacy link.
 - **Clear error & confirmation feedback**: Validation errors render in `--arc-danger` directly beneath the capsule; confirmation renders alongside an inline reset button.
 
@@ -187,7 +187,7 @@ Methods on `NewsletterSignup`: `Submit()`, `Submit(string email)`, `Reset()`.
 | Member | Value | Description |
 | --- | --- | --- |
 | `Idle` | `0` | Waiting for input or ready to retry after a validation or server failure. |
-| `Sending` | `1` | Submission in progress; input is disabled and the button shows `"Subscribing…"`. |
+| `Sending` | `1` | Submission in progress; input is read-only and the button shows its loading spinner. |
 | `Done` | `2` | Subscription confirmed; upcoming issue is placed in front and reader count increments. |
 
 ### `NewsletterPublication` (record)

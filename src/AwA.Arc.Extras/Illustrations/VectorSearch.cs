@@ -144,6 +144,19 @@ public sealed partial class VectorSearch : Illustration
     private const float PanelX = 616f;
     private const float PanelW = 300f;
 
+    private static readonly Stroke s_gridStroke = new(0.85f);
+    private static readonly Stroke s_stemDashedStroke = new(1.1f, StrokeCap.Round, StrokeJoin.Round, 4f, [3f, 3f]);
+    private static readonly string[] s_smallInts = BuildSmallInts(128);
+
+    private static string[] BuildSmallInts(int count)
+    {
+        var arr = new string[count];
+        for (int i = 0; i < count; i++) arr[i] = i.ToString(CultureInfo.InvariantCulture);
+        return arr;
+    }
+
+    private static string IntStr(int v) => (uint)v < (uint)s_smallInts.Length ? s_smallInts[v] : v.ToString(CultureInfo.InvariantCulture);
+
     private int _topK = 3;
     private int _dimensions = 1536;
     private bool _controls = true;
@@ -157,16 +170,36 @@ public sealed partial class VectorSearch : Illustration
     private (float U, float V)[] _docPlanePts = [];
     private int[] _docTopics = [];
     private string[] _topicNames = [];
+    private (Point Center, float Rx, float Ry)[] _topicClusters = [];
     private (int A, int B)[] _graphEdges = [];
     private int[] _hopPath = [];
 
     private string _activeQuery = DefaultQueries[0];
     private int _queryCursor;
     private IReadOnlyList<VectorSearchResult> _results = Array.Empty<VectorSearchResult>();
+    private int[] _resultDocIndices = [];
+    private string[] _resultScoreStrings = [];
+    private float _maxMatchRadius = 52f;
     private Point _queryScreenPt;
     private readonly double[] _queryBars = new double[16];
     private readonly double[] _docBarsScratch = new double[16];
     private double[][] _docBars = [];
+
+    // Cached readout strings & caption step
+    private int _lastCaptionStep = -1;
+    private int _lastCaptionTopK = -1;
+    private VectorSearchLabels? _lastCaptionLabels;
+    private int _cachedEmbCount = -1;
+    private int _cachedEmbTotal = -1;
+    private string _cachedEmbStr = "";
+    private int _cachedDimsVal = -1;
+    private string _cachedDimsStr = "";
+    private string? _cachedRankCaptionStr;
+    private int _cachedRankCaptionK = -1;
+    private VectorSearchLabels? _cachedRankCaptionLabels;
+    private string? _cachedTypedQuerySrc;
+    private int _cachedTypedQueryLen = -1;
+    private string _cachedTypedQueryStr = "";
 
     // Simulation clock & interaction
     private double _cycleTime;
@@ -194,6 +227,10 @@ public sealed partial class VectorSearch : Illustration
         {
             if (!string.IsNullOrWhiteSpace(value))
             {
+                if (string.Equals(_singleQuery, value, StringComparison.Ordinal) && string.Equals(_activeQuery, value, StringComparison.Ordinal))
+                {
+                    return;
+                }
                 _singleQuery = value;
                 _activeQuery = value!;
                 RecomputeQueryData(_activeQuery);
@@ -317,11 +354,23 @@ public sealed partial class VectorSearch : Illustration
             PlaneCenter.X + (u - v) * (PlaneHalfW * 0.46f),
             PlaneCenter.Y + (u + v) * (PlaneHalfH * 0.46f) - zHeight);
 
+    private static bool DocumentsEqual(IReadOnlyList<VectorSearchDocument> a, IReadOnlyList<VectorSearchDocument>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (b is null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!EqualityComparer<VectorSearchDocument>.Default.Equals(a[i], b[i])) return false;
+        }
+        return true;
+    }
+
     private void EnsureIndexed()
     {
         var docs = EffectiveDocuments;
-        if (_index is not null && ReferenceEquals(docs, _lastDocsRef) && docs.Count == _lastDocsCount)
+        if (_index is not null && docs.Count == _lastDocsCount && DocumentsEqual(docs, _lastDocsRef))
         {
+            _lastDocsRef = docs;
             return;
         }
 
@@ -383,6 +432,33 @@ public sealed partial class VectorSearch : Illustration
             _docScreenPts[i] = ProjectIso(u, v);
             _docBars[i] = new double[16];
             VectorSearchIndex.Project16(_index.Vectors[i], _docBars[i]);
+        }
+
+        // Precompute topic cluster ellipses once per corpus
+        _topicClusters = new (Point, float, float)[_topicNames.Length];
+        for (int t = 0; t < _topicNames.Length; t++)
+        {
+            float sumX = 0f, sumY = 0f;
+            int count = 0;
+            for (int i = 0; i < _docScreenPts.Length; i++)
+            {
+                if (_docTopics[i] == t)
+                {
+                    sumX += _docScreenPts[i].X;
+                    sumY += _docScreenPts[i].Y;
+                    count++;
+                }
+            }
+            if (count == 0) continue;
+            Point center = new(sumX / count, sumY / count);
+            float maxDx = 42f, maxDy = 28f;
+            for (int i = 0; i < _docScreenPts.Length; i++)
+            {
+                if (_docTopics[i] != t) continue;
+                maxDx = MathF.Max(maxDx, MathF.Abs(_docScreenPts[i].X - center.X) + 26f);
+                maxDy = MathF.Max(maxDy, MathF.Abs(_docScreenPts[i].Y - center.Y) + 18f);
+            }
+            _topicClusters[t] = (center, maxDx, maxDy);
         }
 
         // Build k-NN index graph (each doc links to 2-3 nearest neighbors + inter-cluster bridges)
@@ -515,10 +591,24 @@ public sealed partial class VectorSearch : Illustration
             displayResults.Add(new VectorSearchResult(hit.Document, Math.Round(calibrated, 2), i + 1));
         }
         _results = displayResults;
+        _resultDocIndices = new int[displayResults.Count];
+        _resultScoreStrings = new string[displayResults.Count];
+        float maxMatchRadius = 52f;
+        for (int i = 0; i < displayResults.Count; i++)
+        {
+            int idx = IndexOfDocument(displayResults[i].Document);
+            _resultDocIndices[i] = idx;
+            _resultScoreStrings[i] = displayResults[i].Score.ToString("0.00", CultureInfo.InvariantCulture);
+            if (idx >= 0)
+            {
+                float d = IllustrationArcDrawing.Hypot(_docScreenPts[idx].X - _queryScreenPt.X, (_docScreenPts[idx].Y - _queryScreenPt.Y) * 1.75f);
+                if (d + 10f > maxMatchRadius) maxMatchRadius = d + 10f;
+            }
+        }
+        _maxMatchRadius = maxMatchRadius;
 
         // Find farthest document from query as graph entry point & shortest path to top match
-        int targetDoc = displayResults.Count > 0 ? IndexOfDocument(displayResults[0].Document) : 0;
-        if (targetDoc < 0) targetDoc = 0;
+        int targetDoc = _resultDocIndices.Length > 0 && _resultDocIndices[0] >= 0 ? _resultDocIndices[0] : 0;
 
         int startDoc = 0;
         float maxDist = -1f;
@@ -686,15 +776,37 @@ public sealed partial class VectorSearch : Illustration
         SetOfficialPhase((float)(_cycleTime / CycleDuration));
     }
 
+    private string GetRankCaption(VectorSearchLabels labels)
+    {
+        if (_cachedRankCaptionStr is not null && _cachedRankCaptionK == _topK && ReferenceEquals(labels, _cachedRankCaptionLabels))
+        {
+            return _cachedRankCaptionStr;
+        }
+        _cachedRankCaptionK = _topK;
+        _cachedRankCaptionLabels = labels;
+        _cachedRankCaptionStr = labels.RankCaption(_topK);
+        return _cachedRankCaptionStr;
+    }
+
     private void SetStepWithCaption(int stage)
     {
         var labels = EffectiveLabels;
+        if (stage == _lastCaptionStep
+            && stage == Step
+            && _topK == _lastCaptionTopK
+            && ReferenceEquals(labels, _lastCaptionLabels))
+        {
+            return;
+        }
+        _lastCaptionStep = stage;
+        _lastCaptionTopK = _topK;
+        _lastCaptionLabels = labels;
         string cap = stage switch
         {
             0 => labels.EmbedCaption,
             1 => labels.IndexCaption,
             2 => labels.QueryCaption,
-            _ => labels.RankCaption(_topK),
+            _ => GetRankCaption(labels),
         };
         SetOfficialStep(stage, cap);
     }
@@ -915,18 +1027,8 @@ public sealed partial class VectorSearch : Illustration
         float ringRaw = t < ringStartT ? 0f : IllustrationArcDrawing.Clamp01((float)((t - ringStartT) / 1.45));
         float ringEased = IllustrationArcDrawing.EaseOutCubic(ringRaw);
 
-        // Compute max radius needed to enclose Top-K matches
-        float maxMatchRadius = 52f;
-        for (int r = 0; r < _results.Count; r++)
-        {
-            int idx = IndexOfDocument(_results[r].Document);
-            if (idx >= 0)
-            {
-                float d = IllustrationArcDrawing.Hypot(_docScreenPts[idx].X - _queryScreenPt.X, (_docScreenPts[idx].Y - _queryScreenPt.Y) * 1.75f);
-                if (d + 10f > maxMatchRadius) maxMatchRadius = d + 10f;
-            }
-        }
-        float currentRingRx = ringEased * maxMatchRadius;
+        // Compute max radius needed to enclose Top-K matches (cached in RecomputeQueryData)
+        float currentRingRx = ringEased * _maxMatchRadius;
         float currentRingRy = currentRingRx * 0.56f;
 
         // ---- 3. Draw Tilted 2.5D Isometric Embedding Plane ----
@@ -941,7 +1043,7 @@ public sealed partial class VectorSearch : Illustration
         // ---- 5. Index Graph Links ----
         if (visibleLinks > 0)
         {
-            var edgeStroke = new Stroke(1.05f, StrokeCap.Round, StrokeJoin.Round);
+            var edgeStroke = IllustrationArcDrawing.GetRoundStroke(1.05f);
             Color edgeCol = IllustrationArcDrawing.ScaleAlpha(strongLine, 0.72f);
             for (int i = 0; i < visibleLinks && i < _graphEdges.Length; i++)
             {
@@ -953,7 +1055,8 @@ public sealed partial class VectorSearch : Illustration
         // ---- 6. Shortest-Path Hop Trail & Arcing Search Signal ----
         if (t >= Stage2End && _hopPath.Length >= 2)
         {
-            var hopStroke = new Stroke(1.85f, StrokeCap.Round, StrokeJoin.Round);
+            var hopStroke = IllustrationArcDrawing.GetRoundStroke(1.85f);
+            var visitedRingStroke = IllustrationArcDrawing.GetPlainStroke(1.25f);
             // Dashed entry ring around starting node
             Point startPt = _docScreenPts[_hopPath[0]];
             IllustrationArcDrawing.DrawEllipseOutline(dc, startPt, 7.5f, 5.2f, fg, 1.15f, dashed: true, dashLen: 2.5f, gapLen: 2.5f);
@@ -965,7 +1068,7 @@ public sealed partial class VectorSearch : Illustration
                 Point pA = _docScreenPts[_hopPath[h]];
                 Point pB = _docScreenPts[_hopPath[h + 1]];
                 dc.DrawLine(pA, pB, fg, hopStroke);
-                dc.StrokeCircle(pB, 6.2f, fg, new Stroke(1.25f));
+                dc.StrokeCircle(pB, 6.2f, fg, visitedRingStroke);
             }
 
             // Active arcing hop segment
@@ -977,18 +1080,18 @@ public sealed partial class VectorSearch : Illustration
                 Point mid = new((pA.X + pB.X) * 0.5f, (pA.Y + pB.Y) * 0.5f - 18f);
                 Point sigPt = EvalQuad(pA, mid, pB, IllustrationArcDrawing.EaseInOutQuad(segF));
 
-                // Draw partial hop arc up to signal
-                var pb = new PathBuilder();
-                pb.MoveTo(pA);
-                int steps = 10;
+                // Draw partial hop arc up to signal (zero-alloc polyline)
+                const int steps = 10;
+                Span<Point> arcPts = stackalloc Point[steps + 1];
+                arcPts[0] = pA;
                 for (int s = 1; s <= steps; s++)
                 {
                     float u = IllustrationArcDrawing.EaseInOutQuad(segF * (s / (float)steps));
-                    pb.LineTo(EvalQuad(pA, mid, pB, u));
+                    arcPts[s] = EvalQuad(pA, mid, pB, u);
                 }
-                dc.StrokePath(pb.ToPath(), fg, hopStroke);
+                dc.DrawPolyline(arcPts, new Paint(fg), hopStroke);
                 dc.FillCircle(sigPt, 5.5f, surface);
-                dc.StrokeCircle(sigPt, 5.5f, fg, new Stroke(1.8f));
+                dc.StrokeCircle(sigPt, 5.5f, fg, IllustrationArcDrawing.GetPlainStroke(1.8f));
                 dc.FillCircle(sigPt, 2.5f, fg);
             }
             else
@@ -1008,20 +1111,24 @@ public sealed partial class VectorSearch : Illustration
                 dashed: true, dashLen: 3.5f, gapLen: 3.5f,
                 fillColor: IllustrationArcDrawing.ScaleAlpha(fg, 0.03f));
 
-            for (int r = 0; r < _results.Count; r++)
+            var matchLineStroke = IllustrationArcDrawing.GetRoundStroke(1.65f);
+            for (int r = 0; r < _resultDocIndices.Length; r++)
             {
-                int idx = IndexOfDocument(_results[r].Document);
+                int idx = _resultDocIndices[r];
                 if (idx < 0) continue;
                 float reqRadius = IllustrationArcDrawing.Hypot(_docScreenPts[idx].X - _queryScreenPt.X, (_docScreenPts[idx].Y - _queryScreenPt.Y) * 1.75f);
                 if (currentRingRx >= reqRadius - 2f || ringRaw >= 0.98f)
                 {
                     revealedMatches++;
-                    dc.DrawLine(_queryScreenPt, _docScreenPts[idx], fg, new Stroke(1.65f, StrokeCap.Round, StrokeJoin.Round));
+                    dc.DrawLine(_queryScreenPt, _docScreenPts[idx], fg, matchLineStroke);
                 }
             }
         }
 
         // ---- 8. Falling Document Pages & Folded Topic Points ----
+        var strokePlain1 = IllustrationArcDrawing.GetPlainStroke(1f);
+        var strokePlain1_1 = IllustrationArcDrawing.GetPlainStroke(1.1f);
+        var strokePlain1_65 = IllustrationArcDrawing.GetPlainStroke(1.65f);
         for (int i = 0; i < n; i++)
         {
             double dropStart = (i / (double)Math.Max(1, n)) * 3.45;
@@ -1044,10 +1151,10 @@ public sealed partial class VectorSearch : Illustration
 
                 var pageRect = new Rect(pagePos.X - 5.5f, pagePos.Y - 7f, 11f, 14f);
                 dc.FillRoundRect(new RoundRect(pageRect, 2f), surface);
-                dc.StrokeRoundRect(new RoundRect(pageRect, 2f), strongLine, new Stroke(1f));
-                dc.DrawLine(new Point(pageRect.X + 2.5f, pageRect.Y + 4f), new Point(pageRect.Right - 2.5f, pageRect.Y + 4f), tCol, new Stroke(1.1f));
-                dc.DrawLine(new Point(pageRect.X + 2.5f, pageRect.Y + 7f), new Point(pageRect.Right - 2.5f, pageRect.Y + 7f), muted, new Stroke(1f));
-                dc.DrawLine(new Point(pageRect.X + 2.5f, pageRect.Y + 10f), new Point(pageRect.Right - 4f, pageRect.Y + 10f), muted, new Stroke(1f));
+                dc.StrokeRoundRect(new RoundRect(pageRect, 2f), strongLine, strokePlain1);
+                dc.DrawLine(new Point(pageRect.X + 2.5f, pageRect.Y + 4f), new Point(pageRect.Right - 2.5f, pageRect.Y + 4f), tCol, strokePlain1_1);
+                dc.DrawLine(new Point(pageRect.X + 2.5f, pageRect.Y + 7f), new Point(pageRect.Right - 2.5f, pageRect.Y + 7f), muted, strokePlain1);
+                dc.DrawLine(new Point(pageRect.X + 2.5f, pageRect.Y + 10f), new Point(pageRect.Right - 4f, pageRect.Y + 10f), muted, strokePlain1);
                 continue;
             }
 
@@ -1067,7 +1174,7 @@ public sealed partial class VectorSearch : Illustration
             if (isMatched || isHov)
             {
                 dc.FillCircle(pt, 7.2f, surface);
-                dc.StrokeCircle(pt, 7.2f, fg, new Stroke(1.65f));
+                dc.StrokeCircle(pt, 7.2f, fg, strokePlain1_65);
             }
             else
             {
@@ -1079,15 +1186,14 @@ public sealed partial class VectorSearch : Illustration
         // ---- 9. Query Stem + Query Chip + Floating Similarity Score Chips ----
         if (stemDropFrac > 0.01f)
         {
-            float stemHeight = t < Stage2End ? IllustrationArcDrawing.Lerp(56f, 0f, IllustrationArcDrawing.EaseOutCubic(Math.Clamp((stemDropFrac - 0.55f) / 0.45f, 0f, 1f))) : 0f;
             if (t >= Stage1End + 1.5 && t < Stage2End)
             {
                 // Hovering above plane on dashed vertical stem during Query stage
                 float hoverH = IllustrationArcDrawing.Lerp(58f, 36f, IllustrationArcDrawing.EaseOutCubic(stemDropFrac));
                 Point floatingPt = new(_queryScreenPt.X, _queryScreenPt.Y - hoverH);
-                dc.DrawLine(_queryScreenPt, floatingPt, fg, new Stroke(1.1f, StrokeCap.Round, StrokeJoin.Round, 4f, [3f, 3f]));
+                dc.DrawLine(_queryScreenPt, floatingPt, fg, s_stemDashedStroke);
                 dc.FillCircle(floatingPt, 7.5f, surface);
-                dc.StrokeCircle(floatingPt, 7.5f, fg, new Stroke(1.5f));
+                dc.StrokeCircle(floatingPt, 7.5f, fg, IllustrationArcDrawing.GetPlainStroke(1.5f));
                 dc.FillCircle(floatingPt, 4.5f, fg);
                 IllustrationArcDrawing.DrawStatusPill(
                     dc, pal, textEngine,
@@ -1098,7 +1204,7 @@ public sealed partial class VectorSearch : Illustration
             {
                 // Lowered onto the plane
                 dc.FillCircle(_queryScreenPt, 7.8f, surface);
-                dc.StrokeCircle(_queryScreenPt, 7.8f, fg, new Stroke(1.6f));
+                dc.StrokeCircle(_queryScreenPt, 7.8f, fg, IllustrationArcDrawing.GetPlainStroke(1.6f));
                 dc.FillCircle(_queryScreenPt, 4.8f, fg);
             }
         }
@@ -1106,10 +1212,9 @@ public sealed partial class VectorSearch : Illustration
         // Floating similarity score pills beside each revealed match (offset away from query!)
         if (revealedMatches > 0)
         {
-            for (int r = 0; r < revealedMatches && r < _results.Count; r++)
+            for (int r = 0; r < revealedMatches && r < _resultDocIndices.Length; r++)
             {
-                var res = _results[r];
-                int idx = IndexOfDocument(res.Document);
+                int idx = _resultDocIndices[r];
                 if (idx < 0) continue;
                 Point mp = _docScreenPts[idx];
                 float dx = mp.X - _queryScreenPt.X;
@@ -1118,7 +1223,7 @@ public sealed partial class VectorSearch : Illustration
                 Point chipCenter = new(mp.X + (dx / len) * 32f, mp.Y + (dy / len) * 24f + (r == 0 ? 12f : -8f));
                 IllustrationArcDrawing.DrawStatusPill(
                     dc, pal, textEngine, chipCenter,
-                    res.Score.ToString("0.00", CultureInfo.InvariantCulture),
+                    _resultScoreStrings[r],
                     fg, false, surface, line, fg, fontSize: 11.5f, showDot: false);
             }
         }
@@ -1145,9 +1250,9 @@ public sealed partial class VectorSearch : Illustration
 
     private bool IsRevealedMatch(int docIndex, int revealedMatches)
     {
-        for (int r = 0; r < revealedMatches && r < _results.Count; r++)
+        for (int r = 0; r < revealedMatches && r < _resultDocIndices.Length; r++)
         {
-            if (IndexOfDocument(_results[r].Document) == docIndex) return true;
+            if (_resultDocIndices[r] == docIndex) return true;
         }
         return false;
     }
@@ -1171,22 +1276,20 @@ public sealed partial class VectorSearch : Illustration
 
         IllustrationArcDrawing.DrawIsoSlab(dc, top, right, bottom, left, PlaneThickness, topFill, leftFill, rightFill, line, 1f);
 
-        // 8x8 isometric grid on top surface
-        const int grid = 8;
+        // 8x8 isometric grid on top surface (zero-alloc DrawLine with cached stroke)
         Color gridColor = IllustrationArcDrawing.ScaleAlpha(line, pal.IsDark ? 0.45f : 0.65f);
-        var gridStroke = new Stroke(0.85f);
+        const int grid = 8;
         for (int i = 1; i < grid; i++)
         {
             float f = i / (float)grid;
-            // Line parallel to top-right edge
-            Point a1 = new(IllustrationArcDrawing.Lerp(top.X, left.X, f), IllustrationArcDrawing.Lerp(top.Y, left.Y, f));
-            Point b1 = new(IllustrationArcDrawing.Lerp(right.X, bottom.X, f), IllustrationArcDrawing.Lerp(right.Y, bottom.Y, f));
-            dc.DrawLine(a1, b1, gridColor, gridStroke);
-
-            // Line parallel to top-left edge
-            Point a2 = new(IllustrationArcDrawing.Lerp(top.X, right.X, f), IllustrationArcDrawing.Lerp(top.Y, right.Y, f));
-            Point b2 = new(IllustrationArcDrawing.Lerp(left.X, bottom.X, f), IllustrationArcDrawing.Lerp(left.Y, bottom.Y, f));
-            dc.DrawLine(a2, b2, gridColor, gridStroke);
+            dc.DrawLine(
+                new Point(IllustrationArcDrawing.Lerp(top.X, left.X, f), IllustrationArcDrawing.Lerp(top.Y, left.Y, f)),
+                new Point(IllustrationArcDrawing.Lerp(right.X, bottom.X, f), IllustrationArcDrawing.Lerp(right.Y, bottom.Y, f)),
+                gridColor, s_gridStroke);
+            dc.DrawLine(
+                new Point(IllustrationArcDrawing.Lerp(top.X, right.X, f), IllustrationArcDrawing.Lerp(top.Y, right.Y, f)),
+                new Point(IllustrationArcDrawing.Lerp(left.X, bottom.X, f), IllustrationArcDrawing.Lerp(left.Y, bottom.Y, f)),
+                gridColor, s_gridStroke);
         }
     }
 
@@ -1200,29 +1303,10 @@ public sealed partial class VectorSearch : Illustration
         Color fg,
         float alpha)
     {
-        for (int t = 0; t < _topicNames.Length; t++)
+        for (int t = 0; t < _topicClusters.Length; t++)
         {
-            float sumX = 0f, sumY = 0f;
-            int count = 0;
-            for (int i = 0; i < _docScreenPts.Length; i++)
-            {
-                if (_docTopics[i] == t)
-                {
-                    sumX += _docScreenPts[i].X;
-                    sumY += _docScreenPts[i].Y;
-                    count++;
-                }
-            }
-            if (count == 0) continue;
-
-            Point center = new(sumX / count, sumY / count);
-            float maxDx = 42f, maxDy = 28f;
-            for (int i = 0; i < _docScreenPts.Length; i++)
-            {
-                if (_docTopics[i] != t) continue;
-                maxDx = MathF.Max(maxDx, MathF.Abs(_docScreenPts[i].X - center.X) + 26f);
-                maxDy = MathF.Max(maxDy, MathF.Abs(_docScreenPts[i].Y - center.Y) + 18f);
-            }
+            var (center, maxDx, maxDy) = _topicClusters[t];
+            if (maxDx <= 0f) continue;
 
             Color col = TopicColor(t, tokens);
             IllustrationArcDrawing.DrawEllipseOutline(
@@ -1271,7 +1355,7 @@ public sealed partial class VectorSearch : Illustration
             0 => labels.EmbedCaption,
             1 => labels.IndexCaption,
             2 => labels.QueryCaption,
-            _ => labels.RankCaption(_topK),
+            _ => GetRankCaption(labels),
         };
         var capL = pal.GetTextSized(textEngine, narrative, 13.5f, FontWeight.Normal, maxWidth: PanelW, maxLines: 2);
         if (capL is not null)
@@ -1281,23 +1365,34 @@ public sealed partial class VectorSearch : Illustration
         y += 56f;
 
         // 2. 3-column metrics strip: Embedded | Links | Hops
-        dc.DrawLine(new Point(PanelX, y), new Point(PanelX + PanelW, y), line, new Stroke(1f));
+        var lineStroke1 = IllustrationArcDrawing.GetPlainStroke(1f);
+        dc.DrawLine(new Point(PanelX, y), new Point(PanelX + PanelW, y), line, lineStroke1);
         float colW = PanelW / 3f;
         float metricsH = 62f;
-        DrawMetricCell(dc, pal, textEngine, PanelX, y + 12f, labels.EmbeddedMetric, $"{embeddedCount}/{totalDocs}", muted, fg);
-        dc.DrawLine(new Point(PanelX + colW, y + 6f), new Point(PanelX + colW, y + metricsH - 6f), line, new Stroke(1f));
-        DrawMetricCell(dc, pal, textEngine, PanelX + colW + 12f, y + 12f, labels.LinksMetric, visibleLinks.ToString(CultureInfo.InvariantCulture), muted, fg);
-        dc.DrawLine(new Point(PanelX + colW * 2f, y + 6f), new Point(PanelX + colW * 2f, y + metricsH - 6f), line, new Stroke(1f));
-        DrawMetricCell(dc, pal, textEngine, PanelX + colW * 2f + 12f, y + 12f, labels.HopsMetric, completedHops.ToString(CultureInfo.InvariantCulture), muted, fg);
+        if (embeddedCount != _cachedEmbCount || totalDocs != _cachedEmbTotal)
+        {
+            _cachedEmbCount = embeddedCount;
+            _cachedEmbTotal = totalDocs;
+            _cachedEmbStr = string.Create(CultureInfo.InvariantCulture, $"{embeddedCount}/{totalDocs}");
+        }
+        DrawMetricCell(dc, pal, textEngine, PanelX, y + 12f, labels.EmbeddedMetric, _cachedEmbStr, muted, fg);
+        dc.DrawLine(new Point(PanelX + colW, y + 6f), new Point(PanelX + colW, y + metricsH - 6f), line, lineStroke1);
+        DrawMetricCell(dc, pal, textEngine, PanelX + colW + 12f, y + 12f, labels.LinksMetric, IntStr(visibleLinks), muted, fg);
+        dc.DrawLine(new Point(PanelX + colW * 2f, y + 6f), new Point(PanelX + colW * 2f, y + metricsH - 6f), line, lineStroke1);
+        DrawMetricCell(dc, pal, textEngine, PanelX + colW * 2f + 12f, y + 12f, labels.HopsMetric, IntStr(completedHops), muted, fg);
         y += metricsH;
-        dc.DrawLine(new Point(PanelX, y), new Point(PanelX + PanelW, y), line, new Stroke(1f));
+        dc.DrawLine(new Point(PanelX, y), new Point(PanelX + PanelW, y), line, lineStroke1);
 
         // 3. Embedding / Query Readout + 16-bar signed bipolar vector chart
         y += 18f;
         string heading = inQueryOrRank ? labels.QueryHeading : labels.EmbeddingHeading;
-        string dimsStr = string.Create(CultureInfo.InvariantCulture, $"{_dimensions:N0} dims");
+        if (_dimensions != _cachedDimsVal)
+        {
+            _cachedDimsVal = _dimensions;
+            _cachedDimsStr = string.Create(CultureInfo.InvariantCulture, $"{_dimensions:N0} dims");
+        }
         var headL = pal.GetTextSized(textEngine, heading, 12.5f, FontWeight.Normal);
-        var dimsL = pal.GetTextSized(textEngine, dimsStr, 12.5f, FontWeight.Normal, tabular: true);
+        var dimsL = pal.GetTextSized(textEngine, _cachedDimsStr, 12.5f, FontWeight.Normal, tabular: true);
         if (headL is not null) IllustrationRendererPalette.DrawTextColor(dc, headL, new Point(PanelX, y), muted);
         if (dimsL is not null) IllustrationRendererPalette.DrawTextColor(dc, dimsL, new Point(PanelX + PanelW - dimsL.Width, y), muted);
 
@@ -1308,7 +1403,20 @@ public sealed partial class VectorSearch : Illustration
         if (inQueryOrRank)
         {
             int chars = IsPoster ? _activeQuery.Length : Math.Clamp((int)Math.Ceiling(_activeQuery.Length * typeFrac), 1, _activeQuery.Length);
-            itemText = _activeQuery[..chars];
+            if (chars == _activeQuery.Length)
+            {
+                itemText = _activeQuery;
+            }
+            else
+            {
+                if (!ReferenceEquals(_activeQuery, _cachedTypedQuerySrc) || chars != _cachedTypedQueryLen)
+                {
+                    _cachedTypedQuerySrc = _activeQuery;
+                    _cachedTypedQueryLen = chars;
+                    _cachedTypedQueryStr = _activeQuery[..chars];
+                }
+                itemText = _cachedTypedQueryStr;
+            }
             bars = _queryBars;
             barColor = fg;
         }
@@ -1348,7 +1456,7 @@ public sealed partial class VectorSearch : Illustration
         }
 
         y += 34f;
-        dc.DrawLine(new Point(PanelX, y), new Point(PanelX + PanelW, y), line, new Stroke(1f));
+        dc.DrawLine(new Point(PanelX, y), new Point(PanelX + PanelW, y), line, lineStroke1);
 
         // 4. Nearest documents ranked list
         y += 18f;
@@ -1366,7 +1474,7 @@ public sealed partial class VectorSearch : Illustration
             bool shown = r < revealedMatches || IsPoster;
 
             // Rank numeral
-            var rankL = pal.GetTextSized(textEngine, (r + 1).ToString(CultureInfo.InvariantCulture), 12.5f, FontWeight.Normal, tabular: true);
+            var rankL = pal.GetTextSized(textEngine, IntStr(r + 1), 12.5f, FontWeight.Normal, tabular: true);
             if (rankL is not null)
             {
                 IllustrationRendererPalette.DrawTextColor(dc, rankL, new Point(PanelX, y + 1f), muted);
@@ -1381,7 +1489,7 @@ public sealed partial class VectorSearch : Illustration
             if (shown)
             {
                 var docL = pal.GetTextSized(textEngine, res.Document.Title, 13f, FontWeight.Medium, maxWidth: PanelW - 92f);
-                var scoreL = pal.GetTextSized(textEngine, res.Score.ToString("0.00", CultureInfo.InvariantCulture), 12.5f, FontWeight.Normal, tabular: true);
+                var scoreL = pal.GetTextSized(textEngine, _resultScoreStrings[r], 12.5f, FontWeight.Normal, tabular: true);
                 if (docL is not null)
                 {
                     IllustrationRendererPalette.DrawTextColor(dc, docL, new Point(PanelX + 42f, y), fg);

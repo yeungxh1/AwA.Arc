@@ -1058,7 +1058,28 @@ internal sealed class MeetingSummaryCopyEngine
 /// </summary>
 internal sealed class MeetingSummaryLoadingEngine
 {
+    private static readonly float[] s_rightMargins = [48f, 112f, 180f];
+    private static readonly ParagraphStyle s_labelPara = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = MeetingSummaryTokens.UiFonts,
+            FontSize = 13.5f,
+            LineHeight = new LineHeight(new PixelLineHeight(20f)),
+            FontWeight = FontWeight.Medium,
+            Color = Color.Black,
+        },
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
+
     private double _phase;
+    private TextEngine? _cachedEngine;
+    private TextLayout? _cachedLayout;
+    private string? _cachedLabel;
+    private float _cachedWidth = float.NaN;
+    private int[]? _charBreaks;
+    private int[]? _charLabels;
 
     public string Label { get; set; } = MeetingSummaryLabels.Default.Summarizing;
     public double Phase => _phase;
@@ -1081,61 +1102,59 @@ internal sealed class MeetingSummaryLoadingEngine
 
         if (engine is not null && !string.IsNullOrEmpty(Label))
         {
-            var baseStyle = new TextStyle
+            float maxW = MathF.Max(1f, bounds.Width - 24f);
+            if (_cachedLayout is null
+                || !ReferenceEquals(_cachedEngine, engine)
+                || !string.Equals(_cachedLabel, Label, StringComparison.Ordinal)
+                || MathF.Abs(_cachedWidth - maxW) >= 0.5f)
             {
-                FontFamilies = MeetingSummaryTokens.UiFonts,
-                FontSize = 13.5f,
-                LineHeight = new LineHeight(new PixelLineHeight(20f)),
-                FontWeight = FontWeight.Medium,
-                Color = tokens.TextMuted,
-            };
-            var para = new ParagraphStyle
-            {
-                TextStyle = baseStyle,
-                MaxLines = 1,
-                WhiteSpace = WhiteSpace.NoWrap,
-            };
+                _cachedEngine = engine;
+                _cachedLabel = Label;
+                _cachedWidth = maxW;
+                _cachedLayout = engine.CreateLayout(Label, s_labelPara, maxW);
+                int len = Label.Length;
+                if (len > 1)
+                {
+                    _charBreaks = new int[len - 1];
+                    for (int i = 0; i < len - 1; i++) _charBreaks[i] = i + 1;
+                    _charLabels = new int[len];
+                    for (int i = 0; i < len; i++) _charLabels[i] = i;
+                }
+                else
+                {
+                    _charBreaks = Array.Empty<int>();
+                    _charLabels = [0];
+                }
+            }
 
             if (level == ArcMotionLevel.Full)
             {
-                // Per-character bell shimmer sweep matching ToolCallText
-                var pb = engine.CreateParagraphBuilder(para);
+                // Per-character bell shimmer sweep matching ToolCallText with zero per-frame TextLayout allocations
                 int len = Label.Length;
                 double center = -0.2 + _phase * 1.4;
+                var origin = new Point(24f, 0f);
+                var breaks = _charBreaks!;
+                var labels = _charLabels!;
                 for (int i = 0; i < len; i++)
                 {
                     double pos = len <= 1 ? 0.5 : i / (double)(len - 1);
                     double dist = (pos - center) / 0.16;
                     double bell = Math.Exp(-dist * dist);
                     Color chColor = MeetingSummaryEasing.LerpColor(tokens.TextMuted, tokens.Foreground, bell);
-                    pb.PushStyle(new TextStyle
-                    {
-                        FontFamilies = MeetingSummaryTokens.UiFonts,
-                        FontSize = 13.5f,
-                        LineHeight = new LineHeight(new PixelLineHeight(20f)),
-                        FontWeight = FontWeight.Medium,
-                        Color = chColor,
-                    });
-                    pb.AddText(Label.Substring(i, 1));
-                    pb.Pop();
+                    _cachedLayout.Paint(dc, origin, breaks, labels, i, new Paint(chColor));
                 }
-                var layout = pb.Build();
-                layout.Layout(MathF.Max(1f, bounds.Width - 24f));
-                layout.Paint(dc, new Point(24f, 0f));
             }
             else
             {
-                var layout = engine.CreateLayout(Label, para, MathF.Max(1f, bounds.Width - 24f));
-                layout.Paint(dc, new Point(24f, 0f), new Paint(tokens.TextSecondary));
+                _cachedLayout.Paint(dc, new Point(24f, 0f), new Paint(tokens.TextSecondary));
             }
         }
 
         // 3 pill skeleton bars (margins right: 48, 112, 180) with subtle phase-offset pulse
-        float[] rightMargins = [48f, 112f, 180f];
         float y = 34f;
-        for (int i = 0; i < rightMargins.Length; i++)
+        for (int i = 0; i < s_rightMargins.Length; i++)
         {
-            float barW = MathF.Max(60f, bounds.Width - rightMargins[i]);
+            float barW = MathF.Max(60f, bounds.Width - s_rightMargins[i]);
             float alpha = level == ArcMotionLevel.Full
                 ? 0.55f + 0.35f * (0.5f + 0.5f * MathF.Sin((float)((_phase * Math.PI * 2.0) - i * 0.7)))
                 : 0.75f;

@@ -30,7 +30,7 @@ internal sealed class DesignToCodeWordPacer
     private char[] _chars = [];
     private int _start;
     private int _end;
-    private readonly List<int> _ends = new(64);
+    private readonly List<int> _ends = new();
     private int _endHead;
     private int _wordStart;
     private int _cursor;

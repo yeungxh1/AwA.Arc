@@ -492,6 +492,8 @@ public sealed partial class BranchGraph : Component
     private bool ShouldRunLoop()
         => IsMounted && (_engine.NeedsFrames() || (_cycle && _playing.Peek() && !Strategy.HasValue && Animates && _model is { MergeItem: >= 0 }));
 
+    private Action? _onFrameTickAction;
+
     private void EnsureLoop()
     {
         if (_loopTimer is not null || Root?.Clock is null || !ShouldRunLoop())
@@ -499,7 +501,8 @@ public sealed partial class BranchGraph : Component
             return;
         }
         _lastTickMs = Root.Clock.Now.TotalMilliseconds;
-        _loopTimer = Root.Clock.Schedule(s_frameInterval, OnFrameTick);
+        _onFrameTickAction ??= OnFrameTick;
+        _loopTimer = Root.Clock.Schedule(s_frameInterval, _onFrameTickAction);
     }
 
     private void StopLoop()

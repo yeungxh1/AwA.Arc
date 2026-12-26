@@ -40,12 +40,31 @@ public sealed partial class MrrWaterfall : Component
         new("pct", "% of Start"),
     ];
 
+    private static readonly Stroke s_gridStroke = new(1f);
+    private static readonly Stroke s_connStroke = new(1f, StrokeCap.Butt, StrokeJoin.Miter, dashes: [3f, 3f], dashOffset: 0f);
+    private static readonly Stroke s_focusStroke = new(2f);
+    private static readonly MrrWaterfallStep[] s_stepsQ2 = CreatePeriodSteps("q2");
+    private static readonly MrrWaterfallStep[] s_stepsQ1 = CreatePeriodSteps("q1");
+    private static readonly MrrWaterfallStep[] s_stepsFy = CreatePeriodSteps("fy");
+
     private readonly State<string> _period = new("q2");
     private readonly State<string> _unit = new("usd");
     private readonly State<string> _selectedStepId = new("expansion");
-    private readonly State<string?> _hoveredStepId = new((string?)null);
     private readonly State<string> _announcement = new("");
     private readonly Ref<Element> _surfaceRef = new();
+
+    private string? _hoveredStepId;
+    private Action<DrawingSurfacePaintContext>? _paintDelegate;
+    private MrrWaterfallStep[] _paintSteps = s_stepsQ2;
+    private (double Low, double High)[] _paintIntervals = [];
+    private double _paintMaxCeiling = 1;
+    private string _paintSelectedId = "expansion";
+    private Color _paintTotalCol;
+    private Color _paintPosCol;
+    private Color _paintNegCol;
+    private Color _paintGridCol;
+    private Color _paintConnCol;
+    private Color _paintFocusCol;
 
     public string Title { get; set; } = "MRR waterfall";
     public string Subtitle { get; set; } = "Bridge from starting MRR to ending MRR. Select any bar to inspect contributing accounts.";
@@ -59,7 +78,6 @@ public sealed partial class MrrWaterfall : Component
         string unit = _unit.Value;
         var steps = BuildPeriodSteps(period);
         string selId = _selectedStepId.Value;
-        string? hoveredId = _hoveredStepId.Value;
         var selected = steps.FirstOrDefault(s => string.Equals(s.Id, selId, StringComparison.Ordinal)) ?? steps[1];
 
         double starting = steps[0].AmountUsd;
@@ -116,83 +134,36 @@ public sealed partial class MrrWaterfall : Component
             ],
         };
 
-        // Waterfall chart surface
-        Color totalCol = tokens.Series1;
-        Color posCol = tokens.Success;
-        Color negCol = tokens.Danger;
-        Color gridCol = tokens.BorderSubtle;
-        Color connCol = tokens.BorderStrong;
-        Color focusCol = tokens.Foreground;
+        // Waterfall chart surface (hover repaints via InvalidatePaint with ZERO Build() calls!)
+        _paintSteps = steps;
+        _paintIntervals = intervals;
+        _paintMaxCeiling = maxCeiling;
+        _paintSelectedId = selected.Id;
+        _paintTotalCol = tokens.Series1;
+        _paintPosCol = tokens.Success;
+        _paintNegCol = tokens.Danger;
+        _paintGridCol = tokens.BorderSubtle;
+        _paintConnCol = tokens.BorderStrong;
+        _paintFocusCol = tokens.Foreground;
+        _paintDelegate ??= PaintWaterfallSurface;
 
-        var surface = new DrawingSurface(ctx =>
-        {
-            var dc = ctx.DrawingContext;
-            var bounds = ctx.ContentBox;
-            if (bounds.Width <= 10f || bounds.Height <= 10f) return;
-            float padX = 16f, padT = 16f, padB = 12f;
-            float pw = MathF.Max(1f, bounds.Width - padX * 2f);
-            float ph = MathF.Max(1f, bounds.Height - padT - padB);
-            float left = bounds.Left + padX;
-            float top = bounds.Top + padT;
-            float bottom = top + ph;
-
-            // Horizontal guide lines
-            for (int g = 0; g <= 4; g++)
-            {
-                float gy = top + ph * (g / 4f);
-                dc.DrawLine(new Point(left, gy), new Point(left + pw, gy), gridCol, new Stroke(1f));
-            }
-
-            float slotW = pw / steps.Length;
-            float barW = MathF.Max(18f, slotW * 0.56f);
-
-            float MapY(double v) => bottom - (float)(v / maxCeiling) * ph;
-
-            float prevEndY = MapY(intervals[0].High);
-            for (int i = 0; i < steps.Length; i++)
-            {
-                var st = steps[i];
-                var (lo, hi) = intervals[i];
-                float x = left + i * slotW + (slotW - barW) * 0.5f;
-                float yTop = MapY(hi);
-                float yBot = MapY(lo);
-                float h = MathF.Max(4f, yBot - yTop);
-
-                if (i > 0)
-                {
-                    float prevRight = left + (i - 1) * slotW + (slotW + barW) * 0.5f;
-                    dc.DrawLine(
-                        new Point(prevRight, prevEndY),
-                        new Point(x, prevEndY),
-                        connCol,
-                        new Stroke(1f, StrokeCap.Butt, StrokeJoin.Miter, dashes: [3f, 3f], dashOffset: 0f));
-                }
-
-                Color fill = st.IsTotal ? totalCol : (st.AmountUsd >= 0 ? posCol : negCol);
-                bool isSel = string.Equals(st.Id, selected.Id, StringComparison.Ordinal);
-                bool isHov = string.Equals(st.Id, hoveredId, StringComparison.Ordinal);
-                var rr = new RoundRect(new Rect(x, yTop, barW, h), 5f);
-                dc.FillRoundRect(rr, isSel ? fill : ArcColor.WithOpacity(fill, isHov ? 0.90 : 0.72));
-                if (isSel)
-                {
-                    dc.StrokeRoundRect(rr, focusCol, new Stroke(2f));
-                }
-
-                prevEndY = st.IsTotal ? yTop : (st.AmountUsd >= 0 ? yTop : yBot);
-            }
-        })
+        var surface = new DrawingSurface(_paintDelegate)
         {
             Ref = _surfaceRef,
             Width = 540f,
             Height = 230f,
-            PaintVersion = HashCode.Combine(period, selected.Id, hoveredId, unit, steps.Length),
+            PaintVersion = HashCode.Combine(period, selected.Id, unit, steps.Length, tokens.IsDark),
             ClipToBounds = true,
             Style = "width: 100%; height: 230px;",
             Class = "block select-none cursor-pointer",
             OnPointerMove = e => HandleCanvasPointer(e, steps, starting, unit, select: false),
             OnPointerLeave = _ =>
             {
-                if (_hoveredStepId.Peek() is not null) _hoveredStepId.Value = null;
+                if (_hoveredStepId is not null)
+                {
+                    _hoveredStepId = null;
+                    (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+                }
             },
             OnClick = e => HandleCanvasPointer(e, steps, starting, unit, select: true),
         };
@@ -336,6 +307,62 @@ public sealed partial class MrrWaterfall : Component
             ]);
     }
 
+    private void PaintWaterfallSurface(DrawingSurfacePaintContext ctx)
+    {
+        var dc = ctx.DrawingContext;
+        var bounds = ctx.ContentBox;
+        var steps = _paintSteps;
+        var intervals = _paintIntervals;
+        if (bounds.Width <= 10f || bounds.Height <= 10f || steps.Length == 0 || intervals.Length < steps.Length) return;
+        float padX = 16f, padT = 16f, padB = 12f;
+        float pw = MathF.Max(1f, bounds.Width - padX * 2f);
+        float ph = MathF.Max(1f, bounds.Height - padT - padB);
+        float left = bounds.Left + padX;
+        float top = bounds.Top + padT;
+        float bottom = top + ph;
+        double maxCeiling = _paintMaxCeiling;
+        string selectedId = _paintSelectedId;
+        string? hoveredId = _hoveredStepId;
+
+        for (int g = 0; g <= 4; g++)
+        {
+            float gy = top + ph * (g / 4f);
+            dc.DrawLine(new Point(left, gy), new Point(left + pw, gy), _paintGridCol, s_gridStroke);
+        }
+
+        float slotW = pw / steps.Length;
+        float barW = MathF.Max(18f, slotW * 0.56f);
+
+        float prevEndY = bottom - (float)(intervals[0].High / maxCeiling) * ph;
+        for (int i = 0; i < steps.Length; i++)
+        {
+            var st = steps[i];
+            var (lo, hi) = intervals[i];
+            float x = left + i * slotW + (slotW - barW) * 0.5f;
+            float yTop = bottom - (float)(hi / maxCeiling) * ph;
+            float yBot = bottom - (float)(lo / maxCeiling) * ph;
+            float h = MathF.Max(4f, yBot - yTop);
+
+            if (i > 0)
+            {
+                float prevRight = left + (i - 1) * slotW + (slotW + barW) * 0.5f;
+                dc.DrawLine(new Point(prevRight, prevEndY), new Point(x, prevEndY), _paintConnCol, s_connStroke);
+            }
+
+            Color fill = st.IsTotal ? _paintTotalCol : (st.AmountUsd >= 0 ? _paintPosCol : _paintNegCol);
+            bool isSel = string.Equals(st.Id, selectedId, StringComparison.Ordinal);
+            bool isHov = string.Equals(st.Id, hoveredId, StringComparison.Ordinal);
+            var rr = new RoundRect(new Rect(x, yTop, barW, h), 5f);
+            dc.FillRoundRect(rr, isSel ? fill : ArcColor.WithOpacity(fill, isHov ? 0.90 : 0.72));
+            if (isSel)
+            {
+                dc.StrokeRoundRect(rr, _paintFocusCol, s_focusStroke);
+            }
+
+            prevEndY = st.IsTotal ? yTop : (st.AmountUsd >= 0 ? yTop : yBot);
+        }
+    }
+
     private void HandleCanvasPointer(PointerEvent e, MrrWaterfallStep[] steps, double starting, string unit, bool select)
     {
         var el = _surfaceRef.Current;
@@ -349,9 +376,10 @@ public sealed partial class MrrWaterfall : Component
         int idx = Math.Clamp((int)MathF.Floor(relX / (pw / steps.Length)), 0, steps.Length - 1);
         var step = steps[idx];
 
-        if (!string.Equals(_hoveredStepId.Peek(), step.Id, StringComparison.Ordinal))
+        if (!string.Equals(_hoveredStepId, step.Id, StringComparison.Ordinal))
         {
-            _hoveredStepId.Value = step.Id;
+            _hoveredStepId = step.Id;
+            (el as DrawingSurfaceElement)?.InvalidatePaint();
         }
 
         if (select)
@@ -376,7 +404,14 @@ public sealed partial class MrrWaterfall : Component
         return step.AmountUsd >= 0 ? "+" + abs : "-" + abs;
     }
 
-    private static MrrWaterfallStep[] BuildPeriodSteps(string period)
+    private static MrrWaterfallStep[] BuildPeriodSteps(string period) => period switch
+    {
+        "q1" => s_stepsQ1,
+        "fy" => s_stepsFy,
+        _ => s_stepsQ2,
+    };
+
+    private static MrrWaterfallStep[] CreatePeriodSteps(string period)
     {
         // Distinct per-period mixes so switching periods changes bar geometry rather than uniformly rescaling
         var (start, newBiz, expand, react, contract, churn, m) = period switch

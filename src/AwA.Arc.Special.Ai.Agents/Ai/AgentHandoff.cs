@@ -197,6 +197,118 @@ public sealed partial class AgentHandoff : Component
         _scrollController.Scrolled += _onScrolled;
     }
 
+    protected override bool PropsEqual(Component other) => other is AgentHandoff o
+        && _stageProp == o._stageProp
+        && _typingProp == o._typingProp
+        && _summaryExplicit == o._summaryExplicit
+        && ReferenceEquals(_summaryProp, o._summaryProp)
+        && ReferenceEquals(_summaryFieldsProp, o._summaryFieldsProp)
+        && _isSummaryExpanded == o._isSummaryExpanded
+        && string.Equals(_titleProp, o._titleProp, StringComparison.Ordinal)
+        && string.Equals(_subtitleProp, o._subtitleProp, StringComparison.Ordinal)
+        && string.Equals(_assistantName, o._assistantName, StringComparison.Ordinal)
+        && string.Equals(_assistantModel, o._assistantModel, StringComparison.Ordinal)
+        && ReferenceEquals(_assistantMark, o._assistantMark)
+        && _assistantMarkColor == o._assistantMarkColor
+        && string.Equals(_humanAgentName, o._humanAgentName, StringComparison.Ordinal)
+        && string.Equals(_humanAgentRole, o._humanAgentRole, StringComparison.Ordinal)
+        && ReferenceEquals(_agentProp, o._agentProp)
+        && string.Equals(_providerName, o._providerName, StringComparison.Ordinal)
+        && ReferenceEquals(_providerMark, o._providerMark)
+        && _providerMarkColor == o._providerMarkColor
+        && string.Equals(_replyEstimate, o._replyEstimate, StringComparison.Ordinal)
+        && ReferenceEquals(_messagesProp, o._messagesProp)
+        && ReferenceEquals(_agentMessagesProp, o._agentMessagesProp)
+        && _showsComposer == o._showsComposer
+        && _allowsRequestHuman == o._allowsRequestHuman
+        && _allowsCancelTransfer == o._allowsCancelTransfer
+        && _allowsRetry == o._allowsRetry
+        && string.Equals(_placeholderProp, o._placeholderProp, StringComparison.Ordinal)
+        && string.Equals(_noticeProp, o._noticeProp, StringComparison.Ordinal)
+        && ReferenceEquals(_simulationProp, o._simulationProp)
+        && ReferenceEquals(_labels, o._labels)
+        && _cardHeight == o._cardHeight
+        && _motionLevelOverride == o._motionLevelOverride
+        && OnSend == o.OnSend
+        && OnHumanRequested == o.OnHumanRequested
+        && OnCancelTransfer == o.OnCancelTransfer
+        && OnRetry == o.OnRetry
+        && OnStageChanged == o.OnStageChanged
+        && OnSummaryExpandedChanged == o.OnSummaryExpandedChanged
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AgentHandoff)other;
+        bool needRefresh = false;
+        bool needAnim = false;
+        bool needSimUpdate = false;
+        bool needHeader = false;
+        bool needMarkers = false;
+        bool needComposer = false;
+        bool needAnnounce = false;
+
+        if (_stageProp != o._stageProp) { _stageProp = o._stageProp; needSimUpdate = true; needRefresh = true; needAnim = true; }
+        if (_typingProp != o._typingProp) { _typingProp = o._typingProp; needRefresh = true; needAnim = true; }
+        if (o._summaryExplicit != _summaryExplicit || !ReferenceEquals(_summaryProp, o._summaryProp))
+        {
+            _summaryExplicit = o._summaryExplicit;
+            _summaryProp = o._summaryProp;
+            needRefresh = true;
+        }
+        if (!ReferenceEquals(_summaryFieldsProp, o._summaryFieldsProp)) { _summaryFieldsProp = o._summaryFieldsProp; needRefresh = true; }
+        if (_isSummaryExpanded != o._isSummaryExpanded) SetSummaryExpanded(o._isSummaryExpanded, animate: IsMounted);
+        if (!string.Equals(_titleProp, o._titleProp, StringComparison.Ordinal)) { _titleProp = o._titleProp; needHeader = true; }
+        if (!string.Equals(_subtitleProp, o._subtitleProp, StringComparison.Ordinal)) { _subtitleProp = o._subtitleProp; needHeader = true; }
+        if (!string.Equals(_assistantName, o._assistantName, StringComparison.Ordinal)) { _assistantName = o._assistantName; needRefresh = true; }
+        if (!string.Equals(_assistantModel, o._assistantModel, StringComparison.Ordinal)) { _assistantModel = o._assistantModel; needRefresh = true; }
+        if (!ReferenceEquals(_assistantMark, o._assistantMark)) { _assistantMark = o._assistantMark; needMarkers = true; }
+        if (_assistantMarkColor != o._assistantMarkColor) { _assistantMarkColor = o._assistantMarkColor; needMarkers = true; }
+        if (!string.Equals(_humanAgentName, o._humanAgentName, StringComparison.Ordinal)) { _humanAgentName = o._humanAgentName; needRefresh = true; }
+        if (!string.Equals(_humanAgentRole, o._humanAgentRole, StringComparison.Ordinal)) { _humanAgentRole = o._humanAgentRole; needRefresh = true; }
+        if (!ReferenceEquals(_agentProp, o._agentProp)) { _agentProp = o._agentProp; needRefresh = true; needAnim = true; }
+        if (!string.Equals(_providerName, o._providerName, StringComparison.Ordinal)) { _providerName = o._providerName; needRefresh = true; }
+        if (!ReferenceEquals(_providerMark, o._providerMark)) { _providerMark = o._providerMark; needMarkers = true; }
+        if (_providerMarkColor != o._providerMarkColor) { _providerMarkColor = o._providerMarkColor; needMarkers = true; }
+        if (!string.Equals(_replyEstimate, o._replyEstimate, StringComparison.Ordinal)) { _replyEstimate = o._replyEstimate; needRefresh = true; }
+        if (!ReferenceEquals(_messagesProp, o._messagesProp)) { _messagesProp = o._messagesProp; needRefresh = true; needAnim = true; }
+        if (!ReferenceEquals(_agentMessagesProp, o._agentMessagesProp)) { _agentMessagesProp = o._agentMessagesProp; needRefresh = true; needAnim = true; }
+        if (_showsComposer != o._showsComposer) { _showsComposer = o._showsComposer; needRefresh = true; }
+        if (_allowsRequestHuman != o._allowsRequestHuman) { _allowsRequestHuman = o._allowsRequestHuman; needRefresh = true; needAnim = true; }
+        if (_allowsCancelTransfer != o._allowsCancelTransfer) { _allowsCancelTransfer = o._allowsCancelTransfer; needRefresh = true; }
+        if (_allowsRetry != o._allowsRetry) { _allowsRetry = o._allowsRetry; needRefresh = true; }
+        if (!string.Equals(_placeholderProp, o._placeholderProp, StringComparison.Ordinal)) { _placeholderProp = o._placeholderProp; needComposer = true; }
+        if (!string.Equals(_noticeProp, o._noticeProp, StringComparison.Ordinal)) { _noticeProp = o._noticeProp; needAnnounce = true; }
+        if (!ReferenceEquals(_simulationProp, o._simulationProp)) { _simulationProp = o._simulationProp; needSimUpdate = true; needRefresh = true; needAnim = true; }
+        if (!ReferenceEquals(_labels, o._labels)) { _labels = o._labels; needRefresh = true; }
+        CardHeight = o._cardHeight;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnSend = o.OnSend;
+        OnHumanRequested = o.OnHumanRequested;
+        OnCancelTransfer = o.OnCancelTransfer;
+        OnRetry = o.OnRetry;
+        OnStageChanged = o.OnStageChanged;
+        OnSummaryExpandedChanged = o.OnSummaryExpandedChanged;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
+
+        if (IsMounted)
+        {
+            if (needSimUpdate) UpdateSimulationAttachment();
+            if (needRefresh) RefreshAll(animate: needAnim);
+            else
+            {
+                if (needMarkers) SyncHeaderAndMarkersImperative();
+                else if (needHeader) SyncHeaderImperative(animate: false);
+                if (needComposer) SyncComposerImperative();
+                if (needAnnounce) AnnounceIfNeeded(DisplayedStage);
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ Public Properties (100% backward compatible + TKCode.Arc 1:1)
 
     /// <summary>Conversation stage; leave null to run uncontrolled or play <see cref="Simulation"/>.</summary>
@@ -995,7 +1107,7 @@ public sealed partial class AgentHandoff : Component
     protected override Node Build()
     {
         _buildCount++;
-        _ = Labels is null ? AgentHandoffLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? AgentHandoffLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var stage = DisplayedStage;
         var labels = EffectiveLabels;
         var summary = DisplayedSummary;

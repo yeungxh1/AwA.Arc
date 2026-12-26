@@ -105,6 +105,17 @@ internal sealed partial class RichTextEditorSurface
     private readonly Dictionary<string, Bitmap> _decodedImages = new(StringComparer.Ordinal);
     private readonly RichTextEditorTextInputClient _ime;
 
+    // Reusable paint scratch buffers and cached small label TextLayouts (allocated lazily on first paint)
+    private List<Rect>? _paintRects;
+    private List<Rect>? _selectionBatch;
+    private List<Rect>? _findMatchBatch;
+    private List<Rect>? _findActiveBatch;
+    private List<Rect>? _inlineCodeBatch;
+    private List<Rect>? _tableSelRects;
+    private PathBuilder? _paintPathBuilder;
+    private Dictionary<(string Text, Color Color, float Width, bool IsMono, TextAlign Align), TextLayout>? _labelLayoutCache;
+    private TextEngine? _labelCacheEngine;
+
     private DrawingSurfaceElement? _element;
     private TextEngine? _lastTextEngine;
     private ImmutableArray<RichTextBlock> _laidOutBlocks;

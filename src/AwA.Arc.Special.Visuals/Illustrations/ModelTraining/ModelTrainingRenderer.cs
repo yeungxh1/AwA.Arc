@@ -170,6 +170,62 @@ internal sealed class ModelTrainingRenderer
     private static readonly float[] s_chartGridDash = [2f, 3f];
     private static readonly string[] s_probabilities = BuildProbabilities();
 
+    // Pre-allocated strokes (zero per-frame Stroke allocations)
+    private static readonly Stroke s_stroke1 = new(1f);
+    private static readonly Stroke s_stroke1_25 = new(1.25f);
+    private static readonly Stroke s_stroke1_5 = new(1.5f);
+    private static readonly Stroke s_stroke2 = new(2f);
+    private static readonly Stroke s_stroke1Round = new(1f, StrokeCap.Round);
+    private static readonly Stroke s_stroke1_25Round = new(1.25f, StrokeCap.Round);
+    private static readonly Stroke s_stroke1_75Round = new(1.75f, StrokeCap.Round);
+    private static readonly Stroke s_stroke1_75RoundJoin = new(1.75f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_stroke2RoundJoin = new(2f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_stroke2_25RoundJoin = new(2.25f, StrokeCap.Round, StrokeJoin.Round);
+    private static readonly Stroke s_sheetHeldOutStroke = new(1f, StrokeCap.Butt, StrokeJoin.Miter, 4f, s_heldOutDash);
+    private static readonly Stroke s_chartGridStroke = new(1f, StrokeCap.Butt, StrokeJoin.Miter, 4f, s_chartGridDash);
+    private static readonly Stroke[] s_edgeStrokes = BuildEdgeStrokes();
+
+    private static Stroke[] BuildEdgeStrokes()
+    {
+        // Quantized in 1/20 px increments from 0.00 to 4.00 px (81 entries)
+        var arr = new Stroke[81];
+        for (int i = 0; i < arr.Length; i++)
+        {
+            arr[i] = new Stroke(i / 20f, StrokeCap.Round);
+        }
+        return arr;
+    }
+
+    private static Stroke GetEdgeStroke(double width)
+    {
+        int idx = Math.Clamp((int)Math.Round(width * 20.0), 0, s_edgeStrokes.Length - 1);
+        return s_edgeStrokes[idx];
+    }
+
+    // Cached formatted strings so steady frames allocate zero strings
+    private int _cachedTrainSamples = -1;
+    private ModelTrainingLabels? _cachedTrainLabels;
+    private string _cachedTrainMeta = "";
+    private int _cachedHeldSamples = -1;
+    private ModelTrainingLabels? _cachedHeldLabels;
+    private string _cachedHeldMeta = "";
+    private double _cachedTargetVal = double.NaN;
+    private ModelTrainingLabels? _cachedTargetLabels;
+    private string _cachedTargetStr = "";
+    private double _cachedStartedAtVal = double.NaN;
+    private ModelTrainingLabels? _cachedStartedAtLabels;
+    private string _cachedStartedAtStr = "";
+    private int _cachedEpochOfVal = -1;
+    private ModelTrainingLabels? _cachedEpochOfLabels;
+    private string _cachedEpochOfStr = "";
+    private double _cachedValLoss = double.NaN;
+    private ModelTrainingLabels? _cachedValLabels;
+    private string _cachedValStr = "";
+    private int _cachedLossHundredths = int.MinValue;
+    private string _cachedLossStr = "";
+    private int _cachedScoreTenths = int.MinValue;
+    private string _cachedScoreStr = "";
+
     private const int ChartSamples = 72;
     private const float ChartLeft = 2f;
     private const float ChartTop = 10f;
@@ -343,7 +399,29 @@ internal sealed class ModelTrainingRenderer
         Point origin = heldOut ? _layout.HeldOutText : _layout.TrainingText;
         var labels = owner.EffectiveLabels;
         string name = heldOut ? labels.HeldOutSet : labels.TrainingSet;
-        string meta = labels.SampleCount(heldOut ? owner.HeldOutSamples : owner.Samples, labels.Unit);
+        string meta;
+        if (heldOut)
+        {
+            int n = owner.HeldOutSamples;
+            if (n != _cachedHeldSamples || !ReferenceEquals(labels, _cachedHeldLabels))
+            {
+                _cachedHeldSamples = n;
+                _cachedHeldLabels = labels;
+                _cachedHeldMeta = labels.SampleCount(n, labels.Unit);
+            }
+            meta = _cachedHeldMeta;
+        }
+        else
+        {
+            int n = owner.Samples;
+            if (n != _cachedTrainSamples || !ReferenceEquals(labels, _cachedTrainLabels))
+            {
+                _cachedTrainSamples = n;
+                _cachedTrainLabels = labels;
+                _cachedTrainMeta = labels.SampleCount(n, labels.Unit);
+            }
+            meta = _cachedTrainMeta;
+        }
         DrawTextAtBaseline(dc, engine, name, ink.Text, origin.X, origin.Y, medium: true);
         DrawTextAtBaseline(dc, engine, meta, ink.Muted, origin.X, origin.Y + 15f, medium: false);
     }
@@ -379,9 +457,7 @@ internal sealed class ModelTrainingRenderer
 
         var rr = new RoundRect(rect, radius);
         dc.FillRoundRect(rr, ArcColor.WithOpacity(ink.Sheet, a));
-        var stroke = heldOut
-            ? new Stroke(1f, StrokeCap.Butt, StrokeJoin.Miter, 4f, s_heldOutDash)
-            : new Stroke(1f, StrokeCap.Round);
+        var stroke = heldOut ? s_sheetHeldOutStroke : s_stroke1Round;
         dc.StrokeRoundRect(rr, ArcColor.WithOpacity(strokeColor, a), stroke);
 
         int bars = Math.Clamp(_layout.Sizes[0], 1, 5);
@@ -433,7 +509,6 @@ internal sealed class ModelTrainingRenderer
 
     private void DrawPlates(DrawingContext dc, in StageInks ink, ModelTrainingRegion hover)
     {
-        var borderStroke = new Stroke(1f, StrokeCap.Round);
         float radius = (float)(_layout.PlateWidth * 0.5);
         Point depth = _layout.PlateDepth;
 
@@ -443,13 +518,13 @@ internal sealed class ModelTrainingRenderer
             var back = new Rect(face.X + depth.X, face.Y + depth.Y, face.Width, face.Height);
             var backRR = new RoundRect(back, radius);
             dc.FillRoundRect(backRR, ink.PlateBack);
-            dc.StrokeRoundRect(backRR, ink.Border, borderStroke);
+            dc.StrokeRoundRect(backRR, ink.Border, s_stroke1Round);
 
             bool hovered = hover == ModelTrainingRegion.Layer0 + l;
             Color faceBorder = hovered ? ArcColor.Lerp(ink.Border, ink.Accent, 0.6) : ink.Border;
             var faceRR = new RoundRect(face, radius);
             dc.FillRoundRect(faceRR, ink.PlateFace);
-            dc.StrokeRoundRect(faceRR, faceBorder, borderStroke);
+            dc.StrokeRoundRect(faceRR, faceBorder, s_stroke1Round);
         }
     }
 
@@ -472,14 +547,13 @@ internal sealed class ModelTrainingRenderer
                 : edge.StartWidth * (1.0 - 0.18 * s);
             double alpha = Math.Clamp(0.053 + 0.413 * width, 0, 1);
             Color color = ArcColor.Lerp(ink.Muted, ink.Accent, Quantize(0.8 * k, 20));
-            dc.StrokePath(edge.Path.VectorPath, ArcColor.WithOpacity(color, alpha), new Stroke((float)Quantize(width, 20), StrokeCap.Round));
+            dc.StrokePath(edge.Path.VectorPath, ArcColor.WithOpacity(color, alpha), GetEdgeStroke(width));
         }
     }
 
     private void DrawBackward(DrawingContext dc, in StageInks ink, ModelTrainingTimeline timeline, double t)
     {
-        float thickness = _layout.IsNarrow ? 2f : 2.25f;
-        var dashStroke = new Stroke(thickness, StrokeCap.Round, StrokeJoin.Round);
+        var dashStroke = _layout.IsNarrow ? s_stroke2RoundJoin : s_stroke2_25RoundJoin;
         var passes = timeline.Passes;
         var edges = _layout.Edges;
 
@@ -502,11 +576,7 @@ internal sealed class ModelTrainingRenderer
                 var edge = edges[i];
                 if (edge.Gap != pass.Gap) continue;
                 double length = edge.Path.Length;
-                var sub = edge.Path.BuildSubPath(Math.Max(0, head) * length, Math.Min(1, head + 0.2) * length);
-                if (sub is not null)
-                {
-                    dc.StrokePath(sub, dashColor, dashStroke);
-                }
+                edge.Path.DrawSubPath(dc, Math.Max(0, head) * length, Math.Min(1, head + 0.2) * length, dashColor, dashStroke);
             }
         }
     }
@@ -547,7 +617,6 @@ internal sealed class ModelTrainingRenderer
     private void DrawNodes(DrawingContext dc, in StageInks ink, ModelTrainingTimeline timeline, double t)
     {
         float r = (float)_layout.NodeRadius;
-        var nodeStroke = new Stroke(1.25f, StrokeCap.Round);
         double winnerFloor = t >= timeline.FirstMeasure || t < ModelTrainingTimeline.ResetLength
             ? 0.85 * timeline.LearnedShare(timeline.UpdatesAt(_layout.LayerCount - 2, t))
             : 0;
@@ -562,10 +631,10 @@ internal sealed class ModelTrainingRenderer
                 Point c = _layout.Node(l, u);
                 if (ringAlpha > 0.01)
                 {
-                    ArcSpecialParts.StrokeCircle(dc, c.X, c.Y, (float)ringRadius, ArcColor.WithOpacity(ink.Accent, ringAlpha), nodeStroke);
+                    ArcSpecialParts.StrokeCircle(dc, c.X, c.Y, (float)ringRadius, ArcColor.WithOpacity(ink.Accent, ringAlpha), s_stroke1_25Round);
                 }
                 ArcSpecialParts.DrawCircle(dc, c.X, c.Y, r, ink.Sheet);
-                ArcSpecialParts.StrokeCircle(dc, c.X, c.Y, r, ink.NodeStroke, nodeStroke);
+                ArcSpecialParts.StrokeCircle(dc, c.X, c.Y, r, ink.NodeStroke, s_stroke1_25Round);
 
                 double a = act;
                 if (l == _layout.LayerCount - 1 && u == 0)
@@ -683,7 +752,7 @@ internal sealed class ModelTrainingRenderer
             var track = new Rect(x, node.Y + 3f, trackW, 3f);
             var trackRR = new RoundRect(track, 1.5f);
             dc.FillRoundRect(trackRR, ink.SurfaceMuted);
-            dc.StrokeRoundRect(trackRR, ink.SubtleBorder, new Stroke(1f));
+            dc.StrokeRoundRect(trackRR, ink.SubtleBorder, s_stroke1);
 
             float fillW = trackW * (float)probability;
             if (fillW > 0.2f)
@@ -757,12 +826,38 @@ internal sealed class ModelTrainingRenderer
 
         bool measured = timeline.IsMeasured(t);
         double lossVal = measured ? timeline.LossAt(timeline.HeadAt(t)) : timeline.LossFrom;
-        string lossText = Math.Round(lossVal, 2).ToString("0.00", CultureInfo.InvariantCulture);
-        string lossMeta = measured ? labels.StartedAt(timeline.LossFrom) : labels.NoBatch;
+        int lossH = (int)Math.Round(lossVal * 100.0);
+        if (lossH != _cachedLossHundredths)
+        {
+            _cachedLossHundredths = lossH;
+            _cachedLossStr = (lossH / 100.0).ToString("0.00", CultureInfo.InvariantCulture);
+        }
+        string lossText = _cachedLossStr;
+        string lossMeta;
+        if (measured)
+        {
+            if (_cachedStartedAtVal != timeline.LossFrom || !ReferenceEquals(labels, _cachedStartedAtLabels))
+            {
+                _cachedStartedAtVal = timeline.LossFrom;
+                _cachedStartedAtLabels = labels;
+                _cachedStartedAtStr = labels.StartedAt(timeline.LossFrom);
+            }
+            lossMeta = _cachedStartedAtStr;
+        }
+        else
+        {
+            lossMeta = labels.NoBatch;
+        }
 
         int epochVal = timeline.EpochAt(t);
         string epochText = owner.EpochText(epochVal);
-        string epochMeta = labels.EpochOf(timeline.Epochs);
+        if (_cachedEpochOfVal != timeline.Epochs || !ReferenceEquals(labels, _cachedEpochOfLabels))
+        {
+            _cachedEpochOfVal = timeline.Epochs;
+            _cachedEpochOfLabels = labels;
+            _cachedEpochOfStr = labels.EpochOf(timeline.Epochs);
+        }
+        string epochMeta = _cachedEpochOfStr;
 
         float colGap = 16f;
         float colW = MathF.Max(40f, (width - colGap) * 0.5f);
@@ -777,7 +872,7 @@ internal sealed class ModelTrainingRenderer
         y += ChartHeight + 16f;
 
         // --- C. Evaluation Row (1px top rule + 16px padding-top) ---
-        dc.DrawLine(new Point(0f, y + 0.5f), new Point(width, y + 0.5f), tokens.BorderSubtle, new Stroke(1f));
+        dc.DrawLine(new Point(0f, y + 0.5f), new Point(width, y + 0.5f), tokens.BorderSubtle, s_stroke1);
         y += 16f;
 
         float evalRowH = DrawEvaluationRow(dc, engine, tokens, owner, timeline, labels, accent, 0f, y, width, t, wall, fullMotion);
@@ -827,12 +922,9 @@ internal sealed class ModelTrainingRenderer
         float right = x0 + width - 10f;
         if (right <= left + 8f) return;
 
-        var gridStroke = new Stroke(1f, StrokeCap.Butt, StrokeJoin.Miter, 4f, s_chartGridDash);
-        var axisStroke = new Stroke(1f);
-
-        dc.DrawLine(new Point(left, y0 + ChartTop + 0.5f), new Point(right, y0 + ChartTop + 0.5f), tokens.BorderSubtle, gridStroke);
-        dc.DrawLine(new Point(left, y0 + 51.5f), new Point(right, y0 + 51.5f), tokens.BorderSubtle, gridStroke);
-        dc.DrawLine(new Point(left, y0 + ChartAxis + 0.5f), new Point(right, y0 + ChartAxis + 0.5f), tokens.Border, axisStroke);
+        dc.DrawLine(new Point(left, y0 + ChartTop + 0.5f), new Point(right, y0 + ChartTop + 0.5f), tokens.BorderSubtle, s_chartGridStroke);
+        dc.DrawLine(new Point(left, y0 + 51.5f), new Point(right, y0 + 51.5f), tokens.BorderSubtle, s_chartGridStroke);
+        dc.DrawLine(new Point(left, y0 + ChartAxis + 0.5f), new Point(right, y0 + ChartAxis + 0.5f), tokens.Border, s_stroke1);
 
         var first = _text.Get(engine, "1", size: 12f, medium: false, tabular: true);
         ModelTrainingTextCache.Paint(dc, first, left, y0 + 108f - first.FirstBaseline, tokens.TextMuted);
@@ -844,14 +936,10 @@ internal sealed class ModelTrainingRenderer
 
         double head = timeline.HeadAt(t);
         double reveal = ChartLengthAt(head);
-        var revealedPath = _curve.BuildSubPath(0.0, Math.Max(0.02, reveal));
-        if (revealedPath is not null)
-        {
-            dc.Save();
-            dc.Translate(x0, y0);
-            dc.StrokePath(revealedPath, accent, new Stroke(1.75f, StrokeCap.Round, StrokeJoin.Round));
-            dc.Restore();
-        }
+        dc.Save();
+        dc.Translate(x0, y0);
+        _curve.DrawSubPath(dc, 0.0, Math.Max(0.02, reveal), accent, s_stroke1_75RoundJoin);
+        dc.Restore();
 
         double validation = timeline.ValidationAlpha(t);
         Point headLocal = ChartPointAt(head, width - 10f, timeline);
@@ -860,7 +948,7 @@ internal sealed class ModelTrainingRenderer
         {
             float headOpacity = (float)(1.0 - validation);
             ArcSpecialParts.DrawCircle(dc, headPt.X, headPt.Y, 3.5f, ArcColor.WithOpacity(accent, headOpacity));
-            ArcSpecialParts.StrokeCircle(dc, headPt.X, headPt.Y, 3.5f, ArcColor.WithOpacity(tokens.Background, headOpacity), new Stroke(2f));
+            ArcSpecialParts.StrokeCircle(dc, headPt.X, headPt.Y, 3.5f, ArcColor.WithOpacity(tokens.Background, headOpacity), s_stroke2);
         }
 
         if (validation > 0.0)
@@ -868,9 +956,16 @@ internal sealed class ModelTrainingRenderer
             float valY = y0 + ChartY(timeline.ValidationLoss, timeline);
             float valAlpha = (float)validation;
             ArcSpecialParts.DrawCircle(dc, right, valY, 3.5f, ArcColor.WithOpacity(tokens.Background, valAlpha));
-            ArcSpecialParts.StrokeCircle(dc, right, valY, 3.5f, ArcColor.WithOpacity(tokens.TextSecondary, valAlpha), new Stroke(1.5f));
+            ArcSpecialParts.StrokeCircle(dc, right, valY, 3.5f, ArcColor.WithOpacity(tokens.TextSecondary, valAlpha), s_stroke1_5);
 
-            var valLabel = _text.Get(engine, owner.EffectiveLabels.Validation(timeline.ValidationLoss), size: 12f, medium: false, tabular: true);
+            var labels = owner.EffectiveLabels;
+            if (_cachedValLoss != timeline.ValidationLoss || !ReferenceEquals(labels, _cachedValLabels))
+            {
+                _cachedValLoss = timeline.ValidationLoss;
+                _cachedValLabels = labels;
+                _cachedValStr = labels.Validation(timeline.ValidationLoss);
+            }
+            var valLabel = _text.Get(engine, _cachedValStr, size: 12f, medium: false, tabular: true);
             ModelTrainingTextCache.Paint(dc, valLabel, right - 8f - valLabel.Width, valY - 7f - valLabel.FirstBaseline, tokens.TextMuted, valAlpha);
         }
     }
@@ -938,8 +1033,15 @@ internal sealed class ModelTrainingRenderer
         int evalState = timeline.EvalStateAt(t);
         bool passed = timeline.PassesTarget;
 
+        if (_cachedTargetVal != timeline.Target || !ReferenceEquals(labels, _cachedTargetLabels))
+        {
+            _cachedTargetVal = timeline.Target;
+            _cachedTargetLabels = labels;
+            _cachedTargetStr = labels.TargetReadout(timeline.Target);
+        }
+
         var evalNameLayout = _text.Get(engine, labels.Evaluation, size: typeSm, medium: true, letterSpacing: -0.13f, lineHeight: 18.2f);
-        var evalTargetLayout = _text.Get(engine, labels.TargetReadout(timeline.Target), size: 12f, medium: false, tabular: true, letterSpacing: -0.12f, lineHeight: 16.8f);
+        var evalTargetLayout = _text.Get(engine, _cachedTargetStr, size: 12f, medium: false, tabular: true, letterSpacing: -0.12f, lineHeight: 16.8f);
         float rowHeight = MathF.Max(24f, evalNameLayout.Height + evalTargetLayout.Height);
         float centerY = y0 + rowHeight * 0.5f;
 
@@ -952,7 +1054,21 @@ internal sealed class ModelTrainingRenderer
         float tagPillW = currentTagLayout.Width + 14f;
         float tagPillH = currentTagLayout.Height + 2f;
 
-        string scoreText = evalState == 0 ? "" : Math.Round(timeline.ScoreAt(t), 1).ToString("0.0", CultureInfo.InvariantCulture) + "%";
+        string scoreText;
+        if (evalState == 0)
+        {
+            scoreText = "";
+        }
+        else
+        {
+            int scoreTenths = (int)Math.Round(timeline.ScoreAt(t) * 10.0);
+            if (scoreTenths != _cachedScoreTenths)
+            {
+                _cachedScoreTenths = scoreTenths;
+                _cachedScoreStr = (scoreTenths / 10.0).ToString("0.0", CultureInfo.InvariantCulture) + "%";
+            }
+            scoreText = _cachedScoreStr;
+        }
         float scoreWidth = 0f;
         TextLayout? scoreLayout = null;
         if (scoreText.Length > 0)
@@ -989,7 +1105,7 @@ internal sealed class ModelTrainingRenderer
             ? _text.Get(engine, labels.Evaluation, size: typeSm, medium: true, letterSpacing: -0.13f, lineHeight: 18.2f, maxWidth: midMaxW)
             : evalNameLayout;
         var clippedTarget = evalTargetLayout.Width > midMaxW
-            ? _text.Get(engine, labels.TargetReadout(timeline.Target), size: 12f, medium: false, tabular: true, letterSpacing: -0.12f, lineHeight: 16.8f, maxWidth: midMaxW)
+            ? _text.Get(engine, _cachedTargetStr, size: 12f, medium: false, tabular: true, letterSpacing: -0.12f, lineHeight: 16.8f, maxWidth: midMaxW)
             : evalTargetLayout;
 
         float textTop = centerY - (clippedName.Height + clippedTarget.Height) * 0.5f;
@@ -1010,59 +1126,42 @@ internal sealed class ModelTrainingRenderer
             Color tone = passed ? tokens.Success : tokens.Danger;
             Color ring = ArcColor.Lerp(tone, tokens.Border, 0.5);
             ArcSpecialParts.DrawCircle(dc, center.X, center.Y, 10.5f, ArcColor.WithOpacity(tone, 0.12));
-            ArcSpecialParts.StrokeCircle(dc, center.X, center.Y, 10.5f, ring, new Stroke(1.25f));
+            ArcSpecialParts.StrokeCircle(dc, center.X, center.Y, 10.5f, ring, s_stroke1_25);
 
             double drawn = Math.Max(0.05, timeline.CheckAt(t));
-            var stroke = new Stroke(1.75f, StrokeCap.Round, StrokeJoin.Round);
             if (passed)
             {
-                var sub = _evalCheck.BuildSubPath(0.0, drawn * _evalCheck.Length);
-                if (sub is not null)
-                {
-                    dc.Save();
-                    dc.Translate(x0, y0);
-                    dc.StrokePath(sub, tone, stroke);
-                    dc.Restore();
-                }
+                dc.Save();
+                dc.Translate(x0, y0);
+                _evalCheck.DrawSubPath(dc, 0.0, drawn * _evalCheck.Length, tone, s_stroke1_75RoundJoin);
+                dc.Restore();
                 return;
             }
             // Below target: two-stroke cross drawn sequentially
             float first = (float)Math.Clamp(drawn * 2.0, 0, 1);
-            dc.DrawLine(new Point(x0 + 8.5f, y0 + 8.5f), new Point(x0 + 8.5f + 7f * first, y0 + 8.5f + 7f * first), tone, stroke);
+            dc.DrawLine(new Point(x0 + 8.5f, y0 + 8.5f), new Point(x0 + 8.5f + 7f * first, y0 + 8.5f + 7f * first), tone, s_stroke1_75RoundJoin);
             float second = (float)Math.Clamp(drawn * 2.0 - 1.0, 0, 1);
             if (second > 0f)
             {
-                dc.DrawLine(new Point(x0 + 15.5f, y0 + 8.5f), new Point(x0 + 15.5f - 7f * second, y0 + 8.5f + 7f * second), tone, stroke);
+                dc.DrawLine(new Point(x0 + 15.5f, y0 + 8.5f), new Point(x0 + 15.5f - 7f * second, y0 + 8.5f + 7f * second), tone, s_stroke1_75RoundJoin);
             }
             return;
         }
 
-        ArcSpecialParts.StrokeCircle(dc, center.X, center.Y, 10.5f, tokens.BorderStrong, new Stroke(1.25f));
+        ArcSpecialParts.StrokeCircle(dc, center.X, center.Y, 10.5f, tokens.BorderStrong, s_stroke1_25);
         if (state == 1)
         {
             double turn = (t * 1.1) % 1.0;
             double start = turn * _evalSpin.Length;
             double arc = 0.26 * _evalSpin.Length;
-            var sub = _evalSpin.BuildSubPath(start, Math.Min(_evalSpin.Length, start + arc));
-            if (sub is not null)
-            {
-                dc.Save();
-                dc.Translate(x0, y0);
-                dc.StrokePath(sub, accent, new Stroke(1.75f, StrokeCap.Round));
-                dc.Restore();
-            }
-            // Wrap seam cleanly when turning past 360°
+            dc.Save();
+            dc.Translate(x0, y0);
+            _evalSpin.DrawSubPath(dc, start, Math.Min(_evalSpin.Length, start + arc), accent, s_stroke1_75Round);
             if (start + arc > _evalSpin.Length)
             {
-                var wrap = _evalSpin.BuildSubPath(0.0, (start + arc) - _evalSpin.Length);
-                if (wrap is not null)
-                {
-                    dc.Save();
-                    dc.Translate(x0, y0);
-                    dc.StrokePath(wrap, accent, new Stroke(1.75f, StrokeCap.Round));
-                    dc.Restore();
-                }
+                _evalSpin.DrawSubPath(dc, 0.0, (start + arc) - _evalSpin.Length, accent, s_stroke1_75Round);
             }
+            dc.Restore();
         }
     }
 
@@ -1128,7 +1227,7 @@ internal sealed class ModelTrainingRenderer
         var pill = new Rect(rightEdge - pillW, centerY - pillH * 0.5f, pillW, pillH);
         var rr = new RoundRect(pill, pillH * 0.5f);
         dc.FillRoundRect(rr, ArcColor.WithOpacity(bg, opacity));
-        dc.StrokeRoundRect(rr, ArcColor.WithOpacity(border, opacity), new Stroke(1f));
+        dc.StrokeRoundRect(rr, ArcColor.WithOpacity(border, opacity), s_stroke1);
         ModelTrainingTextCache.Paint(dc, layout, pill.X + 7f, pill.Y + (pillH - layout.Height) * 0.5f, fg, opacity);
 
         if (scaled)

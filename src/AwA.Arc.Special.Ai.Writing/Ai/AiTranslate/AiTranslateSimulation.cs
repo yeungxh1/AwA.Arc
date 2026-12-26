@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace AwA.Arc.Special.Ai;
@@ -36,16 +37,30 @@ public sealed class AiTranslateSimulation
     internal string? Translation(AiTranslateLanguage language) =>
         Translations is { } translations && translations.TryGetValue(language, out var text) ? text : null;
 
+    private static readonly AiTranslateAuthor s_defaultAuthor = new() { Name = "Kenji Sato", Role = "Release Lead" };
+    private static readonly AiTranslateLanguage[] s_defaultTour = [AiTranslateLanguage.German, AiTranslateLanguage.Japanese, AiTranslateLanguage.French];
+    private static readonly AiTranslateAuthor s_frenchAuthor = new() { Name = "Camille Laurent", Role = "Staff SRE" };
+    private static readonly AiTranslateLanguage[] s_frenchTour = [AiTranslateLanguage.English, AiTranslateLanguage.Japanese, AiTranslateLanguage.German];
+    private static readonly IReadOnlyDictionary<AiTranslateLanguage, string> s_frenchTranslations =
+        new Dictionary<AiTranslateLanguage, string>
+        {
+            [AiTranslateLanguage.English] = "We deployed version 4.2 to the Frankfurt cluster this morning. Response times dropped by 38% within the first hour. Thanks to the entire team for monitoring the rollout live.",
+            [AiTranslateLanguage.German] = "Wir haben Version 4.2 heute Morgen im Frankfurter Cluster ausgerollt. Die Antwortzeiten sind bereits in der ersten Stunde um 38 % gesunken. Vielen Dank an das gesamte Team für die Live-Überwachung.",
+            [AiTranslateLanguage.Spanish] = "Desplegamos la versión 4.2 en el clúster de Fráncfort esta mañana. Los tiempos de respuesta bajaron un 38 % en la primera hora. Gracias a todo el equipo por el seguimiento en vivo.",
+            [AiTranslateLanguage.Japanese] = "今朝、フランクフルトクラスターにバージョン4.2をデプロイしました。最初の1時間で応答時間が38%短縮されました。ライブ監視してくれたチーム全員に感謝します。",
+            [AiTranslateLanguage.Portuguese] = "Implantamos a versão 4.2 no cluster de Frankfurt esta manhã. Os tempos de resposta caíram 38% na primeira hora. Obrigado a toda a equipe pelo acompanhamento ao vivo.",
+        };
+
     /// <summary>Creates the default built-in release-window message simulation with all six languages.</summary>
     public static AiTranslateSimulation CreateDefault() => new()
     {
         Text = DefaultTranslations[AiTranslateLanguage.English],
         SourceLanguage = null, // Auto-detected ("Detected · English")
-        Author = new AiTranslateAuthor { Name = "Kenji Sato", Role = "Release Lead" },
+        Author = s_defaultAuthor,
         Timestamp = "14:22",
         ModelName = "Arc Translate · Sonnet",
         Translations = DefaultTranslations,
-        Tour = [AiTranslateLanguage.German, AiTranslateLanguage.Japanese, AiTranslateLanguage.French],
+        Tour = s_defaultTour,
     };
 
     /// <summary>Creates a French-original multi-sentence simulation showcasing auto-detection and height spring.</summary>
@@ -53,19 +68,56 @@ public sealed class AiTranslateSimulation
     {
         Text = "Nous avons déployé la version 4.2 sur le cluster de Francfort ce matin. Les temps de réponse ont chuté de 38 % dès la première heure. Merci à toute l'équipe pour le suivi en direct.",
         SourceLanguage = null,
-        Author = new AiTranslateAuthor { Name = "Camille Laurent", Role = "Staff SRE" },
+        Author = s_frenchAuthor,
         Timestamp = "Oct 27, 09:14",
         ModelName = "Arc Translate · Sonnet",
-        Translations = new Dictionary<AiTranslateLanguage, string>
-        {
-            [AiTranslateLanguage.English] = "We deployed version 4.2 to the Frankfurt cluster this morning. Response times dropped by 38% within the first hour. Thanks to the entire team for monitoring the rollout live.",
-            [AiTranslateLanguage.German] = "Wir haben Version 4.2 heute Morgen im Frankfurter Cluster ausgerollt. Die Antwortzeiten sind bereits in der ersten Stunde um 38 % gesunken. Vielen Dank an das gesamte Team für die Live-Überwachung.",
-            [AiTranslateLanguage.Spanish] = "Desplegamos la versión 4.2 en el clúster de Fráncfort esta mañana. Los tiempos de respuesta bajaron un 38 % en la primera hora. Gracias a todo el equipo por el seguimiento en vivo.",
-            [AiTranslateLanguage.Japanese] = "今朝、フランクフルトクラスターにバージョン4.2をデプロイしました。最初の1時間で応答時間が38%短縮されました。ライブ監視してくれたチーム全員に感謝します。",
-            [AiTranslateLanguage.Portuguese] = "Implantamos a versão 4.2 no cluster de Frankfurt esta manhã. Os tempos de resposta caíram 38% na primeira hora. Obrigado a toda a equipe pelo acompanhamento ao vivo.",
-        },
-        Tour = [AiTranslateLanguage.English, AiTranslateLanguage.Japanese, AiTranslateLanguage.German],
+        Translations = s_frenchTranslations,
+        Tour = s_frenchTour,
     };
+
+    public override bool Equals(object? obj)
+    {
+        if (ReferenceEquals(this, obj)) return true;
+        if (obj is not AiTranslateSimulation other) return false;
+        if (!string.Equals(Text, other.Text, StringComparison.Ordinal)
+            || SourceLanguage != other.SourceLanguage
+            || !Equals(Author, other.Author)
+            || !string.Equals(Timestamp, other.Timestamp, StringComparison.Ordinal)
+            || !string.Equals(ModelName, other.ModelName, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (!ReferenceEquals(Translations, other.Translations))
+        {
+            if (Translations is null || other.Translations is null || Translations.Count != other.Translations.Count) return false;
+            foreach (var kv in Translations)
+            {
+                if (!other.Translations.TryGetValue(kv.Key, out var ov) || !string.Equals(kv.Value, ov, StringComparison.Ordinal)) return false;
+            }
+        }
+        if (!ReferenceEquals(Tour, other.Tour))
+        {
+            if (Tour is null || other.Tour is null || Tour.Count != other.Tour.Count) return false;
+            for (int i = 0; i < Tour.Count; i++)
+            {
+                if (Tour[i] != other.Tour[i]) return false;
+            }
+        }
+        return true;
+    }
+
+    public override int GetHashCode()
+    {
+        var h = new HashCode();
+        h.Add(Text, StringComparer.Ordinal);
+        h.Add(SourceLanguage);
+        h.Add(Author);
+        h.Add(Timestamp, StringComparer.Ordinal);
+        h.Add(ModelName, StringComparer.Ordinal);
+        h.Add(Translations?.Count ?? 0);
+        h.Add(Tour?.Count ?? 0);
+        return h.ToHashCode();
+    }
 
     internal static readonly IReadOnlyDictionary<AiTranslateLanguage, string> DefaultTranslations =
         new Dictionary<AiTranslateLanguage, string>

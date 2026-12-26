@@ -33,11 +33,13 @@ internal static class JsonViewerRowRenderer
         ArcMotionLevel motionLevel,
         Action<string, bool> onSetExpanded,
         Action<string> onRowSelect,
-        Action<string, bool> onRowHover,
         Action<string, JsonViewerCopyKind> onCopy,
         Action<JsonViewerNode> onShowMore,
         Action<KeyEvent, int> onRowKeyDown,
-        bool isExiting = false)
+        bool isExiting = false,
+        Ref<Element>? rowRef = null,
+        Ref<Element>? actionsRef = null,
+        Action<string, Ref<Element>>? onRegisterGuideRef = null)
     {
         string rowId = row.Id;
         int depth = row.Depth;
@@ -52,8 +54,15 @@ internal static class JsonViewerRowRenderer
             bool isActiveGuide = activeBranchId is not null
                 && string.Equals(row.AncestorBranchIds[level], activeBranchId, StringComparison.Ordinal);
             double guideX = Math.Round(6.0 + level * palette.IndentWidth + 9.0);
+            Ref<Element>? guideRef = null;
+            if (!isExiting && onRegisterGuideRef is not null)
+            {
+                guideRef = new Ref<Element>();
+                onRegisterGuideRef(row.AncestorBranchIds[level], guideRef);
+            }
             var guide = new Div
             {
+                Ref = guideRef,
                 Class = "pointer-events-none absolute top-0 bottom-0",
                 Style = string.Format(
                     CultureInfo.InvariantCulture,
@@ -238,6 +247,7 @@ internal static class JsonViewerRowRenderer
 
             var actionsHost = new Div
             {
+                Ref = actionsRef,
                 Class = ArcParts.Cn(
                     "ml-auto flex shrink-0 items-center gap-0.5 pr-1.5",
                     motionLevel == ArcMotionLevel.Off ? null : "transition-opacity duration-150",
@@ -264,6 +274,7 @@ internal static class JsonViewerRowRenderer
         var rowDiv = new Div
         {
             Key = rowId,
+            Ref = rowRef,
             TabIndex = (!isExiting && isActive) ? 0 : -1,
             Class = ArcParts.Cn(
                 "relative flex w-full items-center rounded-lg pr-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring select-none",
@@ -271,8 +282,6 @@ internal static class JsonViewerRowRenderer
                 isExiting ? "pointer-events-none" : null),
             Style = rowStyle,
             OnClick = isExiting ? null : _ => onRowSelect(rowId),
-            OnPointerEnter = isExiting ? null : _ => onRowHover(rowId, true),
-            OnPointerLeave = isExiting ? null : _ => onRowHover(rowId, false),
             OnKeyDown = isExiting ? null : e => onRowKeyDown(e, visibleIndex),
             Children = rowChildren,
         };

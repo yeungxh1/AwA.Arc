@@ -76,6 +76,12 @@ public sealed partial class MegaMenuMorph : Component
     private IDisposable? _openTimer;
     private IDisposable? _closeTimer;
     private IDisposable? _animTimer;
+    private Action? _onAnimFrameDelegate;
+    private double _lastHlW = double.NaN;
+    private bool? _lastHlVis;
+    private readonly List<double> _lastChevronAngles = new();
+    private double _lastVpW = double.NaN;
+    private double _lastVpH = double.NaN;
     private TimeSpan _lastAnimTime;
     private bool _hasLastAnimTime;
     private TimeSpan _openedByHoverTime = TimeSpan.MinValue;
@@ -320,14 +326,17 @@ public sealed partial class MegaMenuMorph : Component
 
         // 1. Trigger row with ALWAYS-MOUNTED highlight pill (glides & fades with 0 DOM rebuilds!)
         var triggerRowChildren = new NodeList(sections.Count + plainCount + 1);
-        string hlVis = _anim.PillInitialized && (_anim.PillOpacity > 0.002 || _anim.PillVisible) ? "visible" : "hidden";
+        bool hlVisible = _anim.PillInitialized && (_anim.PillOpacity > 0.002 || _anim.PillVisible);
+        string hlVis = hlVisible ? "visible" : "hidden";
+        double initPillW = Math.Max(0.0, _anim.PillW);
+        _lastHlW = initPillW;
+        _lastHlVis = hlVisible;
         var hl = new Span
         {
             Key = "__arc-mega-hl",
             Ref = _highlightRef,
             Class = "pointer-events-none absolute top-1 left-0 z-0 h-9 rounded-pill bg-surface-muted",
-            Style = FormattableString.Invariant(
-                $"transform:translate3d({_anim.PillX:0.##}px, 0, 0);width:{Math.Max(0.0, _anim.PillW):0.##}px;opacity:{_anim.PillOpacity:0.###};visibility:{hlVis};"),
+            Style = FormattableString.Invariant($"width:{initPillW:0.##}px;visibility:{hlVis};"),
         };
         hl.Attributes["aria-hidden"] = "true";
         hl.Attributes["data-slot"] = "arc-mega-menu-highlight";
@@ -340,7 +349,6 @@ public sealed partial class MegaMenuMorph : Component
             bool isActive = active == idx;
             bool isCurrent = !string.IsNullOrEmpty(CurrentSectionId)
                 && string.Equals(sec.Id, CurrentSectionId, StringComparison.Ordinal);
-            double chevAngle = _anim.GetChevronAngle(idx);
 
             var chevron = new AwAUI.UI.Svg(ArcIcons.ChevronDown)
             {
@@ -348,8 +356,6 @@ public sealed partial class MegaMenuMorph : Component
                 Class = ArcProParts.Cn(
                     "size-3.5 shrink-0 pointer-events-none",
                     isActive ? "text-foreground" : "text-muted"),
-                Style = FormattableString.Invariant(
-                    $"transform-origin:50% 50%;transform:rotate({chevAngle:0.##}deg);"),
             };
             chevron.Attributes["aria-hidden"] = "true";
 
@@ -1573,7 +1579,8 @@ public sealed partial class MegaMenuMorph : Component
         }
         _lastAnimTime = clock.Now;
         _hasLastAnimTime = true;
-        _animTimer = clock.Schedule(s_frameInterval, OnAnimFrame);
+        _onAnimFrameDelegate ??= OnAnimFrame;
+        _animTimer = clock.Schedule(s_frameInterval, _onAnimFrameDelegate);
     }
 
     private void StopAnimTimer()
@@ -1629,7 +1636,8 @@ public sealed partial class MegaMenuMorph : Component
 
         if (moving)
         {
-            _animTimer = clk.Schedule(s_frameInterval, OnAnimFrame);
+            _onAnimFrameDelegate ??= OnAnimFrame;
+            _animTimer = clk.Schedule(s_frameInterval, _onAnimFrameDelegate);
         }
         else
         {
@@ -1652,24 +1660,59 @@ public sealed partial class MegaMenuMorph : Component
         }
 
         bool visible = _anim.PillInitialized && (_anim.PillOpacity > 0.002 || _anim.PillVisible);
-        ReadOnlySpan<KeyValuePair<string, string>> overrides =
-        [
-            new("transform", FormattableString.Invariant($"translate3d({_anim.PillX:0.##}px, 0, 0)")),
-            new("width", FormattableString.Invariant($"{Math.Max(0.0, _anim.PillW):0.##}px")),
-            new("opacity", _anim.PillOpacity.ToString("0.###", CultureInfo.InvariantCulture)),
-            new("visibility", visible ? "visible" : "hidden"),
-        ];
-        hlEl.SetStyleOverrides(overrides);
+        double w = Math.Max(0.0, _anim.PillW);
+
+        if (_lastHlVis != visible)
+        {
+            _lastHlVis = visible;
+            hlEl.SetStyleOverride("visibility", visible ? "visible" : "hidden");
+        }
+        if (double.IsNaN(_lastHlW) || Math.Abs(w - _lastHlW) > 0.05)
+        {
+            _lastHlW = w;
+            hlEl.SetStyleOverride("width", FormattableString.Invariant($"{w:0.##}px"));
+        }
+
+        if (!visible)
+        {
+            hlEl.SetVisualOverride(new VisualProps { Opacity = 0f });
+        }
+        else
+        {
+            hlEl.SetVisualOverride(new VisualProps
+            {
+                TranslateX = (float)_anim.PillX,
+                Opacity = (float)Math.Clamp(_anim.PillOpacity, 0.0, 1.0),
+            });
+        }
     }
 
     private void ApplyChevronVisuals()
     {
+        while (_lastChevronAngles.Count < _chevronRefs.Count)
+        {
+            _lastChevronAngles.Add(double.NaN);
+        }
         for (int i = 0; i < _chevronRefs.Count; i++)
         {
             if (_chevronRefs[i].Current is { } chevEl)
             {
                 double deg = _anim.GetChevronAngle(i);
-                chevEl.SetStyleOverride("transform", FormattableString.Invariant($"rotate({deg:0.##}deg)"));
+                if (double.IsNaN(_lastChevronAngles[i]) || Math.Abs(deg - _lastChevronAngles[i]) > 0.01)
+                {
+                    _lastChevronAngles[i] = deg;
+                    if (Math.Abs(deg) < 0.01)
+                    {
+                        chevEl.ClearVisualOverride();
+                    }
+                    else
+                    {
+                        chevEl.SetVisualOverride(new VisualProps
+                        {
+                            RotationRad = (float)(deg * (Math.PI / 180.0)),
+                        });
+                    }
+                }
             }
         }
     }
@@ -1678,6 +1721,8 @@ public sealed partial class MegaMenuMorph : Component
     {
         if (_viewportRef.Current is not { } vpEl)
         {
+            _lastVpW = double.NaN;
+            _lastVpH = double.NaN;
             return;
         }
 
@@ -1694,26 +1739,54 @@ public sealed partial class MegaMenuMorph : Component
             motion == ArcMotionLevel.Off ? (open ? 1.0 : 0.0) : _anim.Presence,
             fullMotion);
 
-        string widthCss = FormattableString.Invariant($"{drawW:0.##}px");
-        string heightCss = FormattableString.Invariant($"{drawH:0.##}px");
+        bool sizeWChanged = double.IsNaN(_lastVpW) || Math.Abs(drawW - _lastVpW) > 0.05;
+        bool sizeHChanged = double.IsNaN(_lastVpH) || Math.Abs(drawH - _lastVpH) > 0.05;
+        string? widthCss = sizeWChanged ? FormattableString.Invariant($"{drawW:0.##}px") : null;
+        string? heightCss = sizeHChanged ? FormattableString.Invariant($"{drawH:0.##}px") : null;
 
-        ReadOnlySpan<KeyValuePair<string, string>> vpOverrides =
-        [
-            new("width", widthCss),
-            new("transform-origin", FormattableString.Invariant($"{originPct:0.##}% 0%")),
-            new("transform", FormatViewportTransform(drawX, liftY, scale)),
-            new("opacity", presOp.ToString("0.###", CultureInfo.InvariantCulture)),
-        ];
-        vpEl.SetStyleOverrides(vpOverrides);
-
-        if (_surfaceRef.Current is { } surfEl)
+        if (sizeWChanged)
         {
-            ReadOnlySpan<KeyValuePair<string, string>> surfOverrides =
+            _lastVpW = drawW;
+            ReadOnlySpan<KeyValuePair<string, string>> vpOverrides =
             [
-                new("width", widthCss),
-                new("height", heightCss),
+                new("width", widthCss!),
+                new("transform-origin", FormattableString.Invariant($"{originPct:0.##}% 0%")),
+                new("transform", FormatViewportTransform(drawX, liftY, scale)),
+                new("opacity", presOp.ToString("0.###", CultureInfo.InvariantCulture)),
             ];
-            surfEl.SetStyleOverrides(surfOverrides);
+            vpEl.SetStyleOverrides(vpOverrides);
+        }
+        else
+        {
+            ReadOnlySpan<KeyValuePair<string, string>> vpOverrides =
+            [
+                new("transform-origin", FormattableString.Invariant($"{originPct:0.##}% 0%")),
+                new("transform", FormatViewportTransform(drawX, liftY, scale)),
+                new("opacity", presOp.ToString("0.###", CultureInfo.InvariantCulture)),
+            ];
+            vpEl.SetStyleOverrides(vpOverrides);
+        }
+
+        if (_surfaceRef.Current is { } surfEl && (sizeWChanged || sizeHChanged))
+        {
+            _lastVpH = drawH;
+            if (sizeWChanged && sizeHChanged)
+            {
+                ReadOnlySpan<KeyValuePair<string, string>> surfOverrides =
+                [
+                    new("width", widthCss!),
+                    new("height", heightCss!),
+                ];
+                surfEl.SetStyleOverrides(surfOverrides);
+            }
+            else if (sizeWChanged)
+            {
+                surfEl.SetStyleOverride("width", widthCss!);
+            }
+            else
+            {
+                surfEl.SetStyleOverride("height", heightCss!);
+            }
         }
 
         if (_caretRef.Current is { } caretEl)

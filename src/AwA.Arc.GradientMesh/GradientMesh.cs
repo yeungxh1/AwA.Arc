@@ -53,6 +53,9 @@ public sealed partial class GradientMesh : Component
 
     private readonly GradientMeshSimulation _sim = new();
     private readonly List<GradientMeshPoint> _workingPoints = new(8);
+    private PathBuilder? _reachOvalBuilder;
+    private Action<DrawingSurfacePaintContext>? _drawCanvas;
+    private Action? _onFrame;
 
     private Color _workingBaseColor = GradientMeshDefaults.DefaultBaseColor;
     private double _workingGrain = GradientMeshDefaults.DefaultGrain;
@@ -575,7 +578,7 @@ public sealed partial class GradientMesh : Component
             ? resolvedExplicitW < CompactBreakpoint
             : (_measuredCanvasWidth > 0f ? _measuredCanvasWidth < CompactBreakpoint : _isCompact.Value);
 
-        var surface = new DrawingSurface(DrawCanvas)
+        var surface = new DrawingSurface(_drawCanvas ??= DrawCanvas)
         {
             Ref = _surfaceRef,
             Measure = isEditor && !explicitHeight
@@ -1281,7 +1284,10 @@ public sealed partial class GradientMesh : Component
             float cy = bounds.Top + (float)ry * bounds.Height;
             float radX = (float)spread * bounds.Width;
             float radY = (float)spread * bounds.Height;
-            var oval = VectorPath.FromEllipse(new Rect(cx - radX, cy - radY, radX * 2f, radY * 2f));
+            var ovalBuilder = _reachOvalBuilder ??= new PathBuilder();
+            ovalBuilder.Clear();
+            ovalBuilder.AddEllipse(new Rect(cx - radX, cy - radY, radX * 2f, radY * 2f));
+            var oval = ovalBuilder.ToPath();
             dc.StrokePath(oval, new Color(0f, 0f, 0f, 52f / 255f), s_reachDarkStroke);
             dc.StrokePath(oval, new Color(1f, 1f, 1f, 170f / 255f), s_reachLightStroke);
         }
@@ -1647,22 +1653,21 @@ public sealed partial class GradientMesh : Component
 
         _lastFrameTime = clock.Now;
         _hasLastFrameTime = true;
+        _loopTimer = clock.Schedule(FrameInterval, _onFrame ??= OnFrame);
+    }
 
-        void ScheduleNext() => _loopTimer = clock.Schedule(FrameInterval, OnFrame);
-        void OnFrame()
-        {
-            _loopTimer = null;
-            if (!IsMounted || Root?.Clock is not { } clk) return;
-            double dt = _hasLastFrameTime ? (clk.Now - _lastFrameTime).TotalSeconds : 0.016;
-            _lastFrameTime = clk.Now;
-            _hasLastFrameTime = true;
-            if (dt <= 0.0001 || dt > 0.2) dt = 0.016;
+    private void OnFrame()
+    {
+        _loopTimer = null;
+        if (!IsMounted || Root?.Clock is not { } clk) return;
+        double dt = _hasLastFrameTime ? (clk.Now - _lastFrameTime).TotalSeconds : 0.016;
+        _lastFrameTime = clk.Now;
+        _hasLastFrameTime = true;
+        if (dt <= 0.0001 || dt > 0.2) dt = 0.016;
 
-            bool painted = _sim.Step(dt, IsFullMotion, out bool keepRunning);
-            if (painted) InvalidateCanvas();
-            if (keepRunning) ScheduleNext();
-        }
-        ScheduleNext();
+        bool painted = _sim.Step(dt, IsFullMotion, out bool keepRunning);
+        if (painted) InvalidateCanvas();
+        if (keepRunning) _loopTimer = clk.Schedule(FrameInterval, _onFrame ??= OnFrame);
     }
 
     private void StopLoop()

@@ -314,30 +314,19 @@ public sealed class RichTextEditorTests
         Assert.NotNull(surface);
         Assert.NotNull(handle);
 
-        static double ReadStyleNumber(Element el, string prefix, string suffix)
-        {
-            string style = el.InlineStyle ?? string.Empty;
-            int idx = style.LastIndexOf(prefix, StringComparison.Ordinal);
-            Assert.True(idx >= 0, $"Expected '{prefix}' in effective style '{style}'.");
-            int start = idx + prefix.Length;
-            int end = style.IndexOf(suffix, start, StringComparison.Ordinal);
-            Assert.True(end > start, $"Expected '{suffix}' after '{prefix}' in '{style}'.");
-            return double.Parse(style[start..end], System.Globalization.CultureInfo.InvariantCulture);
-        }
-
         // Initially hidden in place
-        Assert.True(ReadStyleNumber(handle!, "opacity:", ";") <= 0.01);
+        Assert.True(handle!.VisualOverride.Opacity <= 0.01f);
 
         var surfRect = surface!.BoundingRect;
         // Hover over paragraph #1 (~95px inside surface)
         host.MovePointer(new Point(surfRect.Left + 240f, surfRect.Top + 95f));
-        double firstY = ReadStyleNumber(handle, "translate3d(0, ", "px");
+        double firstY = handle.VisualOverride.TranslateY;
         Assert.True(firstY > 40.0, $"First appearance should snap directly to the hovered block (not fly from y=0), got y={firstY:0.##}.");
 
         // Advance 260ms so fade-in settles to opacity 1.0
         host.Clock.Advance(TimeSpan.FromMilliseconds(260));
         host.Frame();
-        Assert.True(ReadStyleNumber(handle, "opacity:", ";") >= 0.98);
+        Assert.True(handle.VisualOverride.Opacity >= 0.98f);
         Assert.Same(handle, host.FindBySlot("arc-rte-block-handle"));
 
         // Move pointer straight down to the closing paragraph near bottom (~245px inside surface)
@@ -346,12 +335,12 @@ public sealed class RichTextEditorTests
         // Mid-flight at 36ms: spring must be smoothly in between firstY and final target
         host.Clock.Advance(TimeSpan.FromMilliseconds(36));
         host.Frame();
-        double midY = ReadStyleNumber(handle, "translate3d(0, ", "px");
+        double midY = handle.VisualOverride.TranslateY;
 
         // Let spring fully settle (500ms)
         host.Clock.Advance(TimeSpan.FromMilliseconds(500));
         host.Frame();
-        double endY = ReadStyleNumber(handle, "translate3d(0, ", "px");
+        double endY = handle.VisualOverride.TranslateY;
 
         Assert.True(endY > firstY + 60.0, $"Expected handle to move to lower block: firstY={firstY:0.##}, endY={endY:0.##}.");
         Assert.True(midY > firstY + 4.0 && midY < endY - 4.0,
@@ -362,10 +351,10 @@ public sealed class RichTextEditorTests
         host.MovePointer(new Point(surfRect.Left + 240f, MathF.Max(2f, surfRect.Top - 20f)));
         host.Clock.Advance(TimeSpan.FromMilliseconds(140));
         host.Frame();
-        Assert.True(ReadStyleNumber(handle, "opacity:", ";") >= 0.95, "Handle should stay visible during the hide grace period.");
+        Assert.True(handle.VisualOverride.Opacity >= 0.95f, "Handle should stay visible during the hide grace period.");
 
         host.Clock.Advance(TimeSpan.FromMilliseconds(700));
         host.Frame();
-        Assert.True(ReadStyleNumber(handle, "opacity:", ";") <= 0.02, "Handle should fade out cleanly after leaving editor.");
+        Assert.True(handle.VisualOverride.Opacity <= 0.02f, "Handle should fade out cleanly after leaving editor.");
     }
 }

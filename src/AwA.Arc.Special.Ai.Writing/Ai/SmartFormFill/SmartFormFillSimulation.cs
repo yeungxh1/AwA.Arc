@@ -29,6 +29,39 @@ public sealed class SmartFormFillSimulation
     /// <summary>Optional primary action label for this preset.</summary>
     public string? SubmitLabel { get; set; }
 
+    private static readonly SmartFormFillField[] s_defaultFields = SmartFormFillField.ContactFields();
+    private static readonly SmartFormFillField[] s_invoiceFields = SmartFormFillField.InvoiceFields();
+    private static readonly SmartFormFillSample[] s_defaultSamples = CreateContactSamples();
+    private static readonly SmartFormFillSample[] s_invoiceSamples =
+    [
+        new(
+            "inv-q4",
+            "Cloud invoice email",
+            "Invoice INV-2026-4819 from Meridian Compute Inc.\nTotal due: $4,280.00 (Net 30)\nBilling desk: billing@meridiancompute.io | +1 (206) 555-0142\nRemit to: 1201 Third Ave, Suite 1400, Seattle, WA",
+            new Dictionary<string, SmartFormFillValue>(StringComparer.Ordinal)
+            {
+                ["vendor"] = new("Meridian Compute Inc.", 0.98, Note: null, Source: "Meridian Compute Inc."),
+                ["invoice"] = new("INV-2026-4819", 0.99, Note: null, Source: "INV-2026-4819"),
+                ["amount"] = new("$4,280.00", 0.96, Note: null, Source: "$4,280.00"),
+                ["email"] = new("billing@meridiancompute.io", 0.99, Note: null, Source: "billing@meridiancompute.io"),
+                ["phone"] = new("+1 (206) 555-0142", 0.92, Note: null, Source: "+1 (206) 555-0142"),
+                ["address"] = new("1201 Third Ave, Suite 1400, Seattle, WA", 0.74, Note: "Verify ZIP code before wire transfer.", Source: "1201 Third Ave, Suite 1400, Seattle, WA"),
+            }),
+        new(
+            "inv-design",
+            "Studio retainer",
+            "From: Atelier Nord Studio (ar@ateliernord.co)\nRef #AN-902 · Q2 Design Systems Retainer · $8,500\nCall +44 20 7946 0821 · 44 Clerkenwell Rd, London",
+            new Dictionary<string, SmartFormFillValue>(StringComparer.Ordinal)
+            {
+                ["vendor"] = new("Atelier Nord Studio", 0.97, Note: null, Source: "Atelier Nord Studio"),
+                ["invoice"] = new("AN-902", 0.95, Note: null, Source: "AN-902"),
+                ["amount"] = new("$8,500", 0.73, Note: "Currency symbol inferred; confirm GBP vs USD.", Source: "$8,500"),
+                ["email"] = new("ar@ateliernord.co", 0.99, Note: null, Source: "ar@ateliernord.co"),
+                ["phone"] = new("+44 20 7946 0821", 0.91, Note: null, Source: "+44 20 7946 0821"),
+                ["address"] = new("44 Clerkenwell Rd, London", 0.71, Note: "Missing UK postcode.", Source: "44 Clerkenwell Rd, London"),
+            }),
+    ];
+
     /// <summary>
     /// Built-in contact extraction simulation with 3 rich samples (email signature, CRM handoff note,
     /// and forwarded conference intro), complete with source substrings and review notes.
@@ -39,8 +72,8 @@ public sealed class SmartFormFillSimulation
         Title = "New contact",
         Description = "Paste a signature or notes. AI fills each field and shows where it found it.",
         SubmitLabel = "Save contact",
-        Fields = SmartFormFillField.ContactFields(),
-        Samples = DefaultContactSamples(),
+        Fields = s_defaultFields,
+        Samples = s_defaultSamples,
     };
 
     /// <summary>Built-in invoice/vendor billing extraction simulation.</summary>
@@ -50,40 +83,81 @@ public sealed class SmartFormFillSimulation
         Title = "New invoice",
         Description = "Paste a vendor invoice email or remittance block to populate billing fields.",
         SubmitLabel = "Approve invoice",
-        Fields = SmartFormFillField.InvoiceFields(),
-        Samples =
-        [
-            new(
-                "inv-q4",
-                "Cloud invoice email",
-                "Invoice INV-2026-4819 from Meridian Compute Inc.\nTotal due: $4,280.00 (Net 30)\nBilling desk: billing@meridiancompute.io | +1 (206) 555-0142\nRemit to: 1201 Third Ave, Suite 1400, Seattle, WA",
-                new Dictionary<string, SmartFormFillValue>(StringComparer.Ordinal)
-                {
-                    ["vendor"] = new("Meridian Compute Inc.", 0.98, Note: null, Source: "Meridian Compute Inc."),
-                    ["invoice"] = new("INV-2026-4819", 0.99, Note: null, Source: "INV-2026-4819"),
-                    ["amount"] = new("$4,280.00", 0.96, Note: null, Source: "$4,280.00"),
-                    ["email"] = new("billing@meridiancompute.io", 0.99, Note: null, Source: "billing@meridiancompute.io"),
-                    ["phone"] = new("+1 (206) 555-0142", 0.92, Note: null, Source: "+1 (206) 555-0142"),
-                    ["address"] = new("1201 Third Ave, Suite 1400, Seattle, WA", 0.74, Note: "Verify ZIP code before wire transfer.", Source: "1201 Third Ave, Suite 1400, Seattle, WA"),
-                }),
-            new(
-                "inv-design",
-                "Studio retainer",
-                "From: Atelier Nord Studio (ar@ateliernord.co)\nRef #AN-902 · Q2 Design Systems Retainer · $8,500\nCall +44 20 7946 0821 · 44 Clerkenwell Rd, London",
-                new Dictionary<string, SmartFormFillValue>(StringComparer.Ordinal)
-                {
-                    ["vendor"] = new("Atelier Nord Studio", 0.97, Note: null, Source: "Atelier Nord Studio"),
-                    ["invoice"] = new("AN-902", 0.95, Note: null, Source: "AN-902"),
-                    ["amount"] = new("$8,500", 0.73, Note: "Currency symbol inferred; confirm GBP vs USD.", Source: "$8,500"),
-                    ["email"] = new("ar@ateliernord.co", 0.99, Note: null, Source: "ar@ateliernord.co"),
-                    ["phone"] = new("+44 20 7946 0821", 0.91, Note: null, Source: "+44 20 7946 0821"),
-                    ["address"] = new("44 Clerkenwell Rd, London", 0.71, Note: "Missing UK postcode.", Source: "44 Clerkenwell Rd, London"),
-                }),
-        ],
+        Fields = s_invoiceFields,
+        Samples = s_invoiceSamples,
     };
 
+    public override bool Equals(object? obj)
+    {
+        if (ReferenceEquals(this, obj)) return true;
+        if (obj is not SmartFormFillSimulation other) return false;
+        if (!string.Equals(ModelName, other.ModelName, StringComparison.Ordinal)
+            || !string.Equals(Title, other.Title, StringComparison.Ordinal)
+            || !string.Equals(Description, other.Description, StringComparison.Ordinal)
+            || !string.Equals(SubmitLabel, other.SubmitLabel, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (!ListEquals(Fields, other.Fields)) return false;
+        if (!SamplesEquals(Samples, other.Samples)) return false;
+        return true;
+    }
+
+    public override int GetHashCode()
+    {
+        var h = new HashCode();
+        h.Add(ModelName, StringComparer.Ordinal);
+        h.Add(Title, StringComparer.Ordinal);
+        h.Add(Description, StringComparer.Ordinal);
+        h.Add(SubmitLabel, StringComparer.Ordinal);
+        h.Add(Fields?.Count ?? 0);
+        h.Add(Samples?.Count ?? 0);
+        return h.ToHashCode();
+    }
+
+    private static bool ListEquals<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!EqualityComparer<T>.Default.Equals(a[i], b[i])) return false;
+        }
+        return true;
+    }
+
+    private static bool SamplesEquals(IReadOnlyList<SmartFormFillSample>? a, IReadOnlyList<SmartFormFillSample>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            var sa = a[i];
+            var sb = b[i];
+            if (ReferenceEquals(sa, sb)) continue;
+            if (sa is null || sb is null) return false;
+            if (!string.Equals(sa.Id, sb.Id, StringComparison.Ordinal)
+                || !string.Equals(sa.Label, sb.Label, StringComparison.Ordinal)
+                || !string.Equals(sa.Text, sb.Text, StringComparison.Ordinal))
+            {
+                return false;
+            }
+            if (!ReferenceEquals(sa.Extracted, sb.Extracted))
+            {
+                if (sa.Extracted is null || sb.Extracted is null || sa.Extracted.Count != sb.Extracted.Count) return false;
+                foreach (var kv in sa.Extracted)
+                {
+                    if (!sb.Extracted.TryGetValue(kv.Key, out var ov) || !Equals(kv.Value, ov)) return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /// <summary>Default contact samples shared between <see cref="CreateDefault"/> and zero-config <see cref="SmartFormFill"/>.</summary>
-    public static SmartFormFillSample[] DefaultContactSamples() =>
+    public static SmartFormFillSample[] DefaultContactSamples() => CreateContactSamples();
+
+    private static SmartFormFillSample[] CreateContactSamples() =>
     [
         new(
             "sig",

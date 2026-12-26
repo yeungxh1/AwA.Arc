@@ -256,6 +256,34 @@ internal sealed class ContextWindowGridEngine
         }
     }
 
+    private static readonly VectorPath s_captionDashPath = BuildHorizontalLine(14f);
+
+    private VectorPath? _thresholdLinePath;
+    private float _thresholdLineWidth = -1f;
+    private float _thresholdLineY = -1f;
+
+    private static VectorPath BuildHorizontalLine(float length)
+    {
+        var pb = new PathBuilder();
+        pb.MoveTo(0f, 0f);
+        pb.LineTo(length, 0f);
+        return pb.ToPath();
+    }
+
+    private VectorPath GetThresholdLinePath(float width, float y)
+    {
+        if (_thresholdLinePath is null || MathF.Abs(_thresholdLineWidth - width) > 0.01f || MathF.Abs(_thresholdLineY - y) > 0.01f)
+        {
+            var pb = new PathBuilder();
+            pb.MoveTo(0f, y);
+            pb.LineTo(width, y);
+            _thresholdLinePath = pb.ToPath();
+            _thresholdLineWidth = width;
+            _thresholdLineY = y;
+        }
+        return _thresholdLinePath;
+    }
+
     public bool IsStacked
     {
         get => _stacked;
@@ -722,10 +750,7 @@ internal sealed class ContextWindowGridEngine
 
         // 3. Dashed compaction threshold line (3,2 dash, 1px TextMuted)
         float lineY = gridTop + _thresholdRow * (size + gap) + MathF.Floor(thresholdH * 0.5f) + 0.5f;
-        var linePath = new PathBuilder();
-        linePath.MoveTo(0f, lineY);
-        linePath.LineTo(width, lineY);
-        dc.StrokePath(linePath.ToPath(), _lineColor, s_thresholdStroke);
+        dc.StrokePath(GetThresholdLinePath(width, lineY), _lineColor, s_thresholdStroke);
 
         // 4. Grid caption row ("Each cell is 5K tokens"  |  "--- Compacts at 80%")
         float gridH = GridHeightFor(width, gap, thresholdH);
@@ -798,10 +823,10 @@ internal sealed class ContextWindowGridEngine
 
         // 14px dashed swatch line
         float dashY = rightY + MathF.Floor(ContextWindowTokens.SmallLineHeight * 0.5f) + 0.5f;
-        var dashPath = new PathBuilder();
-        dashPath.MoveTo(rightX, dashY);
-        dashPath.LineTo(rightX + 14f, dashY);
-        dc.StrokePath(dashPath.ToPath(), tokens.TextMuted, s_thresholdStroke);
+        dc.Save();
+        dc.Translate(rightX, dashY);
+        dc.StrokePath(s_captionDashPath, tokens.TextMuted, s_thresholdStroke);
+        dc.Restore();
 
         if (_thresholdCaptionLayout is not null && _thresholdCaptionText.Length > 0)
         {

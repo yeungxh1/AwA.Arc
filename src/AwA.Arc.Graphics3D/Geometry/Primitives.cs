@@ -11,10 +11,18 @@ namespace AwA.Arc.Graphics3D;
 /// <summary>Collects vertices and indices of a generated geometry.</summary>
 internal sealed class GeometryBuilder
 {
-    public readonly List<float> Positions = [];
-    public readonly List<float> Normals = [];
-    public readonly List<float> Uvs = [];
-    public readonly List<int> Indices = [];
+    public readonly List<float> Positions;
+    public readonly List<float> Normals;
+    public readonly List<float> Uvs;
+    public readonly List<int> Indices;
+
+    public GeometryBuilder(int vertexCapacity = 0, int indexCapacity = 0)
+    {
+        Positions = vertexCapacity > 0 ? new List<float>(vertexCapacity * 3) : [];
+        Normals = vertexCapacity > 0 ? new List<float>(vertexCapacity * 3) : [];
+        Uvs = vertexCapacity > 0 ? new List<float>(vertexCapacity * 2) : [];
+        Indices = indexCapacity > 0 ? new List<int>(indexCapacity) : [];
+    }
 
     public int VertexCount => Positions.Count / 3;
 
@@ -60,10 +68,12 @@ public class BoxGeometry : BufferGeometry
     public BoxGeometry(float width = 1f, float height = 1f, float depth = 1f, int widthSegments = 1, int heightSegments = 1, int depthSegments = 1)
     {
         Name = "box";
-        var b = new GeometryBuilder();
         widthSegments = Math.Max(1, widthSegments);
         heightSegments = Math.Max(1, heightSegments);
         depthSegments = Math.Max(1, depthSegments);
+        var vertCap = 2 * ((depthSegments + 1) * (heightSegments + 1) + (widthSegments + 1) * (depthSegments + 1) + (widthSegments + 1) * (heightSegments + 1));
+        var idxCap = 12 * (depthSegments * heightSegments + widthSegments * depthSegments + widthSegments * heightSegments);
+        var b = new GeometryBuilder(vertCap, idxCap);
         var groupStart = 0;
         var p = new float[3];
         var n = new float[3];
@@ -120,9 +130,9 @@ public class PlaneGeometry : BufferGeometry
     public PlaneGeometry(float width = 1f, float height = 1f, int widthSegments = 1, int heightSegments = 1)
     {
         Name = "plane";
-        var b = new GeometryBuilder();
         var gx = Math.Max(1, widthSegments);
         var gy = Math.Max(1, heightSegments);
+        var b = new GeometryBuilder((gx + 1) * (gy + 1), gx * gy * 6);
         for (var iy = 0; iy <= gy; iy++)
         {
             var y = (height / 2f) - (iy * height / gy);
@@ -159,9 +169,9 @@ public class SphereGeometry : BufferGeometry
         float phiStart = 0f, float phiLength = MathF.PI * 2f, float thetaStart = 0f, float thetaLength = MathF.PI)
     {
         Name = "sphere";
-        var b = new GeometryBuilder();
         widthSegments = Math.Max(3, widthSegments);
         heightSegments = Math.Max(2, heightSegments);
+        var b = new GeometryBuilder((widthSegments + 1) * (heightSegments + 1), widthSegments * heightSegments * 6);
         var thetaEnd = MathF.Min(thetaStart + thetaLength, MathF.PI);
         for (var iy = 0; iy <= heightSegments; iy++)
         {

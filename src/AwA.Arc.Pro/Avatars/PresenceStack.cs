@@ -84,8 +84,11 @@ public sealed partial class PresenceStack : Component
     private readonly List<string> _visibleIds = new(8);
 
     private IDisposable? _animTimer;
+    private Action? _onAnimFrameDelegate;
     private TimeSpan _lastAnimClock;
     private bool _hasLastAnimClock;
+    private bool? _lastAppliedLabelVis;
+    private double _lastAppliedPillWidth = double.NaN;
     private UIRoot? _subscribedRoot;
     private PresenceUser? _lastHoveredUser;
     private int _hoveredIndex = -1;
@@ -427,6 +430,7 @@ public sealed partial class PresenceStack : Component
 
         UseEffect(() =>
         {
+            ApplyAnimVisuals();
             if (_anim.HasActiveMotion(motion))
             {
                 EnsureAnimLoop();
@@ -526,16 +530,10 @@ public sealed partial class PresenceStack : Component
                 Children = [avatarFace],
             };
 
-            double liftY = fullMotion ? _anim.GetSlotLiftY(idx) : 0.0;
-            double slideX = fullMotion ? _anim.GetSlotSlideX(idx) : 0.0;
-            double scale = _anim.GetSlotEffectiveScale(idx, fullMotion);
-            double presenceOp = Math.Clamp(_anim.GetSlotPresence(idx), 0.0, 1.0);
-
             var visual = new Div
             {
                 Ref = _visualRefs[idx],
                 Class = "relative inline-flex rounded-pill",
-                Style = FormatVisualStyle(slideX, liftY, scale, presenceOp),
                 Children = [pulseSurface, ringFrame, statusBadge],
             };
             visual.Attributes["data-slot"] = "arc-presence-visual";
@@ -606,10 +604,9 @@ public sealed partial class PresenceStack : Component
 
         // 7. Single gliding floating name + activity pill (0 PresenceStack rebuilds on hover glide!)
         double labelW = _anim.LabelWidth;
-        double labelLeftX = _anim.LabelX - labelW * 0.5;
-        double labelOp = _anim.LabelOpacity;
-        double labelLiftY = fullMotion ? _anim.LabelLiftY : 0.0;
-        bool labelVis = _anim.LabelInitialized && (labelOp > 0.002 || _anim.LabelVisible);
+        bool labelVis = _anim.LabelInitialized && (_anim.LabelOpacity > 0.002 || _anim.LabelVisible);
+        _lastAppliedLabelVis = labelVis;
+        _lastAppliedPillWidth = labelW > 0.5 ? labelW : double.NaN;
 
         var pillMeasure = new Span
         {
@@ -631,7 +628,7 @@ public sealed partial class PresenceStack : Component
         {
             Ref = _glidingLabelRef,
             Class = "pointer-events-none absolute -top-9 left-0 z-30",
-            Style = FormatGlidingLabelStyle(labelLeftX, labelLiftY, labelOp, labelVis),
+            Style = labelVis ? "visibility:visible;" : "visibility:hidden;",
             Children = [labelPillShell],
         };
         glidingLabel.Attributes["aria-hidden"] = "true";
@@ -1298,7 +1295,8 @@ public sealed partial class PresenceStack : Component
         }
         _lastAnimClock = clock.Now;
         _hasLastAnimClock = true;
-        _animTimer = clock.Schedule(s_frameInterval, OnAnimFrame);
+        _onAnimFrameDelegate ??= OnAnimFrame;
+        _animTimer = clock.Schedule(s_frameInterval, _onAnimFrameDelegate);
     }
 
     private void StopAnimTimer()
@@ -1326,10 +1324,13 @@ public sealed partial class PresenceStack : Component
 
         var motion = EffectiveMotionLevel;
         bool hadPulses = _anim.HasActivePulses;
-        bool moving = _anim.Step(dt, motion);
+        bool moving = _anim.Step(dt, motion, out bool visualsMoved);
 
-        // Apply ALL visual updates directly via retained Element style overrides & DrawingSurface paint invalidation (0 Build() calls!)
-        ApplyAnimVisuals();
+        // Only update DOM visual overrides when avatar or label springs actually moved (0 work during idle typing!).
+        if (visualsMoved)
+        {
+            ApplyAnimVisuals();
+        }
 
         if (_anim.HasTypingUsers && motion == ArcMotionLevel.Full)
         {
@@ -1342,7 +1343,8 @@ public sealed partial class PresenceStack : Component
 
         if (moving)
         {
-            _animTimer = clock.Schedule(s_frameInterval, OnAnimFrame);
+            _onAnimFrameDelegate ??= OnAnimFrame;
+            _animTimer = clock.Schedule(s_frameInterval, _onAnimFrameDelegate);
         }
         else
         {
@@ -1367,27 +1369,44 @@ public sealed partial class PresenceStack : Component
     {
         bool fullMotion = EffectiveMotionLevel == ArcMotionLevel.Full;
 
-        // 1. Gliding floating name + activity pill
+        // 1. Gliding floating name + activity pill (compositor VisualProps — zero CSS parsing/restyle!)
         if (_glidingLabelRef.Current is { } labelEl)
         {
             double labelW = _anim.LabelWidth;
             double leftX = _anim.LabelX - labelW * 0.5;
             double liftY = fullMotion ? _anim.LabelLiftY : 0.0;
-            double op = _anim.LabelOpacity;
+            double op = Math.Clamp(_anim.LabelOpacity, 0.0, 1.0);
             bool vis = _anim.LabelInitialized && (op > 0.002 || _anim.LabelVisible);
 
-            ReadOnlySpan<KeyValuePair<string, string>> labelOverrides =
-            [
-                new("transform", FormattableString.Invariant($"translate3d({leftX:0.##}px, {liftY:0.##}px, 0)")),
-                new("opacity", op.ToString("0.###", CultureInfo.InvariantCulture)),
-                new("visibility", vis ? "visible" : "hidden"),
-            ];
-            labelEl.SetStyleOverrides(labelOverrides);
+            if (_lastAppliedLabelVis != vis)
+            {
+                _lastAppliedLabelVis = vis;
+                labelEl.SetStyleOverride("visibility", vis ? "visible" : "hidden");
+            }
+
+            if (!vis)
+            {
+                labelEl.SetVisualOverride(new VisualProps { Opacity = 0f });
+            }
+            else
+            {
+                labelEl.SetVisualOverride(new VisualProps
+                {
+                    TranslateX = (float)Math.Round(leftX, 2),
+                    TranslateY = (float)Math.Round(liftY, 2),
+                    Opacity = (float)Math.Round(op, 3),
+                });
+            }
         }
 
         if (_pillShellRef.Current is { } pillEl && _anim.LabelWidth > 0.5)
         {
-            pillEl.SetStyleOverride("width", FormattableString.Invariant($"{_anim.LabelWidth:0.##}px"));
+            double w = _anim.LabelWidth;
+            if (double.IsNaN(_lastAppliedPillWidth) || Math.Abs(w - _lastAppliedPillWidth) > 0.05)
+            {
+                _lastAppliedPillWidth = w;
+                pillEl.SetStyleOverride("width", FormattableString.Invariant($"{w:0.##}px"));
+            }
         }
 
         // 2. Per-avatar inner-visual spring lift, hover scale, entrance scale, slide X & opacity
@@ -1400,12 +1419,22 @@ public sealed partial class PresenceStack : Component
                 double scale = _anim.GetSlotEffectiveScale(i, fullMotion);
                 double presenceOp = Math.Clamp(_anim.GetSlotPresence(i), 0.0, 1.0);
 
-                ReadOnlySpan<KeyValuePair<string, string>> overrides =
-                [
-                    new("transform", FormatVisualTransform(slideX, liftY, scale)),
-                    new("opacity", presenceOp.ToString("0.###", CultureInfo.InvariantCulture)),
-                ];
-                visEl.SetStyleOverrides(overrides);
+                if (Math.Abs(slideX) < 0.005 && Math.Abs(liftY) < 0.005 && Math.Abs(scale - 1.0) < 0.0005 && presenceOp >= 0.999)
+                {
+                    visEl.ClearVisualOverride();
+                }
+                else
+                {
+                    float rScale = (float)Math.Round(scale, 4);
+                    visEl.SetVisualOverride(new VisualProps
+                    {
+                        TranslateX = (float)Math.Round(slideX, 2),
+                        TranslateY = (float)Math.Round(liftY, 2),
+                        ScaleX = rScale,
+                        ScaleY = rScale,
+                        Opacity = (float)Math.Round(presenceOp, 3),
+                    });
+                }
             }
         }
     }
@@ -1477,26 +1506,6 @@ public sealed partial class PresenceStack : Component
             }
         }
     }
-
-    private static string FormatVisualTransform(double slideX, double liftY, double scale)
-    {
-        if (Math.Abs(scale - 1.0) <= 0.0005 && Math.Abs(slideX) <= 0.02 && Math.Abs(liftY) <= 0.02)
-        {
-            return "translate3d(0px, 0px, 0)";
-        }
-        if (Math.Abs(scale - 1.0) <= 0.0005)
-        {
-            return FormattableString.Invariant($"translate3d({slideX:0.##}px, {liftY:0.##}px, 0)");
-        }
-        return FormattableString.Invariant($"translate3d({slideX:0.##}px, {liftY:0.##}px, 0) scale({scale:0.####})");
-    }
-
-    private static string FormatVisualStyle(double slideX, double liftY, double scale, double opacity)
-        => FormattableString.Invariant($"transform:{FormatVisualTransform(slideX, liftY, scale)};opacity:{opacity:0.###};");
-
-    private static string FormatGlidingLabelStyle(double leftX, double liftY, double opacity, bool visible)
-        => FormattableString.Invariant(
-            $"transform:translate3d({leftX:0.##}px, {liftY:0.##}px, 0);opacity:{opacity:0.###};visibility:{(visible ? "visible" : "hidden")};");
 }
 
 // ────────────────────────── Isolated Zero-Parent-Rebuild Leaf Components ──────────────────────────

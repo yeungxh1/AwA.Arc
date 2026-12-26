@@ -188,11 +188,12 @@ public sealed partial class LightboxGallery : Component
     private double _zoomVel;
     private bool _zoomAnimating;
 
-    // Tile hover scale animations (imperative, zero DOM rebuilds).
+    // Tile hover scale animations (imperative visual slots, zero DOM rebuilds or restyles).
     private double[] _tileHoverScale = Array.Empty<double>();
     private double[] _tileHoverTarget = Array.Empty<double>();
     private int _hoveredTileIndex = -1;
     private int _pressedTileIndex = -1;
+    private int _buildVersion;
 
     // Active pointer gesture tracking on lightbox viewport.
     private bool _pointerDown;
@@ -507,6 +508,17 @@ public sealed partial class LightboxGallery : Component
             tileNodes.Add(BuildTile(i, images[i], count, tileHeight, tokens));
         }
 
+        // Visual overrides survive rebuilds and stay on reused elements, so re-apply tile hover poses after every build.
+        _buildVersion++;
+        UseEffect(() =>
+        {
+            for (int i = 0; i < _tileMediaRefs.Count && i < _tileHoverScale.Length; i++)
+            {
+                ApplyTileHoverTransformImperative(i);
+            }
+            return null;
+        }, _buildVersion);
+
         var grid = new Div
         {
             Key = "lb-grid",
@@ -552,7 +564,6 @@ public sealed partial class LightboxGallery : Component
     private Node BuildTile(int index, LightboxGalleryImage img, int totalCount, double tileHeight, ArcDesignTokens tokens)
     {
         bool isHiddenByFlight = _hiddenTileIndex == index;
-        double hoverScale = _tileHoverScale[index];
         double faceOpacity = isHiddenByFlight
             ? 0.0
             : (_pressedTileIndex == index ? LightboxTokens.TilePressedOpacity : 1.0);
@@ -579,8 +590,7 @@ public sealed partial class LightboxGallery : Component
         {
             Ref = _tileMediaRefs[index],
             Class = "h-full w-full pointer-events-none",
-            Style = FormattableString.Invariant(
-                $"width: 100%; height: 100%; transform-origin: 50% 50%; transform: scale({hoverScale:0.####});"),
+            Style = "width: 100%; height: 100%; transform-origin: 50% 50%;",
             Children = [artSurface],
         };
 
@@ -1861,12 +1871,19 @@ public sealed partial class LightboxGallery : Component
 
     private void ApplyTileHoverTransformImperative(int index)
     {
-        if (index < 0 || index >= _tileMediaRefs.Count)
+        if (index < 0 || index >= _tileMediaRefs.Count || _tileMediaRefs[index].Current is not { } el)
         {
             return;
         }
         double s = _tileHoverScale[index];
-        _tileMediaRefs[index].Current?.SetStyleOverride("transform", FormattableString.Invariant($"scale({s:0.####})"));
+        if (Math.Abs(s - 1.0) < 0.0004)
+        {
+            el.ClearVisualOverride();
+        }
+        else
+        {
+            el.SetVisualOverride(new VisualProps { ScaleX = (float)s, ScaleY = (float)s });
+        }
     }
 
     // 60fps Unified Animation Loop (Zero DOM Rebuilds) ------------------------------------------------------------

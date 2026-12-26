@@ -828,41 +828,84 @@ public sealed partial class HoloCard : Component
 
         if (_shadowRef.Current is { } shadowEl && (shadowChanged || tiltChanged))
         {
-            shadowEl.SetStyleOverrides([
-                new("transform", tiltTransform),
-                new("box-shadow", _lastShadowCss!),
-            ]);
+            if (shadowChanged && tiltChanged)
+            {
+                shadowEl.SetStyleOverrides([
+                    new("transform", tiltTransform),
+                    new("box-shadow", _lastShadowCss!),
+                ]);
+            }
+            else if (tiltChanged)
+            {
+                shadowEl.SetStyleOverride("transform", tiltTransform);
+            }
+            else
+            {
+                shadowEl.SetStyleOverride("box-shadow", _lastShadowCss!);
+            }
         }
 
-        if (_focusRingRef.Current is { } ringEl && tiltChanged)
+        if (_focusRingRef.Current is { } ringEl
+            && tiltChanged
+            && (_cardRef.Current?.States.HasFlag(PseudoStates.FocusVisible) ?? false))
         {
             ringEl.SetStyleOverride("transform", tiltTransform);
         }
 
-        if (_frontFaceRef.Current is { } frontEl
-            && (!string.Equals(_lastFrontTransform, frontTransform, StringComparison.Ordinal)
-                || float.IsNaN(_lastFrontOpacity)
-                || MathF.Abs(_lastFrontOpacity - frontOpacity) >= 0.001f))
+        double shine = HoloCardMath.Shine(effHover, effFlip);
+        bool frontFacing = !full || Math.Cos(HoloCardMath.Radians(effTiltY + effFlip)) >= -0.15;
+        bool backFacing = canFlip && (!full || Math.Cos(HoloCardMath.Radians(effTiltY + effFlip + 180.0)) >= -0.15);
+
+        if (_frontFaceRef.Current is { } frontEl && (frontFacing || _isFlipping || !full))
         {
-            _lastFrontTransform = frontTransform;
-            _lastFrontOpacity = frontOpacity;
-            frontEl.SetStyleOverrides([
-                new("transform", frontTransform),
-                new("opacity", frontOpacity.ToString("0.###", CultureInfo.InvariantCulture)),
-            ]);
+            bool tfDirty = !string.Equals(_lastFrontTransform, frontTransform, StringComparison.Ordinal);
+            bool opDirty = float.IsNaN(_lastFrontOpacity) || MathF.Abs(_lastFrontOpacity - frontOpacity) >= 0.001f;
+            if (tfDirty || opDirty)
+            {
+                _lastFrontTransform = frontTransform;
+                _lastFrontOpacity = frontOpacity;
+                if (tfDirty && opDirty)
+                {
+                    frontEl.SetStyleOverrides([
+                        new("transform", frontTransform),
+                        new("opacity", frontOpacity.ToString("0.###", CultureInfo.InvariantCulture)),
+                    ]);
+                }
+                else if (tfDirty)
+                {
+                    frontEl.SetStyleOverride("transform", frontTransform);
+                }
+                else
+                {
+                    frontEl.SetStyleOverride("opacity", frontOpacity.ToString("0.###", CultureInfo.InvariantCulture));
+                }
+            }
         }
 
-        if (_backFaceRef.Current is { } backEl
-            && (!string.Equals(_lastBackTransform, backTransform, StringComparison.Ordinal)
-                || float.IsNaN(_lastBackOpacity)
-                || MathF.Abs(_lastBackOpacity - backOpacity) >= 0.001f))
+        if (_backFaceRef.Current is { } backEl && (backFacing || _isFlipping || !full))
         {
-            _lastBackTransform = backTransform;
-            _lastBackOpacity = backOpacity;
-            backEl.SetStyleOverrides([
-                new("transform", backTransform),
-                new("opacity", backOpacity.ToString("0.###", CultureInfo.InvariantCulture)),
-            ]);
+            bool tfDirty = !string.Equals(_lastBackTransform, backTransform, StringComparison.Ordinal);
+            bool opDirty = float.IsNaN(_lastBackOpacity) || MathF.Abs(_lastBackOpacity - backOpacity) >= 0.001f;
+            if (tfDirty || opDirty)
+            {
+                _lastBackTransform = backTransform;
+                _lastBackOpacity = backOpacity;
+                if (tfDirty && opDirty)
+                {
+                    backEl.SetStyleOverrides([
+                        new("transform", backTransform),
+                        new("opacity", backOpacity.ToString("0.###", CultureInfo.InvariantCulture)),
+                    ]);
+                }
+                else if (tfDirty)
+                {
+                    backEl.SetStyleOverride("transform", backTransform);
+                }
+                else
+                {
+                    backEl.SetStyleOverride("opacity", backOpacity.ToString("0.###", CultureInfo.InvariantCulture));
+                }
+            }
         }
 
         if (_cardRef.Current is { } cardEl && (_lastAttrFlipped != flipped || _lastAttrFlipping != _isFlipping))
@@ -877,13 +920,10 @@ public sealed partial class HoloCard : Component
             }
         }
 
-        double shine = HoloCardMath.Shine(effHover, effFlip);
-        bool frontFacing = !full || Math.Cos(HoloCardMath.Radians(effTiltY + effFlip)) >= -0.15;
         if (frontFacing && _frontSheen.NeedsBake(effLightX, effLightY, shine, effFlip, intensity, showsGlitter: full))
         {
             (_frontSheenRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
-        bool backFacing = canFlip && (!full || Math.Cos(HoloCardMath.Radians(effTiltY + effFlip + 180.0)) >= -0.15);
         if (backFacing && _backSheen.NeedsBake(effLightX, effLightY, shine, effFlip, intensity, showsGlitter: false))
         {
             (_backSheenRef.Current as DrawingSurfaceElement)?.InvalidatePaint();

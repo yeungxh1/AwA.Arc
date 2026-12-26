@@ -114,6 +114,8 @@ public sealed partial class CodeMagicMove : Component
     private IDisposable? _frameTimer;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
+    private Action? _onFrameTickDelegate;
+    private readonly Dictionary<(int From, int To), CodeMagicMovePlan> _restPlanCache = new();
     private CodeMagicMovePlan? _plan;
     private double _time;
     private double _direction = 1.0;
@@ -370,6 +372,7 @@ public sealed partial class CodeMagicMove : Component
         _cachedStepsCount = steps.Count;
         _cachedLanguage = Language;
         _cachedFileName = FileName;
+        _restPlanCache.Clear();
 
         int count = steps.Count;
         if (stepsChanged || _sources.Length != count)
@@ -505,10 +508,17 @@ public sealed partial class CodeMagicMove : Component
             Settle();
             return;
         }
-        BeginPlan(
-            new CodeMagicMovePlan(new CodeMagicMoveScene(_sources[from], _bands[from]), _sources[to], _bands[to]),
-            from,
-            to);
+        var planKey = (from, to);
+        if (!_restPlanCache.TryGetValue(planKey, out CodeMagicMovePlan? cachedPlan))
+        {
+            cachedPlan = new CodeMagicMovePlan(new CodeMagicMoveScene(_sources[from], _bands[from]), _sources[to], _bands[to]);
+            _restPlanCache[planKey] = cachedPlan;
+        }
+        else
+        {
+            cachedPlan.Evaluate(0.0);
+        }
+        BeginPlan(cachedPlan, from, to);
     }
 
     private void BeginPlan(CodeMagicMovePlan plan, int from, int to)
@@ -615,7 +625,8 @@ public sealed partial class CodeMagicMove : Component
 
     private void ScheduleNextFrame(UIClock clock)
     {
-        _frameTimer = clock.Schedule(FrameStep, OnFrameTick);
+        _onFrameTickDelegate ??= OnFrameTick;
+        _frameTimer = clock.Schedule(FrameStep, _onFrameTickDelegate);
     }
 
     private void OnFrameTick()

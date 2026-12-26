@@ -546,7 +546,8 @@ internal sealed unsafe class OffscreenGlFramebuffer : IDisposable
     private uint _fbo;
     private uint _colorTex;
     private uint _depthRb;
-    private byte[] _readBuffer = [];
+    [ThreadStatic]
+    private static byte[]? t_readBuffer;
     private bool _disposed;
 
     public uint FboId => _fbo;
@@ -627,15 +628,20 @@ internal sealed unsafe class OffscreenGlFramebuffer : IDisposable
         if (w <= 0 || h <= 0 || target.Width != w || target.Height != h) return;
 
         int byteCount = w * h * 4;
-        if (_readBuffer.Length < byteCount)
+        var readBuffer = t_readBuffer;
+        if (readBuffer is null || readBuffer.Length < byteCount)
         {
-            _readBuffer = new byte[byteCount];
+            readBuffer = new byte[byteCount];
+            if (byteCount <= 16 * 1024 * 1024)
+            {
+                t_readBuffer = readBuffer;
+            }
         }
 
         _finish();
         _bindFramebuffer(GlFramebuffer, _fbo);
         _pixelStorei(GlPackAlignment, 1);
-        fixed (byte* p = _readBuffer)
+        fixed (byte* p = readBuffer)
         {
             _readPixels(0, 0, w, h, GlRgba, GlUnsignedByte, p);
         }
@@ -645,7 +651,7 @@ internal sealed unsafe class OffscreenGlFramebuffer : IDisposable
         for (int y = 0; y < h; y++)
         {
             // Flip OpenGL bottom-left rows into AwAUI top-left Bitmap rows.
-            var src = _readBuffer.AsSpan((h - 1 - y) * rowBytes, rowBytes);
+            var src = readBuffer.AsSpan((h - 1 - y) * rowBytes, rowBytes);
             var dst = target.GetRow(y);
             if (!swapRb)
             {

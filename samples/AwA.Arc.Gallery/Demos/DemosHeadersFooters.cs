@@ -79,7 +79,7 @@ public static partial class ComponentDemoRegistry
                     "Below 760px the navigation collapses into a 40×40 menu toggle that reveals the accordion sheet.",
                     _ => new Div
                     {
-                        Class = "max-w-[420px] mx-auto w-full rounded-[20px] border border-border bg-background overflow-hidden min-h-[340px]",
+                        Class = "max-w-[420px] mx-auto w-full rounded-[20px] border border-border bg-background overflow-hidden min-h-[420px]",
                         Children = [new SiteHeader { CompactLayout = true }],
                     },
                     """
@@ -95,7 +95,9 @@ public static partial class ComponentDemoRegistry
                 new("Items", "IReadOnlyList<SiteHeaderItem>?", "DefaultItems (4)", "Top-level items with optional mega-panel links and 16:10 feature card."),
                 new("PrimaryActionLabel", "string", "\"Get Arc\"", "Primary action label on the right."),
                 new("SecondaryActionLabel", "string", "\"Sign in\"", "Secondary action label (wide layout)."),
-                new("CompactLayout", "bool", "false", "Collapses links into the mobile Menu/X accordion sheet."),
+                new("Scroller", "ScrollController?", "null", "Optional external scroll container to follow for the solid-on-scroll transition."),
+                new("CollapseBelow", "double", "760", "Width below which navigation automatically folds into the menu sheet (0 disables)."),
+                new("CompactLayout", "bool", "false", "Forces the mobile Menu/X accordion sheet regardless of container width."),
                 new("OnNavigate", "Action<SiteHeaderNavigateEventArgs>?", "null", "Raised on brand, nav item, panel link, feature card, or action click."),
             ]);
 
@@ -464,8 +466,26 @@ public static partial class ComponentDemoRegistry
         private readonly State<string> _variant = new("mega");
         private readonly State<string> _sectionTitle = new("Product");
         private readonly State<string> _status = new("Hover Product or Resources, or scroll the frame below.");
-        private readonly State<bool> _simulatedScrolled = new(false);
-        private SiteHeader? _header;
+        private readonly State<bool> _scrolledDown = new(false);
+        private readonly ScrollController _scroller = new();
+
+        protected override void OnMount()
+        {
+            base.OnMount();
+            _scroller.Scrolled += OnDemoScrolled;
+        }
+
+        protected override void OnUnmount()
+        {
+            _scroller.Scrolled -= OnDemoScrolled;
+            base.OnUnmount();
+        }
+
+        private void OnDemoScrolled(ScrollEvent _)
+        {
+            bool next = _scroller.OffsetY > 8.0;
+            if (next != _scrolledDown.Peek()) _scrolledDown.Value = next;
+        }
 
         protected override Node Build()
         {
@@ -476,23 +496,22 @@ public static partial class ComponentDemoRegistry
                 "centered" => SiteHeaderVariant.Centered,
                 _ => SiteHeaderVariant.Mega,
             };
-            bool scrolled = _simulatedScrolled.Value;
+            bool scrolled = _scrolledDown.Value;
 
             var scrollToggle = new UIButton
             {
                 Class = "inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-surface hover:bg-surface-muted text-xs font-medium text-secondary hover:text-foreground cursor-pointer",
                 OnClick = _ =>
                 {
-                    bool next = !_simulatedScrolled.Peek();
-                    _simulatedScrolled.Value = next;
-                    _header?.UpdateScrollOffset(next ? 48 : 0);
+                    bool next = _scroller.OffsetY <= 8.0;
+                    _scroller.JumpTo(0, next ? 96 : 0);
                 },
-                Children = [new UIText(scrolled ? "Scroll to top (transparent)" : "Simulate scroll (solid header)")],
+                Children = [new UIText(scrolled ? "Scroll to top (transparent)" : "Scroll down (solid header)")],
             };
             scrollToggle.Attributes["type"] = "button";
 
-            var blockRows = new NodeList(3);
-            for (int r = 0; r < 3; r++)
+            var blockRows = new NodeList(5);
+            for (int r = 0; r < 5; r++)
             {
                 blockRows.Add(new Div
                 {
@@ -527,17 +546,13 @@ public static partial class ComponentDemoRegistry
                     },
                     new Div
                     {
-                        Class = "rounded-[20px] border border-border bg-background overflow-hidden flex flex-col min-h-[420px]",
+                        Class = "rounded-[20px] border border-border bg-background overflow-y-auto flex flex-col h-[420px]",
+                        ScrollController = _scroller,
                         Children =
                         [
                             new SiteHeader
                             {
                                 Variant = variantEnum,
-                                OnReady = h =>
-                                {
-                                    _header = h;
-                                    h.UpdateScrollOffset(_simulatedScrolled.Peek() ? 48 : 0);
-                                },
                                 OnNavigate = e =>
                                 {
                                     _status.Value = $"Opened {e.Label} ({e.Kind})";
@@ -547,7 +562,7 @@ public static partial class ComponentDemoRegistry
                             },
                             new Div
                             {
-                                Class = "px-6 pt-12 pb-10 flex flex-col items-center justify-center bg-surface-muted/35 border-b border-border-subtle",
+                                Class = "px-6 pt-12 pb-10 flex flex-col items-center justify-center bg-surface-muted/35 border-b border-border-subtle shrink-0",
                                 Children =
                                 [
                                     new UIText(_sectionTitle.Value) { Class = "text-[32px] font-medium tracking-[-0.03em] text-foreground" },
@@ -556,7 +571,7 @@ public static partial class ComponentDemoRegistry
                             },
                             new Div
                             {
-                                Class = "p-6 flex flex-col gap-3",
+                                Class = "p-6 flex flex-col gap-3 shrink-0",
                                 Children = blockRows,
                             },
                         ],
@@ -577,7 +592,7 @@ public static partial class ComponentDemoRegistry
             [
                 new Div
                 {
-                    Class = "rounded-[20px] border border-border bg-background overflow-hidden",
+                    Class = "rounded-[20px] border border-border bg-background overflow-hidden min-h-[380px] flex flex-col",
                     Children =
                     [
                         new SiteHeader

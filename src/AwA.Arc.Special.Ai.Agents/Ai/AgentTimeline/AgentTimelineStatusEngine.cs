@@ -45,7 +45,7 @@ internal sealed class AgentTimelineStatusEngine
 
     private static readonly FontFeature[] s_tabular = [new FontFeature("tnum", 1)];
 
-    private readonly Dictionary<(string Text, bool Tabular), TextLayout> _cache = new(64);
+    private Dictionary<(string Text, bool Tabular), TextLayout>? _cache;
     private TextEngine? _engine;
 
     private readonly TimelineTween[] _wordFades = [new(0.0), new(0.0), new(0.0), new(0.0)];
@@ -391,7 +391,7 @@ internal sealed class AgentTimelineStatusEngine
         if (!ReferenceEquals(_engine, engine))
         {
             _engine = engine;
-            _cache.Clear();
+            _cache?.Clear();
         }
     }
 
@@ -399,9 +399,10 @@ internal sealed class AgentTimelineStatusEngine
     {
         text ??= string.Empty;
         var key = (text, tabular);
-        if (!_cache.TryGetValue(key, out var layout))
+        var cache = _cache ??= new Dictionary<(string Text, bool Tabular), TextLayout>(64);
+        if (!cache.TryGetValue(key, out var layout))
         {
-            if (_cache.Count > 128) _cache.Clear();
+            if (cache.Count > 128) cache.Clear();
             var style = new TextStyle
             {
                 FontFamilies = AgentTimelineLayout.UiFonts,
@@ -411,7 +412,7 @@ internal sealed class AgentTimelineStatusEngine
                 Features = tabular ? s_tabular : null,
             };
             layout = engine.CreateLayout(text, new ParagraphStyle { TextStyle = style, MaxLines = 1 }, float.PositiveInfinity);
-            _cache[key] = layout;
+            cache[key] = layout;
         }
         return layout;
     }
@@ -424,7 +425,7 @@ internal sealed class AgentTimelineStatusEngine
 /// </summary>
 internal sealed class AgentTimelineLabelsEngine
 {
-    private readonly Dictionary<(string Text, float MaxW, bool IsName), TextLayout> _cache = new(64);
+    private Dictionary<(string Text, float MaxW, bool IsName), TextLayout>? _cache;
     private TextEngine? _engine;
     private AgentTimelineModel _model = AgentTimelineModel.Empty;
     private bool _narrow;
@@ -448,7 +449,7 @@ internal sealed class AgentTimelineLabelsEngine
         if (!ReferenceEquals(_engine, engine))
         {
             _engine = engine;
-            _cache.Clear();
+            _cache?.Clear();
         }
 
         float padLeft = (float)(_narrow ? AgentTimelineLayout.NarrowLabelLeftPadding : AgentTimelineLayout.LabelLeftPadding);
@@ -505,9 +506,10 @@ internal sealed class AgentTimelineLabelsEngine
     {
         float qw = MathF.Floor(MathF.Max(16f, maxW));
         var key = (text ?? string.Empty, qw, isName);
-        if (!_cache.TryGetValue(key, out var layout))
+        var cache = _cache ??= new Dictionary<(string Text, float MaxW, bool IsName), TextLayout>(64);
+        if (!cache.TryGetValue(key, out var layout))
         {
-            if (_cache.Count > 128) _cache.Clear();
+            if (cache.Count > 128) cache.Clear();
             var style = new TextStyle
             {
                 FontFamilies = AgentTimelineLayout.UiFonts,
@@ -522,7 +524,7 @@ internal sealed class AgentTimelineLabelsEngine
                 Ellipsis = ParagraphStyle.HorizontalEllipsis,
             };
             layout = engine.CreateLayout(text ?? string.Empty, para, qw);
-            _cache[key] = layout;
+            cache[key] = layout;
         }
         return layout;
     }
@@ -541,7 +543,7 @@ internal sealed class AgentTimelineLegendEngine
     private const float SwatchW = 14f;
     private const float SwatchH = 8f;
 
-    private readonly Dictionary<string, TextLayout> _cache = new(16, StringComparer.Ordinal);
+    private Dictionary<string, TextLayout>? _cache;
     private TextEngine? _engine;
     private string[] _items = ["Thinking", "Tool call", "Waiting", "Handoff", "Failed"];
 
@@ -648,13 +650,14 @@ internal sealed class AgentTimelineLegendEngine
         if (!ReferenceEquals(_engine, engine))
         {
             _engine = engine;
-            _cache.Clear();
+            _cache?.Clear();
         }
     }
 
     private TextLayout GetLayout(TextEngine engine, string text)
     {
-        if (!_cache.TryGetValue(text, out var layout))
+        var cache = _cache ??= new Dictionary<string, TextLayout>(16, StringComparer.Ordinal);
+        if (!cache.TryGetValue(text, out var layout))
         {
             var style = new TextStyle
             {
@@ -664,7 +667,7 @@ internal sealed class AgentTimelineLegendEngine
                 Color = Color.Black,
             };
             layout = engine.CreateLayout(text, new ParagraphStyle { TextStyle = style, MaxLines = 1 }, float.PositiveInfinity);
-            _cache[text] = layout;
+            cache[text] = layout;
         }
         return layout;
     }

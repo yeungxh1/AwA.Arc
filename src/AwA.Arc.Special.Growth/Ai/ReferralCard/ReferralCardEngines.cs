@@ -1469,7 +1469,7 @@ internal sealed class ReferralMilestoneEngine
         PaintStatusLine(dc, engine, lineRect, _lineUnlocked, _lineText, _lineDetail, alpha, offsetY, tokens, glyphs);
     }
 
-    private static void PaintStatusLine(
+    private void PaintStatusLine(
         DrawingContext dc,
         TextEngine engine,
         Rect rect,
@@ -1496,20 +1496,82 @@ internal sealed class ReferralMilestoneEngine
             : text;
 
         Color fg = ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha);
-        var style = new ParagraphStyle
-        {
-            TextStyle = new TextStyle
-            {
-                FontFamilies = ReferralCardToken.UiFonts,
-                FontSize = 13f,
-                FontWeight = unlocked ? FontWeight.Medium : FontWeight.Normal,
-                Color = fg,
-            },
-            MaxLines = 2,
-        };
         float textX = rect.X + iconSize + 8f;
-        var layout = engine.CreateLayout(fullText, style, MathF.Max(1f, rect.Width - textX));
+        var layout = _statusLayout.Get(
+            engine,
+            fullText,
+            13f,
+            unlocked ? FontWeight.Medium : FontWeight.Normal,
+            MathF.Max(1f, rect.Width - textX),
+            maxLines: 2);
         layout.Paint(dc, new Point(textX, rect.Y + offsetY + 1f), new Paint(fg));
+    }
+
+    private ReferralCachedTextLayout _statusLayout;
+}
+
+internal struct ReferralCachedTextLayout
+{
+    private TextEngine? _engine;
+    private string? _text;
+    private float _fontSize;
+    private FontWeight _weight;
+    private float _maxWidth;
+    private int _maxLines;
+    private TextAlign _align;
+    private bool _tabular;
+    private TextLayout? _layout;
+
+    private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
+
+    public TextLayout Get(
+        TextEngine engine,
+        string text,
+        float fontSize,
+        FontWeight weight,
+        float maxWidth,
+        int maxLines = 1,
+        TextAlign align = TextAlign.Start,
+        bool tabular = false)
+    {
+        if (_layout is not null
+            && ReferenceEquals(_engine, engine)
+            && string.Equals(_text, text, StringComparison.Ordinal)
+            && _fontSize == fontSize
+            && _weight == weight
+            && _maxWidth == maxWidth
+            && _maxLines == maxLines
+            && _align == align
+            && _tabular == tabular)
+        {
+            return _layout;
+        }
+
+        _engine = engine;
+        _text = text;
+        _fontSize = fontSize;
+        _weight = weight;
+        _maxWidth = maxWidth;
+        _maxLines = maxLines;
+        _align = align;
+        _tabular = tabular;
+        _layout = engine.CreateLayout(
+            text,
+            new ParagraphStyle
+            {
+                TextStyle = new TextStyle
+                {
+                    FontFamilies = ReferralCardToken.UiFonts,
+                    FontSize = fontSize,
+                    FontWeight = weight,
+                    Color = Color.Black,
+                    Features = tabular ? s_tabularFeatures : null,
+                },
+                MaxLines = maxLines,
+                TextAlign = align,
+            },
+            maxWidth);
+        return _layout;
     }
 }
 
@@ -1520,14 +1582,14 @@ internal sealed class ReferralMilestoneEngine
 /// </summary>
 internal sealed class ReferralListEngine
 {
-    private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
-
     private sealed class RowState
     {
         public string Id = string.Empty;
         public ReferralEntry Entry = default!;
         public string StageText = string.Empty;
         public string DateText = string.Empty;
+        public string Initials = string.Empty;
+        public string AvatarSeed = string.Empty;
         public ReferralStage PrevStage;
         public string PrevStageText = string.Empty;
         public double StageSwapElapsed = ReferralCardToken.SwapOutSeconds + ReferralCardToken.SwapInSeconds;
@@ -1535,10 +1597,20 @@ internal sealed class ReferralListEngine
         public double RevealHeight = ReferralCardToken.RowHeight;
         public double RevealVel;
         public bool Revealing;
+
+        public ReferralCachedTextLayout InitialsLayout;
+        public ReferralCachedTextLayout DateLayout;
+        public ReferralCachedTextLayout NameLayout;
+        public ReferralCachedTextLayout EmailLayout;
+        public ReferralCachedTextLayout StageLayout;
+        public ReferralCachedTextLayout PrevStageLayout;
     }
 
     private readonly List<RowState> _ordered = new(16);
     private readonly Dictionary<string, RowState> _byId = new(16, StringComparer.Ordinal);
+    private readonly HashSet<string> _seen = new(16, StringComparer.Ordinal);
+    private readonly List<string> _stale = new(8);
+    private ReferralCachedTextLayout _emptyLayout;
     private string _emptyText = ReferralCardLabels.Default.ListEmpty;
     private float _scrollOffset;
     private bool _initialized;
@@ -1580,17 +1652,18 @@ internal sealed class ReferralListEngine
         bool firstBuild = !_initialized;
         _initialized = true;
 
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        _seen.Clear();
         _ordered.Clear();
 
         for (int i = 0; i < items.Count; i++)
         {
             var entry = items[i];
             string id = string.IsNullOrEmpty(entry.Id) ? entry.Email : entry.Id;
-            if (!seen.Add(id)) continue;
+            if (!_seen.Add(id)) continue;
 
             string stage = stageWord(entry.Stage);
             string date = dateWord(entry);
+            string avatarSeed = ReferralCardFormat.AvatarName(entry);
 
             if (!_byId.TryGetValue(id, out var row))
             {
@@ -1601,6 +1674,8 @@ internal sealed class ReferralListEngine
                     Entry = entry,
                     StageText = stage,
                     DateText = date,
+                    AvatarSeed = avatarSeed,
+                    Initials = ReferralCardFormat.Initials(avatarSeed),
                     PrevStage = entry.Stage,
                     PrevStageText = stage,
                     RevealHeight = shouldReveal ? 0.0 : ReferralCardToken.RowHeight,
@@ -1627,20 +1702,25 @@ internal sealed class ReferralListEngine
                 row.Entry = entry;
                 row.StageText = stage;
                 row.DateText = date;
+                if (!string.Equals(row.AvatarSeed, avatarSeed, StringComparison.Ordinal))
+                {
+                    row.AvatarSeed = avatarSeed;
+                    row.Initials = ReferralCardFormat.Initials(avatarSeed);
+                }
             }
             _ordered.Add(row);
         }
 
-        if (_byId.Count > seen.Count)
+        if (_byId.Count > _seen.Count)
         {
-            var stale = new List<string>();
+            _stale.Clear();
             foreach (var key in _byId.Keys)
             {
-                if (!seen.Contains(key)) stale.Add(key);
+                if (!_seen.Contains(key)) _stale.Add(key);
             }
-            for (int i = 0; i < stale.Count; i++)
+            for (int i = 0; i < _stale.Count; i++)
             {
-                _byId.Remove(stale[i]);
+                _byId.Remove(_stale[i]);
             }
         }
 
@@ -1706,20 +1786,8 @@ internal sealed class ReferralListEngine
 
         if (_ordered.Count == 0)
         {
-            var emptyStyle = new ParagraphStyle
-            {
-                TextStyle = new TextStyle
-                {
-                    FontFamilies = ReferralCardToken.UiFonts,
-                    FontSize = 13f,
-                    FontWeight = FontWeight.Normal,
-                    Color = tokens.TextMuted,
-                },
-                MaxLines = 2,
-                TextAlign = TextAlign.Center,
-            };
             float maxW = MathF.Min(320f, bounds.Width - 16f);
-            var layout = engine.CreateLayout(_emptyText, emptyStyle, maxW);
+            var layout = _emptyLayout.Get(engine, _emptyText, 13f, FontWeight.Normal, maxW, maxLines: 2, align: TextAlign.Center);
             layout.Paint(
                 dc,
                 new Point((bounds.Width - layout.Width) * 0.5f, (bounds.Height - layout.Height) * 0.5f),
@@ -1770,8 +1838,7 @@ internal sealed class ReferralListEngine
         const float avatarSize = 32f;
         float avatarX = rect.X;
         float avatarY = cy - avatarSize * 0.5f;
-        string avatarSeed = ReferralCardFormat.AvatarName(row.Entry);
-        var (fill, ink) = ReferralCardToken.AvatarPalette(avatarSeed, tokens);
+        var (fill, ink) = ReferralCardToken.AvatarPalette(row.AvatarSeed, tokens);
         ArcSpecialAiParts.DrawCircle(
             dc,
             avatarX + avatarSize * 0.5f,
@@ -1779,22 +1846,8 @@ internal sealed class ReferralListEngine
             avatarSize * 0.5f,
             ArcSpecialAiParts.WithAlpha(fill, alpha));
 
-        string initials = ReferralCardFormat.Initials(avatarSeed);
         Color inkAlpha = ArcSpecialAiParts.WithAlpha(ink, alpha);
-        var initialsLayout = engine.CreateLayout(
-            initials,
-            new ParagraphStyle
-            {
-                TextStyle = new TextStyle
-                {
-                    FontFamilies = ReferralCardToken.UiFonts,
-                    FontSize = 11f,
-                    FontWeight = FontWeight.SemiBold,
-                    Color = inkAlpha,
-                },
-                MaxLines = 1,
-            },
-            avatarSize);
+        var initialsLayout = row.InitialsLayout.Get(engine, row.Initials, 11f, FontWeight.SemiBold, avatarSize);
         initialsLayout.Paint(
             dc,
             new Point(avatarX + (avatarSize - initialsLayout.Width) * 0.5f, avatarY + (avatarSize - initialsLayout.Height) * 0.5f),
@@ -1805,21 +1858,7 @@ internal sealed class ReferralListEngine
         float stageX = rect.Right - stageW;
 
         Color dateColor = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha);
-        var dateLayout = engine.CreateLayout(
-            row.DateText,
-            new ParagraphStyle
-            {
-                TextStyle = new TextStyle
-                {
-                    FontFamilies = ReferralCardToken.UiFonts,
-                    FontSize = ReferralCardToken.RowDetailFontSize,
-                    FontWeight = FontWeight.Normal,
-                    Color = dateColor,
-                    Features = s_tabularFeatures,
-                },
-                MaxLines = 1,
-            },
-            76f);
+        var dateLayout = row.DateLayout.Get(engine, row.DateText, ReferralCardToken.RowDetailFontSize, FontWeight.Normal, 76f, tabular: true);
         float dateX = stageX - 12f - dateLayout.Width;
         dateLayout.Paint(dc, new Point(dateX, cy - dateLayout.Height * 0.5f), new Paint(dateColor));
 
@@ -1832,38 +1871,12 @@ internal sealed class ReferralListEngine
 
         dc.Save();
         dc.ClipRect(new Rect(nameX, rect.Y, nameMaxW, rect.Height));
-        var nameLayout = engine.CreateLayout(
-            primaryText,
-            new ParagraphStyle
-            {
-                TextStyle = new TextStyle
-                {
-                    FontFamilies = ReferralCardToken.UiFonts,
-                    FontSize = ReferralCardToken.RowFontSize,
-                    FontWeight = FontWeight.Medium,
-                    Color = primaryColor,
-                },
-                MaxLines = 1,
-            },
-            nameMaxW);
+        var nameLayout = row.NameLayout.Get(engine, primaryText, ReferralCardToken.RowFontSize, FontWeight.Medium, nameMaxW);
 
         if (hasName)
         {
             Color emailColor = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha);
-            var emailLayout = engine.CreateLayout(
-                row.Entry.Email,
-                new ParagraphStyle
-                {
-                    TextStyle = new TextStyle
-                    {
-                        FontFamilies = ReferralCardToken.UiFonts,
-                        FontSize = ReferralCardToken.RowDetailFontSize,
-                        FontWeight = FontWeight.Normal,
-                        Color = emailColor,
-                    },
-                    MaxLines = 1,
-                },
-                nameMaxW);
+            var emailLayout = row.EmailLayout.Get(engine, row.Entry.Email, ReferralCardToken.RowDetailFontSize, FontWeight.Normal, nameMaxW);
             float stackH = nameLayout.Height + 1f + emailLayout.Height;
             float stackY = cy - stackH * 0.5f;
             nameLayout.Paint(dc, new Point(nameX, stackY), new Paint(primaryColor));
@@ -1880,7 +1893,7 @@ internal sealed class ReferralListEngine
         if (row.StageSwapping && row.StageSwapElapsed < ReferralCardToken.SwapOutSeconds)
         {
             float outT = (float)Math.Clamp(row.StageSwapElapsed / ReferralCardToken.SwapOutSeconds, 0.0, 1.0);
-            PaintStage(dc, engine, stageRect, row.PrevStage, row.PrevStageText, alpha * (1f - outT), 0f, tokens, glyphs);
+            PaintStage(dc, engine, ref row.PrevStageLayout, stageRect, row.PrevStage, row.PrevStageText, alpha * (1f - outT), 0f, tokens, glyphs);
         }
         else
         {
@@ -1893,13 +1906,14 @@ internal sealed class ReferralListEngine
                 stageAlpha = alpha * (float)eased;
                 offsetY = level == ArcMotionLevel.Full ? (float)((1.0 - eased) * 2.0) : 0f;
             }
-            PaintStage(dc, engine, stageRect, row.Entry.Stage, row.StageText, stageAlpha, offsetY, tokens, glyphs);
+            PaintStage(dc, engine, ref row.StageLayout, stageRect, row.Entry.Stage, row.StageText, stageAlpha, offsetY, tokens, glyphs);
         }
     }
 
     private static void PaintStage(
         DrawingContext dc,
         TextEngine engine,
+        ref ReferralCachedTextLayout cache,
         Rect rect,
         ReferralStage stage,
         string text,
@@ -1926,19 +1940,11 @@ internal sealed class ReferralListEngine
             ArcSpecialAiParts.WithAlpha(glyphInk, alpha));
 
         Color wordColor = ArcSpecialAiParts.WithAlpha(wordInk, alpha);
-        var layout = engine.CreateLayout(
+        var layout = cache.Get(
+            engine,
             text,
-            new ParagraphStyle
-            {
-                TextStyle = new TextStyle
-                {
-                    FontFamilies = ReferralCardToken.UiFonts,
-                    FontSize = ReferralCardToken.RowDetailFontSize,
-                    FontWeight = FontWeight.Medium,
-                    Color = wordColor,
-                },
-                MaxLines = 1,
-            },
+            ReferralCardToken.RowDetailFontSize,
+            FontWeight.Medium,
             MathF.Max(1f, rect.Width - gs - 6f));
         layout.Paint(dc, new Point(rect.X + gs + 6f, cy - layout.Height * 0.5f), new Paint(wordColor));
     }

@@ -36,6 +36,18 @@ public sealed partial class VoiceOrb : Component
 
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly VoiceOrbState[] s_states = [VoiceOrbState.Idle, VoiceOrbState.Listening, VoiceOrbState.Thinking, VoiceOrbState.Speaking];
+    private static readonly (double[] Cos, double[] Sin) s_outlineTrig = BuildOutlineTrig();
+
+    private static (double[] Cos, double[] Sin) BuildOutlineTrig()
+    {
+        var cos = new double[VoiceOrbModel.Points];
+        var sin = new double[VoiceOrbModel.Points];
+        for (int i = 0; i < VoiceOrbModel.Points; i++)
+        {
+            (sin[i], cos[i]) = Math.SinCos(2.0 * Math.PI * i / VoiceOrbModel.Points);
+        }
+        return (cos, sin);
+    }
 
     private readonly Ref<Element> _surfaceRef = new();
     private readonly State<VoiceOrbState> _state = new(VoiceOrbState.Idle);
@@ -46,9 +58,14 @@ public sealed partial class VoiceOrb : Component
     private readonly VoiceOrbTexture _texture = new();
     private readonly double[] _radii = new double[VoiceOrbModel.Points];
     private readonly Action<DrawingSurfacePaintContext> _drawOrb;
+    private PathBuilder? _outlineBuilder;
+    private Action? _stepFrame;
 
     private Bitmap? _textureBitmap;
     private VectorPath? _outlinePath;
+    private (float Radius, double Scale, Color Tint) _haloCacheKey;
+    private Paint _cachedHaloPaint;
+    private bool _hasCachedHalo;
     private bool _initialized;
     private bool _paletteDirty = true;
     private bool _textureDirty = true;
@@ -471,7 +488,7 @@ public sealed partial class VoiceOrb : Component
         {
             return;
         }
-        _timer = Root.Clock.Schedule(s_frameInterval, StepFrame);
+        _timer = Root.Clock.Schedule(s_frameInterval, _stepFrame ??= StepFrame);
     }
 
     private void StepFrame()
@@ -529,7 +546,7 @@ public sealed partial class VoiceOrb : Component
         SyncPaletteKey(tokens, size);
 
         _model.Outline(size, _radii);
-        _outlinePath = BuildCatmullRomOutline(_radii);
+        _outlinePath = BuildCatmullRomOutline(_outlineBuilder ??= new PathBuilder(), _radii);
 
         bool paletteChanged = _paletteDirty;
         if (paletteChanged)
@@ -606,16 +623,22 @@ public sealed partial class VoiceOrb : Component
         double haloScale = Math.Clamp(_model.HaloStrength, 0.0, 3.0) / 3.0;
         if (haloScale > 0.002)
         {
-            var stops = new GradientStop[25];
-            for (int i = 0; i <= 24; i++)
+            var key = (haloR, haloScale, _resolvedTint);
+            if (!_hasCachedHalo || key != _haloCacheKey)
             {
-                double r = 0.23 + i * 0.01;
-                double baseAlpha = Math.Min(1.0, 3.0 * HaloAlpha(r));
-                float offset = (float)Math.Clamp(r / VoiceOrbModel.HaloExtent, 0.0, 1.0);
-                stops[i] = new GradientStop(offset, Oklch.WithAlpha(_resolvedTint, baseAlpha * haloScale));
+                var stops = new GradientStop[25];
+                for (int i = 0; i <= 24; i++)
+                {
+                    double r = 0.23 + i * 0.01;
+                    double baseAlpha = Math.Min(1.0, 3.0 * HaloAlpha(r));
+                    float offset = (float)Math.Clamp(r / VoiceOrbModel.HaloExtent, 0.0, 1.0);
+                    stops[i] = new GradientStop(offset, Oklch.WithAlpha(_resolvedTint, baseAlpha * haloScale));
+                }
+                _cachedHaloPaint = new Paint(new RadialGradientBrush(Point.Zero, haloR, stops));
+                _haloCacheKey = key;
+                _hasCachedHalo = true;
             }
-            var haloBrush = new RadialGradientBrush(Point.Zero, haloR, stops);
-            dc.FillEllipse(new Rect(-haloR, -haloR, haloR * 2f, haloR * 2f), new Paint(haloBrush));
+            dc.FillEllipse(new Rect(-haloR, -haloR, haloR * 2f, haloR * 2f), _cachedHaloPaint);
         }
 
         // 2. Dual concentric listening acoustic ripple rings (soft outer stroke + crisp inner stroke)
@@ -673,16 +696,16 @@ public sealed partial class VoiceOrb : Component
         dc.Restore();
     }
 
-    private static VectorPath BuildCatmullRomOutline(double[] radii)
+    private static VectorPath BuildCatmullRomOutline(PathBuilder pb, double[] radii)
     {
         int n = radii.Length;
         Span<Point> points = stackalloc Point[VoiceOrbModel.Points];
+        var (cos, sin) = s_outlineTrig;
         for (int i = 0; i < n; i++)
         {
-            double theta = 2.0 * Math.PI * i / n;
-            points[i] = new Point((float)(Math.Cos(theta) * radii[i]), (float)(Math.Sin(theta) * radii[i]));
+            points[i] = new Point((float)(cos[i] * radii[i]), (float)(sin[i] * radii[i]));
         }
-        var pb = new PathBuilder();
+        pb.Clear();
         pb.MoveTo(points[0]);
         for (int i = 0; i < n; i++)
         {

@@ -39,9 +39,9 @@ internal sealed class ShowpieceCanvasText
     private const int GenerationLimit = 512;
 
     private TextEngine? _lastEngine;
-    private Dictionary<(string Text, float Size, FontWeight Weight, bool Tabular, float MaxWidth), TextLayout> _cache = new(128);
-    private Dictionary<(string Text, float Size, FontWeight Weight, bool Tabular, float MaxWidth), TextLayout> _prevCache = new(128);
-    private readonly List<PathBuilder> _framePaths = new(16);
+    private Dictionary<(string Text, float Size, FontWeight Weight, bool Tabular, float MaxWidth), TextLayout>? _cache;
+    private Dictionary<(string Text, float Size, FontWeight Weight, bool Tabular, float MaxWidth), TextLayout>? _prevCache;
+    private List<PathBuilder>? _framePaths;
     private int _framePathCursor;
     private DrawingContext? _retainedRecorder;
 
@@ -70,14 +70,15 @@ internal sealed class ShowpieceCanvasText
     /// <summary>Rents a cleared <see cref="PathBuilder"/> valid for the current frame's <c>ToPathShared()</c> draw call.</summary>
     public PathBuilder RentPath()
     {
-        if (_framePathCursor < _framePaths.Count)
+        var paths = _framePaths ??= new List<PathBuilder>(16);
+        if (_framePathCursor < paths.Count)
         {
-            var pb = _framePaths[_framePathCursor++];
+            var pb = paths[_framePathCursor++];
             pb.Clear();
             return pb;
         }
         var created = new PathBuilder();
-        _framePaths.Add(created);
+        paths.Add(created);
         _framePathCursor++;
         return created;
     }
@@ -93,17 +94,21 @@ internal sealed class ShowpieceCanvasText
         if (engine is null || string.IsNullOrEmpty(text)) return null;
         FontWeight w = weight ?? FontWeight.Normal;
 
+        var cache = _cache ??= new Dictionary<(string, float, FontWeight, bool, float), TextLayout>(32);
+        var prevCache = _prevCache ??= new Dictionary<(string, float, FontWeight, bool, float), TextLayout>(32);
+
         if (!ReferenceEquals(_lastEngine, engine))
         {
             _lastEngine = engine;
-            _cache.Clear();
-            _prevCache.Clear();
+            cache.Clear();
+            prevCache.Clear();
         }
-        else if (_cache.Count >= GenerationLimit)
+        else if (cache.Count >= GenerationLimit)
         {
             // Rotate generations instead of cliff-clearing all warm entries at once.
-            _prevCache.Clear();
-            (_cache, _prevCache) = (_prevCache, _cache);
+            prevCache.Clear();
+            (_cache, _prevCache) = (prevCache, cache);
+            cache = _cache;
         }
 
         float qSize = MathF.Round(fontSize * 2f) * 0.5f;
@@ -113,7 +118,7 @@ internal sealed class ShowpieceCanvasText
             var naturalKey = (text, qSize, w, tabular, float.PositiveInfinity);
             if (TryGetCached(naturalKey) is { } cachedNat) return cachedNat;
             var created = CreateLayout(engine, text, qSize, w, tabular, float.PositiveInfinity);
-            _cache[naturalKey] = created;
+            cache[naturalKey] = created;
             return created;
         }
 
@@ -131,21 +136,21 @@ internal sealed class ShowpieceCanvasText
         if (natHit is null)
         {
             natHit = CreateLayout(engine, text, qSize, w, tabular, float.PositiveInfinity);
-            _cache[naturalKey2] = natHit;
+            cache[naturalKey2] = natHit;
             if (natHit.Width <= maxWidth) return natHit;
         }
 
         var truncated = CreateLayout(engine, text, qSize, w, tabular, quantizedW);
-        _cache[truncKey] = truncated;
+        cache[truncKey] = truncated;
         return truncated;
     }
 
     private TextLayout? TryGetCached((string Text, float Size, FontWeight Weight, bool Tabular, float MaxWidth) key)
     {
-        if (_cache.TryGetValue(key, out var cached)) return cached;
-        if (_prevCache.TryGetValue(key, out cached))
+        if (_cache is not null && _cache.TryGetValue(key, out var cached)) return cached;
+        if (_prevCache is not null && _prevCache.TryGetValue(key, out cached))
         {
-            _cache[key] = cached;
+            _cache![key] = cached;
             return cached;
         }
         return null;

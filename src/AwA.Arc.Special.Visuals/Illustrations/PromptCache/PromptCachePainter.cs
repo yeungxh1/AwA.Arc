@@ -206,6 +206,106 @@ internal sealed class PromptCachePainter
     private ArcDesignTokens? _paletteTokens;
     private PromptCacheSegment[]? _paletteSegments;
 
+    // Cached formatted legend counts, column sizers, prices, SVG DisplayLists, and rolling readout strings
+    private readonly record struct IconKey(SvgDocument Doc, Color Color, int SizeTenths);
+    private readonly Dictionary<IconKey, DisplayList> _iconCache = new(16);
+    private PromptCacheSegment[]? _legendSegmentsRef;
+    private string[] _legendTokenStrings = [];
+
+    private TextEngine? _colCacheEngine;
+    private PromptCacheSegment[]? _colCacheSegments;
+    private PromptCacheRequest[]? _colCacheRequests;
+    private PromptCachePricing? _colCachePricing;
+    private PromptCacheFirstTokenEstimator? _colCacheEstimator;
+    private PromptCacheLabels? _colCacheLabels;
+    private float _colW0, _colW1, _colW2;
+
+    private PromptCachePricing? _priceCacheRef;
+    private string _priceInputStr = "";
+    private string _priceWriteStr = "";
+    private string _priceReadStr = "";
+
+    private long _cachedPanelTokKey = long.MinValue;
+    private PromptCacheLabels? _cachedPanelTokLabels;
+    private string _cachedPanelTokStr = "";
+
+    private string? _cachedCostStr, _cachedUncachedStr, _cachedCostDetailStr;
+    private PromptCacheLabels? _cachedCostDetailLabels;
+    private string? _cachedAvgFirstStr, _cachedAvgUncachedStr, _cachedSpeedDetailStr;
+    private PromptCacheLabels? _cachedSpeedDetailLabels;
+
+    private string[] GetLegendTokenStrings(PromptCacheSegment[] segments)
+    {
+        if (ReferenceEquals(_legendSegmentsRef, segments)) return _legendTokenStrings;
+        _legendSegmentsRef = segments;
+        _legendTokenStrings = new string[segments.Length];
+        for (int i = 0; i < segments.Length; i++)
+        {
+            _legendTokenStrings[i] = PromptCacheMath.FormatTokens(segments[i].Tokens);
+        }
+        return _legendTokenStrings;
+    }
+
+    private PromptCacheLabels? _cachedReqTitleLabels;
+    private string[] _cachedReqTitles = [];
+    private double[] _cachedRowClockVal = [];
+    private string[] _cachedRowClockStr = [];
+    private double[] _cachedRowProcVal = [];
+    private string[] _cachedRowProcStr = [];
+    private double[] _cachedRowCostVal = [];
+    private string[] _cachedRowCostStr = [];
+    private double[] _cachedRowFtVal = [];
+    private string[] _cachedRowFtStr = [];
+
+    private string GetRequestTitle(PromptCacheLabels labels, int index, int rowCount)
+    {
+        if (!ReferenceEquals(_cachedReqTitleLabels, labels) || _cachedReqTitles.Length < rowCount)
+        {
+            _cachedReqTitleLabels = labels;
+            _cachedReqTitles = new string[rowCount];
+            for (int k = 0; k < rowCount; k++)
+            {
+                _cachedReqTitles[k] = labels.RequestTitle(k + 1);
+            }
+        }
+        return _cachedReqTitles[index];
+    }
+
+    private void EnsureRowStringCaches(int count)
+    {
+        if (_cachedRowClockVal.Length >= count) return;
+        _cachedRowClockVal = new double[count];
+        _cachedRowClockStr = new string[count];
+        _cachedRowProcVal = new double[count];
+        _cachedRowProcStr = new string[count];
+        _cachedRowCostVal = new double[count];
+        _cachedRowCostStr = new string[count];
+        _cachedRowFtVal = new double[count];
+        _cachedRowFtStr = new string[count];
+        Array.Fill(_cachedRowClockVal, double.NaN);
+        Array.Fill(_cachedRowProcVal, double.NaN);
+        Array.Fill(_cachedRowCostVal, double.NaN);
+        Array.Fill(_cachedRowFtVal, double.NaN);
+    }
+
+    private void DrawIconCached(DrawingContext dc, SvgDocument icon, Rect rect, Color color)
+    {
+        int sizeTenths = (int)MathF.Round(rect.Width * 10f);
+        var key = new IconKey(icon, color, sizeTenths);
+        if (!_iconCache.TryGetValue(key, out var list))
+        {
+            if (_iconCache.Count > 64) _iconCache.Clear();
+            list = icon.ToDisplayList(
+                new Rect(0f, 0f, rect.Width, rect.Height),
+                new SvgRenderOptions { CurrentColor = color, ClipToViewport = false });
+            _iconCache[key] = list;
+        }
+        dc.Save();
+        dc.Translate(rect.X, rect.Y);
+        dc.DrawDisplayList(list);
+        dc.Restore();
+    }
+
     public PromptCacheWidthMode LastMode { get; private set; } = PromptCacheWidthMode.Wide;
     public float LastStageHeight { get; private set; } = 360f;
     public float LastStatsHeight { get; private set; } = 68f;
@@ -341,12 +441,13 @@ internal sealed class PromptCachePainter
         float y = 0f;
         const float lineH = 16.8f;
         var segments = engine.Segments;
+        var legendCounts = GetLegendTokenStrings(segments);
 
         for (int i = 0; i <= segments.Length; i++)
         {
             bool isMsg = i == segments.Length;
             string labelText = isMsg ? engine.Labels.MessageLabel : segments[i].Label;
-            string? countText = isMsg ? null : PromptCacheMath.FormatTokens(segments[i].Tokens);
+            string? countText = isMsg ? null : legendCounts[i];
             Color swatchColor = isMsg ? palette.Message : palette.SolidOf(i);
 
             var lblLayout = _text.Get(textEngine, labelText, 12f);
@@ -432,8 +533,8 @@ internal sealed class PromptCachePainter
 
         float separatorY;
         float firstColWidth;
-        float[] colWidths = new float[3];
-        float[] colLefts = new float[3];
+        Span<float> colWidths = stackalloc float[3];
+        Span<float> colLefts = stackalloc float[3];
 
         if (mode == PromptCacheWidthMode.Compact)
         {
@@ -449,16 +550,14 @@ internal sealed class PromptCachePainter
         {
             ComputeColumns(textEngine, width, engine, headProc, headCost, headFirst, colWidths, out firstColWidth);
             float cx = originX + firstColWidth + ColumnGap;
-            TextLayout[] heads = [headProc, headCost, headFirst];
-            for (int c = 0; c < 3; c++)
-            {
-                colLefts[c] = cx;
-                heads[c].Paint(
-                    dc,
-                    new Point(cx + colWidths[c] - heads[c].Width, originY + (HeaderLine - heads[c].Height) * 0.5f),
-                    new Paint(tokens.TextMuted));
-                cx += colWidths[c] + ColumnGap;
-            }
+            colLefts[0] = cx;
+            headProc.Paint(dc, new Point(cx + colWidths[0] - headProc.Width, originY + (HeaderLine - headProc.Height) * 0.5f), new Paint(tokens.TextMuted));
+            cx += colWidths[0] + ColumnGap;
+            colLefts[1] = cx;
+            headCost.Paint(dc, new Point(cx + colWidths[1] - headCost.Width, originY + (HeaderLine - headCost.Height) * 0.5f), new Paint(tokens.TextMuted));
+            cx += colWidths[1] + ColumnGap;
+            colLefts[2] = cx;
+            headFirst.Paint(dc, new Point(cx + colWidths[2] - headFirst.Width, originY + (HeaderLine - headFirst.Height) * 0.5f), new Paint(tokens.TextMuted));
             separatorY = originY + HeaderLine + HeaderPad;
         }
 
@@ -469,6 +568,8 @@ internal sealed class PromptCachePainter
         double now = engine.StoryTime;
         double wall = engine.WallTime;
         bool full = engine.IsFullMotion;
+
+        EnsureRowStringCaches(rows.Length);
 
         for (int i = 0; i < rows.Length; i++)
         {
@@ -483,7 +584,7 @@ internal sealed class PromptCachePainter
             float timeIn = !started ? 0f : full ? (float)Math.Clamp((now - plan!.Start) / PromptCacheTimeline.CachedFadeSeconds, 0.0, 1.0) : 1f;
 
             // Top line: Request N + simulated clock (left), Status (right)
-            string titleText = labels.RequestTitle(i + 1);
+            string titleText = GetRequestTitle(labels, i, rows.Length);
             var titleLayout = _text.Get(textEngine, titleText, 14f, FontWeight.Medium);
             float titleY = y + (RowLineHeight - titleLayout.Height) * 0.5f;
 
@@ -497,7 +598,12 @@ internal sealed class PromptCachePainter
 
             if (row.Result is { } res && started && timeIn * fade > 0.005f)
             {
-                var timeLayout = _text.Get(textEngine, PromptCacheMath.FormatClock(res.Time), 14f, tabular: true);
+                if (_cachedRowClockVal[i] != res.Time || _cachedRowClockStr[i] is null)
+                {
+                    _cachedRowClockVal[i] = res.Time;
+                    _cachedRowClockStr[i] = PromptCacheMath.FormatClock(res.Time);
+                }
+                var timeLayout = _text.Get(textEngine, _cachedRowClockStr[i], 14f, tabular: true);
                 float ta = timeIn * fade;
                 Color timeCol = ta >= 0.995f ? tokens.TextMuted : Oklch.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * ta);
                 timeLayout.Paint(dc, new Point(originX + titleLayout.Width + 8f, y + (RowLineHeight - timeLayout.Height) * 0.5f), new Paint(timeCol));
@@ -523,10 +629,42 @@ internal sealed class PromptCachePainter
             if (i < _rowBarRects.Length) _rowBarRects[i] = barRect;
             PaintRowBar(dc, barRect, i, started ? plan : null, fade, engine, palette, tokens);
 
-            // Three rolling numbers
-            string num0 = row.Done ? PromptCacheMath.FormatTokens(row.Processed.Value(now)) : Dash;
-            string num1 = row.Done ? PromptCacheMath.FormatCost(row.Cost.Value(now)) : Dash;
-            string num2 = row.Done ? PromptCacheMath.FormatSeconds(row.FirstToken.Value(now)) : Dash;
+            // Three rolling numbers (cached per row so steady-state frames allocate zero strings)
+            string num0;
+            string num1;
+            string num2;
+            if (row.Done)
+            {
+                double v0 = row.Processed.Value(now);
+                if (_cachedRowProcVal[i] != v0 || _cachedRowProcStr[i] is null)
+                {
+                    _cachedRowProcVal[i] = v0;
+                    _cachedRowProcStr[i] = PromptCacheMath.FormatTokens(v0);
+                }
+                num0 = _cachedRowProcStr[i];
+
+                double v1 = row.Cost.Value(now);
+                if (_cachedRowCostVal[i] != v1 || _cachedRowCostStr[i] is null)
+                {
+                    _cachedRowCostVal[i] = v1;
+                    _cachedRowCostStr[i] = PromptCacheMath.FormatCost(v1);
+                }
+                num1 = _cachedRowCostStr[i];
+
+                double v2 = row.FirstToken.Value(now);
+                if (_cachedRowFtVal[i] != v2 || _cachedRowFtStr[i] is null)
+                {
+                    _cachedRowFtVal[i] = v2;
+                    _cachedRowFtStr[i] = PromptCacheMath.FormatSeconds(v2);
+                }
+                num2 = _cachedRowFtStr[i];
+            }
+            else
+            {
+                num0 = Dash;
+                num1 = Dash;
+                num2 = Dash;
+            }
             float numAlpha = row.Done ? fade : 1f;
             Color numCol = numAlpha >= 0.995f ? tokens.Foreground : Oklch.WithAlpha(tokens.Foreground, tokens.Foreground.A * numAlpha);
             var numPaint = new Paint(numCol);
@@ -534,28 +672,22 @@ internal sealed class PromptCachePainter
             var l0 = _text.Get(textEngine, num0, 14f, tabular: true);
             var l1 = _text.Get(textEngine, num1, 14f, tabular: true);
             var l2 = _text.Get(textEngine, num2, 14f, tabular: true);
-            TextLayout[] nums = [l0, l1, l2];
 
             if (mode == PromptCacheWidthMode.Compact)
             {
                 float third = width / 3f;
                 float numbersY = y + BarTop + BarHeight + 6.2f;
-                for (int c = 0; c < 3; c++)
-                {
-                    nums[c].Paint(dc, new Point(originX + third * c, numbersY + (19.6f - nums[c].Height) * 0.5f), numPaint);
-                }
+                l0.Paint(dc, new Point(originX, numbersY + (19.6f - l0.Height) * 0.5f), numPaint);
+                l1.Paint(dc, new Point(originX + third, numbersY + (19.6f - l1.Height) * 0.5f), numPaint);
+                l2.Paint(dc, new Point(originX + third * 2f, numbersY + (19.6f - l2.Height) * 0.5f), numPaint);
                 y = numbersY + 19.6f + RowGap;
             }
             else
             {
                 const float rowHeight = BarTop + BarHeight;
-                for (int c = 0; c < 3; c++)
-                {
-                    nums[c].Paint(
-                        dc,
-                        new Point(colLefts[c] + colWidths[c] - nums[c].Width, y + (rowHeight - nums[c].Height) * 0.5f),
-                        numPaint);
-                }
+                l0.Paint(dc, new Point(colLefts[0] + colWidths[0] - l0.Width, y + (rowHeight - l0.Height) * 0.5f), numPaint);
+                l1.Paint(dc, new Point(colLefts[1] + colWidths[1] - l1.Width, y + (rowHeight - l1.Height) * 0.5f), numPaint);
+                l2.Paint(dc, new Point(colLefts[2] + colWidths[2] - l2.Width, y + (rowHeight - l2.Height) * 0.5f), numPaint);
                 y += rowHeight + RowGap;
             }
         }
@@ -571,37 +703,55 @@ internal sealed class PromptCachePainter
         TextLayout headProc,
         TextLayout headCost,
         TextLayout headFirst,
-        float[] colWidths,
+        Span<float> colWidths,
         out float firstColWidth)
     {
-        string sampleProc = "0";
-        string sampleCost = PromptCacheMath.FormatCost(0);
-        string sampleFirst = PromptCacheMath.FormatSeconds(0);
-
-        int[] segTokens = new int[engine.Segments.Length];
-        for (int i = 0; i < segTokens.Length; i++) segTokens[i] = Math.Max(0, engine.Segments[i].Tokens);
-
-        foreach (var req in engine.Requests)
+        if (!ReferenceEquals(_colCacheEngine, textEngine)
+            || !ReferenceEquals(_colCacheSegments, engine.Segments)
+            || !ReferenceEquals(_colCacheRequests, engine.Requests)
+            || !ReferenceEquals(_colCachePricing, engine.Pricing)
+            || !ReferenceEquals(_colCacheEstimator, engine.FirstTokenEstimator)
+            || !ReferenceEquals(_colCacheLabels, engine.Labels))
         {
-            var rWrite = PromptCacheMath.Compute(segTokens, req.Tokens, PromptCacheRequestKind.Write, null, engine.Pricing, engine.FirstTokenEstimator);
-            var rHit = PromptCacheMath.Compute(segTokens, req.Tokens, PromptCacheRequestKind.Hit, null, engine.Pricing, engine.FirstTokenEstimator);
-            sampleProc = Longer(sampleProc, PromptCacheMath.FormatTokens(rWrite.ProcessedTokens));
-            sampleProc = Longer(sampleProc, PromptCacheMath.FormatTokens(rHit.ProcessedTokens));
-            sampleCost = Longer(sampleCost, PromptCacheMath.FormatCost(rWrite.Cost));
-            sampleCost = Longer(sampleCost, PromptCacheMath.FormatCost(rHit.Cost));
-            sampleFirst = Longer(sampleFirst, PromptCacheMath.FormatSeconds(rWrite.FirstToken));
-            sampleFirst = Longer(sampleFirst, PromptCacheMath.FormatSeconds(rHit.FirstToken));
+            _colCacheEngine = textEngine;
+            _colCacheSegments = engine.Segments;
+            _colCacheRequests = engine.Requests;
+            _colCachePricing = engine.Pricing;
+            _colCacheEstimator = engine.FirstTokenEstimator;
+            _colCacheLabels = engine.Labels;
+
+            string sampleProc = "0";
+            string sampleCost = PromptCacheMath.FormatCost(0);
+            string sampleFirst = PromptCacheMath.FormatSeconds(0);
+
+            int[] segTokens = new int[engine.Segments.Length];
+            for (int i = 0; i < segTokens.Length; i++) segTokens[i] = Math.Max(0, engine.Segments[i].Tokens);
+
+            foreach (var req in engine.Requests)
+            {
+                var rWrite = PromptCacheMath.Compute(segTokens, req.Tokens, PromptCacheRequestKind.Write, null, engine.Pricing, engine.FirstTokenEstimator);
+                var rHit = PromptCacheMath.Compute(segTokens, req.Tokens, PromptCacheRequestKind.Hit, null, engine.Pricing, engine.FirstTokenEstimator);
+                sampleProc = Longer(sampleProc, PromptCacheMath.FormatTokens(rWrite.ProcessedTokens));
+                sampleProc = Longer(sampleProc, PromptCacheMath.FormatTokens(rHit.ProcessedTokens));
+                sampleCost = Longer(sampleCost, PromptCacheMath.FormatCost(rWrite.Cost));
+                sampleCost = Longer(sampleCost, PromptCacheMath.FormatCost(rHit.Cost));
+                sampleFirst = Longer(sampleFirst, PromptCacheMath.FormatSeconds(rWrite.FirstToken));
+                sampleFirst = Longer(sampleFirst, PromptCacheMath.FormatSeconds(rHit.FirstToken));
+            }
+
+            var sizer0 = _text.Get(textEngine, ReplaceDigitsWithZero(sampleProc), 14f, tabular: true);
+            var sizer1 = _text.Get(textEngine, ReplaceDigitsWithZero(sampleCost), 14f, tabular: true);
+            var sizer2 = _text.Get(textEngine, ReplaceDigitsWithZero(sampleFirst), 14f, tabular: true);
+
+            _colW0 = MathF.Ceiling(MathF.Max(headProc.Width, sizer0.Width));
+            _colW1 = MathF.Ceiling(MathF.Max(headCost.Width, sizer1.Width));
+            _colW2 = MathF.Ceiling(MathF.Max(headFirst.Width, sizer2.Width));
         }
 
-        var sizer0 = _text.Get(textEngine, ReplaceDigitsWithZero(sampleProc), 14f, tabular: true);
-        var sizer1 = _text.Get(textEngine, ReplaceDigitsWithZero(sampleCost), 14f, tabular: true);
-        var sizer2 = _text.Get(textEngine, ReplaceDigitsWithZero(sampleFirst), 14f, tabular: true);
-
-        colWidths[0] = MathF.Ceiling(MathF.Max(headProc.Width, sizer0.Width));
-        colWidths[1] = MathF.Ceiling(MathF.Max(headCost.Width, sizer1.Width));
-        colWidths[2] = MathF.Ceiling(MathF.Max(headFirst.Width, sizer2.Width));
-
-        firstColWidth = MathF.Max(0f, width - (colWidths[0] + colWidths[1] + colWidths[2]) - 3f * ColumnGap);
+        colWidths[0] = _colW0;
+        colWidths[1] = _colW1;
+        colWidths[2] = _colW2;
+        firstColWidth = MathF.Max(0f, width - (_colW0 + _colW1 + _colW2) - 3f * ColumnGap);
     }
 
     private static string Longer(string a, string b) => b.Length > a.Length ? b : a;
@@ -838,8 +988,14 @@ internal sealed class PromptCachePainter
         cy += BarHeight + 12f;
 
         // "{tokens} tokens cached"
-        string cachedLabel = engine.Labels.TokensCached(PromptCacheMath.FormatTokens(engine.PanelTokensShown));
-        var cachedLayout = _text.Get(textEngine, cachedLabel, 12f, tabular: true);
+        long panelTokKey = (long)Math.Round(engine.PanelTokensShown);
+        if (panelTokKey != _cachedPanelTokKey || !ReferenceEquals(_cachedPanelTokLabels, engine.Labels))
+        {
+            _cachedPanelTokKey = panelTokKey;
+            _cachedPanelTokLabels = engine.Labels;
+            _cachedPanelTokStr = engine.Labels.TokensCached(PromptCacheMath.FormatTokens(engine.PanelTokensShown));
+        }
+        var cachedLayout = _text.Get(textEngine, _cachedPanelTokStr, 12f, tabular: true);
         cachedLayout.Paint(dc, new Point(innerX, cy + (16.8f - cachedLayout.Height) * 0.5f), new Paint(tokens.TextSecondary));
         cy += 16.8f + 12f;
 
@@ -875,8 +1031,7 @@ internal sealed class PromptCachePainter
         }
 
         double sweepDeg = val * 360.0;
-        var path = BuildClockwiseArcPath(center.X, center.Y, radius, -90.0, sweepDeg, 40);
-        dc.StrokePath(path, arcCol, s_ringArcStroke);
+        DrawClockwiseArc(dc, center.X, center.Y, radius, -90.0, sweepDeg, 40, arcCol, s_ringArcStroke);
     }
 
     private void PaintCacheBar(
@@ -989,27 +1144,43 @@ internal sealed class PromptCachePainter
 
         var labels = engine.Labels;
         var pricing = engine.Pricing;
+        if (!ReferenceEquals(_priceCacheRef, pricing))
+        {
+            _priceCacheRef = pricing;
+            _priceInputStr = PromptCacheMath.FormatPrice(pricing.InputPrice);
+            _priceWriteStr = PromptCacheMath.FormatPrice(pricing.CacheWritePrice);
+            _priceReadStr = PromptCacheMath.FormatPrice(pricing.CacheReadPrice);
+        }
 
-        (TextLayout Lbl, TextLayout Val)[] pairs =
-        [
-            (_text.Get(textEngine, labels.InputPrice, 12f), _text.Get(textEngine, PromptCacheMath.FormatPrice(pricing.InputPrice), 12f, tabular: true)),
-            (_text.Get(textEngine, labels.WritePrice, 12f), _text.Get(textEngine, PromptCacheMath.FormatPrice(pricing.CacheWritePrice), 12f, tabular: true)),
-            (_text.Get(textEngine, labels.ReadPrice, 12f), _text.Get(textEngine, PromptCacheMath.FormatPrice(pricing.CacheReadPrice), 12f, tabular: true)),
-        ];
+        var l0 = _text.Get(textEngine, labels.InputPrice, 12f);
+        var v0 = _text.Get(textEngine, _priceInputStr, 12f, tabular: true);
+        var l1 = _text.Get(textEngine, labels.WritePrice, 12f);
+        var v1 = _text.Get(textEngine, _priceWriteStr, 12f, tabular: true);
+        var l2 = _text.Get(textEngine, labels.ReadPrice, 12f);
+        var v2 = _text.Get(textEngine, _priceReadStr, 12f, tabular: true);
         var unit = _text.Get(textEngine, labels.PriceUnit, 12f);
 
         if (mode == PromptCacheWidthMode.Wide)
         {
             float y = 0f;
-            for (int i = 0; i < 3; i++)
+            if (dc is not null && tokens is not null)
             {
-                if (dc is not null && tokens is not null)
-                {
-                    pairs[i].Lbl.Paint(dc, new Point(originX, originY + y + (lineH - pairs[i].Lbl.Height) * 0.5f), new Paint(tokens.TextSecondary));
-                    pairs[i].Val.Paint(dc, new Point(originX + width - pairs[i].Val.Width, originY + y + (lineH - pairs[i].Val.Height) * 0.5f), new Paint(tokens.Foreground));
-                }
-                y += lineH + rowGap;
+                l0.Paint(dc, new Point(originX, originY + y + (lineH - l0.Height) * 0.5f), new Paint(tokens.TextSecondary));
+                v0.Paint(dc, new Point(originX + width - v0.Width, originY + y + (lineH - v0.Height) * 0.5f), new Paint(tokens.Foreground));
             }
+            y += lineH + rowGap;
+            if (dc is not null && tokens is not null)
+            {
+                l1.Paint(dc, new Point(originX, originY + y + (lineH - l1.Height) * 0.5f), new Paint(tokens.TextSecondary));
+                v1.Paint(dc, new Point(originX + width - v1.Width, originY + y + (lineH - v1.Height) * 0.5f), new Paint(tokens.Foreground));
+            }
+            y += lineH + rowGap;
+            if (dc is not null && tokens is not null)
+            {
+                l2.Paint(dc, new Point(originX, originY + y + (lineH - l2.Height) * 0.5f), new Paint(tokens.TextSecondary));
+                v2.Paint(dc, new Point(originX + width - v2.Width, originY + y + (lineH - v2.Height) * 0.5f), new Paint(tokens.Foreground));
+            }
+            y += lineH + rowGap;
             if (dc is not null && tokens is not null)
             {
                 unit.Paint(dc, new Point(originX, originY + y + (lineH - unit.Height) * 0.5f), new Paint(tokens.TextMuted));
@@ -1026,7 +1197,9 @@ internal sealed class PromptCachePainter
 
         for (int i = 0; i < 3; i++)
         {
-            float w = pairs[i].Lbl.Width + pairGap + pairs[i].Val.Width;
+            var pLbl = i == 0 ? l0 : i == 1 ? l1 : l2;
+            var pVal = i == 0 ? v0 : i == 1 ? v1 : v2;
+            float w = pLbl.Width + pairGap + pVal.Width;
             if (x > 0f && x + w > limit)
             {
                 top += lineH + rowGap;
@@ -1036,8 +1209,8 @@ internal sealed class PromptCachePainter
             }
             if (dc is not null && tokens is not null)
             {
-                pairs[i].Lbl.Paint(dc, new Point(originX + x, originY + top + (lineH - pairs[i].Lbl.Height) * 0.5f), new Paint(tokens.TextSecondary));
-                pairs[i].Val.Paint(dc, new Point(originX + x + pairs[i].Lbl.Width + pairGap, originY + top + (lineH - pairs[i].Val.Height) * 0.5f), new Paint(tokens.Foreground));
+                pLbl.Paint(dc, new Point(originX + x, originY + top + (lineH - pLbl.Height) * 0.5f), new Paint(tokens.TextSecondary));
+                pVal.Paint(dc, new Point(originX + x + pLbl.Width + pairGap, originY + top + (lineH - pVal.Height) * 0.5f), new Paint(tokens.Foreground));
             }
             x += w + itemGap;
         }
@@ -1242,13 +1415,48 @@ internal sealed class PromptCachePainter
 
         var labels = engine.Labels;
         string costVal = engine.HasCost ? PromptCacheMath.FormatPercent(engine.PercentShown) : Dash;
-        string costDetail = engine.HasCost
-            ? labels.CostDetail(PromptCacheMath.FormatCost(engine.CostSumShown), PromptCacheMath.FormatCost(engine.UncachedSumShown))
-            : labels.NoRequests;
+        string costDetail;
+        if (engine.HasCost)
+        {
+            string c1 = PromptCacheMath.FormatCost(engine.CostSumShown);
+            string c2 = PromptCacheMath.FormatCost(engine.UncachedSumShown);
+            if (!ReferenceEquals(_cachedCostDetailLabels, labels)
+                || !string.Equals(_cachedCostStr, c1, StringComparison.Ordinal)
+                || !string.Equals(_cachedUncachedStr, c2, StringComparison.Ordinal))
+            {
+                _cachedCostDetailLabels = labels;
+                _cachedCostStr = c1;
+                _cachedUncachedStr = c2;
+                _cachedCostDetailStr = labels.CostDetail(c1, c2);
+            }
+            costDetail = _cachedCostDetailStr!;
+        }
+        else
+        {
+            costDetail = labels.NoRequests;
+        }
+
         string speedVal = engine.HasHits ? PromptCacheMath.FormatSpeedup(engine.SpeedupShown) : Dash;
-        string speedDetail = engine.HasHits
-            ? labels.SpeedDetail(PromptCacheMath.FormatSeconds(engine.AvgFirstShown), PromptCacheMath.FormatSeconds(engine.AvgUncachedShown))
-            : labels.NoHits;
+        string speedDetail;
+        if (engine.HasHits)
+        {
+            string s1 = PromptCacheMath.FormatSeconds(engine.AvgFirstShown);
+            string s2 = PromptCacheMath.FormatSeconds(engine.AvgUncachedShown);
+            if (!ReferenceEquals(_cachedSpeedDetailLabels, labels)
+                || !string.Equals(_cachedAvgFirstStr, s1, StringComparison.Ordinal)
+                || !string.Equals(_cachedAvgUncachedStr, s2, StringComparison.Ordinal))
+            {
+                _cachedSpeedDetailLabels = labels;
+                _cachedAvgFirstStr = s1;
+                _cachedAvgUncachedStr = s2;
+                _cachedSpeedDetailStr = labels.SpeedDetail(s1, s2);
+            }
+            speedDetail = _cachedSpeedDetailStr!;
+        }
+        else
+        {
+            speedDetail = labels.NoHits;
+        }
 
         dc.Save();
         dc.Translate(bounds.X, bounds.Y);
@@ -1405,7 +1613,7 @@ internal sealed class PromptCachePainter
                 _ => tokens.TextSecondary,
             };
             var iconRect = new Rect(startX, cy - iconSize * 0.5f, iconSize, iconSize);
-            icon.Draw(dc, iconRect, new SvgRenderOptions { CurrentColor = toneCol, ClipToViewport = false });
+            DrawIconCached(dc, icon, iconRect, toneCol);
             textX += iconSize + gap;
         }
 
@@ -1481,18 +1689,15 @@ internal sealed class PromptCachePainter
         return new Rect(a.X, a.Y, MathF.Max(0f, b.Right - a.X), a.Height);
     }
 
-    private static VectorPath BuildClockwiseArcPath(float cx, float cy, float radius, double startDeg, double sweepDeg, int steps)
+    private static void DrawClockwiseArc(DrawingContext dc, float cx, float cy, float radius, double startDeg, double sweepDeg, int steps, Color color, Stroke stroke)
     {
-        var pb = new PathBuilder();
         int segs = Math.Max(4, (int)Math.Ceiling(steps * Math.Abs(sweepDeg) / 360.0));
+        Span<Point> pts = stackalloc Point[segs + 1];
         for (int i = 0; i <= segs; i++)
         {
             double rad = (startDeg + sweepDeg * i / segs) * (Math.PI / 180.0);
-            float px = cx + (float)(Math.Cos(rad) * radius);
-            float py = cy + (float)(Math.Sin(rad) * radius);
-            if (i == 0) pb.MoveTo(new Point(px, py));
-            else pb.LineTo(new Point(px, py));
+            pts[i] = new Point(cx + (float)(Math.Cos(rad) * radius), cy + (float)(Math.Sin(rad) * radius));
         }
-        return pb.ToPath();
+        dc.DrawPolyline(pts, new Paint(color), stroke);
     }
 }

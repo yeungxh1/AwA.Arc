@@ -48,6 +48,7 @@ public sealed partial class ChargeSession : Component
     // Pure simulation & packet pool
     private readonly ChargeSessionModel _model = new();
     private readonly ChargeSessionFlow _flow = new();
+    private readonly ChargeSessionRenderCache _renderCache = new();
     private readonly List<string> _announcements = new();
 
     // Runtime state
@@ -140,6 +141,19 @@ public sealed partial class ChargeSession : Component
     private TimeSpan _frameInterval;
     private IDisposable? _settleTimer;
     private int _settleToken;
+    private Action? _onFrameTickDelegate;
+
+    // Cached discrete DOM attribute state to avoid redundant per-frame style invalidations
+    private bool _domSynced;
+    private ChargeSessionState _domState;
+    private double _domLimit;
+    private double _domMinLimit;
+    private ChargeSessionLayoutBand _domBand;
+    private string? _domAriaLabel;
+    private string? _domLimitValueText;
+    private string? _domLimitLabel;
+    private bool _domHeld;
+    private string? _domActionLabel;
 
     // Test inspection fields
     private Point _lastDotCenter;
@@ -349,6 +363,7 @@ public sealed partial class ChargeSession : Component
         StopFrameLoop();
         _settleTimer?.Dispose();
         _settleTimer = null;
+        _domSynced = false;
         EndDrag();
         if (_themeSubscribed)
         {
@@ -585,7 +600,8 @@ public sealed partial class ChargeSession : Component
             return;
         }
         _frameInterval = interval;
-        _frameTimer = clock.Schedule(interval, OnFrameTick);
+        _onFrameTickDelegate ??= OnFrameTick;
+        _frameTimer = clock.Schedule(interval, _onFrameTickDelegate);
     }
 
     private void StopFrameLoop()
@@ -1000,36 +1016,68 @@ public sealed partial class ChargeSession : Component
 
     private void SyncDomAttributes()
     {
+        string rootAria = AccessibleLabel ?? Title;
+        ChargeSessionLabels labels = EffectiveLabels;
+        string actionLabel = _state switch
+        {
+            ChargeSessionState.Stopped => labels.Resume,
+            ChargeSessionState.Complete => labels.NewSession,
+            _ => labels.Stop,
+        };
+        double minLimit = Math.Clamp(Math.Round(_model.MinLimit), 0.0, 100.0);
+
+        if (_domSynced
+            && _domState == _state
+            && _domLimit == _model.Limit
+            && _domMinLimit == minLimit
+            && _domBand == _layoutBand
+            && _domHeld == _isHeld
+            && string.Equals(_domAriaLabel, rootAria, StringComparison.Ordinal)
+            && string.Equals(_domLimitValueText, _limitValueText, StringComparison.Ordinal)
+            && string.Equals(_domLimitLabel, labels.Limit, StringComparison.Ordinal)
+            && string.Equals(_domActionLabel, actionLabel, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        bool firstOrStateChanged = !_domSynced || _domState != _state || _domLimit != _model.Limit;
+        _domSynced = true;
+        _domState = _state;
+        _domLimit = _model.Limit;
+        _domMinLimit = minLimit;
+        _domBand = _layoutBand;
+        _domHeld = _isHeld;
+        _domAriaLabel = rootAria;
+        _domLimitValueText = _limitValueText;
+        _domLimitLabel = labels.Limit;
+        _domActionLabel = actionLabel;
+
         if (_rootRef.Current is { } root)
         {
             root.SetAttributeOverride("data-state", _state.ToString().ToLowerInvariant());
-            root.SetAttributeOverride("data-charge", _charge.ToString("0.0", CultureInfo.InvariantCulture));
-            root.SetAttributeOverride("data-power", _power.ToString("0", CultureInfo.InvariantCulture));
             root.SetAttributeOverride("data-limit", _model.Limit.ToString("0", CultureInfo.InvariantCulture));
-            root.SetAttributeOverride("data-energy", _energy.ToString("0.0", CultureInfo.InvariantCulture));
-            root.SetAttributeOverride("data-cost", _cost.ToString("0.00", CultureInfo.InvariantCulture));
             root.SetAttributeOverride("data-layout", _layoutBand.ToString().ToLowerInvariant());
-            root.SetAttributeOverride("aria-label", AccessibleLabel ?? Title);
+            root.SetAttributeOverride("aria-label", rootAria);
+            if (firstOrStateChanged)
+            {
+                root.SetAttributeOverride("data-charge", _charge.ToString("0.0", CultureInfo.InvariantCulture));
+                root.SetAttributeOverride("data-power", _power.ToString("0", CultureInfo.InvariantCulture));
+                root.SetAttributeOverride("data-energy", _energy.ToString("0.0", CultureInfo.InvariantCulture));
+                root.SetAttributeOverride("data-cost", _cost.ToString("0.00", CultureInfo.InvariantCulture));
+            }
         }
         if (_handleBtnRef.Current is { } handle)
         {
-            handle.SetAttributeOverride("aria-valuemin", Math.Clamp(Math.Round(_model.MinLimit), 0.0, 100.0).ToString("0", CultureInfo.InvariantCulture));
+            handle.SetAttributeOverride("aria-valuemin", minLimit.ToString("0", CultureInfo.InvariantCulture));
             handle.SetAttributeOverride("aria-valuemax", "100");
             handle.SetAttributeOverride("aria-valuenow", _model.Limit.ToString("0", CultureInfo.InvariantCulture));
             handle.SetAttributeOverride("aria-valuetext", _limitValueText);
-            handle.SetAttributeOverride("aria-label", EffectiveLabels.Limit);
+            handle.SetAttributeOverride("aria-label", labels.Limit);
             handle.SetAttributeOverride("data-limit", _model.Limit.ToString("0", CultureInfo.InvariantCulture));
             handle.SetAttributeOverride("data-held", _isHeld ? "true" : "false");
         }
         if (_actionBtnRef.Current is { } actionBtn)
         {
-            ChargeSessionLabels labels = EffectiveLabels;
-            string actionLabel = _state switch
-            {
-                ChargeSessionState.Stopped => labels.Resume,
-                ChargeSessionState.Complete => labels.NewSession,
-                _ => labels.Stop,
-            };
             actionBtn.SetAttributeOverride("aria-label", actionLabel);
             actionBtn.SetAttributeOverride("data-state", _state.ToString().ToLowerInvariant());
         }
@@ -1438,7 +1486,7 @@ public sealed partial class ChargeSession : Component
         {
             Ref = _headerSurfaceRef,
             Class = "block shrink-0",
-            Measure = m => ChargeSessionRenderer.MeasureHeaderReadout(m.TextEngine, _layoutBand, _chargeText, _statusText, labels),
+            Measure = m => ChargeSessionRenderer.MeasureHeaderReadout(m.TextEngine, _layoutBand, _chargeText, _statusText, labels, _renderCache),
             Draw = ctx =>
             {
                 var pal = ChargeSessionPalette.Resolve(ArcThemeManager.PeekTokens(), AccentColor);
@@ -1451,7 +1499,8 @@ public sealed partial class ChargeSession : Component
                     _chargeText,
                     _statusText,
                     _state,
-                    _statusAccentMix);
+                    _statusAccentMix,
+                    _renderCache);
             },
         };
 
@@ -1493,7 +1542,8 @@ public sealed partial class ChargeSession : Component
                     _limitText,
                     _heldMix,
                     _heldScale,
-                    _handleFocused);
+                    _handleFocused,
+                    _renderCache);
             },
         };
 
@@ -1573,7 +1623,8 @@ public sealed partial class ChargeSession : Component
                     _powerAxisText,
                     _axis0Text,
                     _axis50Text,
-                    _axis100Text);
+                    _axis100Text,
+                    _renderCache);
             },
         };
         curveSurface.Attributes["data-slot"] = "arc-charge-session-plot";
@@ -1602,7 +1653,8 @@ public sealed partial class ChargeSession : Component
                     _timeNameText,
                     _timeValueText,
                     labels.CostStat,
-                    _costValueText);
+                    _costValueText,
+                    _renderCache);
             },
         };
         statsSurface.Attributes["data-slot"] = "arc-charge-session-stats";
@@ -1625,7 +1677,8 @@ public sealed partial class ChargeSession : Component
                 m.TextEngine,
                 m.AvailableWidth,
                 _layoutBand == ChargeSessionLayoutBand.Compact,
-                labels),
+                labels,
+                _renderCache),
             Draw = ctx =>
             {
                 var pal = ChargeSessionPalette.Resolve(ArcThemeManager.PeekTokens(), AccentColor);
@@ -1641,7 +1694,8 @@ public sealed partial class ChargeSession : Component
                     _stopLayerOp,
                     _resumeLayerOp,
                     _newLayerOp,
-                    _actionFocused);
+                    _actionFocused,
+                    _renderCache);
             },
         };
 

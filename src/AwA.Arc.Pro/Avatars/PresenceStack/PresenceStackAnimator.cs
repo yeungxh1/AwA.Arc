@@ -439,11 +439,16 @@ internal sealed class PresenceStackAnimator
     }
 
     /// <summary>Advances all springs, fades, pulses, and typing waves by <paramref name="dt"/> seconds.</summary>
-    public bool Step(double dt, ArcMotionLevel motion)
+    public bool Step(double dt, ArcMotionLevel motion) => Step(dt, motion, out _);
+
+    /// <summary>Advances all springs, fades, pulses, and typing waves by <paramref name="dt"/> seconds, reporting whether any DOM visual transforms/opacities changed.</summary>
+    public bool Step(double dt, ArcMotionLevel motion, out bool visualsMoved)
     {
+        visualsMoved = false;
         if (motion == ArcMotionLevel.Off)
         {
             SnapAll();
+            visualsMoved = true;
             return false;
         }
 
@@ -455,12 +460,16 @@ internal sealed class PresenceStackAnimator
         {
             if (full)
             {
-                moving |= StepSpring(ref _labelX, ref _labelVx, _labelTx, dt, PresenceStackTokens.LabelGlideSpring, PosRestDelta, PosRestSpeed);
-                moving |= StepSpring(ref _labelW, ref _labelVw, _labelTw, dt, PresenceStackTokens.LabelGlideSpring, PosRestDelta, PosRestSpeed);
-                moving |= StepSpring(ref _labelLiftY, ref _labelLiftVy, _labelLiftTarget, dt, PresenceStackTokens.HoverSpring, PosRestDelta, PosRestSpeed);
+                moving |= StepSpring(ref _labelX, ref _labelVx, _labelTx, dt, PresenceStackTokens.LabelGlideSpring, PosRestDelta, PosRestSpeed, ref visualsMoved);
+                moving |= StepSpring(ref _labelW, ref _labelVw, _labelTw, dt, PresenceStackTokens.LabelGlideSpring, PosRestDelta, PosRestSpeed, ref visualsMoved);
+                moving |= StepSpring(ref _labelLiftY, ref _labelLiftVy, _labelLiftTarget, dt, PresenceStackTokens.HoverSpring, PosRestDelta, PosRestSpeed, ref visualsMoved);
             }
             else
             {
+                if (_labelX != _labelTx || _labelW != _labelTw || _labelLiftY != 0.0)
+                {
+                    visualsMoved = true;
+                }
                 _labelX = _labelTx;
                 _labelW = _labelTw;
                 _labelLiftY = 0.0;
@@ -469,6 +478,7 @@ internal sealed class PresenceStackAnimator
 
             if (_labelOpAnimating)
             {
+                visualsMoved = true;
                 _labelOpElapsed += dt;
                 double raw = _labelOpDuration > 0.0 ? Math.Clamp(_labelOpElapsed / _labelOpDuration, 0.0, 1.0) : 1.0;
                 double eased = PresenceStackMath.EaseStandard(raw);
@@ -488,6 +498,7 @@ internal sealed class PresenceStackAnimator
             {
                 _labelOpacity = 0.0;
                 _labelInitialized = false;
+                visualsMoved = true;
             }
         }
 
@@ -498,14 +509,18 @@ internal sealed class PresenceStackAnimator
             var s = _slots[i];
             if (full)
             {
-                moving |= StepSpring(ref s.LiftY, ref s.LiftVel, s.LiftTarget, dt, PresenceStackTokens.HoverSpring, PosRestDelta, PosRestSpeed);
-                moving |= StepSpring(ref s.HoverScale, ref s.HoverScaleVel, s.HoverScaleTarget, dt, PresenceStackTokens.HoverSpring, UnitRestDelta, UnitRestSpeed);
-                moving |= StepSpring(ref s.Presence, ref s.PresenceVel, s.PresenceTarget, dt, PresenceStackTokens.EnterSpring, UnitRestDelta, UnitRestSpeed);
-                moving |= StepSpring(ref s.SlideX, ref s.SlideVel, 0.0, dt, PresenceStackTokens.SlideSpring, PosRestDelta, PosRestSpeed);
+                moving |= StepSpring(ref s.LiftY, ref s.LiftVel, s.LiftTarget, dt, PresenceStackTokens.HoverSpring, PosRestDelta, PosRestSpeed, ref visualsMoved);
+                moving |= StepSpring(ref s.HoverScale, ref s.HoverScaleVel, s.HoverScaleTarget, dt, PresenceStackTokens.HoverSpring, UnitRestDelta, UnitRestSpeed, ref visualsMoved);
+                moving |= StepSpring(ref s.Presence, ref s.PresenceVel, s.PresenceTarget, dt, PresenceStackTokens.EnterSpring, UnitRestDelta, UnitRestSpeed, ref visualsMoved);
+                moving |= StepSpring(ref s.SlideX, ref s.SlideVel, 0.0, dt, PresenceStackTokens.SlideSpring, PosRestDelta, PosRestSpeed, ref visualsMoved);
                 s.PresenceReducedFade = false;
             }
             else
             {
+                if (s.LiftY != 0.0 || s.HoverScale != 1.0 || s.SlideX != 0.0)
+                {
+                    visualsMoved = true;
+                }
                 s.LiftY = 0.0;
                 s.LiftVel = 0.0;
                 s.HoverScale = 1.0;
@@ -514,6 +529,7 @@ internal sealed class PresenceStackAnimator
                 s.SlideVel = 0.0;
                 if (s.PresenceReducedFade)
                 {
+                    visualsMoved = true;
                     s.PresenceFadeElapsed += dt;
                     double raw = reducedDur > 0.0 ? Math.Clamp(s.PresenceFadeElapsed / reducedDur, 0.0, 1.0) : 1.0;
                     s.Presence = PresenceStackMath.EaseEnter(raw);
@@ -529,6 +545,7 @@ internal sealed class PresenceStackAnimator
                 }
                 else
                 {
+                    if (s.Presence != 1.0) visualsMoved = true;
                     s.Presence = 1.0;
                 }
             }
@@ -632,15 +649,21 @@ internal sealed class PresenceStackAnimator
         double dt,
         in SpringSpec spec,
         double restDelta,
-        double restSpeed)
+        double restSpeed,
+        ref bool changed)
     {
         double dx = pos - target;
         if (Math.Abs(dx) < restDelta && Math.Abs(vel) < restSpeed)
         {
-            pos = target;
-            vel = 0.0;
+            if (pos != target || vel != 0.0)
+            {
+                pos = target;
+                vel = 0.0;
+                changed = true;
+            }
             return false;
         }
+        changed = true;
         var (disp, nextVel) = SpringSolver.Evaluate(spec, dx, vel, dt);
         pos = target + disp;
         vel = nextVel;
@@ -660,6 +683,7 @@ internal sealed class PresenceStackAnimator
 /// </summary>
 internal static class PresenceStackPainter
 {
+    private static readonly Stroke s_pulseStroke = new(1.5f);
     /// <summary>Paints 3 smoothly waving typing dots inside a retained <see cref="DrawingSurface"/>.</summary>
     public static void PaintTypingDots(
         DrawingContext dc,
@@ -716,6 +740,6 @@ internal static class PresenceStackPainter
         dc.StrokeRoundRect(
             new RoundRect(bounds, r),
             PresenceStackTokens.WithAlpha(ringColor, (float)opacity),
-            new Stroke(1.5f));
+            s_pulseStroke);
     }
 }

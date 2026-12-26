@@ -201,6 +201,12 @@ internal sealed class ActivityHeatmapRenderer
 
     public void RenderGrid(DrawingContext dc, TextEngine textEngine, Rect bounds, in GridPaintState state)
     {
+        RenderGridBase(dc, textEngine, bounds, in state);
+        RenderGridOverlay(dc, textEngine, bounds, in state);
+    }
+
+    public void RenderGridBase(DrawingContext dc, TextEngine textEngine, Rect bounds, in GridPaintState state)
+    {
         double width = bounds.Width;
         double height = bounds.Height;
         if (width <= 2.0 || height <= 2.0)
@@ -217,14 +223,13 @@ internal sealed class ActivityHeatmapRenderer
         double step = cell + gap;
         double left = state.ShowWeekdays ? state.WeekdayColumn + gap : 0.0;
         double top = state.ShowMonths ? ActivityHeatmapMath.MonthsHeight + ActivityHeatmapMath.RowGap : 0.0;
-        double radius = cell * 0.28;
         bool scrolling = state.ScrollMax > 0.0;
 
         dc.Save();
         dc.Translate(bounds.Left, bounds.Top);
         try
         {
-            // 1. Month headers + Day squares + Hover/Focus outline + Gliding selection ring
+            // 1. Month headers + Day squares
             if (scrolling)
             {
                 dc.Save();
@@ -347,25 +352,6 @@ internal sealed class ActivityHeatmapRenderer
                     var item = _cellBorderBatch[b];
                     dc.StrokeRoundRect(new RoundRect(item.InnerRect, item.InnerRadius), item.BorderCol, s_cellInnerStroke);
                 }
-
-                // Hover (mouse) and keyboard cursor: 1.5px outline 1px outside the square (exact TKCode.Arc)
-                Color outlineColor = ArcColor.WithOpacity(tokens.Foreground, 0.45);
-                DrawOutline(dc, outlineColor, state.HoverIndex, model, cell, step, left, top, radius, state.Scroll);
-                if (state.ShowKeyboardFocus && state.FocusIndex is { } focused && focused != state.HoverIndex)
-                {
-                    DrawOutline(dc, outlineColor, focused, model, cell, step, left, top, radius, state.Scroll);
-                }
-
-                // Gliding selection ring (1.5px Foreground, deflated 0.75px from 3px-expanded rect)
-                if (state.RingOpacity > 0.001)
-                {
-                    float rx = (float)(left + state.RingX * step - state.Scroll - 3.0 + 0.75);
-                    float ry = (float)(top + state.RingY * step - 3.0 + 0.75);
-                    float rw = (float)(cell + 6.0 - 1.5);
-                    float rh = (float)(cell + 6.0 - 1.5);
-                    Color ringCol = ArcColor.WithOpacity(tokens.Foreground, state.RingOpacity);
-                    dc.StrokeRoundRect(new RoundRect(new Rect(rx, ry, rw, rh), (float)(radius + 2.25)), ringCol, s_ringStroke);
-                }
             }
             finally
             {
@@ -392,9 +378,90 @@ internal sealed class ActivityHeatmapRenderer
                     }
                 }
             }
+        }
+        finally
+        {
+            dc.Restore();
+        }
+    }
 
-            // 3. Single shared floating inverted tooltip bubble
-            DrawTooltip(dc, textEngine, tokens, width, height, in state);
+    public void RenderGridOverlay(DrawingContext dc, TextEngine textEngine, Rect bounds, in GridPaintState state)
+    {
+        double width = bounds.Width;
+        double height = bounds.Height;
+        if (width <= 2.0 || height <= 2.0)
+        {
+            return;
+        }
+
+        bool hasHover = state.HoverIndex >= 0 && state.HoverIndex < state.Model.Length;
+        bool hasFocus = state.ShowKeyboardFocus && state.FocusIndex is { } focusedIdx && focusedIdx != state.HoverIndex && focusedIdx >= 0 && focusedIdx < state.Model.Length;
+        bool hasRing = state.RingOpacity > 0.001;
+        bool hasTip = state.TipOpacity > 0.001 && !string.IsNullOrEmpty(state.TipPrimary) && !string.IsNullOrEmpty(state.TipSecondary);
+        if (!hasHover && !hasFocus && !hasRing && !hasTip)
+        {
+            return;
+        }
+
+        var tokens = state.Tokens;
+        var model = state.Model;
+        double cell = state.Cell;
+        double gap = state.Gap;
+        double step = cell + gap;
+        double left = state.ShowWeekdays ? state.WeekdayColumn + gap : 0.0;
+        double top = state.ShowMonths ? ActivityHeatmapMath.MonthsHeight + ActivityHeatmapMath.RowGap : 0.0;
+        double radius = cell * 0.28;
+        bool scrolling = state.ScrollMax > 0.0;
+
+        dc.Save();
+        dc.Translate(bounds.Left, bounds.Top);
+        try
+        {
+            if (hasHover || hasFocus || hasRing)
+            {
+                if (scrolling)
+                {
+                    dc.Save();
+                    float clipLeft = state.ShowWeekdays && state.Scroll > 0.0
+                        ? (float)(left - 3.0)
+                        : (float)(left - 6.0);
+                    dc.ClipRect(new Rect(clipLeft, -6f, (float)(width - clipLeft + 6.0), (float)(height + 12.0)));
+                }
+                try
+                {
+                    // Hover (mouse) and keyboard cursor: 1.5px outline 1px outside the square (exact TKCode.Arc)
+                    Color outlineColor = ArcColor.WithOpacity(tokens.Foreground, 0.45);
+                    DrawOutline(dc, outlineColor, state.HoverIndex, model, cell, step, left, top, radius, state.Scroll);
+                    if (hasFocus && state.FocusIndex is { } focused)
+                    {
+                        DrawOutline(dc, outlineColor, focused, model, cell, step, left, top, radius, state.Scroll);
+                    }
+
+                    // Gliding selection ring (1.5px Foreground, deflated 0.75px from 3px-expanded rect)
+                    if (hasRing)
+                    {
+                        float rx = (float)(left + state.RingX * step - state.Scroll - 3.0 + 0.75);
+                        float ry = (float)(top + state.RingY * step - 3.0 + 0.75);
+                        float rw = (float)(cell + 6.0 - 1.5);
+                        float rh = (float)(cell + 6.0 - 1.5);
+                        Color ringCol = ArcColor.WithOpacity(tokens.Foreground, state.RingOpacity);
+                        dc.StrokeRoundRect(new RoundRect(new Rect(rx, ry, rw, rh), (float)(radius + 2.25)), ringCol, s_ringStroke);
+                    }
+                }
+                finally
+                {
+                    if (scrolling)
+                    {
+                        dc.Restore();
+                    }
+                }
+            }
+
+            // Single shared floating inverted tooltip bubble
+            if (hasTip)
+            {
+                DrawTooltip(dc, textEngine, tokens, width, height, in state);
+            }
         }
         finally
         {

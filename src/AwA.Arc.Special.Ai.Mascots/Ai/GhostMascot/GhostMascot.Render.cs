@@ -38,22 +38,21 @@ public sealed partial class GhostMascot
     private const int OutlineHem = 9;
     private const int OutlinePoints = 3 + 3 * (HemSegments + 4);
 
-    private readonly Point[] _outline = new Point[OutlinePoints];
+    private Point[] _outline = null!;
     private bool _outlineReady;
     private bool _bodyDirty = true;
     private VectorPath? _bodyPath;
 
-    // Dedicated reusable PathBuilders (one per distinct path emitted in a single frame -> ToPathShared() is safe and
-    // zero-array-allocation in steady state).
-    private readonly PathBuilder _bodyBuilder = new() { FillRule = FillRule.EvenOdd };
-    private readonly PathBuilder _happyLeftBuilder = new();
-    private readonly PathBuilder _happyRightBuilder = new();
-    private readonly PathBuilder _smileBuilder = new();
-    private readonly PathBuilder _swirlBuilder = new();
-    private readonly PathBuilder _sleepLeftBuilder = new();
-    private readonly PathBuilder _sleepRightBuilder = new();
-    private readonly PathBuilder _sleepZ1Builder = new();
-    private readonly PathBuilder _sleepZ2Builder = new();
+    // Dedicated reusable PathBuilders (allocated lazily on demand; ToPathShared() is zero-array-allocation in steady state).
+    private PathBuilder? _bodyBuilder;
+    private PathBuilder? _happyLeftBuilder;
+    private PathBuilder? _happyRightBuilder;
+    private PathBuilder? _smileBuilder;
+    private PathBuilder? _swirlBuilder;
+    private PathBuilder? _sleepLeftBuilder;
+    private PathBuilder? _sleepRightBuilder;
+    private PathBuilder? _sleepZ1Builder;
+    private PathBuilder? _sleepZ2Builder;
 
     // Swirl memoization.
     private VectorPath? _swirlPath;
@@ -72,35 +71,49 @@ public sealed partial class GhostMascot
     private bool _hasHairline;
 
     // Cached Strokes (recomputed only when size / layout changes).
-    private Stroke _hairlineStroke = new(1f);
-    private Stroke _markStroke = new(1.7f, StrokeCap.Round);
-    private Stroke _swirlStroke = new(1.7f, StrokeCap.Round, StrokeJoin.Round);
-    private Stroke _shaftStroke = new(2.8f, StrokeCap.Round);
-    private Stroke _nibStroke = new(1.1f, StrokeCap.Round);
-    private Stroke _featureStroke = new(1.6f, StrokeCap.Round, StrokeJoin.Round);
-    private Stroke _sleepZStroke = new(1.5f, StrokeCap.Round, StrokeJoin.Round);
+    private Stroke _hairlineStroke = null!;
+    private Stroke _markStroke = null!;
+    private Stroke _swirlStroke = null!;
+    private Stroke _shaftStroke = null!;
+    private Stroke _nibStroke = null!;
+    private Stroke _featureStroke = null!;
+    private Stroke _sleepZStroke = null!;
+    private float _lastStrokeSize = float.NaN;
+    private bool _lastStrokeCompact;
 
     private GhostMascotLayout _layout = GhostMascotLayout.Regular;
     private bool _drawingReady;
 
     /// <summary>The drawing in use: compact under 56px, regular from there up.</summary>
-    public GhostMascotLayout Layout => _layout;
+    public GhostMascotLayout Layout => IsCompact ? GhostMascotLayout.Compact : GhostMascotLayout.Regular;
 
     /// <summary>The sheet's path for the pose now (test hook).</summary>
-    public VectorPath BodyGeometry => BuildOrReuseBodyPath();
+    public VectorPath BodyGeometry
+    {
+        get
+        {
+            EnsureMotion();
+            return BuildOrReuseBodyPath();
+        }
+    }
 
     /// <summary>Where piece <paramref name="index"/> of the hem ends (0 is the rightmost; test hook).</summary>
-    public Point HemEnd(int index) => _outline[OutlineHem + 3 * index + 2];
+    public Point HemEnd(int index)
+    {
+        EnsureMotion();
+        return _outline[OutlineHem + 3 * index + 2];
+    }
 
-    public Color ResolvedBodyColor => _bodyColor;
-    public Color ResolvedEyeColor => _eyeColor;
-    public Color ResolvedMarkColor => _markColor;
-    public Color ResolvedShadeColor => _shadeColor;
-    public Color ResolvedGroundColor => _groundColor;
-    public bool HasHairline => _hasHairline;
+    public Color ResolvedBodyColor { get { EnsureMotion(); return _bodyColor; } }
+    public Color ResolvedEyeColor { get { EnsureMotion(); return _eyeColor; } }
+    public Color ResolvedMarkColor { get { EnsureMotion(); return _markColor; } }
+    public Color ResolvedShadeColor { get { EnsureMotion(); return _shadeColor; } }
+    public Color ResolvedGroundColor { get { EnsureMotion(); return _groundColor; } }
+    public bool HasHairline { get { EnsureMotion(); return _hasHairline; } }
 
     private void CreateDrawing()
     {
+        _outline ??= new Point[OutlinePoints];
         _drawingReady = true;
         UpdateDrawingLayout();
         UpdateColors(ArcThemeManager.PeekTokens());
@@ -131,8 +144,16 @@ public sealed partial class GhostMascot
         {
             return;
         }
-        var layout = Layout;
-        double unit = Math.Max(0.01, EffectiveSize() / 100.0 * layout.Frame);
+        float size = EffectiveSize();
+        bool compact = IsCompact;
+        if (_hairlineStroke is not null && _lastStrokeSize == size && _lastStrokeCompact == compact)
+        {
+            return;
+        }
+        _lastStrokeSize = size;
+        _lastStrokeCompact = compact;
+        var layout = _layout;
+        double unit = Math.Max(0.01, size / 100.0 * layout.Frame);
         float strokeScale = (float)layout.Stroke;
         _hairlineStroke = new Stroke((float)(GhostMascotToken.HairlineWidth / unit));
         _markStroke = new Stroke(1.7f * strokeScale, StrokeCap.Round);
@@ -250,25 +271,26 @@ public sealed partial class GhostMascot
         float left = cx - r;
         float right = cx + r;
 
-        _bodyBuilder.Clear();
-        _bodyBuilder.MoveTo(pts[0]);
+        var bodyBuilder = _bodyBuilder ??= new PathBuilder { FillRule = FillRule.EvenOdd };
+        bodyBuilder.Clear();
+        bodyBuilder.MoveTo(pts[0]);
         // Two 90-degree clockwise circular arcs forming the domed head (matching Avalonia ArcTo).
-        _bodyBuilder.CubicTo(
+        bodyBuilder.CubicTo(
             new Point(left, headY - k),
             new Point(cx - k, headY - r),
             pts[1]);
-        _bodyBuilder.CubicTo(
+        bodyBuilder.CubicTo(
             new Point(cx + k, headY - r),
             new Point(right, headY - k),
             pts[2]);
 
         for (var i = 3; i < OutlinePoints; i += 3)
         {
-            _bodyBuilder.CubicTo(pts[i], pts[i + 1], pts[i + 2]);
+            bodyBuilder.CubicTo(pts[i], pts[i + 1], pts[i + 2]);
         }
-        _bodyBuilder.Close();
+        bodyBuilder.Close();
 
-        _bodyPath = _bodyBuilder.ToPathShared();
+        _bodyPath = bodyBuilder.ToPathShared();
         _bodyDirty = false;
         return _bodyPath;
     }
@@ -479,8 +501,8 @@ public sealed partial class GhostMascot
             float arcRx = (float)(EyeRadiusX * layout.EyeScale * 1.1);
             float arcRy = (float)(EyeRadiusY * layout.EyeScale);
             Color arcColor = MultiplyAlpha(_eyeColor, (float)happy);
-            dc.StrokePath(BuildHappyArc(_happyLeftBuilder, (float)lx, (float)ey, arcRx, arcRy), arcColor, _featureStroke);
-            dc.StrokePath(BuildHappyArc(_happyRightBuilder, (float)rx, (float)ey, arcRx, arcRy), arcColor, _featureStroke);
+            dc.StrokePath(BuildHappyArc(_happyLeftBuilder ??= new(), (float)lx, (float)ey, arcRx, arcRy), arcColor, _featureStroke);
+            dc.StrokePath(BuildHappyArc(_happyRightBuilder ??= new(), (float)rx, (float)ey, arcRx, arcRy), arcColor, _featureStroke);
         }
 
         if (sleep > 0.02)
@@ -488,8 +510,8 @@ public sealed partial class GhostMascot
             float arcRx = (float)(EyeRadiusX * layout.EyeScale * 1.1);
             float arcRy = (float)(EyeRadiusY * layout.EyeScale * 0.65);
             Color arcColor = MultiplyAlpha(_eyeColor, (float)sleep);
-            dc.StrokePath(BuildSleepArc(_sleepLeftBuilder, (float)lx, (float)ey, arcRx, arcRy), arcColor, _featureStroke);
-            dc.StrokePath(BuildSleepArc(_sleepRightBuilder, (float)rx, (float)ey, arcRx, arcRy), arcColor, _featureStroke);
+            dc.StrokePath(BuildSleepArc(_sleepLeftBuilder ??= new(), (float)lx, (float)ey, arcRx, arcRy), arcColor, _featureStroke);
+            dc.StrokePath(BuildSleepArc(_sleepRightBuilder ??= new(), (float)rx, (float)ey, arcRx, arcRy), arcColor, _featureStroke);
         }
 
         var smile = _pose[GhostMascotPose.Smile];
@@ -498,11 +520,12 @@ public sealed partial class GhostMascot
             float mx = (float)((lx + rx) * 0.5);
             float my = (float)(ey + EyeRadiusY * layout.EyeScale + 3.0);
             float half = (float)(3.6 * Math.Min(1.25, layout.EyeScale));
-            _smileBuilder.Clear();
-            _smileBuilder.MoveTo(mx - half, my);
-            _smileBuilder.QuadTo(new Point(mx, my + (float)(3.4 * smile)), new Point(mx + half, my));
+            var sb = _smileBuilder ??= new();
+            sb.Clear();
+            sb.MoveTo(mx - half, my);
+            sb.QuadTo(new Point(mx, my + (float)(3.4 * smile)), new Point(mx + half, my));
             Color smileColor = MultiplyAlpha(_eyeColor, (float)Math.Clamp(smile, 0.0, 1.0));
-            dc.StrokePath(_smileBuilder.ToPathShared(), smileColor, _featureStroke);
+            dc.StrokePath(sb.ToPathShared(), smileColor, _featureStroke);
         }
     }
 
@@ -585,13 +608,14 @@ public sealed partial class GhostMascot
         _swirlTail = tail;
         _swirlHead = head;
 
-        _swirlBuilder.Clear();
-        _swirlBuilder.MoveTo(SwirlPoint(center, radius, tail));
+        var swirlBuilder = _swirlBuilder ??= new();
+        swirlBuilder.Clear();
+        swirlBuilder.MoveTo(SwirlPoint(center, radius, tail));
         for (var i = 1; i <= SwirlSegments; i++)
         {
-            _swirlBuilder.LineTo(SwirlPoint(center, radius, tail + (head - tail) * i / SwirlSegments));
+            swirlBuilder.LineTo(SwirlPoint(center, radius, tail + (head - tail) * i / SwirlSegments));
         }
-        _swirlPath = _swirlBuilder.ToPathShared();
+        _swirlPath = swirlBuilder.ToPathShared();
         return _swirlPath;
     }
 
@@ -692,8 +716,8 @@ public sealed partial class GhostMascot
         double p1 = IsStill ? 0.35 : GhostMascotPose.Frac(_clock * 0.32);
         double p2 = IsStill ? 0.72 : GhostMascotPose.Frac(_clock * 0.32 + 0.5);
 
-        DrawSingleZ(dc, _sleepZ1Builder, baseX, baseY, p1, 4.8f, visible);
-        DrawSingleZ(dc, _sleepZ2Builder, baseX + 5.5f, baseY - 2f, p2, 3.6f, visible * 0.85);
+        DrawSingleZ(dc, _sleepZ1Builder ??= new(), baseX, baseY, p1, 4.8f, visible);
+        DrawSingleZ(dc, _sleepZ2Builder ??= new(), baseX + 5.5f, baseY - 2f, p2, 3.6f, visible * 0.85);
     }
 
     private void DrawSingleZ(DrawingContext dc, PathBuilder pb, float x, float y, double phase, float size, double visible)

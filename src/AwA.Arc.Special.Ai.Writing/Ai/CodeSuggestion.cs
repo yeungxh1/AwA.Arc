@@ -47,59 +47,141 @@ public sealed partial class CodeSuggestion : Component
         public readonly Ref<Element> RejectBtnRef = new();
         public readonly Ref<Element> AcceptBtnRef = new();
         public readonly CodeSuggestionSummaryEngine SummaryEngine = new();
+        public readonly Action<DrawingSurfacePaintContext> PaintSummary;
         public string? BoundHunkId;
+
+        // Cached last-applied imperative values so unchanged frames emit 0 SetStyleOverride / SetAttributeOverride / string formatting
+        public bool HasSynced;
+        public bool LastVisible;
+        public bool LastInteractive;
+        public bool LastIsNarrow;
+        public float LastTop = float.NaN;
+        public float LastHeight = float.NaN;
+        public float LastOpacity = float.NaN;
+        public string? LastHunkId;
+        public string? LastSummary;
+        public CodeSuggestionLabels? LastLabels;
+
+        public PooledBarSlot()
+        {
+            PaintSummary = ctx => SummaryEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        }
     }
 
-    // ---- Element Refs (zero-DOM-rebuild imperative updates) ----
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _measureProbeRef = new();
-    private readonly Ref<Element> _folderRef = new();
-    private readonly Ref<Element> _countsSurfaceRef = new();
-    private readonly Ref<Element> _viewToggleBtnRef = new();
-    private readonly Ref<Element> _copyBtnRef = new();
-    private readonly Ref<Element> _copySurfaceRef = new();
-    private readonly Ref<Element> _codeAreaRef = new();
-    private readonly Ref<Element> _codeSurfaceRef = new();
-    private readonly Ref<Element> _footerRef = new();
-    private readonly Ref<Element> _statusSurfaceRef = new();
-    private readonly Ref<Element> _actionsRowRef = new();
-    private readonly Ref<Element> _stopBtnRef = new();
-    private readonly Ref<Element> _undoBtnRef = new();
-    private readonly Ref<Element> _rejectAllBtnRef = new();
-    private readonly Ref<Element> _acceptAllBtnRef = new();
-    private readonly Ref<Element> _acceptAllHintRef = new();
-    private readonly Ref<Element> _regenerateBtnRef = new();
-    private readonly Ref<Element> _retryBtnRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class Runtime
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> MeasureProbeRef = new();
+        public readonly Ref<Element> FolderRef = new();
+        public readonly Ref<Element> CountsSurfaceRef = new();
+        public readonly Ref<Element> ViewToggleBtnRef = new();
+        public readonly Ref<Element> CopyBtnRef = new();
+        public readonly Ref<Element> CopySurfaceRef = new();
+        public readonly Ref<Element> CodeAreaRef = new();
+        public readonly Ref<Element> CodeSurfaceRef = new();
+        public readonly Ref<Element> FooterRef = new();
+        public readonly Ref<Element> StatusSurfaceRef = new();
+        public readonly Ref<Element> ActionsRowRef = new();
+        public readonly Ref<Element> StopBtnRef = new();
+        public readonly Ref<Element> UndoBtnRef = new();
+        public readonly Ref<Element> RejectAllBtnRef = new();
+        public readonly Ref<Element> AcceptAllBtnRef = new();
+        public readonly Ref<Element> AcceptAllHintRef = new();
+        public readonly Ref<Element> RegenerateBtnRef = new();
+        public readonly Ref<Element> RetryBtnRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
 
-    private readonly List<PooledBarSlot> _barPool = new(DefaultBarPoolSize);
+        public readonly List<PooledBarSlot> BarPool = new(DefaultBarPoolSize);
+
+        public readonly CodeSuggestionIconCache Icons = new();
+        public readonly CodeSuggestionViewEngine ViewEngine = new();
+        public readonly CodeSuggestionStatusEngine StatusEngine = new();
+        public readonly CodeSuggestionCopyEngine CopyEngine = new();
+        public readonly CodeSuggestionCountsEngine CountsEngine = new();
+
+        public readonly Action StepFrameAction;
+        public readonly Action<ArcThemeState> OnThemeChanged;
+        public readonly Action<DrawingSurfacePaintContext> PaintMeasureProbe;
+        public readonly Func<DrawingSurfaceMeasureContext, Size> MeasureCounts;
+        public readonly Action<DrawingSurfacePaintContext> PaintCounts;
+        public readonly Action<DrawingSurfacePaintContext> PaintCopy;
+        public readonly Action<DrawingSurfacePaintContext> PaintCode;
+        public readonly Action<DrawingSurfacePaintContext> PaintStatus;
+
+        public readonly Dictionary<string, CodeSuggestionRow> RowsByKey = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, CodeSuggestionHunkVisual> HunksById = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, CodeSuggestionDecision> Decisions = new(StringComparer.Ordinal);
+        public readonly List<string> DecisionHistory = new(8);
+
+        public Runtime(CodeSuggestion owner)
+        {
+            ViewEngine.ViewMode = owner._diffViewMode;
+            StepFrameAction = owner.OnClockFrame;
+            OnThemeChanged = owner.HandleThemeChanged;
+            PaintMeasureProbe = owner.PaintMeasureProbe;
+            MeasureCounts = owner.MeasureCountsSurface;
+            PaintCounts = owner.PaintCountsSurface;
+            PaintCopy = owner.PaintCopySurface;
+            PaintCode = owner.PaintCodeSurface;
+            PaintStatus = owner.PaintStatusSurface;
+        }
+    }
+
+    private Runtime? _rt;
+    private Runtime Rt => _rt ??= new Runtime(this);
+
+    // ---- Element Refs (lazily allocated so discarded parent-rebuild carriers allocate zero engines/refs) ----
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _measureProbeRef => Rt.MeasureProbeRef;
+    private Ref<Element> _folderRef => Rt.FolderRef;
+    private Ref<Element> _countsSurfaceRef => Rt.CountsSurfaceRef;
+    private Ref<Element> _viewToggleBtnRef => Rt.ViewToggleBtnRef;
+    private Ref<Element> _copyBtnRef => Rt.CopyBtnRef;
+    private Ref<Element> _copySurfaceRef => Rt.CopySurfaceRef;
+    private Ref<Element> _codeAreaRef => Rt.CodeAreaRef;
+    private Ref<Element> _codeSurfaceRef => Rt.CodeSurfaceRef;
+    private Ref<Element> _footerRef => Rt.FooterRef;
+    private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
+    private Ref<Element> _actionsRowRef => Rt.ActionsRowRef;
+    private Ref<Element> _stopBtnRef => Rt.StopBtnRef;
+    private Ref<Element> _undoBtnRef => Rt.UndoBtnRef;
+    private Ref<Element> _rejectAllBtnRef => Rt.RejectAllBtnRef;
+    private Ref<Element> _acceptAllBtnRef => Rt.AcceptAllBtnRef;
+    private Ref<Element> _acceptAllHintRef => Rt.AcceptAllHintRef;
+    private Ref<Element> _regenerateBtnRef => Rt.RegenerateBtnRef;
+    private Ref<Element> _retryBtnRef => Rt.RetryBtnRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
+
+    private List<PooledBarSlot> _barPool => Rt.BarPool;
 
     // ---- Retained Rendering Engines ----
-    private readonly CodeSuggestionIconCache _icons = new();
-    private readonly CodeSuggestionViewEngine _viewEngine = new();
-    private readonly CodeSuggestionStatusEngine _statusEngine = new();
-    private readonly CodeSuggestionCopyEngine _copyEngine = new();
-    private readonly CodeSuggestionCountsEngine _countsEngine = new();
+    private CodeSuggestionIconCache _icons => Rt.Icons;
+    private CodeSuggestionViewEngine _viewEngine => Rt.ViewEngine;
+    private CodeSuggestionStatusEngine _statusEngine => Rt.StatusEngine;
+    private CodeSuggestionCopyEngine _copyEngine => Rt.CopyEngine;
+    private CodeSuggestionCountsEngine _countsEngine => Rt.CountsEngine;
 
     // ---- Cached Delegates (zero per-frame delegate allocation) ----
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
-    private readonly Action<DrawingSurfacePaintContext> _paintMeasureProbe;
-    private readonly Func<DrawingSurfaceMeasureContext, Size> _measureCounts;
-    private readonly Action<DrawingSurfacePaintContext> _paintCounts;
-    private readonly Action<DrawingSurfacePaintContext> _paintCopy;
-    private readonly Action<DrawingSurfacePaintContext> _paintCode;
-    private readonly Action<DrawingSurfacePaintContext> _paintStatus;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
+    private Action<DrawingSurfacePaintContext> _paintMeasureProbe => Rt.PaintMeasureProbe;
+    private Func<DrawingSurfaceMeasureContext, Size> _measureCounts => Rt.MeasureCounts;
+    private Action<DrawingSurfacePaintContext> _paintCounts => Rt.PaintCounts;
+    private Action<DrawingSurfacePaintContext> _paintCopy => Rt.PaintCopy;
+    private Action<DrawingSurfacePaintContext> _paintCode => Rt.PaintCode;
+    private Action<DrawingSurfacePaintContext> _paintStatus => Rt.PaintStatus;
 
     // ---- Diff & Review State ----
-    private readonly Dictionary<string, CodeSuggestionRow> _rowsByKey = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, CodeSuggestionHunkVisual> _hunksById = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, CodeSuggestionDecision> _decisions = new(StringComparer.Ordinal);
-    private readonly List<string> _decisionHistory = new(8);
+    private Dictionary<string, CodeSuggestionRow> _rowsByKey => Rt.RowsByKey;
+    private Dictionary<string, CodeSuggestionHunkVisual> _hunksById => Rt.HunksById;
+    private Dictionary<string, CodeSuggestionDecision> _decisions => Rt.Decisions;
+    private List<string> _decisionHistory => Rt.DecisionHistory;
     private List<CodeSuggestionSpan> _spans = [];
-    private string[] _lines = [""];
+    private static readonly string[] s_emptyLines = [""];
+    private string[] _lines = s_emptyLines;
     private bool _resolvedRaised;
     private int _pendingCount;
+    private int _lastAppliedCodeHeight = -1;
 
     // ---- Simulation & Regeneration State ----
     private CodeSuggestionStatus _internalStatus = CodeSuggestionStatus.Ready;
@@ -193,7 +275,10 @@ public sealed partial class CodeSuggestion : Component
         {
             if (_diffViewMode == value) return;
             _diffViewMode = value;
-            _viewEngine.ViewMode = value;
+            if (_rt is not null)
+            {
+                _rt.ViewEngine.ViewMode = value;
+            }
             if (_initialized)
             {
                 _viewEngine.RecomputeGeometry();
@@ -459,14 +544,6 @@ public sealed partial class CodeSuggestion : Component
 
     public CodeSuggestion()
     {
-        _stepFrameAction = OnClockFrame;
-        _onThemeChanged = HandleThemeChanged;
-        _paintMeasureProbe = PaintMeasureProbe;
-        _measureCounts = MeasureCountsSurface;
-        _paintCounts = PaintCountsSurface;
-        _paintCopy = PaintCopySurface;
-        _paintCode = PaintCodeSurface;
-        _paintStatus = PaintStatusSurface;
     }
 
     // ---- Lifecycle ----
@@ -1266,9 +1343,12 @@ public sealed partial class CodeSuggestion : Component
 
         if (NeedsClock() && Root?.Clock is { } nextClock)
         {
-            _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+            if (_frameTimer is null)
+            {
+                _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+            }
         }
-        else
+        else if (_frameTimer is null)
         {
             _hasClock = false;
         }
@@ -1379,7 +1459,12 @@ public sealed partial class CodeSuggestion : Component
     {
         if (_codeSurfaceRef.Current is { } cs)
         {
-            cs.SetStyleOverride("height", FormattableString.Invariant($"{MathF.Ceiling(_viewEngine.TotalHeight):0}px"));
+            int nextH = (int)MathF.Ceiling(_viewEngine.TotalHeight);
+            if (nextH != _lastAppliedCodeHeight)
+            {
+                _lastAppliedCodeHeight = nextH;
+                cs.SetStyleOverride("height", FormattableString.Invariant($"{nextH}px"));
+            }
         }
     }
 
@@ -1398,57 +1483,122 @@ public sealed partial class CodeSuggestion : Component
                 float open = Math.Clamp((float)hv.BarOpen.Value, 0f, 1f);
                 bool visible = open > 0.004f;
                 bool interactive = hv.BarTarget > 0.5 && visible;
-                string summary = SummaryOf(hv.Span);
+                bool first = !slot.HasSynced;
 
-                if (slot.SummaryEngine.Update(summary))
+                bool hunkChanged = first || !string.Equals(slot.LastHunkId, hv.Id, StringComparison.Ordinal);
+                bool labelsChanged = first || !ReferenceEquals(slot.LastLabels, labels);
+                string summary = hunkChanged || labelsChanged ? SummaryOf(hv.Span) : slot.LastSummary!;
+
+                if (hunkChanged || labelsChanged || !string.Equals(slot.LastSummary, summary, StringComparison.Ordinal))
                 {
-                    (slot.SummarySurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+                    if (slot.SummaryEngine.Update(summary))
+                    {
+                        (slot.SummarySurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+                    }
                 }
 
                 if (slot.ContainerRef.Current is { } barEl)
                 {
-                    barEl.SetStyleOverride("display", visible ? "flex" : "none");
-                    barEl.SetStyleOverride("top", FormattableString.Invariant($"{hv.BarY:0.##}px"));
-                    barEl.SetStyleOverride("height", FormattableString.Invariant($"{hv.BarVisibleHeight:0.##}px"));
-                    barEl.SetStyleOverride("opacity", FormattableString.Invariant($"{open:0.###}"));
-                    barEl.SetStyleOverride("pointer-events", interactive ? "auto" : "none");
-                    barEl.SetAttributeOverride("data-slot", visible ? "arc-code-suggestion-hunk" : string.Empty);
-                    barEl.SetAttributeOverride("data-hunk-id", hv.Id);
+                    if (first || slot.LastVisible != visible)
+                    {
+                        barEl.SetStyleOverride("display", visible ? "flex" : "none");
+                        barEl.SetAttributeOverride("data-slot", visible ? "arc-code-suggestion-hunk" : string.Empty);
+                    }
+                    if (visible)
+                    {
+                        float roundedTop = MathF.Round(hv.BarY * 100f) * 0.01f;
+                        if (first || float.IsNaN(slot.LastTop) || MathF.Abs(slot.LastTop - roundedTop) > 0.005f)
+                        {
+                            slot.LastTop = roundedTop;
+                            barEl.SetStyleOverride("top", FormattableString.Invariant($"{roundedTop:0.##}px"));
+                        }
+                        float roundedH = MathF.Round(hv.BarVisibleHeight * 100f) * 0.01f;
+                        if (first || float.IsNaN(slot.LastHeight) || MathF.Abs(slot.LastHeight - roundedH) > 0.005f)
+                        {
+                            slot.LastHeight = roundedH;
+                            barEl.SetStyleOverride("height", FormattableString.Invariant($"{roundedH:0.##}px"));
+                        }
+                        float roundedOp = MathF.Round(open * 1000f) * 0.001f;
+                        if (first || float.IsNaN(slot.LastOpacity) || MathF.Abs(slot.LastOpacity - roundedOp) > 0.0005f)
+                        {
+                            slot.LastOpacity = roundedOp;
+                            barEl.SetStyleOverride("opacity", FormattableString.Invariant($"{roundedOp:0.###}"));
+                        }
+                    }
+                    if (first || slot.LastInteractive != interactive)
+                    {
+                        barEl.SetStyleOverride("pointer-events", interactive ? "auto" : "none");
+                    }
+                    if (hunkChanged)
+                    {
+                        barEl.SetAttributeOverride("data-hunk-id", hv.Id);
+                    }
                 }
 
-                if (slot.SummarySurfaceRef.Current is { } sumEl)
+                if (slot.SummarySurfaceRef.Current is { } sumEl && (first || slot.LastIsNarrow != _isNarrow))
                 {
                     sumEl.SetStyleOverride("display", _isNarrow ? "none" : "block");
                 }
 
                 if (slot.RejectBtnRef.Current is { } rejEl)
                 {
-                    rejEl.SetAttributeOverride("data-slot", interactive ? "arc-code-suggestion-reject" : string.Empty);
-                    rejEl.SetAttributeOverride("aria-label", labels.RejectHunk(summary));
+                    if (first || slot.LastInteractive != interactive)
+                    {
+                        rejEl.SetAttributeOverride("data-slot", interactive ? "arc-code-suggestion-reject" : string.Empty);
+                    }
+                    if (hunkChanged || labelsChanged || !string.Equals(slot.LastSummary, summary, StringComparison.Ordinal))
+                    {
+                        rejEl.SetAttributeOverride("aria-label", labels.RejectHunk(summary));
+                    }
                 }
 
                 if (slot.AcceptBtnRef.Current is { } accEl)
                 {
-                    accEl.SetAttributeOverride("data-slot", interactive ? "arc-code-suggestion-accept" : string.Empty);
-                    accEl.SetAttributeOverride("aria-label", labels.AcceptHunk(summary));
+                    if (first || slot.LastInteractive != interactive)
+                    {
+                        accEl.SetAttributeOverride("data-slot", interactive ? "arc-code-suggestion-accept" : string.Empty);
+                    }
+                    if (hunkChanged || labelsChanged || !string.Equals(slot.LastSummary, summary, StringComparison.Ordinal))
+                    {
+                        accEl.SetAttributeOverride("aria-label", labels.AcceptHunk(summary));
+                    }
+                }
+
+                if (slot.ContainerRef.Current is not null)
+                {
+                    slot.HasSynced = true;
+                    slot.LastVisible = visible;
+                    slot.LastInteractive = interactive;
+                    slot.LastIsNarrow = _isNarrow;
+                    slot.LastHunkId = hv.Id;
+                    slot.LastSummary = summary;
+                    slot.LastLabels = labels;
                 }
             }
             else
             {
+                bool wasActive = !slot.HasSynced || slot.BoundHunkId is not null || slot.LastVisible || slot.LastInteractive;
                 slot.BoundHunkId = null;
-                if (slot.ContainerRef.Current is { } barEl)
+                if (wasActive)
                 {
-                    barEl.SetStyleOverride("display", "none");
-                    barEl.SetStyleOverride("pointer-events", "none");
-                    barEl.SetAttributeOverride("data-slot", string.Empty);
-                }
-                if (slot.RejectBtnRef.Current is { } rejEl)
-                {
-                    rejEl.SetAttributeOverride("data-slot", string.Empty);
-                }
-                if (slot.AcceptBtnRef.Current is { } accEl)
-                {
-                    accEl.SetAttributeOverride("data-slot", string.Empty);
+                    if (slot.ContainerRef.Current is { } barEl)
+                    {
+                        barEl.SetStyleOverride("display", "none");
+                        barEl.SetStyleOverride("pointer-events", "none");
+                        barEl.SetAttributeOverride("data-slot", string.Empty);
+                    }
+                    if (slot.RejectBtnRef.Current is { } rejEl)
+                    {
+                        rejEl.SetAttributeOverride("data-slot", string.Empty);
+                    }
+                    if (slot.AcceptBtnRef.Current is { } accEl)
+                    {
+                        accEl.SetAttributeOverride("data-slot", string.Empty);
+                    }
+                    slot.HasSynced = true;
+                    slot.LastVisible = false;
+                    slot.LastInteractive = false;
+                    slot.LastHunkId = null;
                 }
             }
         }
@@ -1879,7 +2029,7 @@ public sealed partial class CodeSuggestion : Component
             int idx = i;
             var slot = _barPool[i];
 
-            var sumSurface = new DrawingSurface(ctx => slot.SummaryEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens()))
+            var sumSurface = new DrawingSurface(slot.PaintSummary)
             {
                 Ref = slot.SummarySurfaceRef,
                 Class = "h-6 min-w-0 flex-1 block pointer-events-none",

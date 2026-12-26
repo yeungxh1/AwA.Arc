@@ -35,47 +35,102 @@ public sealed partial class AiTranslate : Component
 {
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
 
-    // Structural refs (zero DOM rebuilds on interaction or animation frames)
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _bylineRef = new();
-    private readonly Ref<Element> _avatarRef = new();
-    private readonly Ref<Element> _whoRef = new();
-    private readonly Ref<Element> _chipRef = new();
-    private readonly Ref<Element> _chipSurfaceRef = new();
-    private readonly Ref<Element> _paragraphSurfaceRef = new();
-    private readonly Ref<Element> _pillStripRef = new();
-    private readonly Ref<Element> _pillGlideSurfaceRef = new();
-    private readonly List<Ref<Element>> _pillBtnRefs = [];
-    private readonly Ref<Element> _footerRef = new();
-    private readonly Ref<Element> _toggleBtnRef = new();
-    private readonly Ref<Element> _toggleSurfaceRef = new();
-    private readonly Ref<Element> _retryBtnRef = new();
-    private readonly Ref<Element> _copyBtnRef = new();
-    private readonly Ref<Element> _copySurfaceRef = new();
-    private readonly Ref<Element> _statusRef = new();
-    private readonly Ref<Element> _statusSurfaceRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class Runtime
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> BylineRef = new();
+        public readonly Ref<Element> AvatarRef = new();
+        public readonly Ref<Element> WhoRef = new();
+        public readonly Ref<Element> ChipRef = new();
+        public readonly Ref<Element> ChipSurfaceRef = new();
+        public readonly Ref<Element> ParagraphSurfaceRef = new();
+        public readonly Ref<Element> PillStripRef = new();
+        public readonly Ref<Element> PillGlideSurfaceRef = new();
+        public readonly List<Ref<Element>> PillBtnRefs = [];
+        public readonly Ref<Element> FooterRef = new();
+        public readonly Ref<Element> ToggleBtnRef = new();
+        public readonly Ref<Element> ToggleSurfaceRef = new();
+        public readonly Ref<Element> RetryBtnRef = new();
+        public readonly Ref<Element> CopyBtnRef = new();
+        public readonly Ref<Element> CopySurfaceRef = new();
+        public readonly Ref<Element> StatusRef = new();
+        public readonly Ref<Element> StatusSurfaceRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
+
+        public readonly AiTranslateParagraphEngine ParagraphEngine = new();
+        public readonly AiTranslatePillGlideEngine PillGlideEngine = new();
+        public readonly AiTranslateSlotEngine ChipSlotEngine = new(11f, FontWeight.Medium, alignRight: false);
+        public readonly AiTranslateSlotEngine ToggleSlotEngine = new(AiTranslateToken.ActionFontSize, FontWeight.Medium, alignRight: false);
+        public readonly AiTranslateSlotEngine StatusSlotEngine = new(AiTranslateToken.StatusFontSize, FontWeight.Normal, alignRight: true);
+        public readonly AiTranslateCopyEngine CopyEngine = new();
+        public readonly Dictionary<AiTranslateLanguage, string> Cache = [];
+
+        public readonly Action StepFrameAction;
+        public readonly Action<ArcThemeState> OnThemeChanged;
+        public readonly Action<DrawingSurfacePaintContext> PaintParagraph;
+        public readonly Action<DrawingSurfacePaintContext> PaintPillGlide;
+        public readonly Action<DrawingSurfacePaintContext> PaintChip;
+        public readonly Action<DrawingSurfacePaintContext> PaintToggle;
+        public readonly Action<DrawingSurfacePaintContext> PaintCopy;
+        public readonly Action<DrawingSurfacePaintContext> PaintStatus;
+
+        public Runtime(AiTranslate owner)
+        {
+            StepFrameAction = owner.StepFrame;
+            OnThemeChanged = owner.OnThemeChanged;
+            PaintParagraph = owner.PaintParagraph;
+            PaintPillGlide = owner.PaintPillGlide;
+            PaintChip = owner.PaintChip;
+            PaintToggle = owner.PaintToggle;
+            PaintCopy = owner.PaintCopy;
+            PaintStatus = owner.PaintStatus;
+        }
+    }
+
+    private Runtime? _rt;
+    private Runtime Rt => _rt ??= new Runtime(this);
+
+    // Structural refs (lazily allocated so discarded parent-rebuild carriers allocate zero refs/engines)
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _bylineRef => Rt.BylineRef;
+    private Ref<Element> _avatarRef => Rt.AvatarRef;
+    private Ref<Element> _whoRef => Rt.WhoRef;
+    private Ref<Element> _chipRef => Rt.ChipRef;
+    private Ref<Element> _chipSurfaceRef => Rt.ChipSurfaceRef;
+    private Ref<Element> _paragraphSurfaceRef => Rt.ParagraphSurfaceRef;
+    private Ref<Element> _pillStripRef => Rt.PillStripRef;
+    private Ref<Element> _pillGlideSurfaceRef => Rt.PillGlideSurfaceRef;
+    private List<Ref<Element>> _pillBtnRefs => Rt.PillBtnRefs;
+    private Ref<Element> _footerRef => Rt.FooterRef;
+    private Ref<Element> _toggleBtnRef => Rt.ToggleBtnRef;
+    private Ref<Element> _toggleSurfaceRef => Rt.ToggleSurfaceRef;
+    private Ref<Element> _retryBtnRef => Rt.RetryBtnRef;
+    private Ref<Element> _copyBtnRef => Rt.CopyBtnRef;
+    private Ref<Element> _copySurfaceRef => Rt.CopySurfaceRef;
+    private Ref<Element> _statusRef => Rt.StatusRef;
+    private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
 
     // Retained visual engines
-    private readonly AiTranslateParagraphEngine _paragraphEngine = new();
-    private readonly AiTranslatePillGlideEngine _pillGlideEngine = new();
-    private readonly AiTranslateSlotEngine _chipSlotEngine = new(11f, FontWeight.Medium, alignRight: false);
-    private readonly AiTranslateSlotEngine _toggleSlotEngine = new(AiTranslateToken.ActionFontSize, FontWeight.Medium, alignRight: false);
-    private readonly AiTranslateSlotEngine _statusSlotEngine = new(AiTranslateToken.StatusFontSize, FontWeight.Normal, alignRight: true);
-    private readonly AiTranslateCopyEngine _copyEngine = new();
+    private AiTranslateParagraphEngine _paragraphEngine => Rt.ParagraphEngine;
+    private AiTranslatePillGlideEngine _pillGlideEngine => Rt.PillGlideEngine;
+    private AiTranslateSlotEngine _chipSlotEngine => Rt.ChipSlotEngine;
+    private AiTranslateSlotEngine _toggleSlotEngine => Rt.ToggleSlotEngine;
+    private AiTranslateSlotEngine _statusSlotEngine => Rt.StatusSlotEngine;
+    private AiTranslateCopyEngine _copyEngine => Rt.CopyEngine;
 
     // Cached delegates (zero per-frame allocations)
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
-    private readonly Action<DrawingSurfacePaintContext> _paintParagraph;
-    private readonly Action<DrawingSurfacePaintContext> _paintPillGlide;
-    private readonly Action<DrawingSurfacePaintContext> _paintChip;
-    private readonly Action<DrawingSurfacePaintContext> _paintToggle;
-    private readonly Action<DrawingSurfacePaintContext> _paintCopy;
-    private readonly Action<DrawingSurfacePaintContext> _paintStatus;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
+    private Action<DrawingSurfacePaintContext> _paintParagraph => Rt.PaintParagraph;
+    private Action<DrawingSurfacePaintContext> _paintPillGlide => Rt.PaintPillGlide;
+    private Action<DrawingSurfacePaintContext> _paintChip => Rt.PaintChip;
+    private Action<DrawingSurfacePaintContext> _paintToggle => Rt.PaintToggle;
+    private Action<DrawingSurfacePaintContext> _paintCopy => Rt.PaintCopy;
+    private Action<DrawingSurfacePaintContext> _paintStatus => Rt.PaintStatus;
 
     // Translation state & cache
-    private readonly Dictionary<AiTranslateLanguage, string> _cache = [];
+    private Dictionary<AiTranslateLanguage, string> _cache => Rt.Cache;
     private AiTranslateLanguage _source = AiTranslateLanguage.English;
     private AiTranslateLanguage _shown = AiTranslateLanguage.English;
     private string _shownText = string.Empty;
@@ -104,6 +159,8 @@ public sealed partial class AiTranslate : Component
     private AiTranslateLanguage? _sourceLanguage;
     private IReadOnlyList<AiTranslateLanguage>? _languages;
     private AiTranslateLanguage? _value;
+    private AiTranslateLanguage? _valueProp;
+    private bool _valueExplicit;
     private Func<AiTranslateRequest, IAsyncEnumerable<string>>? _translator;
     private IReadOnlyDictionary<AiTranslateLanguage, string>? _translations;
     private AiTranslateAuthor? _author;
@@ -122,14 +179,79 @@ public sealed partial class AiTranslate : Component
 
     public AiTranslate()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = OnThemeChanged;
-        _paintParagraph = PaintParagraph;
-        _paintPillGlide = PaintPillGlide;
-        _paintChip = PaintChip;
-        _paintToggle = PaintToggle;
-        _paintCopy = PaintCopy;
-        _paintStatus = PaintStatus;
+    }
+
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not AiTranslate o) return false;
+        return string.Equals(_text, o._text, StringComparison.Ordinal)
+            && _sourceLanguage == o._sourceLanguage
+            && ReferenceEquals(_languages, o._languages)
+            && _valueExplicit == o._valueExplicit
+            && (!_valueExplicit || _valueProp == o._valueProp)
+            && ReferenceEquals(_translator, o._translator)
+            && ReferenceEquals(_translations, o._translations)
+            && Equals(_author, o._author)
+            && string.Equals(_authorName, o._authorName, StringComparison.Ordinal)
+            && string.Equals(_authorRole, o._authorRole, StringComparison.Ordinal)
+            && string.Equals(_timestamp, o._timestamp, StringComparison.Ordinal)
+            && string.Equals(_modelName, o._modelName, StringComparison.Ordinal)
+            && _autoPlay == o._autoPlay
+            && Equals(_simulation, o._simulation)
+            && _isSimulated == o._isSimulated
+            && ReferenceEquals(_labels, o._labels)
+            && _motionLevelOverride == o._motionLevelOverride
+            && _narrowWidth.Equals(o._narrowWidth)
+            && _compactWidth.Equals(o._compactWidth)
+            && _containerWidthOverride == o._containerWidthOverride
+            && HideAuthor == o.HideAuthor
+            && Equals(OnLanguageChanged, o.OnLanguageChanged)
+            && Equals(OnTranslated, o.OnTranslated)
+            && Equals(OnTranslationFailed, o.OnTranslationFailed)
+            && Equals(OnCopy, o.OnCopy)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AiTranslate)other;
+        Text = o._text;
+        SourceLanguage = o._sourceLanguage;
+        Languages = o._languages;
+        if (o._valueExplicit)
+        {
+            Value = o._valueProp;
+        }
+        else if (_valueExplicit)
+        {
+            _valueExplicit = false;
+            _valueProp = null;
+        }
+        Translator = o._translator;
+        Translations = o._translations;
+        Author = o._author;
+        AuthorName = o._authorName;
+        AuthorRole = o._authorRole;
+        Timestamp = o._timestamp;
+        ModelName = o._modelName;
+        AutoPlay = o._autoPlay;
+        Simulation = o._simulation;
+        IsSimulated = o._isSimulated;
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels;
+        MotionLevelOverride = o._motionLevelOverride;
+        NarrowWidth = o._narrowWidth;
+        CompactWidth = o._compactWidth;
+        ContainerWidthOverride = o._containerWidthOverride;
+        HideAuthor = o.HideAuthor;
+        OnLanguageChanged = o.OnLanguageChanged;
+        OnTranslated = o.OnTranslated;
+        OnTranslationFailed = o.OnTranslationFailed;
+        OnCopy = o.OnCopy;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ---- Public Properties (100% backward compatible + 1:1 official TKCode.Arc) ----
@@ -179,6 +301,8 @@ public sealed partial class AiTranslate : Component
         get => _value;
         set
         {
+            _valueProp = value;
+            _valueExplicit = true;
             if (_value == value) return;
             _value = value;
             if (IsMounted) ApplyValue(crossfade: true);
@@ -294,7 +418,7 @@ public sealed partial class AiTranslate : Component
         get => _simulation;
         set
         {
-            if (ReferenceEquals(_simulation, value)) return;
+            if (Equals(_simulation, value)) return;
             _simulation = value;
             if (IsMounted) ResetForText(crossfade: true);
         }

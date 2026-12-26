@@ -90,6 +90,41 @@ internal sealed class MixtureOfExpertsPath
         }
     }
 
+    /// <summary>Draws the exact sub-path between <paramref name="from"/> and <paramref name="to"/> pixels along this path with zero heap allocations.</summary>
+    public void DrawSubPath(DrawingContext dc, double from, double to, Color color, Stroke stroke)
+    {
+        if (_points.Count < 2) return;
+        double len = Length;
+        from = Math.Clamp(from, 0.0, len);
+        to = Math.Clamp(to, 0.0, len);
+        if (to - from <= 0.05) return;
+
+        int startSeg = Segment(from);
+        int endSeg = Segment(to);
+        int maxPts = Math.Max(2, endSeg - startSeg + 2);
+        if (maxPts <= 96)
+        {
+            Span<Point> pts = stackalloc Point[maxPts];
+            int count = 0;
+            pts[count++] = PointAt(from);
+            for (int i = startSeg + 1; i <= endSeg; i++)
+            {
+                if (_lengths[i] > from + 0.01 && _lengths[i] < to - 0.01)
+                {
+                    pts[count++] = _points[i];
+                }
+            }
+            pts[count++] = PointAt(to);
+            dc.DrawPolyline(pts[..count], new Paint(color), stroke);
+            return;
+        }
+
+        if (BuildSubPath(from, to) is { } path)
+        {
+            dc.StrokePath(path, color, stroke);
+        }
+    }
+
     /// <summary>Builds the exact sub-path between <paramref name="from"/> and <paramref name="to"/> pixels along this path.</summary>
     public VectorPath? BuildSubPath(double from, double to)
     {

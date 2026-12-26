@@ -34,7 +34,8 @@ public sealed partial class RevenueGlobe : Component
     private readonly State<int> _liveBonusOrders = new(0);
     private readonly State<string> _announcement = new("");
 
-    private readonly RevenueGlobeEngine _engine = new();
+    private RevenueGlobeEngine? _engine;
+    private RevenueGlobeEngine EngineInstance => _engine ??= new RevenueGlobeEngine();
     private readonly Ref<Element> _surfaceRef = new();
     private Action<DrawingSurfacePaintContext>? _paintDelegate;
     private IDisposable? _frameSchedule;
@@ -51,7 +52,7 @@ public sealed partial class RevenueGlobe : Component
     internal int PaintCount { get; private set; }
     internal int FrameTickCount { get; private set; }
     internal bool IsAnimationLoopActive => _frameSchedule is not null;
-    internal RevenueGlobeEngine Engine => _engine;
+    internal RevenueGlobeEngine Engine => EngineInstance;
 
     public string Title { get; set; } = "Live revenue";
     public string Subtitle { get; set; } = "Global payment arcs settling into Denver HQ across 24 UTC hours.";
@@ -81,22 +82,23 @@ public sealed partial class RevenueGlobe : Component
     /// <summary>Selects a city (or clears selection when clicked again) and flies along a great circle to it.</summary>
     public void SelectCity(string? cityName)
     {
+        var engine = EngineInstance;
         string? next = string.Equals(_selectedCity.Peek(), cityName, StringComparison.OrdinalIgnoreCase) ? null : cityName;
         _selectedCity.Value = next;
-        _engine.SelectedCity = next;
-        _engine.MotionLevel = EffectiveMotionLevel;
+        engine.SelectedCity = next;
+        engine.MotionLevel = EffectiveMotionLevel;
 
         if (!string.IsNullOrEmpty(next))
         {
-            _engine.FlyToCity(next, instant: EffectiveMotionLevel != ArcMotionLevel.Full);
+            engine.FlyToCity(next, instant: EffectiveMotionLevel != ArcMotionLevel.Full);
             if (EffectiveMotionLevel == ArcMotionLevel.Full)
-                _engine.LaunchPulseForCity(next, amount: 360);
+                engine.LaunchPulseForCity(next, amount: 360);
             _announcement.Value = $"Focused payment origin {next}.";
         }
         else
         {
-            _engine.ReleaseSelection();
-            _engine.EnableIdleDrift = AutoDrift;
+            engine.ReleaseSelection();
+            engine.EnableIdleDrift = AutoDrift;
             _announcement.Value = "Cleared city selection.";
         }
 
@@ -107,18 +109,19 @@ public sealed partial class RevenueGlobe : Component
     /// <summary>Filters the globe to a region (<c>"All"</c>, <c>"Americas"</c>, <c>"EMEA"</c>, <c>"APAC"</c>) and flies to its weighted centroid.</summary>
     public void SelectRegion(string region)
     {
+        var engine = EngineInstance;
         if (string.IsNullOrWhiteSpace(region)) region = "All";
         if (string.Equals(_region.Peek(), region, StringComparison.OrdinalIgnoreCase) && region != "All")
             region = "All";
 
         _region.Value = region;
         _selectedCity.Value = null;
-        _engine.SelectedCity = null;
-        _engine.ActiveRegion = region;
-        _engine.MotionLevel = EffectiveMotionLevel;
+        engine.SelectedCity = null;
+        engine.ActiveRegion = region;
+        engine.MotionLevel = EffectiveMotionLevel;
         SyncEngineData();
-        _engine.FlyToRegion(region, instant: EffectiveMotionLevel != ArcMotionLevel.Full);
-        if (region == "All") _engine.EnableIdleDrift = AutoDrift;
+        engine.FlyToRegion(region, instant: EffectiveMotionLevel != ArcMotionLevel.Full);
+        if (region == "All") engine.EnableIdleDrift = AutoDrift;
         _announcement.Value = $"Filtered revenue globe to {region}.";
         EnsureAnimationLoopIfNeeded();
         InvalidateSurface();
@@ -128,11 +131,12 @@ public sealed partial class RevenueGlobe : Component
     public void TogglePlayback()
     {
         if (EffectiveMotionLevel != ArcMotionLevel.Full) return;
+        var engine = EngineInstance;
         bool next = !_playing.Peek();
         if (next && _hourFloat.Peek() >= 23.95) _hourFloat.Value = 0.0;
         _replayHour = _hourFloat.Peek();
         _playing.Value = next;
-        _engine.IsReplaying = next;
+        engine.IsReplaying = next;
         _announcement.Value = next ? "Replaying 24-hour global payment stream." : "Paused payment stream replay.";
         if (next) EnsureAnimationLoop();
         else EnsureAnimationLoopIfNeeded();
@@ -141,9 +145,10 @@ public sealed partial class RevenueGlobe : Component
     /// <summary>Jumps the UTC clock to a specific hour (<c>0..24</c>).</summary>
     public void SetHour(int hour)
     {
+        var engine = EngineInstance;
         double clamped = Math.Clamp(hour, 0.0, 24.0);
         _playing.Value = false;
-        _engine.IsReplaying = false;
+        engine.IsReplaying = false;
         _hourFloat.Value = clamped;
         SyncEngineData();
         _announcement.Value = string.Format(CultureInfo.InvariantCulture, "Scrubbed timeline to {0:00}:00 UTC.", (int)clamped);
@@ -153,8 +158,9 @@ public sealed partial class RevenueGlobe : Component
     /// <summary>Injects a live payment from a city, launching a glowing arc to HQ and updating live totals.</summary>
     public void AddPayment(string cityName, double amount)
     {
-        _engine.MotionLevel = EffectiveMotionLevel;
-        _engine.LaunchPulseForCity(cityName, amount);
+        var engine = EngineInstance;
+        engine.MotionLevel = EffectiveMotionLevel;
+        engine.LaunchPulseForCity(cityName, amount);
         _liveBonusTotal.Value = _liveBonusTotal.Peek() + amount;
         _liveBonusOrders.Value = _liveBonusOrders.Peek() + 1;
         EnsureAnimationLoopIfNeeded();
@@ -164,8 +170,9 @@ public sealed partial class RevenueGlobe : Component
     protected override void OnMount()
     {
         base.OnMount();
-        _engine.SetHeadquarters(HeadquartersName, HeadquartersLat, HeadquartersLon);
-        _engine.MotionLevel = EffectiveMotionLevel;
+        var engine = EngineInstance;
+        engine.SetHeadquarters(HeadquartersName, HeadquartersLat, HeadquartersLon);
+        engine.MotionLevel = EffectiveMotionLevel;
         _hourFloat.Value = Math.Clamp(InitialHour, 0.0, 24.0);
         SyncEngineData();
 
@@ -179,7 +186,7 @@ public sealed partial class RevenueGlobe : Component
         }
         else if (AutoDrift && EffectiveMotionLevel == ArcMotionLevel.Full)
         {
-            _engine.EnableIdleDrift = true;
+            engine.EnableIdleDrift = true;
             EnsureAnimationLoop();
         }
 
@@ -187,7 +194,7 @@ public sealed partial class RevenueGlobe : Component
         {
             _replayHour = _hourFloat.Peek();
             _playing.Value = true;
-            _engine.IsReplaying = true;
+            engine.IsReplaying = true;
             EnsureAnimationLoop();
         }
 
@@ -207,7 +214,7 @@ public sealed partial class RevenueGlobe : Component
     private void SyncEngineData()
     {
         var allCities = Cities is { Count: > 0 } ? Cities : DefaultCities;
-        _engine.SetData(allCities, _hourFloat.Peek() / 24.0, _region.Peek());
+        EngineInstance.SetData(allCities, _hourFloat.Peek() / 24.0, _region.Peek());
     }
 
     private void EnsureAnimationLoopIfNeeded()
@@ -217,7 +224,7 @@ public sealed partial class RevenueGlobe : Component
             StopAnimationLoop();
             return;
         }
-        if (_playing.Peek() || _engine.HasActiveMotion)
+        if (_playing.Peek() || (_engine?.HasActiveMotion ?? false))
             EnsureAnimationLoop();
         else
             StopAnimationLoop();
@@ -249,7 +256,8 @@ public sealed partial class RevenueGlobe : Component
 
         FrameTickCount++;
         const double dt = 1.0 / 60.0;
-        _engine.MotionLevel = EffectiveMotionLevel;
+        var engine = EngineInstance;
+        engine.MotionLevel = EffectiveMotionLevel;
 
         bool playing = _playing.Peek();
         if (playing)
@@ -265,11 +273,11 @@ public sealed partial class RevenueGlobe : Component
                 _lastUiClockSync = 0;
                 _hourFloat.Value = nextHour;
             }
-            _engine.SetData(Cities is { Count: > 0 } ? Cities : DefaultCities, nextHour / 24.0, _region.Peek());
+            engine.SetData(Cities is { Count: > 0 } ? Cities : DefaultCities, nextHour / 24.0, _region.Peek());
         }
 
         bool spawnStream = playing || (AutoDrift && EffectiveMotionLevel == ArcMotionLevel.Full);
-        bool keepRunning = _engine.Tick(dt, spawnStream);
+        bool keepRunning = engine.Tick(dt, spawnStream);
         InvalidateSurface();
         if (keepRunning || playing) EnsureAnimationLoop();
     }
@@ -279,8 +287,9 @@ public sealed partial class RevenueGlobe : Component
     private void PaintSurface(DrawingSurfacePaintContext ctx)
     {
         PaintCount++;
-        _engine.MotionLevel = EffectiveMotionLevel;
-        _engine.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, ArcThemeManager.PeekTokens());
+        var engine = EngineInstance;
+        engine.MotionLevel = EffectiveMotionLevel;
+        engine.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, ArcThemeManager.PeekTokens());
     }
 
     private Point ToLocal(Point clientPos)
@@ -296,25 +305,26 @@ public sealed partial class RevenueGlobe : Component
         _dragging = true;
         _dragMoved = false;
         _downPos = e.Position;
-        _engine.BeginDrag(e.Position);
+        EngineInstance.BeginDrag(e.Position);
         _surfaceRef.Current?.Focus();
     }
 
     private void OnStagePointerMove(PointerEvent e)
     {
+        var engine = EngineInstance;
         if (_dragging)
         {
             if (!_dragMoved && ShowpieceHelpers.Hypot(e.Position.X - _downPos.X, e.Position.Y - _downPos.Y) > 5.0)
                 _dragMoved = true;
             if (_dragMoved)
             {
-                _engine.DragTo(e.Position);
+                engine.DragTo(e.Position);
                 InvalidateSurface();
             }
             return;
         }
-        var prev = _engine.HoveredCity;
-        var hit = _engine.HitTestCity(ToLocal(e.Position));
+        var prev = engine.HoveredCity;
+        var hit = engine.HitTestCity(ToLocal(e.Position));
         if (!string.Equals(prev, hit, StringComparison.Ordinal)) InvalidateSurface();
     }
 
@@ -322,22 +332,23 @@ public sealed partial class RevenueGlobe : Component
     {
         if (!_dragging) return;
         _dragging = false;
+        var engine = EngineInstance;
         if (_dragMoved)
         {
-            _engine.EndDrag();
+            engine.EndDrag();
             EnsureAnimationLoopIfNeeded();
             return;
         }
-        var hit = _engine.HitTestCity(ToLocal(e.Position));
+        var hit = engine.HitTestCity(ToLocal(e.Position));
         if (hit is not null) SelectCity(hit);
         else if (_selectedCity.Peek() is not null || _region.Peek() != "All")
         {
             _selectedCity.Value = null;
             _region.Value = "All";
-            _engine.SelectedCity = null;
-            _engine.ActiveRegion = "All";
-            _engine.ReleaseSelection();
-            _engine.EnableIdleDrift = AutoDrift;
+            engine.SelectedCity = null;
+            engine.ActiveRegion = "All";
+            engine.ReleaseSelection();
+            engine.EnableIdleDrift = AutoDrift;
             EnsureAnimationLoopIfNeeded();
             InvalidateSurface();
         }
@@ -346,7 +357,7 @@ public sealed partial class RevenueGlobe : Component
     private void OnStagePointerLeave(PointerEvent e)
     {
         if (_dragging) return;
-        if (_engine.HoveredCity is not null)
+        if (_engine?.HoveredCity is not null)
         {
             _engine.ClearHover();
             InvalidateSurface();
@@ -357,10 +368,10 @@ public sealed partial class RevenueGlobe : Component
     {
         switch (e.Key)
         {
-            case "ArrowLeft": _engine.Impulse(55); EnsureAnimationLoopIfNeeded(); e.PreventDefault(); break;
-            case "ArrowRight": _engine.Impulse(-55); EnsureAnimationLoopIfNeeded(); e.PreventDefault(); break;
-            case "ArrowUp": _engine.Impulse(0, -45); EnsureAnimationLoopIfNeeded(); e.PreventDefault(); break;
-            case "ArrowDown": _engine.Impulse(0, 45); EnsureAnimationLoopIfNeeded(); e.PreventDefault(); break;
+            case "ArrowLeft": EngineInstance.Impulse(55); EnsureAnimationLoopIfNeeded(); e.PreventDefault(); break;
+            case "ArrowRight": EngineInstance.Impulse(-55); EnsureAnimationLoopIfNeeded(); e.PreventDefault(); break;
+            case "ArrowUp": EngineInstance.Impulse(0, -45); EnsureAnimationLoopIfNeeded(); e.PreventDefault(); break;
+            case "ArrowDown": EngineInstance.Impulse(0, 45); EnsureAnimationLoopIfNeeded(); e.PreventDefault(); break;
             case "Escape":
                 if (_selectedCity.Peek() is not null) SelectCity(null);
                 else if (_region.Peek() != "All") SelectRegion("All");
@@ -384,10 +395,11 @@ public sealed partial class RevenueGlobe : Component
         string? selCity = _selectedCity.Value;
         string currencySymbol = CurrencySymbol;
 
-        _engine.SetHeadquarters(HeadquartersName, HeadquartersLat, HeadquartersLon);
-        _engine.SelectedCity = selCity;
-        _engine.ActiveRegion = region;
-        _engine.SetData(allCities, Math.Clamp(_hourFloat.Peek(), 0.0, 24.0) / 24.0, region);
+        var engine = EngineInstance;
+        engine.SetHeadquarters(HeadquartersName, HeadquartersLat, HeadquartersLon);
+        engine.SelectedCity = selCity;
+        engine.ActiveRegion = region;
+        engine.SetData(allCities, Math.Clamp(_hourFloat.Peek(), 0.0, 24.0) / 24.0, region);
 
         // Precompute static region day-totals & top 6 visible cities without LINQ;
         // live hour/bonus updates flow through fine-grained Text.Bind & BindStyle (0 DOM Build() calls!).
@@ -494,8 +506,8 @@ public sealed partial class RevenueGlobe : Component
                     ? "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-surface-muted text-[13px] cursor-pointer transition-colors"
                     : "w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-surface-muted text-[13px] cursor-pointer transition-colors",
                 OnClick = _ => SelectCity(cityName),
-                OnPointerEnter = _ => { _engine.ListHoveredCity = cityName; InvalidateSurface(); },
-                OnPointerLeave = _ => { if (_engine.ListHoveredCity == cityName) { _engine.ListHoveredCity = null; InvalidateSurface(); } },
+                OnPointerEnter = _ => { EngineInstance.ListHoveredCity = cityName; InvalidateSurface(); },
+                OnPointerLeave = _ => { if (_engine?.ListHoveredCity == cityName) { _engine.ListHoveredCity = null; InvalidateSurface(); } },
                 Children =
                 [
                     new Div

@@ -31,18 +31,36 @@ public sealed partial class SocialProofToast : Component
         new("sp-5", "Sofia Morales", "bought the Team plan", "Madrid", "19 min ago", SocialProofActor.Person, true, "Verified purchase"),
     ];
 
-    // ---- Element Refs (imperative zero-DOM-rebuild updates) ----
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _surfaceRef = new();
-    private readonly Ref<Element> _statusRef = new();
+    private sealed class RuntimeState
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> SurfaceRef = new();
+        public readonly Ref<Element> StatusRef = new();
+        public readonly SocialProofToastEngine Engine = new();
+        public Action StepFrameAction = null!;
+        public Action<ArcThemeState> OnThemeChanged = null!;
+        public Action<DrawingSurfacePaintContext> PaintAction = null!;
+    }
 
-    // ---- Retained Engine ----
-    private readonly SocialProofToastEngine _engine = new();
+    private RuntimeState? _rt;
+    private RuntimeState Rt => _rt ??= CreateRuntime();
 
-    // ---- Cached Delegates (zero per-frame allocations) ----
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
-    private readonly Action<DrawingSurfacePaintContext> _paintAction;
+    private RuntimeState CreateRuntime()
+    {
+        var rt = new RuntimeState();
+        rt.StepFrameAction = StepFrame;
+        rt.OnThemeChanged = HandleThemeChanged;
+        rt.PaintAction = PaintSurface;
+        return rt;
+    }
+
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _surfaceRef => Rt.SurfaceRef;
+    private Ref<Element> _statusRef => Rt.StatusRef;
+    private SocialProofToastEngine _engine => Rt.Engine;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
+    private Action<DrawingSurfacePaintContext> _paintAction => Rt.PaintAction;
 
     // ---- Backing fields for public properties ----
     private IReadOnlyList<SocialProofEvent>? _events;
@@ -93,9 +111,74 @@ public sealed partial class SocialProofToast : Component
 
     public SocialProofToast()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = HandleThemeChanged;
-        _paintAction = PaintSurface;
+    }
+
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not SocialProofToast o) return false;
+        return _eventsExplicit == o._eventsExplicit
+            && ReferenceEquals(_events, o._events)
+            && _simulationExplicit == o._simulationExplicit
+            && (!_simulationExplicit || SocialProofToastSimulation.ContentEquals(_simulation, o._simulation))
+            && _maxVisible == o._maxVisible
+            && _prefillExplicit == o._prefillExplicit
+            && _prefill == o._prefill
+            && _interval == o._interval
+            && _initialDelay == o._initialDelay
+            && _position == o._position
+            && _autoPlay == o._autoPlay
+            && _loop == o._loop
+            && _expandOnHover == o._expandOnHover
+            && _limit == o._limit
+            && _isPaused == o._isPaused
+            && _isSelectableExplicit == o._isSelectableExplicit
+            && _isSelectable == o._isSelectable
+            && _showDwellHairline == o._showDwellHairline
+            && ReferenceEquals(_customLabels, o._customLabels)
+            && _motionLevelOverride == o._motionLevelOverride
+            && Equals(OnShown, o.OnShown)
+            && Equals(OnSelect, o.OnSelect)
+            && Equals(OnDismiss, o.OnDismiss)
+            && Equals(OnReady, o.OnReady)
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (SocialProofToast)other;
+        if (_eventsExplicit != o._eventsExplicit || !ReferenceEquals(_events, o._events))
+        {
+            if (o._eventsExplicit) Events = o._events;
+            else { _eventsExplicit = false; _events = null; }
+        }
+        if (_simulationExplicit != o._simulationExplicit || !SocialProofToastSimulation.ContentEquals(_simulation, o._simulation))
+        {
+            if (o._simulationExplicit) Simulation = o._simulation;
+            else { _simulationExplicit = false; _simulation = null; }
+        }
+        MaxVisible = o._maxVisible;
+        if (o._prefillExplicit) Prefill = o._prefill;
+        else { _prefillExplicit = false; _prefill = 0; }
+        Interval = o._interval;
+        InitialDelay = o._initialDelay;
+        Position = o._position;
+        AutoPlay = o._autoPlay;
+        Loop = o._loop;
+        ExpandOnHover = o._expandOnHover;
+        Limit = o._limit;
+        IsPaused = o._isPaused;
+        if (o._isSelectableExplicit) IsSelectable = o._isSelectable;
+        else { _isSelectableExplicit = false; _isSelectable = false; }
+        ShowDwellHairline = o._showDwellHairline;
+        if (!ReferenceEquals(_customLabels, o._customLabels)) Labels = o._customLabels;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnShown = o.OnShown;
+        OnSelect = o.OnSelect;
+        OnDismiss = o.OnDismiss;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ---- Public Properties (100% backward compatible + 1:1 TKCode.Arc API) ----
@@ -999,14 +1082,14 @@ public sealed partial class SocialProofToast : Component
             InvalidateSurface();
         }
 
-        if (IsCycling || _engine.HasActiveAnimations)
+        if (_frameTimer is null && (IsCycling || _engine.HasActiveAnimations))
         {
             if (clock is not null)
             {
                 _frameTimer = clock.Schedule(s_frameInterval, _stepFrameAction);
             }
         }
-        else
+        else if (_frameTimer is null)
         {
             _hasClock = false;
         }

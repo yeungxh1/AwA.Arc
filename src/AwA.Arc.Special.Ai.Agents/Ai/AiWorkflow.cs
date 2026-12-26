@@ -190,6 +190,64 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         _paintSummary = PaintSummarySurface;
     }
 
+    protected override bool PropsEqual(Component other) => other is AiWorkflow o
+        && _titleExplicit == o._titleExplicit
+        && string.Equals(_title, o._title, StringComparison.Ordinal)
+        && _descriptionExplicit == o._descriptionExplicit
+        && string.Equals(_description, o._description, StringComparison.Ordinal)
+        && ReferenceEquals(_stepsProp, o._stepsProp)
+        && ReferenceEquals(_catalogProp, o._catalogProp)
+        && _runStep == o._runStep
+        && _isLoading == o._isLoading
+        && _autoPlay == o._autoPlay
+        && _isEditable == o._isEditable
+        && _simulationExplicit == o._simulationExplicit
+        && ReferenceEquals(_simulation, o._simulation)
+        && ReferenceEquals(_labels, o._labels)
+        && _motionLevelOverride == o._motionLevelOverride
+        && OnStepsChanged == o.OnStepsChanged
+        && OnStepsChangedDetail == o.OnStepsChangedDetail
+        && OnRunCompleted == o.OnRunCompleted
+        && OnRunCompletedDetail == o.OnRunCompletedDetail
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AiWorkflow)other;
+        if (o._titleExplicit) Title = o._title;
+        else if (_titleExplicit) { _titleExplicit = false; _title = null; if (IsMounted) Invalidate(); }
+        if (o._descriptionExplicit) Description = o._description;
+        else if (_descriptionExplicit) { _descriptionExplicit = false; _description = null; if (IsMounted) Invalidate(); }
+        if (!ReferenceEquals(_stepsProp, o._stepsProp)) Steps = o._stepsProp;
+        if (!ReferenceEquals(_catalogProp, o._catalogProp)) Catalog = o._catalogProp;
+        RunStep = o._runStep;
+        IsLoading = o._isLoading;
+        AutoPlay = o._autoPlay;
+        IsEditable = o._isEditable;
+        if (o._simulationExplicit)
+        {
+            Simulation = o._simulation;
+        }
+        else if (_simulationExplicit)
+        {
+            _simulationExplicit = false;
+            _simulation = null;
+            if (_stepsProp is null) { _localSteps = null; _fromSimulation = false; _autoRun = false; _runner.Reset(); }
+            if (IsMounted) OnFlowReplaced();
+        }
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels!;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnStepsChanged = o.OnStepsChanged;
+        OnStepsChangedDetail = o.OnStepsChangedDetail;
+        OnRunCompleted = o.OnRunCompleted;
+        OnRunCompletedDetail = o.OnRunCompletedDetail;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
+
     // ------------------------------------------------------------------ Public API (100% backward-compatible + 1:1 TKCode.Arc)
 
     /// <summary>The workflow's name in the header. Null shows the simulation's name while its flow is shown.</summary>
@@ -1783,7 +1841,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     protected override Node Build()
     {
         _buildCount++;
-        _ = Labels is null ? AiWorkflowLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? AiWorkflowLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var steps = EffectiveSteps;
         var labels = EffectiveLabels;
         bool loading = _isLoading;

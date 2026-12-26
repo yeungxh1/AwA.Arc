@@ -87,47 +87,86 @@ public sealed class ReplyDraftSimulation
         return (unsteered ?? any)?.Text ?? string.Empty;
     }
 
-    /// <summary>
-    /// Creates the default Maya Chen Q4 design review showcase simulation covering all suggestions, tones, and lengths.
-    /// </summary>
-    public static ReplyDraftSimulation CreateDefault()
+    private static readonly ReplyDraftMessage s_defaultMessage = new(
+        "Maya Chen",
+        "Q4 design review schedule",
+        "Hi team, could we lock in Thursday at 2:00 PM for the Q4 design review?\n\nLet me know if you want to walk through the mobile navigation prototypes first so we can leave enough time for edge cases.",
+        "maya@arcstudio.dev",
+        "10:24 AM")
     {
-        var message = new ReplyDraftMessage(
-            "Maya Chen",
-            "Q4 design review schedule",
-            "Hi team, could we lock in Thursday at 2:00 PM for the Q4 design review?\n\nLet me know if you want to walk through the mobile navigation prototypes first so we can leave enough time for edge cases.",
-            "maya@arcstudio.dev",
-            "10:24 AM")
-        {
-            To = "Design team",
-        };
+        To = "Design team",
+    };
 
-        ReplyDraftSuggestion[] suggestions =
-        [
-            new("confirm", "Sounds good"),
-            new("reschedule", "Propose Friday"),
-            new("agenda", "Confirm agenda"),
-        ];
+    private static readonly ReplyDraftSuggestion[] s_defaultSuggestions =
+    [
+        new("confirm", "Sounds good"),
+        new("reschedule", "Propose Friday"),
+        new("agenda", "Confirm agenda"),
+    ];
 
-        var versions = new List<ReplyDraftVersion>(27);
-        foreach (var s in suggestions)
+    private static readonly ReplyDraftModel s_defaultModel = new("Arc Writer", ArcIcons.Sparkles);
+    private static readonly ReplyDraftVersion[] s_defaultVersions = BuildDefaultVersions();
+
+    private static ReplyDraftVersion[] BuildDefaultVersions()
+    {
+        var versions = new ReplyDraftVersion[27];
+        int idx = 0;
+        ReplyDraftTone[] tones = [ReplyDraftTone.Friendly, ReplyDraftTone.Concise, ReplyDraftTone.Formal];
+        ReplyDraftLength[] lengths = [ReplyDraftLength.Short, ReplyDraftLength.Medium, ReplyDraftLength.Long];
+        for (int s = 0; s < s_defaultSuggestions.Length; s++)
         {
-            foreach (ReplyDraftTone tone in new[] { ReplyDraftTone.Friendly, ReplyDraftTone.Concise, ReplyDraftTone.Formal })
+            string id = s_defaultSuggestions[s].Id;
+            for (int t = 0; t < tones.Length; t++)
             {
-                foreach (ReplyDraftLength len in new[] { ReplyDraftLength.Short, ReplyDraftLength.Medium, ReplyDraftLength.Long })
+                for (int l = 0; l < lengths.Length; l++)
                 {
-                    versions.Add(new ReplyDraftVersion(s.Id, tone, len, ComposeDefaultReply(s.Id, tone, len, message)));
+                    versions[idx++] = new ReplyDraftVersion(id, tones[t], lengths[l], ComposeDefaultReply(id, tones[t], lengths[l], s_defaultMessage));
                 }
             }
         }
+        return versions;
+    }
 
-        return new ReplyDraftSimulation
+    /// <summary>
+    /// Creates the default Maya Chen Q4 design review showcase simulation covering all suggestions, tones, and lengths.
+    /// </summary>
+    public static ReplyDraftSimulation CreateDefault() => new()
+    {
+        Message = s_defaultMessage,
+        Suggestions = s_defaultSuggestions,
+        Model = s_defaultModel,
+        Replies = s_defaultVersions,
+    };
+
+    public override bool Equals(object? obj)
+    {
+        if (ReferenceEquals(this, obj)) return true;
+        if (obj is not ReplyDraftSimulation other) return false;
+        if (!Equals(Message, other.Message) || !Equals(Model, other.Model)) return false;
+        if (!ListEquals(Suggestions, other.Suggestions)) return false;
+        if (!ListEquals(Replies, other.Replies)) return false;
+        return true;
+    }
+
+    public override int GetHashCode()
+    {
+        var h = new HashCode();
+        h.Add(Message);
+        h.Add(Model);
+        h.Add(Suggestions?.Count ?? 0);
+        h.Add(Replies?.Count ?? 0);
+        return h.ToHashCode();
+    }
+
+    private static bool ListEquals<T>(IReadOnlyList<T>? a, IReadOnlyList<T>? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null || a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
         {
-            Message = message,
-            Suggestions = suggestions,
-            Model = new ReplyDraftModel("Arc Writer", ArcIcons.Sparkles),
-            Replies = versions,
-        };
+            if (!EqualityComparer<T>.Default.Equals(a[i], b[i])) return false;
+        }
+        return true;
     }
 
     internal static string ComposeDefaultReply(

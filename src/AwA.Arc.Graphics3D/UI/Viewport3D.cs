@@ -65,9 +65,9 @@ public sealed class Viewport3DFrameEventArgs : EventArgs
 public sealed partial class Viewport3D : Component
 {
     private readonly Ref<Element> _viewportRef = new();
-    private readonly SoftwareRenderer3D _softwareRenderer = new();
-    private readonly Raycaster _raycaster = new();
-    private readonly PostProcessing _postProcessing = new();
+    private SoftwareRenderer3D? _softwareRenderer;
+    private Raycaster? _raycaster;
+    private PostProcessing? _postProcessing;
 
     private GpuViewportElement? _viewportElement;
     private GpuSurface? _surface;
@@ -134,7 +134,7 @@ public sealed partial class Viewport3D : Component
 
     public event EventHandler<Viewport3DFrameEventArgs>? FrameRendering;
 
-    public PostProcessing PostProcessing => _postProcessing;
+    public PostProcessing PostProcessing => _postProcessing ??= new PostProcessing();
     public Viewport3DPresentation Presentation { get; private set; }
     public SoftwareRenderStats LastStats { get; private set; }
     public RenderStatistics LastGpuStats { get; private set; }
@@ -173,8 +173,9 @@ public sealed partial class Viewport3D : Component
     {
         if (Scene is null || Camera is null) return null;
         var (w, h) = GetLogicalSize();
-        _raycaster.SetFromCamera(localX, localY, w, h, Camera);
-        return _raycaster.IntersectFirst(Scene, out var hit) ? hit : null;
+        var raycaster = _raycaster ??= new Raycaster();
+        raycaster.SetFromCamera(localX, localY, w, h, Camera);
+        return raycaster.IntersectFirst(Scene, out var hit) ? hit : null;
     }
 
     /// <summary>Renders the current scene immediately into an RGBA8888 <see cref="Bitmap"/> (useful for tests/snapshots).</summary>
@@ -229,7 +230,7 @@ public sealed partial class Viewport3D : Component
         }
 
         ConfigureSoftwareRenderer();
-        LastStats = _softwareRenderer.Render(Scene, Camera, bmp);
+        LastStats = (_softwareRenderer ??= new SoftwareRenderer3D()).Render(Scene, Camera, bmp);
         return bmp;
     }
 
@@ -398,7 +399,7 @@ public sealed partial class Viewport3D : Component
                         var glDevice = new GlDevice(glCtx.GetProcAddress);
                         var renderer = new Renderer(glDevice)
                         {
-                            PostProcessing = _postProcessing,
+                            PostProcessing = _postProcessing ??= new PostProcessing(),
                         };
 
                         MacSurfacePresenter? macPresenter = null;
@@ -622,7 +623,7 @@ public sealed partial class Viewport3D : Component
         int swH = Math.Clamp((int)MathF.Round(logicalH * swScale), 48, 768);
         EnsureFallbackBitmap(swW, swH);
         ConfigureSoftwareRenderer();
-        LastStats = _softwareRenderer.Render(Scene, Camera, _fallbackBitmap!);
+        LastStats = (_softwareRenderer ??= new SoftwareRenderer3D()).Render(Scene, Camera, _fallbackBitmap!);
         surface.PresentSoftwareFallback(_fallbackBitmap!);
         OnRendered?.Invoke(LastStats);
         ScheduleNextIfNeeded(keepAnimating);
@@ -688,13 +689,14 @@ public sealed partial class Viewport3D : Component
 
     private void ConfigureSoftwareRenderer()
     {
-        _softwareRenderer.Wireframe = Wireframe;
-        _softwareRenderer.Exposure = Exposure;
-        _softwareRenderer.ToneMapping = ToneMapping;
-        _softwareRenderer.ClearAlpha = Math.Clamp(ClearAlpha, 0f, 1f);
+        var sw = _softwareRenderer ??= new SoftwareRenderer3D();
+        sw.Wireframe = Wireframe;
+        sw.Exposure = Exposure;
+        sw.ToneMapping = ToneMapping;
+        sw.ClearAlpha = Math.Clamp(ClearAlpha, 0f, 1f);
         if (Background.HasValue)
         {
-            _softwareRenderer.ClearColor = Background.Value;
+            sw.ClearColor = Background.Value;
         }
     }
 

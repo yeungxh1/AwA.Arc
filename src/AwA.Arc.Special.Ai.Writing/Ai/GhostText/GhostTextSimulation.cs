@@ -115,18 +115,20 @@ public sealed class GhostTextSimulation : IDisposable
     /// <summary>True while a scripted clock-driven chunk stream is in flight.</summary>
     internal bool IsStreamActive => _streamActive;
 
+    private static readonly GhostTextSimulationLine[] s_defaultScript =
+    [
+        new GhostTextSimulationLine(
+            "Thanks for sending",
+            " over the Q3 metrics — I've reviewed the funnel and added two comments."),
+        new GhostTextSimulationLine(
+            "Let's schedule",
+            " a 20-minute sync tomorrow afternoon to finalize the rollout checklist."),
+    ];
+
     /// <summary>Creates a ready-to-play default simulation matching Arc's demo flow.</summary>
     public static GhostTextSimulation CreateDefault() => new()
     {
-        Script =
-        [
-            new GhostTextSimulationLine(
-                "Thanks for sending",
-                " over the Q3 metrics — I've reviewed the funnel and added two comments."),
-            new GhostTextSimulationLine(
-                "Let's schedule",
-                " a 20-minute sync tomorrow afternoon to finalize the rollout checklist."),
-        ],
+        Script = s_defaultScript,
     };
 
     /// <summary>

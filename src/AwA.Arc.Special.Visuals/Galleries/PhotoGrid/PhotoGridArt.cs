@@ -72,8 +72,12 @@ public static class PhotoGridArt
     ];
 
     private readonly record struct TextCacheKey(string Text, int MaxWidthDeci, int FontSizeDeci, FontWeight Weight, int MaxLines, uint ColorArgb);
+    private readonly record struct SceneCacheKey(int Seed, bool HasAccent, uint AccentArgb, int XBits, int YBits, int WidthBits, int HeightBits);
 
     private static readonly ConditionalWeakTable<TextEngine, ConcurrentDictionary<TextCacheKey, TextLayout>> s_textCaches = new();
+    private static readonly ConcurrentDictionary<SceneCacheKey, DisplayList> s_sceneCache = new();
+    private static readonly Stroke s_pillStroke = new(1f);
+    private static readonly Stroke s_closeXStroke = new(1.6f, StrokeCap.Round, StrokeJoin.Round);
     private static IReadOnlyList<PhotoGridPhoto>? s_gridPhotos;
 
     /// <summary>Number of official procedural landscape scenes (12).</summary>
@@ -137,7 +141,8 @@ public static class PhotoGridArt
         Rect bounds,
         PhotoGridPhoto photo,
         int fallbackIndex,
-        float opacity = 1f)
+        float opacity = 1f,
+        bool allowSceneCache = true)
     {
         if (bounds.Width <= 0.25f || bounds.Height <= 0.25f)
         {
@@ -157,7 +162,14 @@ public static class PhotoGridArt
         }
 
         int scene = photo.SceneIndex ?? fallbackIndex;
-        PaintScene(dc, bounds, scene, photo.AccentColor);
+        if (allowSceneCache)
+        {
+            PaintScene(dc, bounds, scene, photo.AccentColor);
+        }
+        else
+        {
+            RecordScene(dc, bounds, Mod(scene, s_palettes.Length), photo.AccentColor);
+        }
     }
 
     /// <summary>
@@ -197,14 +209,44 @@ public static class PhotoGridArt
     /// </summary>
     public static void PaintScene(DrawingContext dc, Rect bounds, int scene, Color? accentTint = null)
     {
-        int seed = Mod(scene, s_palettes.Length);
-        var p = s_palettes[seed];
-
         float x0 = bounds.X;
         float y0 = bounds.Y;
         float w = bounds.Width;
         float h = bounds.Height;
         if (w <= 0.25f || h <= 0.25f) return;
+
+        int seed = Mod(scene, s_palettes.Length);
+        var key = new SceneCacheKey(
+            seed,
+            accentTint.HasValue,
+            accentTint.HasValue ? PackColor(accentTint.Value) : 0u,
+            BitConverter.SingleToInt32Bits(x0),
+            BitConverter.SingleToInt32Bits(y0),
+            BitConverter.SingleToInt32Bits(w),
+            BitConverter.SingleToInt32Bits(h));
+
+        if (!s_sceneCache.TryGetValue(key, out var cached))
+        {
+            if (s_sceneCache.Count >= 96)
+            {
+                s_sceneCache.Clear();
+            }
+            using var recorder = new DrawingContext(1024);
+            RecordScene(recorder, bounds, seed, accentTint);
+            cached = recorder.Finish();
+            s_sceneCache[key] = cached;
+        }
+
+        dc.DrawDisplayList(cached);
+    }
+
+    private static void RecordScene(DrawingContext dc, Rect bounds, int seed, Color? accentTint)
+    {
+        var p = s_palettes[seed];
+        float x0 = bounds.X;
+        float y0 = bounds.Y;
+        float w = bounds.Width;
+        float h = bounds.Height;
 
         Color skyTop = accentTint.HasValue ? ArcSpecialParts.LerpColor(p.SkyTop, accentTint.Value, 0.22f) : p.SkyTop;
         Color skyBottom = p.SkyBottom;
@@ -429,7 +471,7 @@ public static class PhotoGridArt
             float by = bounds.Bottom - padBottom - bh;
             var pill = new RoundRect(new Rect(bx, by, bw, bh), bh * 0.5f);
             dc.FillRoundRect(in pill, new Color(0.08f, 0.09f, 0.12f, 0.56f * revealAlpha));
-            dc.StrokeRoundRect(in pill, new Color(1f, 1f, 1f, 0.22f * revealAlpha), new Stroke(1f));
+            dc.StrokeRoundRect(in pill, new Color(1f, 1f, 1f, 0.22f * revealAlpha), s_pillStroke);
             float btx = bx + (bw - badgeLayout.Width) * 0.5f;
             float bty = by + (bh - (badgeLayout.Height > 0f ? badgeLayout.Height : 13f)) * 0.5f;
             badgeLayout.Paint(dc, new Point(btx, bty));
@@ -440,14 +482,13 @@ public static class PhotoGridArt
             float cy = bounds.Y + 12f;
             var closeChip = new RoundRect(new Rect(cx, cy, closeSize, closeSize), closeSize * 0.5f);
             dc.FillRoundRect(in closeChip, new Color(0.08f, 0.09f, 0.12f, 0.56f * revealAlpha));
-            dc.StrokeRoundRect(in closeChip, new Color(1f, 1f, 1f, 0.24f * revealAlpha), new Stroke(1f));
-            var xStroke = new Stroke(1.6f, StrokeCap.Round, StrokeJoin.Round);
+            dc.StrokeRoundRect(in closeChip, new Color(1f, 1f, 1f, 0.24f * revealAlpha), s_pillStroke);
             Color xColor = new(1f, 1f, 1f, 0.92f * revealAlpha);
             float midX = cx + closeSize * 0.5f;
             float midY = cy + closeSize * 0.5f;
             const float arm = 4.5f;
-            dc.DrawLine(new Point(midX - arm, midY - arm), new Point(midX + arm, midY + arm), xColor, xStroke);
-            dc.DrawLine(new Point(midX + arm, midY - arm), new Point(midX - arm, midY + arm), xColor, xStroke);
+            dc.DrawLine(new Point(midX - arm, midY - arm), new Point(midX + arm, midY + arm), xColor, s_closeXStroke);
+            dc.DrawLine(new Point(midX + arm, midY - arm), new Point(midX - arm, midY + arm), xColor, s_closeXStroke);
         }
     }
 

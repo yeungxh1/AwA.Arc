@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using AwA.Arc.Gestures;
 using AwAUI;
@@ -86,6 +87,25 @@ internal static class GestureOnboardingCoach
         "<path fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\" d=\"" + HandHighlightPathData + "\"/></svg>");
 
     private static readonly Stroke s_rippleStroke = new(2.0f, StrokeCap.Round, StrokeJoin.Round);
+
+    [ThreadStatic] private static Dictionary<Color, SvgRenderOptions>? t_svgOptions;
+    [ThreadStatic] private static PathBuilder? t_trailBuilder;
+
+    private static SvgRenderOptions GetSvgOptions(Color color)
+    {
+        var map = t_svgOptions ??= new Dictionary<Color, SvgRenderOptions>(16);
+        if (map.TryGetValue(color, out var opts))
+        {
+            return opts;
+        }
+        if (map.Count >= 64)
+        {
+            map.Clear();
+        }
+        opts = new SvgRenderOptions { CurrentColor = color, ClipToViewport = false };
+        map[color] = opts;
+        return opts;
+    }
 
     /// <summary>Canonical static key pose time used for reduced motion, paused state, or Speed == 0.</summary>
     public static double KeyPoseTime(GestureKind gesture) => gesture switch
@@ -465,7 +485,7 @@ internal static class GestureOnboardingCoach
                 const float r0 = 1.1f;
                 const float r1 = 3.25f;
 
-                var pb = new PathBuilder();
+                var pb = (t_trailBuilder ??= new PathBuilder()).Clear();
                 pb.MoveTo(pose.TrailStart.X + nx * r0, pose.TrailStart.Y + ny * r0);
                 pb.LineTo(pose.TrailEnd.X + nx * r1, pose.TrailEnd.Y + ny * r1);
                 pb.QuadTo(
@@ -525,7 +545,7 @@ internal static class GestureOnboardingCoach
             Matrix3x2.CreateScale(scale, scale) *
             Matrix3x2.CreateTranslation(px, py + 4.5f);
         dc.Transform(shadowMatrix);
-        s_handFillSvg.Draw(dc, s_handViewRect, new SvgRenderOptions { CurrentColor = coachShadow, ClipToViewport = false });
+        s_handFillSvg.Draw(dc, s_handViewRect, GetSvgOptions(coachShadow));
         dc.Restore();
 
         // Glassy hand body, rim border, inner specular highlight, and fingertip press dot.
@@ -535,9 +555,9 @@ internal static class GestureOnboardingCoach
             Matrix3x2.CreateScale(scale, scale) *
             Matrix3x2.CreateTranslation(px, py);
         dc.Transform(handMatrix);
-        s_handFillSvg.Draw(dc, s_handViewRect, new SvgRenderOptions { CurrentColor = coachFill, ClipToViewport = false });
-        s_handStrokeSvg.Draw(dc, s_handViewRect, new SvgRenderOptions { CurrentColor = coachBorder, ClipToViewport = false });
-        s_handHighlightSvg.Draw(dc, s_handViewRect, new SvgRenderOptions { CurrentColor = coachHighlight, ClipToViewport = false });
+        s_handFillSvg.Draw(dc, s_handViewRect, GetSvgOptions(coachFill));
+        s_handStrokeSvg.Draw(dc, s_handViewRect, GetSvgOptions(coachBorder));
+        s_handHighlightSvg.Draw(dc, s_handViewRect, GetSvgOptions(coachHighlight));
 
         if (pose.Press > 0.08)
         {

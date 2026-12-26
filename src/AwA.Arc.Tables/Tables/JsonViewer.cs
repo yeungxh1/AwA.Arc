@@ -32,9 +32,21 @@ public sealed partial class JsonViewer : Component
     private readonly State<string> _uncontrolledQuery = new("");
     private readonly State<int> _matchIndex = new(0);
     private readonly State<string?> _activePath = new((string?)null);
-    private readonly State<string?> _hoveredPath = new((string?)null);
     private readonly State<double> _scrollTop = new(0.0);
     private readonly State<string?> _copiedKey = new((string?)null);
+
+    private string? _hoveredPath;
+    private string? _lastActiveBranchId;
+    private string? _lastCopiedKey;
+    private readonly Dictionary<string, (Ref<Element> RowRef, Ref<Element>? ActionsRef)> _rowRefs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<Ref<Element>>> _guideRefsByBranch = new(StringComparer.Ordinal);
+    private readonly List<List<Ref<Element>>> _guideRefListPool = new();
+    private readonly HashSet<Element> _overriddenRowEls = new();
+    private readonly HashSet<Element> _overriddenActionEls = new();
+    private readonly HashSet<Element> _overriddenGuideEls = new();
+    private readonly KeyValuePair<string, string>[] _actionStyleBuf = new KeyValuePair<string, string>[2];
+    private Action<string, Ref<Element>>? _registerGuideRefDelegate;
+    private readonly Ref<Element> _bodyRef = new();
 
     private IDisposable? _copyResetTimer;
     private bool _readyNotified;
@@ -290,11 +302,21 @@ public sealed partial class JsonViewer : Component
         _hasMountedDoc = false;
         _docGeneration = 0;
         _resolvedActivePath = null;
+        _hoveredPath = null;
+        _lastActiveBranchId = null;
+        _lastCopiedKey = null;
+        _rowRefs.Clear();
+        _guideRefsByBranch.Clear();
+        _guideRefListPool.Clear();
+        _overriddenRowEls.Clear();
+        _overriddenActionEls.Clear();
+        _overriddenGuideEls.Clear();
     }
 
     protected override Node Build()
     {
         BuildCount++;
+        ClearHoverOverrides();
 
         var tokens = ArcThemeManager.Tokens;
         var effectiveDensity = Density ?? (tokens.Density == ArcDensity.Compact ? JsonViewerDensity.Compact : JsonViewerDensity.Regular);
@@ -344,9 +366,10 @@ public sealed partial class JsonViewer : Component
         string needle = rawQuery.Trim();
         int matchIdx = _matchIndex.Value;
         string? activePath = _activePath.Value;
-        string? hoveredPath = _hoveredPath.Value;
+        string? hoveredPath = _hoveredPath;
         double scrollTop = _scrollTop.Value;
         string? copiedKey = _copiedKey.Value;
+        _lastCopiedKey = copiedKey;
 
         // 3. Cached search & flat row projection (0 allocations on scroll/hover/focus!)
         _engine.EnsureSearch(needle);
@@ -373,6 +396,7 @@ public sealed partial class JsonViewer : Component
         _resolvedActivePath = activePath;
 
         string? activeBranchId = ShowGuides ? _engine.ComputeActiveBranch(hoveredPath, activePath) : null;
+        _lastActiveBranchId = activeBranchId;
 
         // 4. Viewport row windowing (virtualization)
         var window = JsonViewerRowsHost.ComputeWindow(
@@ -646,6 +670,10 @@ public sealed partial class JsonViewer : Component
         ArcMotionLevel motionLevel)
     {
         var bodyNodes = new NodeList(Math.Max(1, window.RealizedCount + 2));
+        ResetHoverRefMaps();
+        Action<string, Ref<Element>>? registerGuideRef = ShowGuides
+            ? (_registerGuideRefDelegate ??= RegisterGuideRef)
+            : null;
 
         if (rows.Count == 0)
         {
@@ -681,6 +709,10 @@ public sealed partial class JsonViewer : Component
                 bool valueCopied = copiedKey is not null && string.Equals(copiedKey, MakeCopyKey(row.Id, JsonViewerCopyKind.Value), StringComparison.Ordinal);
                 bool pathCopied = copiedKey is not null && string.Equals(copiedKey, MakeCopyKey(row.Id, JsonViewerCopyKind.Path), StringComparison.Ordinal);
 
+                var rowRef = new Ref<Element>();
+                Ref<Element>? actionsRef = (IsCopyable && row.Node is not null) ? new Ref<Element>() : null;
+                _rowRefs[row.Id] = (rowRef, actionsRef);
+
                 var rowNode = JsonViewerRowRenderer.BuildRow(
                     row: row,
                     visibleIndex: i,
@@ -699,10 +731,12 @@ public sealed partial class JsonViewer : Component
                     motionLevel: motionLevel,
                     onSetExpanded: SetExpanded,
                     onRowSelect: HandleRowSelect,
-                    onRowHover: HandleRowHover,
                     onCopy: CopyRow,
                     onShowMore: HandleShowMore,
-                    onRowKeyDown: HandleRowKeyDown);
+                    onRowKeyDown: HandleRowKeyDown,
+                    rowRef: rowRef,
+                    actionsRef: actionsRef,
+                    onRegisterGuideRef: registerGuideRef);
                 bodyNodes.Add(window.IsVirtualized ? rowNode : _accordion.WrapIfAnimating(row.Id, rowNode));
 
                 if (!window.IsVirtualized && !row.IsOpen && _accordion.TryGetExitingGroup(row.Id, out var exitingRows))
@@ -728,7 +762,6 @@ public sealed partial class JsonViewer : Component
                             motionLevel: motionLevel,
                             onSetExpanded: SetExpanded,
                             onRowSelect: HandleRowSelect,
-                            onRowHover: HandleRowHover,
                             onCopy: CopyRow,
                             onShowMore: HandleShowMore,
                             onRowKeyDown: HandleRowKeyDown,
@@ -759,9 +792,12 @@ public sealed partial class JsonViewer : Component
 
         var body = new Div
         {
+            Ref = _bodyRef,
             Class = "flex flex-col p-1.5",
             Style = bodyStyle,
             OnScroll = window.IsVirtualized ? HandleBodyScroll : null,
+            OnPointerMove = HandleBodyPointerMove,
+            OnPointerLeave = HandleBodyPointerLeave,
             Children = bodyNodes,
         };
         body.Attributes["role"] = "tree";
@@ -911,18 +947,177 @@ public sealed partial class JsonViewer : Component
         }
     }
 
-    private void HandleRowHover(string rowId, bool entered)
+    private void HandleBodyPointerMove(PointerEvent e)
     {
-        if (entered)
+        var bodyEl = _bodyRef.Current;
+        string? rowId = null;
+        for (var cur = e.Target; cur is not null && !ReferenceEquals(cur, bodyEl); cur = cur.Parent)
         {
-            if (!string.Equals(_hoveredPath.Peek(), rowId, StringComparison.Ordinal))
+            if (string.Equals(cur.GetAttribute("data-slot"), "arc-json-viewer-row", StringComparison.Ordinal))
             {
-                _hoveredPath.Value = rowId;
+                rowId = cur.GetAttribute("data-path");
+                break;
             }
         }
-        else if (string.Equals(_hoveredPath.Peek(), rowId, StringComparison.Ordinal))
+        SetHoveredPath(rowId);
+    }
+
+    private void HandleBodyPointerLeave(PointerEvent _) => SetHoveredPath(null);
+
+    private void SetHoveredPath(string? nextHover)
+    {
+        if (string.Equals(nextHover, _hoveredPath, StringComparison.Ordinal))
         {
-            _hoveredPath.Value = null;
+            return;
+        }
+
+        string? prevHover = _hoveredPath;
+        _hoveredPath = nextHover;
+        if (_lastPalette is not { } palette)
+        {
+            return;
+        }
+
+        if (prevHover is not null)
+        {
+            ApplyRowHoverVisual(prevHover, isHovered: false, palette);
+        }
+        if (nextHover is not null)
+        {
+            ApplyRowHoverVisual(nextHover, isHovered: true, palette);
+        }
+
+        if (ShowGuides)
+        {
+            string? nextBranchId = _engine.ComputeActiveBranch(_hoveredPath, _resolvedActivePath);
+            if (!string.Equals(nextBranchId, _lastActiveBranchId, StringComparison.Ordinal))
+            {
+                if (_lastActiveBranchId is not null)
+                {
+                    ApplyGuideBranchVisual(_lastActiveBranchId, isActive: false, palette);
+                }
+                if (nextBranchId is not null)
+                {
+                    ApplyGuideBranchVisual(nextBranchId, isActive: true, palette);
+                }
+                _lastActiveBranchId = nextBranchId;
+            }
+        }
+    }
+
+    private void ApplyRowHoverVisual(string rowId, bool isHovered, JsonViewerPalette palette)
+    {
+        if (!_rowRefs.TryGetValue(rowId, out var refs))
+        {
+            return;
+        }
+
+        bool isActive = string.Equals(_resolvedActivePath, rowId, StringComparison.Ordinal);
+        if (!isActive && refs.RowRef.Current is { IsAttached: true } rowEl)
+        {
+            rowEl.SetStyleOverride("background-color", isHovered ? palette.RowHoverFillCss : "transparent");
+            _overriddenRowEls.Add(rowEl);
+        }
+
+        if (refs.ActionsRef?.Current is { IsAttached: true } actionsEl)
+        {
+            bool hasCopied = _lastCopiedKey is not null
+                && (string.Equals(_lastCopiedKey, MakeCopyKey(rowId, JsonViewerCopyKind.Value), StringComparison.Ordinal)
+                    || string.Equals(_lastCopiedKey, MakeCopyKey(rowId, JsonViewerCopyKind.Path), StringComparison.Ordinal));
+            bool show = isHovered || isActive || hasCopied;
+            _actionStyleBuf[0] = new KeyValuePair<string, string>("opacity", show ? "1" : "0");
+            _actionStyleBuf[1] = new KeyValuePair<string, string>("pointer-events", show ? "auto" : "none");
+            actionsEl.SetStyleOverrides(_actionStyleBuf);
+            _overriddenActionEls.Add(actionsEl);
+        }
+    }
+
+    private void ApplyGuideBranchVisual(string branchId, bool isActive, JsonViewerPalette palette)
+    {
+        if (!_guideRefsByBranch.TryGetValue(branchId, out var list))
+        {
+            return;
+        }
+
+        string bg = isActive ? palette.GuideActiveColorCss : palette.GuideColorCss;
+        string attr = isActive ? "true" : "false";
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i].Current is { IsAttached: true } guideEl)
+            {
+                guideEl.SetStyleOverride("background-color", bg);
+                guideEl.SetAttributeOverride("data-guide-active", attr);
+                _overriddenGuideEls.Add(guideEl);
+            }
+        }
+    }
+
+    private void RegisterGuideRef(string branchId, Ref<Element> guideRef)
+    {
+        if (!_guideRefsByBranch.TryGetValue(branchId, out var list))
+        {
+            if (_guideRefListPool.Count > 0)
+            {
+                int last = _guideRefListPool.Count - 1;
+                list = _guideRefListPool[last];
+                _guideRefListPool.RemoveAt(last);
+            }
+            else
+            {
+                list = new List<Ref<Element>>(4);
+            }
+            _guideRefsByBranch[branchId] = list;
+        }
+        list.Add(guideRef);
+    }
+
+    private void ResetHoverRefMaps()
+    {
+        _rowRefs.Clear();
+        foreach (var list in _guideRefsByBranch.Values)
+        {
+            list.Clear();
+            _guideRefListPool.Add(list);
+        }
+        _guideRefsByBranch.Clear();
+    }
+
+    private void ClearHoverOverrides()
+    {
+        if (_overriddenRowEls.Count > 0)
+        {
+            foreach (var el in _overriddenRowEls)
+            {
+                if (el.IsAttached)
+                {
+                    el.SetStyleOverride("background-color", null);
+                }
+            }
+            _overriddenRowEls.Clear();
+        }
+        if (_overriddenActionEls.Count > 0)
+        {
+            foreach (var el in _overriddenActionEls)
+            {
+                if (el.IsAttached)
+                {
+                    el.SetStyleOverride("opacity", null);
+                    el.SetStyleOverride("pointer-events", null);
+                }
+            }
+            _overriddenActionEls.Clear();
+        }
+        if (_overriddenGuideEls.Count > 0)
+        {
+            foreach (var el in _overriddenGuideEls)
+            {
+                if (el.IsAttached)
+                {
+                    el.SetStyleOverride("background-color", null);
+                    el.SetAttributeOverride("data-guide-active", null);
+                }
+            }
+            _overriddenGuideEls.Clear();
         }
     }
 

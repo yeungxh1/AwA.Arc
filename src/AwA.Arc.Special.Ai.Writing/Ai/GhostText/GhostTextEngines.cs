@@ -1111,15 +1111,28 @@ internal sealed class GhostTextChipEngine
         }
     }
 
-    internal static float MeasureKeyWidth(TextEngine engine, string text)
-    {
-        float tw = MeasureLabel(engine, text, GhostTextTokens.KeyFontSize, FontWeight.Medium);
-        return MathF.Max(GhostTextTokens.KeyHeight, MathF.Ceiling(tw + GhostTextTokens.KeyPadX * 2f));
-    }
+    private readonly record struct LabelCacheKey(string Text, int SizeTenths, FontWeight Weight);
+    private static readonly object s_labelCacheLock = new();
+    private static TextEngine? s_labelCacheEngine;
+    private static readonly Dictionary<LabelCacheKey, TextLayout> s_labelCache = new(32);
 
-    internal static float MeasureLabel(TextEngine engine, string text, float fontSize, FontWeight weight)
+    private static TextLayout GetCachedLabelLayout(TextEngine engine, string text, float fontSize, FontWeight weight)
     {
-        if (string.IsNullOrEmpty(text)) return 0f;
+        int sizeTenths = (int)MathF.Round(fontSize * 10f);
+        var key = new LabelCacheKey(text, sizeTenths, weight);
+        lock (s_labelCacheLock)
+        {
+            if (!ReferenceEquals(s_labelCacheEngine, engine))
+            {
+                s_labelCacheEngine = engine;
+                s_labelCache.Clear();
+            }
+            if (s_labelCache.TryGetValue(key, out var cached))
+            {
+                return cached;
+            }
+        }
+
         var layout = engine.CreateLayout(text, new ParagraphStyle
         {
             TextStyle = new TextStyle
@@ -1132,26 +1145,36 @@ internal sealed class GhostTextChipEngine
             MaxLines = 1,
             WhiteSpace = WhiteSpace.NoWrap,
         }, float.PositiveInfinity);
-        return MathF.Ceiling(layout.Width);
+
+        lock (s_labelCacheLock)
+        {
+            if (ReferenceEquals(s_labelCacheEngine, engine))
+            {
+                if (s_labelCache.Count >= 128) s_labelCache.Clear();
+                s_labelCache[key] = layout;
+            }
+        }
+        return layout;
+    }
+
+    internal static float MeasureKeyWidth(TextEngine engine, string text)
+    {
+        float tw = MeasureLabel(engine, text, GhostTextTokens.KeyFontSize, FontWeight.Medium);
+        return MathF.Max(GhostTextTokens.KeyHeight, MathF.Ceiling(tw + GhostTextTokens.KeyPadX * 2f));
+    }
+
+    internal static float MeasureLabel(TextEngine engine, string text, float fontSize, FontWeight weight)
+    {
+        if (string.IsNullOrEmpty(text)) return 0f;
+        return MathF.Ceiling(GetCachedLabelLayout(engine, text, fontSize, weight).Width);
     }
 
     internal static float DrawLabel(DrawingContext dc, TextEngine engine, string text, float x, float centerY, float fontSize, FontWeight weight, Color color)
     {
         if (string.IsNullOrEmpty(text)) return 0f;
-        var layout = engine.CreateLayout(text, new ParagraphStyle
-        {
-            TextStyle = new TextStyle
-            {
-                FontFamilies = ToolCallTokens.UiFonts,
-                FontSize = fontSize,
-                FontWeight = weight,
-                Color = color,
-            },
-            MaxLines = 1,
-            WhiteSpace = WhiteSpace.NoWrap,
-        }, float.PositiveInfinity);
+        var layout = GetCachedLabelLayout(engine, text, fontSize, weight);
         float y = centerY - layout.Height * 0.5f;
-        layout.Paint(dc, new Point(x, y));
+        layout.Paint(dc, new Point(x, y), new Paint(color));
         return MathF.Ceiling(layout.Width);
     }
 }
@@ -1282,6 +1305,8 @@ internal sealed class GhostTextHintsEngine
         EscHitRect = new Rect(escStart, 0f, x - escStart, bounds.Height);
     }
 
+    private static readonly Stroke s_keyCapStroke = new(1f);
+
     internal static void PaintKeyCap(
         DrawingContext dc,
         TextEngine engine,
@@ -1314,7 +1339,7 @@ internal sealed class GhostTextHintsEngine
         dc.StrokePath(
             VectorPath.FromRoundRect(new RoundRect(new Rect(x + 0.5f, y + 0.5f, width - 1f, h - 1f), GhostTextTokens.KeyRadius)),
             ArcSpecialAiParts.WithAlpha(border, border.A * alpha),
-            new Stroke(1f));
+            s_keyCapStroke);
 
         float tw = GhostTextChipEngine.MeasureLabel(engine, text, GhostTextTokens.KeyFontSize, FontWeight.Medium);
         float tx = x + (width - tw) * 0.5f;

@@ -78,7 +78,7 @@ var signup = new NewsletterSignup
 
 ### 窄容器布局
 
-开启 `CompactLayout = true` 后，`Inline` 双栏改为纵向排列，胶囊表单拆分为全宽 `52 px` 输入框与 `48 px` 提交按钮，期刊卡片也会隐藏阅读分钟数以保持整洁。
+组件通过容器查询在窄容器内自动将 `Inline` 双栏收拢为单栏（`860 px` / `560 px`）；开启 `CompactLayout = true` 时还会将胶囊表单拆分为全宽 `52 px` 输入框与 `48 px` 提交按钮，并隐藏期刊卡片上的阅读分钟数以保持整洁。
 
 <Demo name="Narrow container" />
 
@@ -89,7 +89,7 @@ var signup = new NewsletterSignup
 | 阶段 | 表单与堆叠状态 |
 | --- | --- |
 | `Idle` | 邮箱 `Input` 可编辑，按钮显示 `"Subscribe"`（若上次 `SubscribeAsync` 失败则显示 `"Try again"`），下方展示 `PrivacyNote` 与可选隐私链接。 |
-| `Sending` | 输入框变为禁用态，按钮显示 `"Subscribing…"`，期间忽略重复提交。 |
+| `Sending` | 输入框变为只读态（`ReadOnly`），按钮进入 `IsLoading` 加载指示状态，期间忽略重复提交。 |
 | `Done` | 按钮变为绿色并显示 `"Subscribed"` 与对勾，提示行切换为 `"Check your inbox to confirm."` 与 `"Use a different email"`（调用 `Reset()`），`Upcoming` 期刊以 `To {email}` 落入堆叠第 0 层，读者数递增为 `"12,481 readers, including you"`。 |
 
 ### 校验与异步提交
@@ -120,7 +120,7 @@ var signup = new NewsletterSignup
 
 ## 无障碍与键盘
 
-- **提交期间防误触**：当 `Phase` 为 `Sending` 或 `Done` 时，邮箱 `Input` 自动设置 `Disabled = true`。
+- **提交期间防误触**：当 `Phase` 为 `Sending` 或 `Done` 时，邮箱 `Input` 自动设置 `ReadOnly = true`，并支持在输入框内直接按 `Enter` 提交。
 - **原生控件语义**：表单使用 Arc 的 `Input`（`InputType = "email"`）与原生 `<button type="button">` 处理提交、隐私链接以及 `"Use a different email"` 重置操作。
 - **清晰的状态反馈**：校验或提交错误以 `--arc-danger` 直接展示在输入框下方，成功确认与重置按钮位于同一提示行。
 
@@ -187,7 +187,7 @@ var signup = new NewsletterSignup
 | 成员 | 值 | 说明 |
 | --- | --- | --- |
 | `Idle` | `0` | 空闲等待输入，或在校验/提交失败后等待重试。 |
-| `Sending` | `1` | 正在异步提交中，输入框禁用且按钮显示 `"Subscribing…"`。 |
+| `Sending` | `1` | 正在异步提交中，输入框只读且按钮进入 `IsLoading` 状态。 |
 | `Done` | `2` | 订阅成功，下一期已落入堆叠最前方且读者数递增。 |
 
 ### `NewsletterPublication` (record)

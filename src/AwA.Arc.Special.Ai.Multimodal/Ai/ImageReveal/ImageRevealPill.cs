@@ -26,7 +26,17 @@ internal sealed class ImageRevealPill
     private static readonly Stroke s_ringStroke = new(ImageRevealToken.RingThickness, StrokeCap.Round);
     private static readonly Stroke s_checkStroke = new(1.8f, StrokeCap.Round, StrokeJoin.Round);
 
-    private readonly Dictionary<LayoutKey, TextLayout> _layouts = new(32);
+    private Dictionary<LayoutKey, TextLayout>? _layouts;
+    private PathBuilder? _indicatorBuilder;
+    private PathBuilder? _trackBuilder;
+
+    private VectorPath BuildTrackEllipse(float cx, float cy, float r)
+    {
+        var pb = _trackBuilder ??= new PathBuilder();
+        pb.Clear();
+        pb.AddEllipse(new Rect(cx - r, cy - r, r * 2f, r * 2f));
+        return pb.ToPathShared();
+    }
     private TextEngine? _textEngine;
 
     private double _clock;
@@ -271,7 +281,7 @@ internal sealed class ImageRevealPill
         }
     }
 
-    private static void PaintIndicator(
+    private void PaintIndicator(
         DrawingContext dc,
         float cx,
         float cy,
@@ -286,7 +296,7 @@ internal sealed class ImageRevealPill
             case ImageRevealStatus.Queued:
                 {
                     // Track + rotating arc spinner
-                    ArcSpecialAiParts.StrokeCircle(dc, cx, cy, r, Oklch.WithAlpha(tok.SpinnerColor, 0.25), s_ringStroke);
+                    dc.StrokePath(BuildTrackEllipse(cx, cy, r), Oklch.WithAlpha(tok.SpinnerColor, 0.25), s_ringStroke);
                     float startAngle = level == ArcMotionLevel.Full
                         ? (float)((pose.Time / SpinnerPeriodSeconds) * Math.PI * 2.0) - MathF.PI * 0.5f
                         : -MathF.PI * 0.5f;
@@ -295,7 +305,7 @@ internal sealed class ImageRevealPill
                 }
             case ImageRevealStatus.Generating:
                 {
-                    ArcSpecialAiParts.StrokeCircle(dc, cx, cy, r, tok.RingTrackColor, s_ringStroke);
+                    dc.StrokePath(BuildTrackEllipse(cx, cy, r), tok.RingTrackColor, s_ringStroke);
                     float sweep = Math.Clamp((float)pose.PillValue, 0f, 1f) * MathF.PI * 2f;
                     if (sweep > 0.02f)
                     {
@@ -306,20 +316,22 @@ internal sealed class ImageRevealPill
             case ImageRevealStatus.Done:
                 {
                     float s = size * 0.36f;
-                    var pb = new PathBuilder();
+                    var pb = _indicatorBuilder ??= new PathBuilder();
+                    pb.Clear();
                     pb.MoveTo(cx - s * 0.85f, cy + s * 0.05f)
                       .LineTo(cx - s * 0.18f, cy + s * 0.72f)
                       .LineTo(cx + s * 0.92f, cy - s * 0.62f);
-                    dc.StrokePath(pb.ToPath(), tok.CheckColor, s_checkStroke);
+                    dc.StrokePath(pb.ToPathShared(), tok.CheckColor, s_checkStroke);
                     break;
                 }
         }
     }
 
-    private static void StrokeArc(DrawingContext dc, float cx, float cy, float r, float startAngle, float sweepAngle, Color color, Stroke stroke)
+    private void StrokeArc(DrawingContext dc, float cx, float cy, float r, float startAngle, float sweepAngle, Color color, Stroke stroke)
     {
         int segs = Math.Clamp((int)MathF.Ceiling(MathF.Abs(sweepAngle) / (MathF.PI / 14f)), 6, 32);
-        var pb = new PathBuilder();
+        var pb = _indicatorBuilder ??= new PathBuilder();
+        pb.Clear();
         for (int i = 0; i <= segs; i++)
         {
             float a = startAngle + sweepAngle * (i / (float)segs);
@@ -328,7 +340,7 @@ internal sealed class ImageRevealPill
             if (i == 0) pb.MoveTo(px, py);
             else pb.LineTo(px, py);
         }
-        dc.StrokePath(pb.ToPath(), color, stroke);
+        dc.StrokePath(pb.ToPathShared(), color, stroke);
     }
 
     private void PaintCrossfadeLabel(DrawingContext dc, TextEngine textEngine, float x, float pillY, float pillH, float fontSize, Color color)
@@ -365,20 +377,21 @@ internal sealed class ImageRevealPill
 
     private TextLayout GetLayout(TextEngine engine, string text, float fontSize, bool mediumWeight, bool tabular)
     {
+        var layouts = _layouts ??= new Dictionary<LayoutKey, TextLayout>(32);
         if (!ReferenceEquals(_textEngine, engine))
         {
-            _layouts.Clear();
+            layouts.Clear();
             _textEngine = engine;
         }
         var key = new LayoutKey(text, (int)MathF.Round(fontSize * 10f), mediumWeight, tabular);
-        if (_layouts.TryGetValue(key, out TextLayout? cached))
+        if (layouts.TryGetValue(key, out TextLayout? cached))
         {
             return cached;
         }
 
-        if (_layouts.Count >= 64)
+        if (layouts.Count >= 64)
         {
-            _layouts.Clear();
+            layouts.Clear();
         }
 
         var style = new TextStyle
@@ -396,7 +409,7 @@ internal sealed class ImageRevealPill
             WhiteSpace = WhiteSpace.NoWrap,
         };
         TextLayout layout = engine.CreateLayout(text, para, float.PositiveInfinity);
-        _layouts[key] = layout;
+        layouts[key] = layout;
         return layout;
     }
 }

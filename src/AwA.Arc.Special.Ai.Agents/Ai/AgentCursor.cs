@@ -113,9 +113,12 @@ public sealed partial class AgentCursor : Component
     private ArcMotionLevel? _motionLevelOverride;
     private double? _containerWidthOverride;
 
+    private static readonly ArcDesignTokens s_defaultTokens = ArcDesignTokens.Compute(ArcThemeState.Default);
+    private static readonly AgentCursorPalette s_defaultPalette = new(s_defaultTokens);
+
     // Runtime state
-    private ArcDesignTokens _tokens = ArcDesignTokens.Compute(ArcThemeState.Default);
-    private AgentCursorPalette _palette = new(ArcDesignTokens.Compute(ArcThemeState.Default));
+    private ArcDesignTokens _tokens = s_defaultTokens;
+    private AgentCursorPalette _palette = s_defaultPalette;
     private AgentCursorPhase _phase = AgentCursorPhase.Idle;
     private int _pendingChanges;
     private int _shownChanges;
@@ -171,6 +174,98 @@ public sealed partial class AgentCursor : Component
         _paintAcceptLabel = ctx => _acceptLabel.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _tokens.AccentForeground);
 
         _overlay.AgentFlight.Moved += OnAgentMoved;
+    }
+
+    protected override bool PropsEqual(Component other) => other is AgentCursor o
+        && ReferenceEquals(_blocksProp, o._blocksProp)
+        && ReferenceEquals(_editsProp, o._editsProp)
+        && _runProp == o._runProp
+        && _simulationExplicit == o._simulationExplicit
+        && ReferenceEquals(_simulation, o._simulation)
+        && _metaExplicit == o._metaExplicit
+        && string.Equals(_metaProp, o._metaProp, StringComparison.Ordinal)
+        && Equals(_agentProp, o._agentProp)
+        && _agentNameExplicit == o._agentNameExplicit
+        && string.Equals(_agentNameProp, o._agentNameProp, StringComparison.Ordinal)
+        && Equals(_collaboratorProp, o._collaboratorProp)
+        && _collaboratorNameExplicit == o._collaboratorNameExplicit
+        && string.Equals(_collaboratorNameProp, o._collaboratorNameProp, StringComparison.Ordinal)
+        && _isCollaboratorVisible == o._isCollaboratorVisible
+        && _autoPlay == o._autoPlay
+        && _loopProp == o._loopProp
+        && EqualityComparer<double>.Default.Equals(_speed, o._speed)
+        && _isSimulatedProp == o._isSimulatedProp
+        && ReferenceEquals(_labels, o._labels)
+        && _showPlaybackControls == o._showPlaybackControls
+        && _motionLevelOverride == o._motionLevelOverride
+        && EqualityComparer<double?>.Default.Equals(_containerWidthOverride, o._containerWidthOverride)
+        && OnPhaseChanged == o.OnPhaseChanged
+        && OnPhaseTransition == o.OnPhaseTransition
+        && OnAccepted == o.OnAccepted
+        && OnUndone == o.OnUndone
+        && OnUndoneDocument == o.OnUndoneDocument
+        && OnDocumentEdited == o.OnDocumentEdited
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AgentCursor)other;
+        if (!ReferenceEquals(_blocksProp, o._blocksProp)) Blocks = o._blocksProp;
+        if (!ReferenceEquals(_editsProp, o._editsProp)) Edits = o._editsProp;
+        Run = o._runProp;
+        if (o._simulationExplicit)
+        {
+            Simulation = o._simulation;
+        }
+        else if (_simulationExplicit)
+        {
+            _simulationExplicit = false;
+            _simulation = null;
+            if (IsMounted && _initialized) OnSimulationChanged();
+        }
+        if (o._metaExplicit) Meta = o._metaProp;
+        else if (_metaExplicit)
+        {
+            _metaExplicit = false;
+            _metaProp = null;
+            if (IsMounted && _initialized) OnDocumentInputChanged();
+        }
+        Agent = o._agentProp;
+        if (o._agentNameExplicit) AgentName = o._agentNameProp ?? string.Empty;
+        else if (_agentNameExplicit)
+        {
+            _agentNameExplicit = false;
+            _agentNameProp = null;
+            if (IsMounted && _initialized) { ApplyIdentityAndColors(); RefreshStatus(); RefreshChrome(); }
+        }
+        Collaborator = o._collaboratorProp;
+        if (o._collaboratorNameExplicit) CollaboratorName = o._collaboratorNameProp ?? string.Empty;
+        else if (_collaboratorNameExplicit)
+        {
+            _collaboratorNameExplicit = false;
+            _collaboratorNameProp = null;
+            if (IsMounted && _initialized) { ApplyIdentityAndColors(); RefreshStatus(); RefreshChrome(); }
+        }
+        IsCollaboratorVisible = o._isCollaboratorVisible;
+        AutoPlay = o._autoPlay;
+        Loop = o._loopProp;
+        Speed = o._speed;
+        IsSimulated = o._isSimulatedProp;
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels!;
+        ShowPlaybackControls = o._showPlaybackControls;
+        MotionLevelOverride = o._motionLevelOverride;
+        ContainerWidthOverride = o._containerWidthOverride;
+        OnPhaseChanged = o.OnPhaseChanged;
+        OnPhaseTransition = o.OnPhaseTransition;
+        OnAccepted = o.OnAccepted;
+        OnUndone = o.OnUndone;
+        OnUndoneDocument = o.OnUndoneDocument;
+        OnDocumentEdited = o.OnDocumentEdited;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
@@ -620,7 +715,7 @@ public sealed partial class AgentCursor : Component
     protected override Node Build()
     {
         _buildCount++;
-        _ = Labels is null ? AgentCursorLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? AgentCursorLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         EnsureInitialized();
         RefreshThemeTokens();

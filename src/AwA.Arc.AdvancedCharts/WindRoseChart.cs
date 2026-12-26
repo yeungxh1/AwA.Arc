@@ -26,6 +26,7 @@ namespace AwA.Arc.AdvancedCharts;
 public sealed partial class WindRoseChart : Component
 {
     private static readonly CultureInfo s_enUs = global::AwA.Arc.ArcCulture.Get("en-US");
+    private static readonly WindRoseModel s_emptyModel = WindRoseModel.Build(null, 16, 6, 0, true);
 
     // Discrete legend filter state (only mutates on explicit legend click — NEVER in timers or pointer hover!)
     private readonly State<HashSet<int>> _hiddenBins = new(() => new HashSet<int>());
@@ -36,13 +37,15 @@ public sealed partial class WindRoseChart : Component
     private readonly List<string> _tooltipLines = new();
 
     // Normalized model & cached labels/rings/colors
-    private WindRoseModel _model = WindRoseModel.Build(null, 16, 6, 0, true);
+    private WindRoseModel _model = s_emptyModel;
     private WindRoseBin[] _resolvedBins = [];
     private WindRoseSector[] _sectors = [];
     private string[] _labels = [];
     private Color[] _binColors = [];
     private double[] _ringValues = [];
     private string[] _ringTexts = [];
+    private string _calmValueText = "0.0%";
+    private Func<double, string>? _lastCalmFormatter;
     private bool _lastThemeDark;
 
     // Zero-DOM-rebuild motion & interaction state (plain fields, never State<T>!)
@@ -104,6 +107,7 @@ public sealed partial class WindRoseChart : Component
     private IDisposable? _loopTimer;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
+    private Action? _onMotionTickDelegate;
     private Action<DrawingSurfacePaintContext>? _paintDelegate;
     private Action<Rect, float>? _boxChangedDelegate;
 
@@ -728,6 +732,8 @@ public sealed partial class WindRoseChart : Component
                 ? vf(val)
                 : val.ToString(fmt, s_enUs) + (_model.IsPercent ? "%" : string.Empty);
         }
+        _lastCalmFormatter = ValueFormatter;
+        _calmValueText = Format(_model.CalmDisplay);
     }
 
     private void RetargetSprings(WindRoseModel previous, bool hadInitial)
@@ -968,6 +974,12 @@ public sealed partial class WindRoseChart : Component
             SyncTooltip(tokens, jumpIfClosed: true);
         }
 
+        if (!ReferenceEquals(_lastCalmFormatter, ValueFormatter))
+        {
+            _lastCalmFormatter = ValueFormatter;
+            _calmValueText = Format(_model.CalmDisplay);
+        }
+
         var state = new WindRoseChartRenderer.PaintState
         {
             Tokens = tokens,
@@ -979,7 +991,7 @@ public sealed partial class WindRoseChart : Component
             BinColors = _binColors,
             RingValues = _ringValues,
             RingTexts = _ringTexts,
-            CalmValueText = Format(_model.CalmDisplay),
+            CalmValueText = _calmValueText,
             StartAngle = StartAngle,
             Direction = DirectionSign,
             SectorFill = SectorFill,
@@ -987,6 +999,7 @@ public sealed partial class WindRoseChart : Component
             SegmentCorner = SegmentCorner,
             SpringValues = _springs.ValuesMemory,
             AnimatedMaximum = _maximum.Value,
+            IsMorphing = _springs.IsAnimating || _maximum.IsAnimating,
             RevealFade = _revealFade.Value,
             Dim = _dim.Value,
             BinDim = _binDim.Value,
@@ -1022,7 +1035,8 @@ public sealed partial class WindRoseChart : Component
         }
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
-        _loopTimer = clock.Schedule(WindRoseMotionSpecs.FrameInterval, OnMotionTick);
+        _onMotionTickDelegate ??= OnMotionTick;
+        _loopTimer = clock.Schedule(WindRoseMotionSpecs.FrameInterval, _onMotionTickDelegate);
     }
 
     private void StopLoop()
@@ -1086,7 +1100,8 @@ public sealed partial class WindRoseChart : Component
 
         if (moving && Root?.Clock is { } nextClock)
         {
-            _loopTimer = nextClock.Schedule(WindRoseMotionSpecs.FrameInterval, OnMotionTick);
+            _onMotionTickDelegate ??= OnMotionTick;
+            _loopTimer = nextClock.Schedule(WindRoseMotionSpecs.FrameInterval, _onMotionTickDelegate);
         }
         else
         {

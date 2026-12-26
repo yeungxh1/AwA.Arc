@@ -159,8 +159,87 @@ public sealed partial class SpeechPlayer : Component
     private int _scrubberPaintVersion;
     private int _playPaintVersion;
 
-    private ArcDesignTokens _tokens = ArcDesignTokens.Compute(ArcThemeState.Default);
-    private SpeechPlayerTokens _sTokens = SpeechPlayerTokens.Compute(ArcDesignTokens.Compute(ArcThemeState.Default));
+    private static readonly ArcDesignTokens s_defaultTokens = ArcDesignTokens.Compute(ArcThemeState.Default);
+    private static readonly SpeechPlayerTokens s_defaultSpeechTokens = SpeechPlayerTokens.Compute(s_defaultTokens);
+
+    private ArcDesignTokens _tokens = s_defaultTokens;
+    private SpeechPlayerTokens _sTokens = s_defaultSpeechTokens;
+
+    protected override bool PropsEqual(Component other) => other is SpeechPlayer o
+        && _textExplicit == o._textExplicit
+        && string.Equals(_text, o._text, StringComparison.Ordinal)
+        && _synthesize == o._synthesize
+        && ReferenceEquals(Voices, o.Voices)
+        && string.Equals(_selectedVoiceId, o._selectedVoiceId, StringComparison.Ordinal)
+        && _speed == o._speed
+        && ReferenceEquals(SpeedPresets, o.SpeedPresets)
+        && _authorNameExplicit == o._authorNameExplicit
+        && string.Equals(_authorName, o._authorName, StringComparison.Ordinal)
+        && ReferenceEquals(AuthorMark, o.AuthorMark)
+        && AuthorMarkColor == o.AuthorMarkColor
+        && ReferenceEquals(Actions, o.Actions)
+        && ShowsDefaultActions == o.ShowsDefaultActions
+        && ShowsSkipControls == o.ShowsSkipControls
+        && EqualityComparer<double>.Default.Equals(SkipStepSeconds, o.SkipStepSeconds)
+        && _durationSecondsExplicit == o._durationSecondsExplicit
+        && EqualityComparer<double>.Default.Equals(_durationSeconds, o._durationSeconds)
+        && AutoPlay == o.AutoPlay
+        && ReferenceEquals(_simulation, o._simulation)
+        && IsSimulated == o.IsSimulated
+        && Variant == o.Variant
+        && ScrubberStyle == o.ScrubberStyle
+        && _showRemaining == o._showRemaining
+        && ReferenceEquals(_labelsOverride, o._labelsOverride)
+        && IsPaused == o.IsPaused
+        && MotionLevelOverride == o.MotionLevelOverride
+        && EqualityComparer<double?>.Default.Equals(ContainerWidthOverride, o.ContainerWidthOverride)
+        && OnStateChanged == o.OnStateChanged
+        && OnVoiceChanged == o.OnVoiceChanged
+        && OnSpeedChanged == o.OnSpeedChanged
+        && OnWordChanged == o.OnWordChanged
+        && OnCopy == o.OnCopy
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (SpeechPlayer)other;
+        if (o._textExplicit) Text = o._text;
+        else if (_textExplicit) { _textExplicit = false; _text = null; if (IsMounted) { SyncDocumentFromProps(force: false); Invalidate(); } }
+        Synthesize = o._synthesize;
+        Voices = o.Voices;
+        SelectedVoiceId = o._selectedVoiceId;
+        Speed = o._speed;
+        SpeedPresets = o.SpeedPresets;
+        if (o._authorNameExplicit) AuthorName = o._authorName;
+        else if (_authorNameExplicit) { _authorNameExplicit = false; _authorName = null; }
+        AuthorMark = o.AuthorMark;
+        AuthorMarkColor = o.AuthorMarkColor;
+        Actions = o.Actions;
+        ShowsDefaultActions = o.ShowsDefaultActions;
+        ShowsSkipControls = o.ShowsSkipControls;
+        SkipStepSeconds = o.SkipStepSeconds;
+        if (o._durationSecondsExplicit) DurationSeconds = o._durationSeconds;
+        AutoPlay = o.AutoPlay;
+        Simulation = o._simulation;
+        IsSimulated = o.IsSimulated;
+        Variant = o.Variant;
+        ScrubberStyle = o.ScrubberStyle;
+        ShowRemainingTime = o._showRemaining;
+        _labelsOverride = o._labelsOverride;
+        IsPaused = o.IsPaused;
+        MotionLevelOverride = o.MotionLevelOverride;
+        ContainerWidthOverride = o.ContainerWidthOverride;
+        OnStateChanged = o.OnStateChanged;
+        OnVoiceChanged = o.OnVoiceChanged;
+        OnSpeedChanged = o.OnSpeedChanged;
+        OnWordChanged = o.OnWordChanged;
+        OnCopy = o.OnCopy;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
     private ArcMotionLevel _effectiveMotionLevel = ArcMotionLevel.Full;
 
     // Cached DrawingSurface delegates (0 delegate allocations per Build)

@@ -167,6 +167,55 @@ public sealed partial class ToolCallGroup : Component
         _uiScheduler = new ToolCallUiClockScheduler(() => Root?.Clock);
     }
 
+    protected override bool PropsEqual(Component other) => other is ToolCallGroup o
+        && ReferenceEquals(_itemsProp, o._itemsProp)
+        && ReferenceEquals(_simulation, o._simulation)
+        && _isActiveProp == o._isActiveProp
+        && _isExpandedProp == o._isExpandedProp
+        && _autoCollapse == o._autoCollapse
+        && _autoCollapseDelay == o._autoCollapseDelay
+        && ReferenceEquals(_labels, o._labels)
+        && _outputTemplate == o._outputTemplate
+        && _showLiveDuration == o._showLiveDuration
+        && _headerMarkMode == o._headerMarkMode
+        && ReferenceEquals(_headerMark, o._headerMark)
+        && Nullable.Equals(_headerMarkColor, o._headerMarkColor)
+        && _maxHeaderMarks == o._maxHeaderMarks
+        && _motionLevelOverride == o._motionLevelOverride
+        && OnApprove == o.OnApprove
+        && OnDeny == o.OnDeny
+        && OnRetry == o.OnRetry
+        && OnExpandedChanged == o.OnExpandedChanged
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (ToolCallGroup)other;
+        Items = o._itemsProp;
+        Simulation = o._simulation;
+        IsActive = o._isActiveProp;
+        IsExpanded = o._isExpandedProp;
+        AutoCollapse = o._autoCollapse;
+        AutoCollapseDelay = o._autoCollapseDelay;
+        if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels!;
+        OutputTemplate = o._outputTemplate;
+        ShowLiveDuration = o._showLiveDuration;
+        HeaderMarkMode = o._headerMarkMode;
+        HeaderMark = o._headerMark;
+        HeaderMarkColor = o._headerMarkColor;
+        MaxHeaderMarks = o._maxHeaderMarks;
+        MotionLevelOverride = o._motionLevelOverride;
+        OnApprove = o.OnApprove;
+        OnDeny = o.OnDeny;
+        OnRetry = o.OnRetry;
+        OnExpandedChanged = o.OnExpandedChanged;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
+    }
+
     // ------------------------------------------------------------------ Public API (1:1 TKCode.Arc.ToolCallGroup)
 
     /// <summary>Ordered calls shown in the group. Wins over <see cref="Simulation"/> when set.</summary>
@@ -774,7 +823,7 @@ public sealed partial class ToolCallGroup : Component
     protected override Node Build()
     {
         _buildCount++;
-        _ = Labels is null ? ToolCallLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        _ = _labels is null ? ToolCallLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var labels = EffectiveLabels;
         if (!_initialized)
         {

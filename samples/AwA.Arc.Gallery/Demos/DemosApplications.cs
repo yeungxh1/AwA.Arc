@@ -376,7 +376,8 @@ public static partial class ComponentDemoRegistry
 
 internal sealed partial class DockLayoutGalleryDemo : Component
 {
-    private DockWorkspace _workspace = CreateWorkspace();
+    private DockWorkspace? _workspaceField;
+    private DockWorkspace _workspace { get => _workspaceField ??= CreateWorkspace(); set => _workspaceField = value; }
     private readonly State<int> _rev = new(0);
     private readonly State<string> _status = new("Ready — 8 IDE panes docked across Explorer, Editor, Terminal/Output, and Outline.");
     private DockLayout? _layout;
@@ -1013,18 +1014,23 @@ internal sealed partial class RibbonGalleryDemo : Component
 
 internal sealed partial class WorkflowGalleryDemo : Component
 {
-    private readonly WorkflowGraph _graph = CreateAgentPipeline();
+    private WorkflowGraph? _graphField;
+    private WorkflowGraph _graph => _graphField ??= CreateAgentPipeline();
     private readonly State<WorkflowEdgeStyle> _edgeStyle = new(WorkflowEdgeStyle.Bezier);
     private readonly State<WorkflowGridStyle> _gridStyle = new(WorkflowGridStyle.Dots);
     private readonly State<int> _runStage = new(2);
     private readonly State<int> _rev = new(0);
-    private readonly State<string> _status;
+    private State<string>? _statusField;
+    private State<string> _status => _statusField ??= new(string.Empty);
+    private bool _initialized;
 
     public ToastStore? Toasts { get; set; }
 
-    public WorkflowGalleryDemo()
+    private void EnsureInitialized()
     {
-        _status = new(ApplyRunStage(_runStage.Peek()));
+        if (_initialized) return;
+        _initialized = true;
+        _statusField = new(ApplyRunStage(_runStage.Peek()));
     }
 
     private static WorkflowGraph CreateAgentPipeline()
@@ -1226,6 +1232,7 @@ internal sealed partial class WorkflowGalleryDemo : Component
 
     protected override Node Build()
     {
+        EnsureInitialized();
         _ = _rev.Value;
         int stage = _runStage.Value;
 
@@ -1345,7 +1352,8 @@ internal sealed partial class WorkflowGalleryDemo : Component
 
 internal sealed partial class SpreadsheetGridGalleryDemo : Component
 {
-    private readonly DataGridStore _store = CreateLedgerStore();
+    private DataGridStore? _storeField;
+    private DataGridStore _store => _storeField ??= CreateLedgerStore();
     private readonly State<string> _groupMode = new("none");
     private readonly State<string> _filterMode = new("all");
     private readonly State<string> _exportPreview = new(string.Empty);
@@ -1629,15 +1637,21 @@ internal sealed partial class SpreadsheetGridGalleryDemo : Component
 
 internal sealed partial class TerminalGalleryDemo : Component
 {
-    private readonly ManagedVtBackend _vt = new(columns: 78, rows: 16, maxScrollback: 300);
+    private ManagedVtBackend? _vtField;
+    private ManagedVtBackend _vt => EnsureVt();
     private readonly State<int> _rev = new(0);
     private readonly State<string> _lastInput = new("Click a command chip to inject TrueColor ANSI / box-drawing / OSC sequences, or type directly into the terminal.");
 
     public ToastStore? Toasts { get; set; }
 
-    public TerminalGalleryDemo()
+    private ManagedVtBackend EnsureVt()
     {
-        FeedWelcome();
+        if (_vtField is null)
+        {
+            _vtField = new(columns: 78, rows: 16, maxScrollback: 300);
+            FeedWelcome();
+        }
+        return _vtField;
     }
 
     private void FeedWelcome()
@@ -1653,7 +1667,7 @@ internal sealed partial class TerminalGalleryDemo : Component
 
     protected override void OnUnmount()
     {
-        _vt.Dispose();
+        _vtField?.Dispose();
     }
 
     protected override Node Build()
@@ -2451,21 +2465,22 @@ internal sealed partial class ModelViewerLightingGalleryDemo : Component
     private readonly State<string> _environment = new("Studio");
     private readonly State<bool> _autoRotate = new(false);
     private readonly State<double> _shadow = new(35d);
-    private readonly Group _model;
+    private Group? _model;
     private ModelViewer? _viewer;
 
-    public ModelViewerLightingGalleryDemo()
+    private Group EnsureModel()
     {
+        if (_model is not null) return _model;
         // Polished gold metal, coated red box, and matte white cone (from ArcGallery ModelViewer/Lighting).
-        _model = new Group { Name = "LightingShowcase" };
-        _model.Add(new Mesh(
+        var model = new Group { Name = "LightingShowcase" };
+        model.Add(new Mesh(
             new SphereGeometry(0.55f, 64, 32),
             new StandardMaterial { Color = ColorF.FromHex(0xf5c451), Roughness = 0.18f, Metalness = 1f })
         {
             Name = "GoldSphere",
             Position = new Vector3(-1.3f, 0.55f, 0f),
         });
-        _model.Add(new Mesh(
+        model.Add(new Mesh(
             new RoundedBoxGeometry(0.9f, 0.9f, 0.9f, 4, 0.12f),
             new PhysicalMaterial
             {
@@ -2478,13 +2493,15 @@ internal sealed partial class ModelViewerLightingGalleryDemo : Component
             Name = "ClearcoatBox",
             Position = new Vector3(0f, 0.45f, 0f),
         });
-        _model.Add(new Mesh(
+        model.Add(new Mesh(
             new ConeGeometry(0.5f, 1.1f, 64),
             new StandardMaterial { Color = ColorF.FromHex(0xf4f4f5), Roughness = 0.85f })
         {
             Name = "MatteCone",
             Position = new Vector3(1.3f, 0.55f, 0f),
         });
+        _model = model;
+        return model;
     }
 
     protected override Node Build()
@@ -2503,7 +2520,7 @@ internal sealed partial class ModelViewerLightingGalleryDemo : Component
 
         _viewer ??= new ModelViewer
         {
-            Model = _model,
+            Model = EnsureModel(),
             ShowEnvironmentPresets = false,
             Width = 700f,
             Height = 340f,
@@ -2594,17 +2611,18 @@ internal sealed partial class ModelViewerLightingGalleryDemo : Component
 
 internal sealed partial class RawViewport3DGalleryDemo : Component
 {
-    private readonly Scene _scene = new();
-    private readonly PerspectiveCamera _camera = new(45f, 660f / 320f, 0.1f, 100f);
-    private readonly OrbitControls _orbit;
-    private readonly Mesh _box;
+    private Scene? _scene;
+    private PerspectiveCamera? _camera;
+    private OrbitControls? _orbit;
+    private Mesh? _box;
     private readonly State<bool> _spin = new(true);
     private readonly State<bool> _wireframe = new(false);
 
-    public RawViewport3DGalleryDemo()
+    private void EnsureScene()
     {
+        if (_scene is not null) return;
         // Lit scene with shadows on a floor plane (from ArcGallery Viewport3D/Preview).
-        _scene.Background = ColorF.FromHex(0x14171f);
+        var scene = new Scene { Background = ColorF.FromHex(0x14171f) };
         var floor = new Mesh(
             new PlaneGeometry(12f, 12f),
             new StandardMaterial { Color = ColorF.FromHex(0x8a8f98), Roughness = 0.9f })
@@ -2636,14 +2654,17 @@ internal sealed partial class RawViewport3DGalleryDemo : Component
         sun.Shadow.AutoFit = true;
         sun.Shadow.Radius = 2f;
 
-        _scene.Add(floor, _box, sphere, sun, new AmbientLight(0.4f),
+        scene.Add(floor, _box, sphere, sun, new AmbientLight(0.4f),
             new HemisphereLight(ColorF.FromHex(0xbfd4ff), ColorF.FromHex(0x30281c), 0.6f));
 
         var target = new Vector3(0f, 0.4f, 0f);
-        _camera.Position = new Vector3(3.2f, 2.6f, 4.2f);
-        _camera.LookAt(target);
+        var camera = new PerspectiveCamera(45f, 660f / 320f, 0.1f, 100f)
+        {
+            Position = new Vector3(3.2f, 2.6f, 4.2f),
+        };
+        camera.LookAt(target);
 
-        _orbit = new OrbitControls(_camera)
+        var orbit = new OrbitControls(camera)
         {
             Target = target,
             EnableDamping = true,
@@ -2652,12 +2673,16 @@ internal sealed partial class RawViewport3DGalleryDemo : Component
             MaxDistance = 12f,
             MaxPolarAngle = (MathF.PI / 2f) - 0.05f,
         };
-        _orbit.Update(0f);
+        orbit.Update(0f);
+
+        _scene = scene;
+        _camera = camera;
+        _orbit = orbit;
     }
 
     private void OnFrameRendering(Viewport3DFrameEventArgs e)
     {
-        if (_spin.Peek())
+        if (_spin.Peek() && _box is not null)
         {
             _box.RotateY((float)e.Elapsed.TotalSeconds * 1.2f);
             e.RequestNextFrame = true;
@@ -2666,6 +2691,7 @@ internal sealed partial class RawViewport3DGalleryDemo : Component
 
     protected override Node Build()
     {
+        EnsureScene();
         bool spin = _spin.Value;
         bool wire = _wireframe.Value;
 

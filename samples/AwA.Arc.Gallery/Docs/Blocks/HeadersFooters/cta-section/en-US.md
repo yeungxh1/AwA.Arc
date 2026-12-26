@@ -80,7 +80,7 @@ Pass any custom `Node` into `Visual` to replace the default setup card inside th
 
 ### Narrow container
 
-Setting `CompactLayout` to `true` stacks action buttons at full width, collapses the `Split` grid into a single column, stacks the `Banner` text above its action row, and tightens outer padding and title scale.
+Container queries adapt the layout automatically below `860 px` and `560 px`, or set `CompactLayout` to `true` to force narrow stacking: action buttons expand to full width, the `Split` grid collapses into a single column, `Banner` stacks text above its action row, and outer padding and title scale tighten.
 
 <Demo name="Narrow container" />
 
@@ -124,8 +124,8 @@ Tokens referenced by this component and its package stylesheet:
 
 ## Motion
 
-- **Split setup card**: Schedules step completion at `520 + i × 620 ms` (`520 ms`, `1140 ms`, `1760 ms` for 3 steps), transitions dashed step rings to solid active rings to green checkmark badges, animates the 2 px progress bar with `SiteMotion.Smooth` (`scaleX`), and reveals teammate avatars on the final row.
-- **Banner dismissal**: Collapses the banner wrapper height using `SiteMotion.Smooth` while fading opacity with `SiteMotion.Snappy` before unmounting the bar and invoking `OnDismiss`.
+- **Split setup card**: The stage rises in at `35%` visibility and the setup timeline starts once `50%` is in view, scheduling step completion at `520 + i × 620 ms` (`520 ms`, `1140 ms`, `1760 ms` for 3 steps) entirely on compositor slots as dashed rings cross-fade to active rings and green checkmarks, the 2 px progress bar scales (`scaleX`), and teammate avatars reveal on the final row.
+- **Banner dismissal**: Collapses the banner wrapper height using `SiteMotion.Smooth` while fading opacity over `160 ms` (`SiteMotion.Fast`) before unmounting the bar and invoking `OnDismiss`.
 - **Motion levels**: Respects `MotionLevel` or `ArcThemeManager.MotionLevel`. Under `Reduced` or `Off`, `Split` steps complete immediately on mount and `Banner` dismissal closes immediately without spring height animation.
 
 ## Accessibility and keyboard

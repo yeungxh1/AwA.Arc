@@ -108,7 +108,8 @@ internal sealed class RaceBarRenderer
         public double Y;
     }
 
-    private readonly Dictionary<(string Text, float Size, FontWeight Weight, bool Tabular, bool Display, float MaxWidth), TextLayout> _textCache = new();
+    private Dictionary<(string Text, float Size, FontWeight Weight, bool Tabular, bool Display, float MaxWidth), TextLayout> _textCache = new();
+    private Dictionary<(string Text, float Size, FontWeight Weight, bool Tabular, bool Display, float MaxWidth), TextLayout> _prevTextCache = new();
     private readonly List<LegendEntry> _legend = new();
     private RowState[] _rows = [];
     private TextEngine? _lastTextEngine;
@@ -474,7 +475,7 @@ internal sealed class RaceBarRenderer
             if (textEngine is not null)
             {
                 var layout = GetLayout(textEngine, entry.Label, xs, FontWeight.Normal, tabular: false, display: false, float.PositiveInfinity);
-                layout.Paint(
+                layout.PaintDirect(
                     dc,
                     new Point((float)(entry.X + 16.0), (float)(entry.Y + (LegendRowHeight - layout.Height) * 0.5)),
                     new Paint(tokens.TextSecondary));
@@ -546,7 +547,7 @@ internal sealed class RaceBarRenderer
                 var layout = GetLayout(textEngine, labelText, xs, FontWeight.Normal, tabular: true, display: false, float.PositiveInfinity);
                 double lx = Math.Clamp(x - layout.Width * 0.5, 0.0, Math.Max(0.0, s.Width - layout.Width));
                 double ly = top - 6.0 - layout.Height;
-                layout.Paint(dc, new Point((float)lx, (float)ly), new Paint(WithAlpha(tokens.TextMuted, alpha)));
+                layout.PaintDirect(dc, new Point((float)lx, (float)ly), new Paint(WithAlpha(tokens.TextMuted, alpha)));
             }
         }
     }
@@ -572,7 +573,7 @@ internal sealed class RaceBarRenderer
         if (progress >= 0.999 || string.IsNullOrEmpty(engine.PreviousPeriodText))
         {
             var curr = GetLayout(textEngine, engine.PeriodText, fontSize, FontWeight.SemiBold, tabular: true, display: true, float.PositiveInfinity);
-            curr.Paint(
+            curr.PaintDirect(
                 dc,
                 new Point(rightEdge - curr.Width, bottomEdge - curr.Height),
                 new Paint(WithAlpha(tokens.TextMuted, baseOpacity)));
@@ -627,7 +628,7 @@ internal sealed class RaceBarRenderer
         }
         else
         {
-            layout.Paint(dc, new Point(x, y), new Paint(WithAlpha(color, alpha)));
+            layout.PaintDirect(dc, new Point(x, y), new Paint(WithAlpha(color, alpha)));
         }
     }
 
@@ -721,24 +722,24 @@ internal sealed class RaceBarRenderer
                         tabular: false,
                         display: false,
                         nameMaxW);
-                    onBarLayout.Paint(dc, new Point((float)(plotLeft + InsidePadding), nameY), new Paint(onBar));
+                    onBarLayout.PaintDirect(dc, new Point((float)(plotLeft + InsidePadding), nameY), new Paint(onBar));
                     float vx = ClampValueX(plotLeft + barWidth + ValueGap, valueLayout.Width, width);
-                    valueLayout.Paint(dc, new Point(vx, valueY), new Paint(valueColor));
+                    valueLayout.PaintDirect(dc, new Point(vx, valueY), new Paint(valueColor));
                 }
                 else
                 {
                     double nx = plotLeft + barWidth + ValueGap;
-                    nameLayout.Paint(dc, new Point((float)nx, nameY), new Paint(nameColor));
+                    nameLayout.PaintDirect(dc, new Point((float)nx, nameY), new Paint(nameColor));
                     float vx = ClampValueX(nx + nameW + ValueGap, valueLayout.Width, width);
-                    valueLayout.Paint(dc, new Point(vx, valueY), new Paint(valueColor));
+                    valueLayout.PaintDirect(dc, new Point(vx, valueY), new Paint(valueColor));
                 }
             }
             else
             {
                 float nx = (float)(plotLeft - NameGap - nameLayout.Width);
-                nameLayout.Paint(dc, new Point(nx, nameY), new Paint(nameColor));
+                nameLayout.PaintDirect(dc, new Point(nx, nameY), new Paint(nameColor));
                 float vx = ClampValueX(plotLeft + barWidth + ValueGap, valueLayout.Width, width);
-                valueLayout.Paint(dc, new Point(vx, valueY), new Paint(valueColor));
+                valueLayout.PaintDirect(dc, new Point(vx, valueY), new Paint(valueColor));
             }
         }
 
@@ -852,6 +853,7 @@ internal sealed class RaceBarRenderer
         {
             _lastTextEngine = textEngine;
             _textCache.Clear();
+            _prevTextCache.Clear();
             InvalidateText();
         }
     }
@@ -975,9 +977,15 @@ internal sealed class RaceBarRenderer
         {
             return cached;
         }
+        if (_prevTextCache.TryGetValue(key, out cached))
+        {
+            _textCache[key] = cached;
+            return cached;
+        }
         if (_textCache.Count >= MaxTextCache)
         {
-            _textCache.Clear();
+            _prevTextCache.Clear();
+            (_textCache, _prevTextCache) = (_prevTextCache, _textCache);
         }
 
         var style = new TextStyle

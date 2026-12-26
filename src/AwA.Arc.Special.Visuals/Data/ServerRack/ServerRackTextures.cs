@@ -434,8 +434,7 @@ internal sealed class ServerRackRenderCache
             return;
         }
         dc.Save();
-        dc.Translate(rect.X, rect.Y);
-        dc.Transform(Matrix3x2.CreateScale(rect.Width, rect.Height));
+        dc.Transform(new Matrix3x2(rect.Width, 0f, 0f, rect.Height, rect.X, rect.Y));
         dc.FillRect(new Rect(0f, 0f, 1f, 1f), unitPaint);
         dc.Restore();
     }
@@ -450,8 +449,7 @@ internal sealed class ServerRackRenderCache
             return;
         }
         dc.Save();
-        dc.Translate(rr.Rect.X, rr.Rect.Y);
-        dc.Transform(Matrix3x2.CreateScale(w, h));
+        dc.Transform(new Matrix3x2(w, 0f, 0f, h, rr.Rect.X, rr.Rect.Y));
         if (rr.IsRect)
         {
             dc.FillRect(new Rect(0f, 0f, 1f, 1f), unitPaint);

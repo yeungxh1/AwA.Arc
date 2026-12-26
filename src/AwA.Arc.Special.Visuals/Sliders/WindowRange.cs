@@ -56,12 +56,18 @@ public sealed partial class WindowRange : Component
     private readonly Ref<Element> _windowHandleRef = new();
     private readonly Ref<Element> _endHandleRef = new();
 
-    private readonly WindowRangePainter _painter = new();
-    private readonly WindowRangeVelocityTracker _tracker = new();
-    private readonly WindowRangeReadoutEngine _startReadout = new(FontWeight.Medium, WindowRangeTextAlign.Left);
-    private readonly WindowRangeReadoutEngine _spanReadout = new(FontWeight.Normal, WindowRangeTextAlign.Center);
-    private readonly WindowRangeReadoutEngine _endReadout = new(FontWeight.Medium, WindowRangeTextAlign.Right);
+    private WindowRangePainter? _painter;
+    private WindowRangeVelocityTracker? _tracker;
+    private WindowRangeReadoutEngine? _startReadout;
+    private WindowRangeReadoutEngine? _spanReadout;
+    private WindowRangeReadoutEngine? _endReadout;
     private readonly DragState _drag = new();
+
+    private WindowRangePainter Painter => _painter ??= new();
+    private WindowRangeVelocityTracker Tracker => _tracker ??= new();
+    private WindowRangeReadoutEngine StartReadout => _startReadout ??= new(FontWeight.Medium, WindowRangeTextAlign.Left);
+    private WindowRangeReadoutEngine SpanReadout => _spanReadout ??= new(FontWeight.Normal, WindowRangeTextAlign.Center);
+    private WindowRangeReadoutEngine EndReadout => _endReadout ??= new(FontWeight.Medium, WindowRangeTextAlign.Right);
 
     // Spring-driven visual states (never mutate State<T> per frame)
     private WindowRangeSpring _shownStart = new(0.0);
@@ -108,6 +114,20 @@ public sealed partial class WindowRange : Component
     private TimeSpan _lastClock;
     private bool _hasLastClock;
     private Action? _frameCallback;
+    private Action<DrawingSurfacePaintContext>? _paintSurfaceCallback;
+    private Func<double, double>? _unitsOfCallback;
+
+    // Last synced DOM attribute state (avoid redundant formatting & SetAttributeOverride every frame)
+    private bool _hasSyncedDom;
+    private WindowRangeMode _domMode;
+    private bool _domDragging;
+    private double _domStart;
+    private double _domEnd;
+    private double _domMin;
+    private double _domMax;
+    private double _domMinSpan;
+    private double _domMaxSpan;
+    private Func<double, string>? _domFormatter;
 
     // Prop sync tracking so Build() only reacts to external changes
     private bool _initialized;
@@ -266,10 +286,10 @@ public sealed partial class WindowRange : Component
     internal double EffectiveMaxSpan => _maxSpan;
     internal double DomainMinimum => _min;
     internal double DomainMaximum => _max;
-    internal string StartReadoutText => _startReadout.Text;
-    internal string SpanReadoutText => _spanReadout.Text;
-    internal string EndReadoutText => _endReadout.Text;
-    internal double StartReadoutRollProgress => _startReadout.RollProgress;
+    internal string StartReadoutText => _startReadout?.Text ?? "";
+    internal string SpanReadoutText => _spanReadout?.Text ?? "";
+    internal string EndReadoutText => _endReadout?.Text ?? "";
+    internal double StartReadoutRollProgress => _startReadout?.RollProgress ?? 1.0;
     internal double[] ShownData => _shownData;
     internal double ShownScaleTop => _shownTop;
 
@@ -288,6 +308,7 @@ public sealed partial class WindowRange : Component
     protected override void OnUnmount()
     {
         StopTimer();
+        _hasSyncedDom = false;
         _drag.Active = false;
         _drag.PointerId = -1;
         _drag.Part = WindowRangePart.None;
@@ -565,9 +586,9 @@ public sealed partial class WindowRange : Component
         bool anim = CanAnimate;
 
         bool startedRoll = false;
-        startedRoll |= _startReadout.SetText(startText, Math.Sign(_start - oldStart), roll, anim);
-        startedRoll |= _endReadout.SetText(endText, Math.Sign(_end - oldEnd), roll, anim);
-        startedRoll |= _spanReadout.SetText(spanText, Math.Sign((_end - _start) - (oldEnd - oldStart)), roll, anim);
+        startedRoll |= StartReadout.SetText(startText, Math.Sign(_start - oldStart), roll, anim);
+        startedRoll |= EndReadout.SetText(endText, Math.Sign(_end - oldEnd), roll, anim);
+        startedRoll |= SpanReadout.SetText(spanText, Math.Sign((_end - _start) - (oldEnd - oldStart)), roll, anim);
 
         if (startedRoll)
         {
@@ -737,9 +758,9 @@ public sealed partial class WindowRange : Component
             || _startPress.IsRunning
             || _endPress.IsRunning
             || _morph.IsRunning
-            || _startReadout.IsAnimating
-            || _spanReadout.IsAnimating
-            || _endReadout.IsAnimating;
+            || (_startReadout is { IsAnimating: true })
+            || (_spanReadout is { IsAnimating: true })
+            || (_endReadout is { IsAnimating: true });
     }
 
     private void EnsureAnimationLoop()
@@ -834,9 +855,9 @@ public sealed partial class WindowRange : Component
             stillRunning |= morphNow;
         }
 
-        stillRunning |= _startReadout.Step(dt);
-        stillRunning |= _spanReadout.Step(dt);
-        stillRunning |= _endReadout.Step(dt);
+        if (_startReadout is not null) stillRunning |= _startReadout.Step(dt);
+        if (_spanReadout is not null) stillRunning |= _spanReadout.Step(dt);
+        if (_endReadout is not null) stillRunning |= _endReadout.Step(dt);
 
         SyncDomAttributes();
         InvalidateSurface();
@@ -946,8 +967,9 @@ public sealed partial class WindowRange : Component
         _drag.SpanValue = _end - _start;
         _drag.SpanUnits = UnitsOf(_end) - UnitsOf(_start);
 
-        _tracker.Reset();
-        _tracker.AddSample(localX, Now());
+        var tracker = Tracker;
+        tracker.Reset();
+        tracker.AddSample(localX, Now());
 
         // Grabbing a moving frame freezes it right where it is
         double shownStart = _shownStart.Value;
@@ -1018,7 +1040,7 @@ public sealed partial class WindowRange : Component
             return;
         }
 
-        _tracker.AddSample(localX, Now());
+        Tracker.AddSample(localX, Now());
         switch (_mode)
         {
             case WindowRangeMode.Pan:
@@ -1231,7 +1253,7 @@ public sealed partial class WindowRange : Component
         {
             case WindowRangeMode.Pan:
             {
-                double velocityUnits = release && CanAnimate ? _tracker.GetVelocity(time) / ppu : 0.0;
+                double velocityUnits = release && CanAnimate ? Tracker.GetVelocity(time) / ppu : 0.0;
                 _lastReleaseSpeed = velocityUnits * ppu;
                 double landing = _drag.Raw + velocityUnits * WindowRangeTokens.FlickHorizon;
                 double start = Math.Clamp(Snap(ValueOfUnits(landing)), _min, _max - _drag.SpanValue);
@@ -1480,6 +1502,31 @@ public sealed partial class WindowRange : Component
 
     private void SyncDomAttributes()
     {
+        if (_hasSyncedDom
+            && _domMode == _mode
+            && _domDragging == _drag.Active
+            && _domStart == _start
+            && _domEnd == _end
+            && _domMin == _min
+            && _domMax == _max
+            && _domMinSpan == _minSpan
+            && _domMaxSpan == _maxSpan
+            && ReferenceEquals(_domFormatter, ValueFormatter))
+        {
+            return;
+        }
+
+        _hasSyncedDom = true;
+        _domMode = _mode;
+        _domDragging = _drag.Active;
+        _domStart = _start;
+        _domEnd = _end;
+        _domMin = _min;
+        _domMax = _max;
+        _domMinSpan = _minSpan;
+        _domMaxSpan = _maxSpan;
+        _domFormatter = ValueFormatter;
+
         if (_rootRef.Current is { } root)
         {
             root.SetAttributeOverride("data-mode", ModeString());
@@ -1537,7 +1584,7 @@ public sealed partial class WindowRange : Component
         float chartH = ClampedChartHeight;
         float totalH = WindowRangePainter.ComputeTotalHeight(chartH, _ticks.Length > 0);
 
-        var surface = new DrawingSurface(PaintSurface)
+        var surface = new DrawingSurface(_paintSurfaceCallback ??= PaintSurface)
         {
             Ref = _surfaceRef,
             Width = 520f,
@@ -1610,12 +1657,12 @@ public sealed partial class WindowRange : Component
             ChartHeight: ClampedChartHeight,
             AccentOverride: Accent,
             Ticks: _ticks,
-            UnitsOfValue: UnitsOf,
-            StartReadout: _startReadout,
-            SpanReadout: _spanReadout,
-            EndReadout: _endReadout);
+            UnitsOfValue: _unitsOfCallback ??= UnitsOf,
+            StartReadout: StartReadout,
+            SpanReadout: SpanReadout,
+            EndReadout: EndReadout);
 
-        _painter.Paint(ctx, state);
+        Painter.Paint(ctx, state);
     }
 
     #endregion

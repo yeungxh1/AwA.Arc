@@ -96,8 +96,49 @@ internal struct MixtureOfExpertsRollingNumber
     private double _duration;
     private bool _initialized;
 
+    // Cached formatted strings so steady-state frames allocate zero strings
+    private bool _hasCachedTo;
+    private double _cachedToVal;
+    private string? _cachedToSuffix;
+    private bool _cachedToFrac;
+    private string? _cachedToStr;
+
+    private bool _hasCachedFrom;
+    private double _cachedFromVal;
+    private string? _cachedFromSuffix;
+    private bool _cachedFromFrac;
+    private string? _cachedFromStr;
+
     public double Target => _to;
     public double Until => _duration > 0 ? _start + _duration : 0;
+
+    private string GetToString(string suffix, bool showFraction)
+    {
+        if (_hasCachedTo && _cachedToVal == _to && _cachedToFrac == showFraction && ReferenceEquals(_cachedToSuffix, suffix) && _cachedToStr is not null)
+        {
+            return _cachedToStr;
+        }
+        _hasCachedTo = true;
+        _cachedToVal = _to;
+        _cachedToFrac = showFraction;
+        _cachedToSuffix = suffix;
+        _cachedToStr = Format(_to, showFraction) + suffix;
+        return _cachedToStr;
+    }
+
+    private string GetFromString(string suffix, bool showFraction)
+    {
+        if (_hasCachedFrom && _cachedFromVal == _from && _cachedFromFrac == showFraction && ReferenceEquals(_cachedFromSuffix, suffix) && _cachedFromStr is not null)
+        {
+            return _cachedFromStr;
+        }
+        _hasCachedFrom = true;
+        _cachedFromVal = _from;
+        _cachedFromFrac = showFraction;
+        _cachedFromSuffix = suffix;
+        _cachedFromStr = Format(_from, showFraction) + suffix;
+        return _cachedFromStr;
+    }
 
     public bool Set(double value, double now, bool animate)
     {
@@ -149,7 +190,7 @@ internal struct MixtureOfExpertsRollingNumber
         bool showFraction,
         int align)
     {
-        string toStr = Format(_to, showFraction) + suffix;
+        string toStr = GetToString(suffix, showFraction);
         var toLayout = texts.Get(engine, toStr, fontSize, medium, tabular: true);
         float w = toLayout.Width;
         float h = toLayout.Height;
@@ -168,7 +209,7 @@ internal struct MixtureOfExpertsRollingNumber
 
         double u = MixtureOfExpertsEasing.Evaluate(MixtureOfExpertsEaseKind.Standard, Math.Clamp((now - _start) / _duration, 0.0, 1.0));
         float dir = _to > _from ? 1f : -1f;
-        string fromStr = Format(_from, showFraction) + suffix;
+        string fromStr = GetFromString(suffix, showFraction);
         var fromLayout = texts.Get(engine, fromStr, fontSize, medium, tabular: true);
         float fromX = align switch
         {
@@ -190,7 +231,7 @@ internal struct MixtureOfExpertsRollingNumber
 
     public float MeasureWidth(MixtureOfExpertsTextCache texts, TextEngine engine, float fontSize, bool medium, string suffix, bool showFraction)
     {
-        string toStr = Format(_to, showFraction) + suffix;
+        string toStr = GetToString(suffix, showFraction);
         return texts.Get(engine, toStr, fontSize, medium, tabular: true).Width;
     }
 
@@ -220,6 +261,43 @@ internal sealed class MixtureOfExpertsVisualEngine
 
     private readonly MixtureOfExpertsTextCache _texts = new();
     private readonly MixtureOfExpertsPalette _palette = new();
+
+    private readonly record struct IconCacheKey(SvgDocument Doc, Color Color, int XBits, int YBits, int WBits, int HBits);
+    private readonly Dictionary<IconCacheKey, DisplayList> _iconCache = new(32);
+
+    private double _cachedTotalB = double.NaN;
+    private MixtureOfExpertsLabels? _cachedTotalLabels;
+    private string _cachedTotalStr = "";
+
+    private double _sequenceAnimUntil;
+    private double _footerAnimUntil;
+    private double _paramsAnimUntil;
+
+    private void DrawSvgCached(DrawingContext dc, SvgDocument doc, Rect box, Color color, float opacity)
+    {
+        if (opacity <= 0.001f || color.A <= 0f || box.Width <= 0.5f || box.Height <= 0.5f) return;
+        if (opacity < 0.999f)
+        {
+            doc.Draw(dc, box, new SvgRenderOptions { CurrentColor = color, Opacity = opacity });
+            return;
+        }
+        var key = new IconCacheKey(
+            doc,
+            color,
+            BitConverter.SingleToInt32Bits(box.X),
+            BitConverter.SingleToInt32Bits(box.Y),
+            BitConverter.SingleToInt32Bits(box.Width),
+            BitConverter.SingleToInt32Bits(box.Height));
+        if (!_iconCache.TryGetValue(key, out var list))
+        {
+            if (_iconCache.Count > 128) _iconCache.Clear();
+            list = doc.ToDisplayList(
+                box,
+                new SvgRenderOptions { CurrentColor = color, Opacity = 1f });
+            _iconCache[key] = list;
+        }
+        dc.DrawDisplayList(list);
+    }
 
     // Cached layout & hit boxes
     private MixtureOfExpertsLayout? _stageLayout;
@@ -288,6 +366,7 @@ internal sealed class MixtureOfExpertsVisualEngine
         public string LinePlain { get; init; } = "";
         public string NotePlain { get; init; } = "";
         public string RawNote { get; init; } = "";
+        public string[] RawNoteWords { get; init; } = [];
         public string? TokenText { get; init; }
         public bool Warning { get; init; }
         public int ExpertCount { get; init; }
@@ -305,6 +384,9 @@ internal sealed class MixtureOfExpertsVisualEngine
     public double AnimatingUntil => _animatingUntil;
 
     public bool IsAnimating(double wall) => _animatingUntil > 0 && wall <= _animatingUntil + 0.05;
+    public bool IsSequenceAnimating(double wall) => _sequenceAnimUntil > 0 && wall <= _sequenceAnimUntil + 0.05;
+    public bool IsFooterAnimating(double wall) => _footerAnimUntil > 0 && wall <= _footerAnimUntil + 0.05;
+    public bool IsParamsAnimating(double wall) => _paramsAnimUntil > 0 && wall <= _paramsAnimUntil + 0.05;
 
     public void EnsureCapacity(int experts, int tokens)
     {
@@ -354,6 +436,7 @@ internal sealed class MixtureOfExpertsVisualEngine
         if (_activeParamsNumber.Set(active, wall, animate))
         {
             Track(_activeParamsNumber.Until);
+            _paramsAnimUntil = Math.Max(_paramsAnimUntil, _activeParamsNumber.Until);
         }
     }
 
@@ -405,8 +488,16 @@ internal sealed class MixtureOfExpertsVisualEngine
             if (_barFills[i].Set(capFill, wall, animate ? 0.48 : 0.0)) Track(_barFills[i].Until);
             if (_tileCounts[i].Set(load, wall, animate)) Track(_tileCounts[i].Until);
 
-            if (_loadWeights[i].Set(load, wall, animate ? 0.48 : 0.0)) Track(_loadWeights[i].Until);
-            if (_loadLooks[i].Set(scene.LoadLooks[i], wall, t)) Track(_loadLooks[i].Until);
+            if (_loadWeights[i].Set(load, wall, animate ? 0.48 : 0.0))
+            {
+                Track(_loadWeights[i].Until);
+                _footerAnimUntil = Math.Max(_footerAnimUntil, _loadWeights[i].Until);
+            }
+            if (_loadLooks[i].Set(scene.LoadLooks[i], wall, t))
+            {
+                Track(_loadLooks[i].Until);
+                _footerAnimUntil = Math.Max(_footerAnimUntil, _loadLooks[i].Until);
+            }
         }
 
         // Input chip transitions
@@ -443,8 +534,16 @@ internal sealed class MixtureOfExpertsVisualEngine
 
         for (int i = 0; i < plan.Routes.Length; i++)
         {
-            if (_tokenLooks[i].Set(scene.TokenLooks[i], wall, t)) Track(_tokenLooks[i].Until);
-            if (_tokenOpacities[i].Set(scene.TokenDim[i] ? 0.45 : 1.0, wall, t)) Track(_tokenOpacities[i].Until);
+            if (_tokenLooks[i].Set(scene.TokenLooks[i], wall, t))
+            {
+                Track(_tokenLooks[i].Until);
+                _sequenceAnimUntil = Math.Max(_sequenceAnimUntil, _tokenLooks[i].Until);
+            }
+            if (_tokenOpacities[i].Set(scene.TokenDim[i] ? 0.45 : 1.0, wall, t))
+            {
+                Track(_tokenOpacities[i].Until);
+                _sequenceAnimUntil = Math.Max(_sequenceAnimUntil, _tokenOpacities[i].Until);
+            }
         }
 
         double? balance = plan.BalanceAfter(scene.Counted);
@@ -454,6 +553,7 @@ internal sealed class MixtureOfExpertsVisualEngine
             if (_loadBalanceNumber.Set(MixtureOfExpertsPlanner.Percent(b), wall, animate))
             {
                 Track(_loadBalanceNumber.Until);
+                _footerAnimUntil = Math.Max(_footerAnimUntil, _loadBalanceNumber.Until);
             }
         }
 
@@ -467,9 +567,17 @@ internal sealed class MixtureOfExpertsVisualEngine
             {
                 _footerExiting = _footerCurrent;
                 _footerExit.Jump(1.0);
-                if (_footerExit.Set(0.0, wall, 0.10)) Track(_footerExit.Until);
+                if (_footerExit.Set(0.0, wall, 0.10))
+                {
+                    Track(_footerExit.Until);
+                    _footerAnimUntil = Math.Max(_footerAnimUntil, _footerExit.Until);
+                }
                 _footerEnter.Jump(0.0);
-                if (_footerEnter.Set(1.0, wall, 0.16, MixtureOfExpertsEaseKind.Enter)) Track(_footerEnter.Until);
+                if (_footerEnter.Set(1.0, wall, 0.16, MixtureOfExpertsEaseKind.Enter))
+                {
+                    Track(_footerEnter.Until);
+                    _footerAnimUntil = Math.Max(_footerAnimUntil, _footerEnter.Until);
+                }
             }
             else
             {
@@ -544,8 +652,13 @@ internal sealed class MixtureOfExpertsVisualEngine
             align: -1);
         x += valW + 6f;
 
-        string totalStr = labels.OfTotal(MixtureOfExpertsParameters.FormatBillions(parameters.Total));
-        var suffix = _texts.Get(engine, totalStr, 14f, medium: false);
+        if (_cachedTotalB != parameters.Total || !ReferenceEquals(_cachedTotalLabels, labels))
+        {
+            _cachedTotalB = parameters.Total;
+            _cachedTotalLabels = labels;
+            _cachedTotalStr = labels.OfTotal(MixtureOfExpertsParameters.FormatBillions(parameters.Total));
+        }
+        var suffix = _texts.Get(engine, _cachedTotalStr, 14f, medium: false);
         MixtureOfExpertsTextCache.Paint(dc, suffix, x, cy - suffix.Height * 0.5f, _palette.TextSecondary);
     }
 
@@ -983,7 +1096,7 @@ internal sealed class MixtureOfExpertsVisualEngine
             MixtureOfExpertsTextCache.Paint(dc, l, box.X + (box.Width - l.Width) * 0.5f, box.Y + (box.Height - l.Height) * 0.5f, color, opacity);
             return;
         }
-        glyph.Draw(dc, box, new SvgRenderOptions { CurrentColor = color, Opacity = opacity });
+        DrawSvgCached(dc, glyph, box, color, opacity);
     }
 
     private void DrawPackets(
@@ -1044,14 +1157,8 @@ internal sealed class MixtureOfExpertsVisualEngine
         if (len <= 0) return;
 
         double trail = Math.Min(34.0, 0.70 * len);
-        if (path.BuildSubPath(s - trail, s) is { } longSeg)
-        {
-            dc.StrokePath(longSeg, ArcSpecialParts.WithAlpha(color, color.A * 0.16f * opacity), s_trailStroke);
-        }
-        if (path.BuildSubPath(s - 0.45 * trail, s) is { } shortSeg)
-        {
-            dc.StrokePath(shortSeg, ArcSpecialParts.WithAlpha(color, color.A * 0.38f * opacity), s_trailStroke);
-        }
+        path.DrawSubPath(dc, s - trail, s, ArcSpecialParts.WithAlpha(color, color.A * 0.16f * opacity), s_trailStroke);
+        path.DrawSubPath(dc, s - 0.45 * trail, s, ArcSpecialParts.WithAlpha(color, color.A * 0.38f * opacity), s_trailStroke);
 
         Point head = path.PointAt(s);
         ArcSpecialParts.DrawCircle(dc, head.X, head.Y, 3.5f, ArcSpecialParts.WithAlpha(color, color.A * opacity));
@@ -1209,7 +1316,7 @@ internal sealed class MixtureOfExpertsVisualEngine
 
             case MixtureOfExpertsFooterKind.Summary:
             {
-                ArcIcons.CircleCheck.Draw(dc, new Rect(cx, cy - 7f, 14f, 14f), new SvgRenderOptions { CurrentColor = _palette.Success, Opacity = opacity });
+                DrawSvgCached(dc, ArcIcons.CircleCheck, new Rect(cx, cy - 7f, 14f, 14f), _palette.Success, opacity);
                 cx += 22f;
                 var l = _texts.Get(engine, snap.LinePlain, 14f, medium: true);
                 MixtureOfExpertsTextCache.Paint(dc, l, cx, cy - l.Height * 0.5f, _palette.Foreground, opacity);
@@ -1221,7 +1328,7 @@ internal sealed class MixtureOfExpertsVisualEngine
                 var iconBox = new Rect(cx, cy - 7f, 14f, 14f);
                 if (ex.Icon is not null)
                 {
-                    ex.Icon.Draw(dc, iconBox, new SvgRenderOptions { CurrentColor = _palette.TextSecondary, Opacity = opacity });
+                    DrawSvgCached(dc, ex.Icon, iconBox, _palette.TextSecondary, opacity);
                 }
                 else
                 {
@@ -1266,7 +1373,7 @@ internal sealed class MixtureOfExpertsVisualEngine
                     if (r > 0) cx += 12f;
                     if (route.IsDropped(e))
                     {
-                        ArcIcons.TriangleAlert.Draw(dc, new Rect(cx, cy - 6f, 12f, 12f), new SvgRenderOptions { CurrentColor = _palette.Warning, Opacity = opacity });
+                        DrawSvgCached(dc, ArcIcons.TriangleAlert, new Rect(cx, cy - 6f, 12f, 12f), _palette.Warning, opacity);
                         cx += 18f;
                         var nl = _texts.Get(engine, name, 14f, medium: false);
                         MixtureOfExpertsTextCache.Paint(dc, nl, cx, cy - nl.Height * 0.5f, _palette.TextSecondary, opacity);
@@ -1295,7 +1402,7 @@ internal sealed class MixtureOfExpertsVisualEngine
 
         // Line 2 (Note: 4 px below line 1, wraps at maxW with inline {token} chip & optional warning sign)
         float noteY = lineY + 32f;
-        float noteHeight = DrawWrappedNote(dc, engine, snap.RawNote, snap.TokenText, snap.Warning, x, noteY, maxW, opacity);
+        float noteHeight = DrawWrappedNote(dc, engine, snap.RawNote, snap.RawNoteWords, snap.TokenText, snap.Warning, x, noteY, maxW, opacity);
         return 32f + noteHeight;
     }
 
@@ -1308,7 +1415,7 @@ internal sealed class MixtureOfExpertsVisualEngine
         dc.StrokeRoundRect(new RoundRect(chipRect.Inflate(-0.5f), 6.5f), ArcSpecialParts.WithAlpha(_palette.BorderStrong, _palette.BorderStrong.A * opacity), s_stroke1);
         MixtureOfExpertsTextCache.Paint(dc, tl, chipRect.X + 8f, cy - tl.Height * 0.5f, _palette.Foreground, opacity);
         cx += chipW + 8f;
-        ArcIcons.ArrowRight.Draw(dc, new Rect(cx, cy - 7f, 14f, 14f), new SvgRenderOptions { CurrentColor = _palette.TextMuted, Opacity = opacity });
+        DrawSvgCached(dc, ArcIcons.ArrowRight, new Rect(cx, cy - 7f, 14f, 14f), _palette.TextMuted, opacity);
         return cx + 14f + 8f;
     }
 
@@ -1316,6 +1423,7 @@ internal sealed class MixtureOfExpertsVisualEngine
         DrawingContext dc,
         TextEngine engine,
         string rawNote,
+        string[] segments,
         string? tokenText,
         bool warning,
         float x,
@@ -1331,7 +1439,7 @@ internal sealed class MixtureOfExpertsVisualEngine
         float availW = maxW;
         if (warning)
         {
-            ArcIcons.TriangleAlert.Draw(dc, new Rect(x, y + 2.8f, 14f, 14f), new SvgRenderOptions { CurrentColor = _palette.Warning, Opacity = opacity });
+            DrawSvgCached(dc, ArcIcons.TriangleAlert, new Rect(x, y + 2.8f, 14f, 14f), _palette.Warning, opacity);
             textX += 20f;
             availW = MathF.Max(60f, maxW - 20f);
         }
@@ -1341,8 +1449,7 @@ internal sealed class MixtureOfExpertsVisualEngine
         float curY = y;
         float spaceW = _texts.Get(engine, " ", 14f, medium: false, preserveSpaces: true).Width;
 
-        // Tokenize rawNote preserving "{token}" placeholder (even when followed by punctuation like "," or ".").
-        string[] segments = rawNote.Split(' ');
+        // Pre-split words from FooterSnapshot preserving "{token}" placeholder
         for (int i = 0; i < segments.Length; i++)
         {
             string seg = segments[i];
@@ -1490,6 +1597,7 @@ internal sealed class MixtureOfExpertsVisualEngine
                     Kind = MixtureOfExpertsFooterKind.Empty,
                     LinePlain = "",
                     RawNote = labels.NoTokens,
+                    RawNoteWords = string.IsNullOrEmpty(labels.NoTokens) ? [] : labels.NoTokens.Split(' '),
                     NotePlain = labels.NoTokens,
                 };
 
@@ -1504,6 +1612,7 @@ internal sealed class MixtureOfExpertsVisualEngine
                     Kind = MixtureOfExpertsFooterKind.Summary,
                     LinePlain = line,
                     RawNote = note,
+                    RawNoteWords = string.IsNullOrEmpty(note) ? [] : note.Split(' '),
                     NotePlain = note,
                 };
             }
@@ -1523,6 +1632,7 @@ internal sealed class MixtureOfExpertsVisualEngine
                     ExpertLoadText = loadText,
                     LinePlain = ex.Name + " " + loadText,
                     RawNote = note,
+                    RawNoteWords = string.IsNullOrEmpty(note) ? [] : note.Split(' '),
                     NotePlain = note,
                 };
             }
@@ -1541,6 +1651,7 @@ internal sealed class MixtureOfExpertsVisualEngine
                     ExpertCount = plan.ExpertCount,
                     LinePlain = line,
                     RawNote = note,
+                    RawNoteWords = string.IsNullOrEmpty(note) ? [] : note.Split(' '),
                     NotePlain = note,
                 };
             }
@@ -1569,6 +1680,7 @@ internal sealed class MixtureOfExpertsVisualEngine
                     TokenText = route.Token,
                     LinePlain = string.Join(", ", spoken),
                     RawNote = rawNote,
+                    RawNoteWords = string.IsNullOrEmpty(rawNote) ? [] : rawNote.Split(' '),
                     NotePlain = rawNote.Replace("{token}", spokenTok, StringComparison.Ordinal),
                     Warning = warning,
                 };

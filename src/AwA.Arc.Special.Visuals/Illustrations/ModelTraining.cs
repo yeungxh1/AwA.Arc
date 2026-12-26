@@ -576,13 +576,16 @@ public sealed partial class ModelTraining : Component
 
     // ------------------------------------------------------------------ Clock & Frame Loop
 
+    private Action? _onTickAction;
+
     private void EnsureTickScheduled()
     {
         if (_timer is not null || !IsMounted || Root?.Clock is null)
         {
             return;
         }
-        _timer = Root.Clock.Schedule(s_frameInterval, OnTick);
+        _onTickAction ??= OnTick;
+        _timer = Root.Clock.Schedule(s_frameInterval, _onTickAction);
     }
 
     private void StopTimer()
@@ -675,10 +678,24 @@ public sealed partial class ModelTraining : Component
             needsMoreTicks = true;
         }
 
-        InvalidateAllSurfaces();
+        InvalidateTickSurfaces();
         if (needsMoreTicks)
         {
             EnsureTickScheduled();
+        }
+    }
+
+    private int _lastPaintedCaptionStep = -1;
+
+    private void InvalidateTickSurfaces()
+    {
+        (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_panelRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_stepsRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        if (_currentStep != _lastPaintedCaptionStep)
+        {
+            _lastPaintedCaptionStep = _currentStep;
+            (_captionRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
     }
 
@@ -881,6 +898,7 @@ public sealed partial class ModelTraining : Component
 
     private void InvalidateAllSurfaces()
     {
+        _lastPaintedCaptionStep = _currentStep;
         (_stageRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         (_panelRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         (_stepsRef.Current as DrawingSurfaceElement)?.InvalidatePaint();

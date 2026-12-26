@@ -606,10 +606,16 @@ public sealed partial class AgentLoop : Component
         }
     }
 
+    private Action? _onFrameTickAction;
+    private Action? _onResizeSyncAction;
+    private double _pendingResizeWidth;
+    private double _pendingResizeHeight;
+
     private void ScheduleNextFrame()
     {
         if (_timer is not null || Root?.Clock is null || !IsMounted) return;
-        _timer = Root.Clock.Schedule(s_frameStep, OnFrameTick);
+        _onFrameTickAction ??= OnFrameTick;
+        _timer = Root.Clock.Schedule(s_frameStep, _onFrameTickAction);
     }
 
     private void OnFrameTick()
@@ -764,15 +770,20 @@ public sealed partial class AgentLoop : Component
             return;
         }
         _resizeScheduled = true;
-        _resizeTimer = Root.Clock.Schedule(TimeSpan.Zero, () =>
-        {
-            _resizeTimer = null;
-            _resizeScheduled = false;
-            if (!IsMounted) return;
-            _measuredContentWidth = actualWidth;
-            _stageHeight = requiredHeight;
-            _chromeRev.Update(static v => v + 1);
-        });
+        _pendingResizeWidth = actualWidth;
+        _pendingResizeHeight = requiredHeight;
+        _onResizeSyncAction ??= OnResizeSyncTimer;
+        _resizeTimer = Root.Clock.Schedule(TimeSpan.Zero, _onResizeSyncAction);
+    }
+
+    private void OnResizeSyncTimer()
+    {
+        _resizeTimer = null;
+        _resizeScheduled = false;
+        if (!IsMounted) return;
+        _measuredContentWidth = _pendingResizeWidth;
+        _stageHeight = _pendingResizeHeight;
+        _chromeRev.Update(static v => v + 1);
     }
 
     private void HandleStagePointerMove(PointerEvent e)

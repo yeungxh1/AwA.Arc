@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using AwAUI;
@@ -8,6 +9,275 @@ using AwAUI.Svg;
 using AwAUI.Text;
 
 namespace AwA.Arc.Special;
+
+/// <summary>
+/// Per-instance retained geometry, brush, SVG options, and text layout cache for <see cref="ChargeSessionRenderer"/>
+/// so 60 Hz animation frames do not re-tessellate static curves, re-allocate gradients, or re-shape unchanged text.
+/// </summary>
+internal sealed class ChargeSessionRenderCache
+{
+    internal readonly record struct TextCacheKey(
+        string Text,
+        bool DisplayFonts,
+        float Size,
+        FontWeight Weight,
+        float LetterSpacing,
+        bool Tabular,
+        bool SingleLine,
+        float MaxWidth);
+
+    private TextEngine? _textEngine;
+    private readonly Dictionary<TextCacheKey, TextLayout> _textLayouts = new();
+    private readonly Dictionary<Color, SvgRenderOptions> _svgOptions = new();
+
+    // Cached Hero geometry & brushes
+    private float _cableOx;
+    private float _cableOy;
+    private float _cableK;
+    private VectorPath? _cablePath;
+    private Stroke? _cableJacketStroke;
+    private Stroke? _cableCoreStroke;
+
+    private Rect _metalPostRect;
+    private Color _metalStop0;
+    private Color _metalStop4;
+    private Paint _metalPaint;
+    private bool _hasMetalPaint;
+
+    // Cached Curve geometry & brushes
+    private Rect _curvePlotRect;
+    private double _curveTaperAt;
+    private Func<double, double>? _curveFunc;
+    private VectorPath? _curvePath;
+    private VectorPath? _areaPath;
+
+    private float _areaOx;
+    private float _areaFullY;
+    private float _areaBaseY;
+    private Color _areaAccent;
+    private Paint _areaPaint;
+    private bool _hasAreaPaint;
+
+    public TextLayout GetOrCreateLine(
+        TextEngine engine,
+        string text,
+        string[] families,
+        bool displayFonts,
+        float size,
+        FontWeight weight,
+        float letterSpacing,
+        bool tabular)
+    {
+        EnsureTextEngine(engine);
+        string safe = text ?? string.Empty;
+        var key = new TextCacheKey(safe, displayFonts, size, weight, letterSpacing, tabular, SingleLine: true, MaxWidth: float.PositiveInfinity);
+        if (_textLayouts.TryGetValue(key, out var layout))
+        {
+            return layout;
+        }
+        if (_textLayouts.Count >= 256)
+        {
+            _textLayouts.Clear();
+        }
+        var style = new TextStyle
+        {
+            FontFamilies = families,
+            FontSize = size,
+            FontWeight = weight,
+            Color = Color.White,
+            LetterSpacing = letterSpacing,
+            Features = tabular ? ChargeSessionRenderer.TabularFeatures : null,
+        };
+        layout = engine.CreateLayout(safe, new ParagraphStyle { TextStyle = style, MaxLines = 1 }, float.PositiveInfinity);
+        _textLayouts[key] = layout;
+        return layout;
+    }
+
+    public TextLayout GetOrCreateParagraph(
+        TextEngine engine,
+        string text,
+        string[] families,
+        bool displayFonts,
+        float size,
+        FontWeight weight,
+        float maxWidth,
+        bool tabular)
+    {
+        EnsureTextEngine(engine);
+        string safe = text ?? string.Empty;
+        // Quantize maxWidth slightly to avoid thrashing on tiny float diffs.
+        float qMaxW = MathF.Round(maxWidth * 4f) * 0.25f;
+        var key = new TextCacheKey(safe, displayFonts, size, weight, 0f, tabular, SingleLine: false, MaxWidth: qMaxW);
+        if (_textLayouts.TryGetValue(key, out var layout))
+        {
+            return layout;
+        }
+        if (_textLayouts.Count >= 256)
+        {
+            _textLayouts.Clear();
+        }
+        var style = new TextStyle
+        {
+            FontFamilies = families,
+            FontSize = size,
+            FontWeight = weight,
+            Color = Color.White,
+            Features = tabular ? ChargeSessionRenderer.TabularFeatures : null,
+        };
+        layout = engine.CreateLayout(safe, new ParagraphStyle { TextStyle = style }, maxWidth);
+        _textLayouts[key] = layout;
+        return layout;
+    }
+
+    public SvgRenderOptions GetSvgOptions(Color color)
+    {
+        if (_svgOptions.TryGetValue(color, out var opts))
+        {
+            return opts;
+        }
+        if (_svgOptions.Count >= 64)
+        {
+            _svgOptions.Clear();
+        }
+        opts = new SvgRenderOptions { CurrentColor = color, ClipToViewport = false };
+        _svgOptions[color] = opts;
+        return opts;
+    }
+
+    public (VectorPath Path, Stroke JacketStroke, Stroke CoreStroke) GetCable(float ox, float oy, float k)
+    {
+        if (_cablePath is not null
+            && _cableJacketStroke is not null
+            && _cableCoreStroke is not null
+            && _cableOx == ox
+            && _cableOy == oy
+            && _cableK == k)
+        {
+            return (_cablePath, _cableJacketStroke, _cableCoreStroke);
+        }
+
+        var cableBuilder = new PathBuilder();
+        cableBuilder.MoveTo(ox + (84f * k), oy + (176f * k));
+        cableBuilder.CubicTo(
+            new Point(ox + (140f * k), oy + (238f * k)),
+            new Point(ox + (168f * k), oy + (120f * k)),
+            new Point(ox + (212f * k), oy + (120f * k)));
+        _cablePath = cableBuilder.ToPath();
+        _cableJacketStroke = new Stroke(14f * k, StrokeCap.Round);
+        _cableCoreStroke = new Stroke(3f * k, StrokeCap.Round);
+        _cableOx = ox;
+        _cableOy = oy;
+        _cableK = k;
+        return (_cablePath, _cableJacketStroke, _cableCoreStroke);
+    }
+
+    public Paint GetMetalPaint(Rect postRect, in ChargeSessionPalette pal)
+    {
+        if (_hasMetalPaint
+            && _metalPostRect == postRect
+            && _metalStop0 == pal.MetalStop0
+            && _metalStop4 == pal.MetalStop4)
+        {
+            return _metalPaint;
+        }
+
+        var metalBrush = new LinearGradientBrush(
+            new Point(postRect.Left, postRect.Top),
+            new Point(postRect.Right, postRect.Bottom),
+            [
+                new GradientStop(0.00f, pal.MetalStop0),
+                new GradientStop(0.30f, pal.MetalStop1),
+                new GradientStop(0.55f, pal.MetalStop2),
+                new GradientStop(0.80f, pal.MetalStop3),
+                new GradientStop(1.00f, pal.MetalStop4),
+            ]);
+        _metalPaint = new Paint(metalBrush);
+        _metalPostRect = postRect;
+        _metalStop0 = pal.MetalStop0;
+        _metalStop4 = pal.MetalStop4;
+        _hasMetalPaint = true;
+        return _metalPaint;
+    }
+
+    public (VectorPath CurvePath, VectorPath AreaPath) GetCurvePaths(Rect plot, float baseY, float sy, ChargeSessionModel model)
+    {
+        if (_curvePath is not null
+            && _areaPath is not null
+            && _curvePlotRect == plot
+            && _curveTaperAt == model.TaperAt
+            && ReferenceEquals(_curveFunc, model.Curve))
+        {
+            return (_curvePath, _areaPath);
+        }
+
+        float ox = plot.X;
+        float oy = plot.Y;
+        float w = plot.Width;
+        var curveBuilder = new PathBuilder();
+        var areaBuilder = new PathBuilder();
+        areaBuilder.MoveTo(ox, baseY);
+        for (int i = 0; i <= ChargeSessionRenderer.PlotSegments; i++)
+        {
+            double pct = 100.0 * i / ChargeSessionRenderer.PlotSegments;
+            float px = ox + (w * (float)(pct / 100.0));
+            float py = oy + ((float)(ChargeSessionRenderer.PlotBaseY - (ChargeSessionRenderer.PlotSpan * model.Share(pct))) * sy);
+            if (i == 0)
+            {
+                curveBuilder.MoveTo(px, py);
+            }
+            else
+            {
+                curveBuilder.LineTo(px, py);
+            }
+            areaBuilder.LineTo(px, py);
+        }
+        areaBuilder.LineTo(plot.Right, baseY);
+        areaBuilder.Close();
+
+        _curvePath = curveBuilder.ToPath();
+        _areaPath = areaBuilder.ToPath();
+        _curvePlotRect = plot;
+        _curveTaperAt = model.TaperAt;
+        _curveFunc = model.Curve;
+        return (_curvePath, _areaPath);
+    }
+
+    public Paint GetAreaPaint(float ox, float fullY, float baseY, Color accent)
+    {
+        if (_hasAreaPaint
+            && _areaOx == ox
+            && _areaFullY == fullY
+            && _areaBaseY == baseY
+            && _areaAccent == accent)
+        {
+            return _areaPaint;
+        }
+
+        var areaBrush = new LinearGradientBrush(
+            new Point(ox, fullY),
+            new Point(ox, baseY),
+            [
+                new GradientStop(0f, Oklch.WithAlpha(accent, accent.A * 0.20)),
+                new GradientStop(1f, Oklch.WithAlpha(accent, accent.A * 0.02)),
+            ]);
+        _areaPaint = new Paint(areaBrush);
+        _areaOx = ox;
+        _areaFullY = fullY;
+        _areaBaseY = baseY;
+        _areaAccent = accent;
+        _hasAreaPaint = true;
+        return _areaPaint;
+    }
+
+    private void EnsureTextEngine(TextEngine engine)
+    {
+        if (!ReferenceEquals(_textEngine, engine))
+        {
+            _textEngine = engine;
+            _textLayouts.Clear();
+        }
+    }
+}
 
 /// <summary>
 /// Vector and text renderers for all live <see cref="DrawingSurface"/> parts of <see cref="ChargeSession"/>:
@@ -33,8 +303,18 @@ internal static class ChargeSessionRenderer
 
     private static readonly string[] s_displayFonts = ["Geist", "Inter", "SF Pro Display", "SF Pro Text", "Segoe UI", "system-ui", "sans-serif"];
     private static readonly string[] s_bodyFonts = ["Geist", "Inter", "SF Pro Text", "Segoe UI", "system-ui", "sans-serif"];
-    private static readonly FontFeature[] s_tnum = [new FontFeature("tnum", 1)];
+    internal static readonly FontFeature[] TabularFeatures = [new FontFeature("tnum", 1)];
     private static readonly float[] s_dash4 = [4f, 4f];
+
+    private static readonly Stroke s_stroke1 = new(1f);
+    private static readonly Stroke s_stroke15 = new(1.5f);
+    private static readonly Stroke s_stroke2 = new(2f);
+    private static readonly Stroke s_stroke1Round = new(1f, StrokeCap.Round);
+    private static readonly Stroke s_dashStroke15 = new(1.5f, StrokeCap.Butt, StrokeJoin.Miter, 4f, s_dash4, 0f);
+    private static readonly Stroke s_dashStroke1 = new(1f, StrokeCap.Butt, StrokeJoin.Miter, 4f, s_dash4, 0f);
+    private static readonly Stroke s_curveStroke15 = new(1.5f, StrokeCap.Butt, StrokeJoin.Round);
+    private static readonly Stroke s_curveStroke2 = new(2f, StrokeCap.Butt, StrokeJoin.Round);
+    private static readonly VectorPath s_dotEllipse = VectorPath.FromEllipse(new Rect(-5f, -5f, 10f, 10f));
 
     public static readonly ChargeSessionPath Cable = new(84.0, 176.0, 140.0, 238.0, 168.0, 120.0, 212.0, 120.0);
 
@@ -55,7 +335,8 @@ internal static class ChargeSessionRenderer
         ChargeSessionLayoutBand band,
         string chargeText,
         string statusText,
-        ChargeSessionLabels labels)
+        ChargeSessionLabels labels,
+        ChargeSessionRenderCache? cache = null)
     {
         float chargeSize = band switch
         {
@@ -67,13 +348,13 @@ internal static class ChargeSessionRenderer
 
         // Reserve room for "100%" so counting 28% -> 100% never shifts the header horizontally.
         string wideCharge = labels.Percent("100");
-        var chargeLayout = CreateLine(engine, wideCharge, s_displayFonts, chargeSize, FontWeight.Normal, Color.White, chargeTrack, tabular: true);
-        var actualChargeLayout = CreateLine(engine, chargeText, s_displayFonts, chargeSize, FontWeight.Normal, Color.White, chargeTrack, tabular: true);
+        var chargeLayout = CreateLine(engine, wideCharge, s_displayFonts, true, chargeSize, FontWeight.Normal, Color.White, chargeTrack, tabular: true, cache);
+        var actualChargeLayout = CreateLine(engine, chargeText, s_displayFonts, true, chargeSize, FontWeight.Normal, Color.White, chargeTrack, tabular: true, cache);
 
-        var statusCharging = CreateLine(engine, labels.Charging, s_bodyFonts, ChargeSessionPalette.BodySize, FontWeight.Normal, Color.White, 0f, tabular: false);
-        var statusStopped = CreateLine(engine, labels.Stopped, s_bodyFonts, ChargeSessionPalette.BodySize, FontWeight.Normal, Color.White, 0f, tabular: false);
-        var statusComplete = CreateLine(engine, labels.Complete, s_bodyFonts, ChargeSessionPalette.BodySize, FontWeight.Normal, Color.White, 0f, tabular: false);
-        var statusCurrent = CreateLine(engine, statusText, s_bodyFonts, ChargeSessionPalette.BodySize, FontWeight.Normal, Color.White, 0f, tabular: false);
+        var statusCharging = CreateLine(engine, labels.Charging, s_bodyFonts, false, ChargeSessionPalette.BodySize, FontWeight.Normal, Color.White, 0f, tabular: false, cache);
+        var statusStopped = CreateLine(engine, labels.Stopped, s_bodyFonts, false, ChargeSessionPalette.BodySize, FontWeight.Normal, Color.White, 0f, tabular: false, cache);
+        var statusComplete = CreateLine(engine, labels.Complete, s_bodyFonts, false, ChargeSessionPalette.BodySize, FontWeight.Normal, Color.White, 0f, tabular: false, cache);
+        var statusCurrent = CreateLine(engine, statusText, s_bodyFonts, false, ChargeSessionPalette.BodySize, FontWeight.Normal, Color.White, 0f, tabular: false, cache);
 
         float maxStatusTextW = MathF.Max(MathF.Max(statusCharging.Width, statusStopped.Width), MathF.Max(statusComplete.Width, statusCurrent.Width));
         float statusRowW = ChargeSessionPalette.StatusIconSize + ChargeSessionPalette.StatusGap + maxStatusTextW;
@@ -91,7 +372,8 @@ internal static class ChargeSessionRenderer
         string chargeText,
         string statusText,
         ChargeSessionState state,
-        double statusIconAccentMix)
+        double statusIconAccentMix,
+        ChargeSessionRenderCache? cache = null)
     {
         float chargeSize = band switch
         {
@@ -101,12 +383,12 @@ internal static class ChargeSessionRenderer
         };
         float chargeTrack = chargeSize * -0.03f;
 
-        var chargeLayout = CreateLine(engine, chargeText, s_displayFonts, chargeSize, FontWeight.Normal, pal.Foreground, chargeTrack, tabular: true);
+        var chargeLayout = CreateLine(engine, chargeText, s_displayFonts, true, chargeSize, FontWeight.Normal, pal.Foreground, chargeTrack, tabular: true, cache);
         float cx = bounds.Right - chargeLayout.Width;
         float cy = bounds.Y + ((chargeSize - chargeLayout.Height) * 0.5f);
         chargeLayout.Paint(dc, new Point(cx, cy), new Paint(pal.Foreground));
 
-        var statusLayout = CreateLine(engine, statusText, s_bodyFonts, ChargeSessionPalette.BodySize, FontWeight.Normal, pal.TextSecondary, 0f, tabular: false);
+        var statusLayout = CreateLine(engine, statusText, s_bodyFonts, false, ChargeSessionPalette.BodySize, FontWeight.Normal, pal.TextSecondary, 0f, tabular: false, cache);
         float statusRowTop = bounds.Y + chargeSize + 2f;
         float statusRowCenterY = statusRowTop + (ChargeSessionPalette.BodyLineHeight * 0.5f);
         float textX = bounds.Right - statusLayout.Width;
@@ -123,7 +405,8 @@ internal static class ChargeSessionRenderer
             ChargeSessionState.Complete => ChargeSessionPalette.IconBatteryFull,
             _ => ChargeSessionPalette.IconZap,
         };
-        icon.Draw(dc, new Rect(iconX, iconY, iconSize, iconSize), new SvgRenderOptions { CurrentColor = iconColor, ClipToViewport = false });
+        var svgOpts = cache is not null ? cache.GetSvgOptions(iconColor) : new SvgRenderOptions { CurrentColor = iconColor, ClipToViewport = false };
+        icon.Draw(dc, new Rect(iconX, iconY, iconSize, iconSize), svgOpts);
     }
 
     public static Size MeasureHero(float availableWidth, ChargeSessionLayoutBand band)
@@ -147,7 +430,8 @@ internal static class ChargeSessionRenderer
         string limitText,
         double heldMix,
         double heldScale,
-        bool handleFocused)
+        bool handleFocused,
+        ChargeSessionRenderCache? cache = null)
     {
         if (bounds.Width <= 1f || bounds.Height <= 1f)
         {
@@ -165,33 +449,46 @@ internal static class ChargeSessionRenderer
         double charge = model.Charge;
         double limit = model.Limit;
 
-        // Build scaled cubic cable path once per paint in exact pixel space
-        var cableBuilder = new PathBuilder();
-        cableBuilder.MoveTo(ox + (84f * k), oy + (176f * k));
-        cableBuilder.CubicTo(
-            new Point(ox + (140f * k), oy + (238f * k)),
-            new Point(ox + (168f * k), oy + (120f * k)),
-            new Point(ox + (212f * k), oy + (120f * k)));
-        VectorPath cablePath = cableBuilder.ToPath();
+        VectorPath cablePath;
+        Stroke cableJacketStroke;
+        Stroke cableCoreStroke;
+        if (cache is not null)
+        {
+            (cablePath, cableJacketStroke, cableCoreStroke) = cache.GetCable(ox, oy, k);
+        }
+        else
+        {
+            var cableBuilder = new PathBuilder();
+            cableBuilder.MoveTo(ox + (84f * k), oy + (176f * k));
+            cableBuilder.CubicTo(
+                new Point(ox + (140f * k), oy + (238f * k)),
+                new Point(ox + (168f * k), oy + (120f * k)),
+                new Point(ox + (212f * k), oy + (120f * k)));
+            cablePath = cableBuilder.ToPath();
+            cableJacketStroke = new Stroke(14f * k, StrokeCap.Round);
+            cableCoreStroke = new Stroke(3f * k, StrokeCap.Round);
+        }
 
         // Layer 1 (Back): Brushed metal charger post, screen, and cable jacket
         var postRect = new Rect(ox + (12f * k), oy + (28f * k), 72f * k, 184f * k);
-        var metalBrush = new LinearGradientBrush(
-            new Point(postRect.Left, postRect.Top),
-            new Point(postRect.Right, postRect.Bottom),
-            [
-                new GradientStop(0.00f, pal.MetalStop0),
-                new GradientStop(0.30f, pal.MetalStop1),
-                new GradientStop(0.55f, pal.MetalStop2),
-                new GradientStop(0.80f, pal.MetalStop3),
-                new GradientStop(1.00f, pal.MetalStop4),
-            ]);
+        Paint metalPaint = cache is not null
+            ? cache.GetMetalPaint(postRect, in pal)
+            : new Paint(new LinearGradientBrush(
+                new Point(postRect.Left, postRect.Top),
+                new Point(postRect.Right, postRect.Bottom),
+                [
+                    new GradientStop(0.00f, pal.MetalStop0),
+                    new GradientStop(0.30f, pal.MetalStop1),
+                    new GradientStop(0.55f, pal.MetalStop2),
+                    new GradientStop(0.80f, pal.MetalStop3),
+                    new GradientStop(1.00f, pal.MetalStop4),
+                ]));
         var postRound = new RoundRect(postRect, 18f * k);
-        dc.FillRoundRect(postRound, new Paint(metalBrush));
-        dc.StrokeRoundRect(postRound, pal.MetalEdge, new Stroke(1f));
+        dc.FillRoundRect(postRound, metalPaint);
+        dc.StrokeRoundRect(postRound, pal.MetalEdge, s_stroke1);
 
         dc.FillRoundRect(new RoundRect(new Rect(ox + (28f * k), oy + (46f * k), 40f * k, 24f * k), 6f * k), pal.ScreenFill);
-        dc.StrokePath(cablePath, pal.CableFill, new Stroke(14f * k, StrokeCap.Round));
+        dc.StrokePath(cablePath, pal.CableFill, cableJacketStroke);
 
         // Layer 2 (Glow): Charger LED and cable core dimmed with availability
         Color ledColor = Oklch.WithAlpha(pal.Accent, pal.Accent.A * (0.18 + (0.82 * a)));
@@ -199,7 +496,7 @@ internal static class ChargeSessionRenderer
         if (a > 0.001f)
         {
             Color coreColor = Oklch.WithAlpha(pal.Accent, pal.Accent.A * (0.55 * a));
-            dc.StrokePath(cablePath, coreColor, new Stroke(3f * k, StrokeCap.Round));
+            dc.StrokePath(cablePath, coreColor, cableCoreStroke);
         }
 
         // Layer 3 (Body): Plug holster, plug nub, pack shell, and empty well
@@ -207,11 +504,11 @@ internal static class ChargeSessionRenderer
 
         var nubRound = new RoundRect(new Rect(ox + (210f * k), oy + (96f * k), 42f * k, 48f * k), 10f * k);
         dc.FillRoundRect(nubRound, pal.ShellFill);
-        dc.StrokeRoundRect(nubRound, pal.ShellEdge, new Stroke(1.5f));
+        dc.StrokeRoundRect(nubRound, pal.ShellEdge, s_stroke15);
 
         var shellRound = new RoundRect(new Rect(ox + (232f * k), oy + (20f * k), 752f * k, 200f * k), 44f * k);
         dc.FillRoundRect(shellRound, pal.ShellFill);
-        dc.StrokeRoundRect(shellRound, pal.ShellEdge, new Stroke(1.5f));
+        dc.StrokeRoundRect(shellRound, pal.ShellEdge, s_stroke15);
 
         var wellRect = new Rect(ox + ((float)WellLeft * k), oy + (32f * k), (float)WellWidth * k, 176f * k);
         var wellClip = new RoundRect(wellRect, 32f * k);
@@ -243,13 +540,12 @@ internal static class ChargeSessionRenderer
         }
 
         // 9 cell dividers at 10%..90%
-        var cellStroke = new Stroke(1f);
         float divTop = oy + (46f * k);
         float divBottom = oy + (194f * k);
         for (int i = 1; i <= 9; i++)
         {
             float dx = Snap(ox + (float)(WellLeft + (72.8 * i)) * k);
-            dc.DrawLine(new Point(dx, divTop), new Point(dx, divBottom), pal.BeyondTint, cellStroke);
+            dc.DrawLine(new Point(dx, divTop), new Point(dx, divBottom), pal.BeyondTint, s_stroke1);
         }
 
         // Fill front (brightens with packet landing flash)
@@ -257,7 +553,7 @@ internal static class ChargeSessionRenderer
         {
             double frontOp = Math.Min(1.0, 0.5 + flow.Flash);
             Color frontCol = Oklch.WithAlpha(pal.Background, pal.Background.A * frontOp);
-            dc.DrawLine(new Point(frontPx, wellRect.Top), new Point(frontPx, wellRect.Bottom), frontCol, new Stroke(2f));
+            dc.DrawLine(new Point(frontPx, wellRect.Top), new Point(frontPx, wellRect.Bottom), frontCol, s_stroke2);
         }
 
         dc.Restore();
@@ -269,7 +565,7 @@ internal static class ChargeSessionRenderer
                 new Point(ox + (276f * k), oy + (25f * k)),
                 new Point(ox + (940f * k), oy + (25f * k)),
                 pal.SheenStroke,
-                new Stroke(1f, StrokeCap.Round));
+                s_stroke1Round);
         }
 
         // Dashed limit line across pack height (20..220)
@@ -281,7 +577,7 @@ internal static class ChargeSessionRenderer
             new Point(snappedLimitX, oy + (20f * k)),
             new Point(snappedLimitX, oy + (220f * k)),
             limitLineCol,
-            new Stroke(1.5f, StrokeCap.Butt, StrokeJoin.Miter, 4f, s_dash4, 0f));
+            s_dashStroke15);
 
         // Energy packets
         if (flow.Count > 0)
@@ -314,7 +610,7 @@ internal static class ChargeSessionRenderer
         float stemBottom = oy + ((float)ShellTop * k);
         if (stemBottom > stemTop)
         {
-            dc.DrawLine(new Point(snappedLimitX, stemTop), new Point(snappedLimitX, stemBottom), limitLineCol, new Stroke(1.5f));
+            dc.DrawLine(new Point(snappedLimitX, stemTop), new Point(snappedLimitX, stemBottom), limitLineCol, s_stroke15);
         }
 
         // Focus-visible square ring around 64x44 touch target
@@ -322,7 +618,7 @@ internal static class ChargeSessionRenderer
         {
             float targetLeft = limitPx - (ChargeSessionPalette.HandleWidth * 0.5f);
             var ringRect = new Rect(targetLeft + 1f, bounds.Y + 1f, ChargeSessionPalette.HandleWidth - 2f, ChargeSessionPalette.HandleHeight - 2f);
-            dc.StrokeRect(ringRect, pal.FocusRing, new Stroke(2f));
+            dc.StrokeRect(ringRect, pal.FocusRing, s_stroke2);
         }
 
         // Pill with spring scale & color invert while held
@@ -347,9 +643,9 @@ internal static class ChargeSessionRenderer
         var pillRect = new Rect(pillCx - (pillW * 0.5f), pillTop, pillW, pillH);
         var pillRound = new RoundRect(pillRect, pillH * 0.5f);
         dc.FillRoundRect(pillRound, pillFill);
-        dc.StrokeRoundRect(new RoundRect(pillRect.Inflate(-0.5f), (pillH - 1f) * 0.5f), pillBorder, new Stroke(1f));
+        dc.StrokeRoundRect(new RoundRect(pillRect.Inflate(-0.5f), (pillH - 1f) * 0.5f), pillBorder, s_stroke1);
 
-        var pillLayout = CreateLine(engine, limitText, s_bodyFonts, 12f, FontWeight.Medium, pillTextCol, 0f, tabular: true);
+        var pillLayout = CreateLine(engine, limitText, s_bodyFonts, false, 12f, FontWeight.Medium, pillTextCol, 0f, tabular: true, cache);
         float ptx = pillCx - (pillLayout.Width * 0.5f);
         float pty = pillCy - (pillLayout.Height * 0.5f);
         pillLayout.Paint(dc, new Point(ptx, pty), new Paint(pillTextCol));
@@ -393,7 +689,8 @@ internal static class ChargeSessionRenderer
         string powerAxisText,
         string axis0,
         string axis50,
-        string axis100)
+        string axis100,
+        ChargeSessionRenderCache? cache = null)
     {
         if (bounds.Width <= 1f || bounds.Height <= 1f)
         {
@@ -401,8 +698,8 @@ internal static class ChargeSessionRenderer
         }
 
         // Header row: Curve title (left) + live reading (right)
-        var titleLayout = CreateLine(engine, curveTitle, s_bodyFonts, ChargeSessionPalette.BodySize, FontWeight.Medium, pal.Foreground, 0f, tabular: false);
-        var readLayout = CreateLine(engine, curveReading, s_bodyFonts, ChargeSessionPalette.BodySize, FontWeight.Normal, pal.TextMuted, 0f, tabular: true);
+        var titleLayout = CreateLine(engine, curveTitle, s_bodyFonts, false, ChargeSessionPalette.BodySize, FontWeight.Medium, pal.Foreground, 0f, tabular: false, cache);
+        var readLayout = CreateLine(engine, curveReading, s_bodyFonts, false, ChargeSessionPalette.BodySize, FontWeight.Normal, pal.TextMuted, 0f, tabular: true, cache);
         float headCenterY = bounds.Y + (ChargeSessionPalette.BodyLineHeight * 0.5f);
         titleLayout.Paint(dc, new Point(bounds.X, headCenterY - (titleLayout.Height * 0.5f)), new Paint(pal.Foreground));
         readLayout.Paint(dc, new Point(bounds.Right - readLayout.Width, headCenterY - (readLayout.Height * 0.5f)), new Paint(pal.TextMuted));
@@ -426,66 +723,76 @@ internal static class ChargeSessionRenderer
         }
 
         // Grid lines & baseline axis
-        var gridStroke = new Stroke(1f);
-        dc.DrawLine(new Point(ox, Snap(fullY)), new Point(plot.Right, Snap(fullY)), pal.BorderSubtle, gridStroke);
-        dc.DrawLine(new Point(ox, Snap(halfY)), new Point(plot.Right, Snap(halfY)), pal.BorderSubtle, gridStroke);
-        dc.DrawLine(new Point(ox, Snap(baseY)), new Point(plot.Right, Snap(baseY)), pal.Border, gridStroke);
+        dc.DrawLine(new Point(ox, Snap(fullY)), new Point(plot.Right, Snap(fullY)), pal.BorderSubtle, s_stroke1);
+        dc.DrawLine(new Point(ox, Snap(halfY)), new Point(plot.Right, Snap(halfY)), pal.BorderSubtle, s_stroke1);
+        dc.DrawLine(new Point(ox, Snap(baseY)), new Point(plot.Right, Snap(baseY)), pal.Border, s_stroke1);
 
         // Power axis label (4px above full-power line)
-        var pwrAxisLayout = CreateLine(engine, powerAxisText, s_bodyFonts, 12f, FontWeight.Normal, pal.TextMuted, 0f, tabular: true);
+        var pwrAxisLayout = CreateLine(engine, powerAxisText, s_bodyFonts, false, 12f, FontWeight.Normal, pal.TextMuted, 0f, tabular: true, cache);
         pwrAxisLayout.Paint(dc, new Point(ox, fullY - pwrAxisLayout.Height - 4f), new Paint(pal.TextMuted));
 
-        // Build 200-segment curve & area paths
-        var curveBuilder = new PathBuilder();
-        var areaBuilder = new PathBuilder();
-        areaBuilder.MoveTo(ox, baseY);
-        for (int i = 0; i <= PlotSegments; i++)
+        // Build or reuse 200-segment curve & area paths
+        VectorPath curvePath;
+        VectorPath areaPath;
+        if (cache is not null)
         {
-            double pct = 100.0 * i / PlotSegments;
-            float px = ox + (w * (float)(pct / 100.0));
-            float py = oy + ((float)(PlotBaseY - (PlotSpan * model.Share(pct))) * sy);
-            if (i == 0)
-            {
-                curveBuilder.MoveTo(px, py);
-            }
-            else
-            {
-                curveBuilder.LineTo(px, py);
-            }
-            areaBuilder.LineTo(px, py);
+            (curvePath, areaPath) = cache.GetCurvePaths(plot, baseY, sy, model);
         }
-        areaBuilder.LineTo(plot.Right, baseY);
-        areaBuilder.Close();
-        VectorPath curvePath = curveBuilder.ToPath();
-        VectorPath areaPath = areaBuilder.ToPath();
+        else
+        {
+            var curveBuilder = new PathBuilder();
+            var areaBuilder = new PathBuilder();
+            areaBuilder.MoveTo(ox, baseY);
+            for (int i = 0; i <= PlotSegments; i++)
+            {
+                double pct = 100.0 * i / PlotSegments;
+                float px = ox + (w * (float)(pct / 100.0));
+                float py = oy + ((float)(PlotBaseY - (PlotSpan * model.Share(pct))) * sy);
+                if (i == 0)
+                {
+                    curveBuilder.MoveTo(px, py);
+                }
+                else
+                {
+                    curveBuilder.LineTo(px, py);
+                }
+                areaBuilder.LineTo(px, py);
+            }
+            areaBuilder.LineTo(plot.Right, baseY);
+            areaBuilder.Close();
+            curvePath = curveBuilder.ToPath();
+            areaPath = areaBuilder.ToPath();
+        }
 
         // Travelled region [StartCharge, Charge]
         float fromX = ox + (w * (float)(Math.Clamp(Math.Min(model.StartCharge, model.Charge), 0.0, 100.0) / 100.0));
         float toX = ox + (w * (float)(Math.Clamp(model.Charge, 0.0, 100.0) / 100.0));
         if (toX > fromX + 0.25f)
         {
-            var areaBrush = new LinearGradientBrush(
-                new Point(ox, fullY),
-                new Point(ox, baseY),
-                [
-                    new GradientStop(0f, Oklch.WithAlpha(pal.Accent, pal.Accent.A * 0.20)),
-                    new GradientStop(1f, Oklch.WithAlpha(pal.Accent, pal.Accent.A * 0.02)),
-                ]);
+            Paint areaPaint = cache is not null
+                ? cache.GetAreaPaint(ox, fullY, baseY, pal.Accent)
+                : new Paint(new LinearGradientBrush(
+                    new Point(ox, fullY),
+                    new Point(ox, baseY),
+                    [
+                        new GradientStop(0f, Oklch.WithAlpha(pal.Accent, pal.Accent.A * 0.20)),
+                        new GradientStop(1f, Oklch.WithAlpha(pal.Accent, pal.Accent.A * 0.02)),
+                    ]));
             dc.Save();
             dc.ClipRect(new Rect(fromX, oy, toX - fromX, plot.Height));
-            dc.FillPath(areaPath, new Paint(areaBrush));
+            dc.FillPath(areaPath, areaPaint);
             dc.Restore();
         }
 
         // Whole curve (BorderStrong, 1.5px)
-        dc.StrokePath(curvePath, pal.BorderStrong, new Stroke(1.5f, StrokeCap.Butt, StrokeJoin.Round));
+        dc.StrokePath(curvePath, pal.BorderStrong, s_curveStroke15);
 
         // Travelled curve (Accent, 2px)
         if (toX > fromX + 0.25f)
         {
             dc.Save();
             dc.ClipRect(new Rect(fromX, oy - 2f, toX - fromX, plot.Height + 4f));
-            dc.StrokePath(curvePath, pal.Accent, new Stroke(2f, StrokeCap.Butt, StrokeJoin.Round));
+            dc.StrokePath(curvePath, pal.Accent, s_curveStroke2);
             dc.Restore();
         }
 
@@ -495,22 +802,22 @@ internal static class ChargeSessionRenderer
             new Point(snappedLimX, oy + (14f * sy)),
             new Point(snappedLimX, baseY),
             Oklch.WithAlpha(pal.Foreground, pal.Foreground.A * 0.50),
-            new Stroke(1f, StrokeCap.Butt, StrokeJoin.Miter, 4f, s_dash4, 0f));
+            s_dashStroke1);
 
         // Live 12px dot (radius 5 fill + 2px surface stroke) riding curve * availability
         double share = model.Share(model.Charge) * model.Availability;
         var dotCenter = new Point(toX, oy + ((float)(PlotBaseY - (PlotSpan * share)) * sy));
         dc.FillCircle(dotCenter, 5f, pal.Accent);
-        dc.StrokePath(
-            VectorPath.FromEllipse(new Rect(dotCenter.X - 5f, dotCenter.Y - 5f, 10f, 10f)),
-            pal.Surface,
-            new Stroke(2f));
+        dc.Save();
+        dc.Translate(dotCenter.X, dotCenter.Y);
+        dc.StrokePath(s_dotEllipse, pal.Surface, s_stroke2);
+        dc.Restore();
 
         // X-axis labels (0%, 50%, 100%)
         float axisY = plot.Bottom + ChargeSessionPalette.AxisLabelGap;
-        var l0 = CreateLine(engine, axis0, s_bodyFonts, 12f, FontWeight.Normal, pal.TextMuted, 0f, tabular: true);
-        var l50 = CreateLine(engine, axis50, s_bodyFonts, 12f, FontWeight.Normal, pal.TextMuted, 0f, tabular: true);
-        var l100 = CreateLine(engine, axis100, s_bodyFonts, 12f, FontWeight.Normal, pal.TextMuted, 0f, tabular: true);
+        var l0 = CreateLine(engine, axis0, s_bodyFonts, false, 12f, FontWeight.Normal, pal.TextMuted, 0f, tabular: true, cache);
+        var l50 = CreateLine(engine, axis50, s_bodyFonts, false, 12f, FontWeight.Normal, pal.TextMuted, 0f, tabular: true, cache);
+        var l100 = CreateLine(engine, axis100, s_bodyFonts, false, 12f, FontWeight.Normal, pal.TextMuted, 0f, tabular: true, cache);
         l0.Paint(dc, new Point(ox, axisY), new Paint(pal.TextMuted));
         l50.Paint(dc, new Point(ox + ((w - l50.Width) * 0.5f), axisY), new Paint(pal.TextMuted));
         l100.Paint(dc, new Point(plot.Right - l100.Width, axisY), new Paint(pal.TextMuted));
@@ -546,7 +853,8 @@ internal static class ChargeSessionRenderer
         string timeName,
         string timeVal,
         string costName,
-        string costVal)
+        string costVal,
+        ChargeSessionRenderCache? cache = null)
     {
         if (bounds.Width <= 2f || bounds.Height <= 2f)
         {
@@ -561,9 +869,8 @@ internal static class ChargeSessionRenderer
         float midY = Snap(bounds.Y + (bounds.Height * 0.5f));
         dc.Save();
         dc.ClipRoundRect(new RoundRect(bounds, r));
-        var divStroke = new Stroke(1f);
-        dc.DrawLine(new Point(midX, bounds.Top + 1f), new Point(midX, bounds.Bottom - 1f), pal.BorderSubtle, divStroke);
-        dc.DrawLine(new Point(bounds.Left + 1f, midY), new Point(bounds.Right - 1f, midY), pal.BorderSubtle, divStroke);
+        dc.DrawLine(new Point(midX, bounds.Top + 1f), new Point(midX, bounds.Bottom - 1f), pal.BorderSubtle, s_stroke1);
+        dc.DrawLine(new Point(bounds.Left + 1f, midY), new Point(bounds.Right - 1f, midY), pal.BorderSubtle, s_stroke1);
 
         float halfW = bounds.Width * 0.5f;
         float halfH = bounds.Height * 0.5f;
@@ -574,14 +881,14 @@ internal static class ChargeSessionRenderer
             _ => (16f, 16f, ChargeSessionPalette.StatValueSizeWide, 30.8f),
         };
 
-        DrawStatCell(dc, new Rect(bounds.X, bounds.Y, halfW, halfH), engine, pal, padX, padY, valSize, valLineH, powerName, powerVal);
-        DrawStatCell(dc, new Rect(bounds.X + halfW, bounds.Y, halfW, halfH), engine, pal, padX, padY, valSize, valLineH, energyName, energyVal);
-        DrawStatCell(dc, new Rect(bounds.X, bounds.Y + halfH, halfW, halfH), engine, pal, padX, padY, valSize, valLineH, timeName, timeVal);
-        DrawStatCell(dc, new Rect(bounds.X + halfW, bounds.Y + halfH, halfW, halfH), engine, pal, padX, padY, valSize, valLineH, costName, costVal);
+        DrawStatCell(dc, new Rect(bounds.X, bounds.Y, halfW, halfH), engine, pal, padX, padY, valSize, valLineH, powerName, powerVal, cache);
+        DrawStatCell(dc, new Rect(bounds.X + halfW, bounds.Y, halfW, halfH), engine, pal, padX, padY, valSize, valLineH, energyName, energyVal, cache);
+        DrawStatCell(dc, new Rect(bounds.X, bounds.Y + halfH, halfW, halfH), engine, pal, padX, padY, valSize, valLineH, timeName, timeVal, cache);
+        DrawStatCell(dc, new Rect(bounds.X + halfW, bounds.Y + halfH, halfW, halfH), engine, pal, padX, padY, valSize, valLineH, costName, costVal, cache);
         dc.Restore();
 
         // Outer border
-        dc.StrokeRoundRect(outerRound, pal.Border, new Stroke(1f));
+        dc.StrokeRoundRect(outerRound, pal.Border, s_stroke1);
     }
 
     private static void DrawStatCell(
@@ -594,11 +901,12 @@ internal static class ChargeSessionRenderer
         float valSize,
         float valLineH,
         string name,
-        string val)
+        string val,
+        ChargeSessionRenderCache? cache)
     {
         float maxW = MathF.Max(16f, cell.Width - (padX * 2f));
-        var nameLayout = CreateParagraph(engine, name, s_bodyFonts, 12f, FontWeight.Normal, pal.TextMuted, maxW, tabular: false);
-        var valLayout = CreateParagraph(engine, val, s_bodyFonts, valSize, FontWeight.Medium, pal.Foreground, maxW, tabular: true);
+        var nameLayout = CreateParagraph(engine, name, s_bodyFonts, false, 12f, FontWeight.Normal, pal.TextMuted, maxW, tabular: false, cache);
+        var valLayout = CreateParagraph(engine, val, s_bodyFonts, false, valSize, FontWeight.Medium, pal.Foreground, maxW, tabular: true, cache);
 
         float nameH = MathF.Max(16.8f, nameLayout.Height);
         float valH = MathF.Max(valLineH, valLayout.Height);
@@ -613,11 +921,12 @@ internal static class ChargeSessionRenderer
         TextEngine engine,
         float availableWidth,
         bool fullWidth,
-        ChargeSessionLabels labels)
+        ChargeSessionLabels labels,
+        ChargeSessionRenderCache? cache = null)
     {
-        var lStop = CreateLine(engine, labels.Stop, s_bodyFonts, ChargeSessionPalette.BodySize, FontWeight.Medium, Color.White, 0f, tabular: false);
-        var lRes = CreateLine(engine, labels.Resume, s_bodyFonts, ChargeSessionPalette.BodySize, FontWeight.Medium, Color.White, 0f, tabular: false);
-        var lNew = CreateLine(engine, labels.NewSession, s_bodyFonts, ChargeSessionPalette.BodySize, FontWeight.Medium, Color.White, 0f, tabular: false);
+        var lStop = CreateLine(engine, labels.Stop, s_bodyFonts, false, ChargeSessionPalette.BodySize, FontWeight.Medium, Color.White, 0f, tabular: false, cache);
+        var lRes = CreateLine(engine, labels.Resume, s_bodyFonts, false, ChargeSessionPalette.BodySize, FontWeight.Medium, Color.White, 0f, tabular: false, cache);
+        var lNew = CreateLine(engine, labels.NewSession, s_bodyFonts, false, ChargeSessionPalette.BodySize, FontWeight.Medium, Color.White, 0f, tabular: false, cache);
 
         float maxText = MathF.Max(lStop.Width, MathF.Max(lRes.Width, lNew.Width));
         float intrinsic = MathF.Ceiling((ChargeSessionPalette.ButtonPadX * 2f)
@@ -643,7 +952,8 @@ internal static class ChargeSessionRenderer
         double stopOpacity,
         double resumeOpacity,
         double newSessionOpacity,
-        bool focused)
+        bool focused,
+        ChargeSessionRenderCache? cache = null)
     {
         if (bounds.Width <= 1f || bounds.Height <= 1f)
         {
@@ -668,7 +978,7 @@ internal static class ChargeSessionRenderer
         {
             var focusRect = bounds.Inflate(3f);
             float focusRadius = pal.RadiusControl + 4f;
-            dc.StrokeRoundRect(new RoundRect(focusRect, focusRadius), pal.FocusRing, new Stroke(2f));
+            dc.StrokeRoundRect(new RoundRect(focusRect, focusRadius), pal.FocusRing, s_stroke2);
         }
 
         // Outline -> Solid with hover color mixing in OKLab
@@ -680,11 +990,11 @@ internal static class ChargeSessionRenderer
 
         float r = MathF.Min(pal.RadiusControl, bounds.Height * 0.5f);
         dc.FillRoundRect(new RoundRect(bounds, r), bg);
-        dc.StrokeRoundRect(new RoundRect(bounds.Inflate(-0.5f), MathF.Max(0f, r - 0.5f)), border, new Stroke(1f));
+        dc.StrokeRoundRect(new RoundRect(bounds.Inflate(-0.5f), MathF.Max(0f, r - 0.5f)), border, s_stroke1);
 
-        DrawActionLayer(dc, bounds, engine, ChargeSessionPalette.IconSquare, labels.Stop, fg, stopOpacity);
-        DrawActionLayer(dc, bounds, engine, ChargeSessionPalette.IconZap, labels.Resume, fg, resumeOpacity);
-        DrawActionLayer(dc, bounds, engine, ChargeSessionPalette.IconRotateCcw, labels.NewSession, fg, newSessionOpacity);
+        DrawActionLayer(dc, bounds, engine, ChargeSessionPalette.IconSquare, labels.Stop, fg, stopOpacity, cache);
+        DrawActionLayer(dc, bounds, engine, ChargeSessionPalette.IconZap, labels.Resume, fg, resumeOpacity, cache);
+        DrawActionLayer(dc, bounds, engine, ChargeSessionPalette.IconRotateCcw, labels.NewSession, fg, newSessionOpacity, cache);
 
         dc.Restore();
     }
@@ -696,24 +1006,26 @@ internal static class ChargeSessionRenderer
         SvgDocument icon,
         string label,
         Color fg,
-        double opacity)
+        double opacity,
+        ChargeSessionRenderCache? cache)
     {
         if (opacity <= 0.002)
         {
             return;
         }
         Color c = Oklch.WithAlpha(fg, fg.A * Math.Clamp(opacity, 0.0, 1.0));
-        var layout = CreateLine(engine, label, s_bodyFonts, ChargeSessionPalette.BodySize, FontWeight.Medium, c, 0f, tabular: false);
+        var layout = CreateLine(engine, label, s_bodyFonts, false, ChargeSessionPalette.BodySize, FontWeight.Medium, c, 0f, tabular: false, cache);
         float contentW = ChargeSessionPalette.ButtonIconSlot + ChargeSessionPalette.ButtonGap + layout.Width;
         float startX = bounds.X + ((bounds.Width - contentW) * 0.5f);
         float cy = bounds.Center.Y;
 
         float iconSize = ChargeSessionPalette.ButtonIconSize;
         float iconOffset = (ChargeSessionPalette.ButtonIconSlot - iconSize) * 0.5f;
+        var svgOpts = cache is not null ? cache.GetSvgOptions(c) : new SvgRenderOptions { CurrentColor = c, ClipToViewport = false };
         icon.Draw(
             dc,
             new Rect(startX + iconOffset, cy - (iconSize * 0.5f), iconSize, iconSize),
-            new SvgRenderOptions { CurrentColor = c, ClipToViewport = false });
+            svgOpts);
 
         layout.Paint(
             dc,
@@ -725,12 +1037,18 @@ internal static class ChargeSessionRenderer
         TextEngine engine,
         string text,
         string[] families,
+        bool displayFonts,
         float size,
         FontWeight weight,
         Color color,
         float letterSpacing,
-        bool tabular)
+        bool tabular,
+        ChargeSessionRenderCache? cache)
     {
+        if (cache is not null)
+        {
+            return cache.GetOrCreateLine(engine, text, families, displayFonts, size, weight, letterSpacing, tabular);
+        }
         var style = new TextStyle
         {
             FontFamilies = families,
@@ -738,7 +1056,7 @@ internal static class ChargeSessionRenderer
             FontWeight = weight,
             Color = color,
             LetterSpacing = letterSpacing,
-            Features = tabular ? s_tnum : null,
+            Features = tabular ? TabularFeatures : null,
         };
         var para = new ParagraphStyle { TextStyle = style, MaxLines = 1 };
         return engine.CreateLayout(text ?? string.Empty, para, float.PositiveInfinity);
@@ -748,19 +1066,25 @@ internal static class ChargeSessionRenderer
         TextEngine engine,
         string text,
         string[] families,
+        bool displayFonts,
         float size,
         FontWeight weight,
         Color color,
         float maxWidth,
-        bool tabular)
+        bool tabular,
+        ChargeSessionRenderCache? cache)
     {
+        if (cache is not null)
+        {
+            return cache.GetOrCreateParagraph(engine, text, families, displayFonts, size, weight, maxWidth, tabular);
+        }
         var style = new TextStyle
         {
             FontFamilies = families,
             FontSize = size,
             FontWeight = weight,
             Color = color,
-            Features = tabular ? s_tnum : null,
+            Features = tabular ? TabularFeatures : null,
         };
         var para = new ParagraphStyle { TextStyle = style };
         return engine.CreateLayout(text ?? string.Empty, para, maxWidth);

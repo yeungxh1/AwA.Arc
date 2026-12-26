@@ -54,37 +54,84 @@ public sealed partial class MeetingSummary : Component
         public required Ref<Element> SurfaceRef { get; init; }
     }
 
-    // ---- Refs for zero-DOM-rebuild imperative updates ----
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _loadingPanelRef = new();
-    private readonly Ref<Element> _loadingSurfaceRef = new();
-    private readonly Ref<Element> _notesPanelRef = new();
-    private readonly Ref<Element> _summarySectionRef = new();
-    private readonly Ref<Element> _decisionsSectionRef = new();
-    private readonly Ref<Element> _actionsSectionRef = new();
-    private readonly Ref<Element> _errorPanelRef = new();
-    private readonly Ref<Element> _errorMessageRef = new();
-    private readonly Ref<Element> _emptyPanelRef = new();
-    private readonly Ref<Element> _counterSurfaceRef = new();
-    private readonly Ref<Element> _copyBtnRef = new();
-    private readonly Ref<Element> _copySurfaceRef = new();
-    private readonly Ref<Element> _regenBtnRef = new();
-    private readonly Ref<Element> _announcerRef = new();
+    private sealed class Runtime
+    {
+        public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> LoadingPanelRef = new();
+        public readonly Ref<Element> LoadingSurfaceRef = new();
+        public readonly Ref<Element> NotesPanelRef = new();
+        public readonly Ref<Element> SummarySectionRef = new();
+        public readonly Ref<Element> DecisionsSectionRef = new();
+        public readonly Ref<Element> ActionsSectionRef = new();
+        public readonly Ref<Element> ErrorPanelRef = new();
+        public readonly Ref<Element> ErrorMessageRef = new();
+        public readonly Ref<Element> EmptyPanelRef = new();
+        public readonly Ref<Element> CounterSurfaceRef = new();
+        public readonly Ref<Element> CopyBtnRef = new();
+        public readonly Ref<Element> CopySurfaceRef = new();
+        public readonly Ref<Element> RegenBtnRef = new();
+        public readonly Ref<Element> AnnouncerRef = new();
+
+        public readonly MeetingSummaryIconCache IconCache = new();
+        public readonly MeetingSummaryLoadingEngine LoadingEngine = new();
+        public readonly MeetingSummaryCounterEngine CounterEngine = new();
+        public readonly MeetingSummaryCopyEngine CopyEngine = new();
+        public readonly MeetingSummaryStream Stream = new();
+
+        public readonly List<LineRowController> Rows = [];
+        public readonly List<LineRowController> ActionRows = [];
+        public readonly HashSet<string> DoneIds = new(StringComparer.Ordinal);
+        public readonly HashSet<string> SeededIds = new(StringComparer.Ordinal);
+        public readonly Dictionary<(string ItemId, string TargetId), (MeetingSummarySendState State, MeetingSummarySendResult? Result)> SendStates = new();
+        public readonly List<IDisposable> SendTimers = [];
+        public readonly List<string> AnnouncementHistory = [];
+        public readonly State<int> StructuralRevision = new(0);
+        public CancellationTokenSource Lifetime = new();
+
+        public readonly Action StepFrameAction;
+        public readonly Action<ArcThemeState> OnThemeChanged;
+
+        public Runtime(MeetingSummary owner)
+        {
+            StepFrameAction = owner.StepFrame;
+            OnThemeChanged = owner.OnThemeChanged;
+        }
+    }
+
+    private Runtime? _rt;
+    private Runtime Rt => _rt ??= new Runtime(this);
+
+    // ---- Refs (lazily allocated so discarded parent-rebuild carriers allocate zero engines/caches/refs) ----
+    private Ref<Element> _rootRef => Rt.RootRef;
+    private Ref<Element> _loadingPanelRef => Rt.LoadingPanelRef;
+    private Ref<Element> _loadingSurfaceRef => Rt.LoadingSurfaceRef;
+    private Ref<Element> _notesPanelRef => Rt.NotesPanelRef;
+    private Ref<Element> _summarySectionRef => Rt.SummarySectionRef;
+    private Ref<Element> _decisionsSectionRef => Rt.DecisionsSectionRef;
+    private Ref<Element> _actionsSectionRef => Rt.ActionsSectionRef;
+    private Ref<Element> _errorPanelRef => Rt.ErrorPanelRef;
+    private Ref<Element> _errorMessageRef => Rt.ErrorMessageRef;
+    private Ref<Element> _emptyPanelRef => Rt.EmptyPanelRef;
+    private Ref<Element> _counterSurfaceRef => Rt.CounterSurfaceRef;
+    private Ref<Element> _copyBtnRef => Rt.CopyBtnRef;
+    private Ref<Element> _copySurfaceRef => Rt.CopySurfaceRef;
+    private Ref<Element> _regenBtnRef => Rt.RegenBtnRef;
+    private Ref<Element> _announcerRef => Rt.AnnouncerRef;
 
     // ---- Retained engines & caches ----
-    private readonly MeetingSummaryIconCache _iconCache = new();
-    private readonly MeetingSummaryLoadingEngine _loadingEngine = new();
-    private readonly MeetingSummaryCounterEngine _counterEngine = new();
-    private readonly MeetingSummaryCopyEngine _copyEngine = new();
-    private readonly MeetingSummaryStream _stream = new();
+    private MeetingSummaryIconCache _iconCache => Rt.IconCache;
+    private MeetingSummaryLoadingEngine _loadingEngine => Rt.LoadingEngine;
+    private MeetingSummaryCounterEngine _counterEngine => Rt.CounterEngine;
+    private MeetingSummaryCopyEngine _copyEngine => Rt.CopyEngine;
+    private MeetingSummaryStream _stream => Rt.Stream;
 
-    private readonly List<LineRowController> _rows = [];
-    private readonly List<LineRowController> _actionRows = [];
-    private readonly HashSet<string> _doneIds = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _seededIds = new(StringComparer.Ordinal);
-    private readonly Dictionary<(string ItemId, string TargetId), (MeetingSummarySendState State, MeetingSummarySendResult? Result)> _sendStates = new();
-    private readonly List<IDisposable> _sendTimers = [];
-    private readonly List<string> _announcementHistory = [];
+    private List<LineRowController> _rows => Rt.Rows;
+    private List<LineRowController> _actionRows => Rt.ActionRows;
+    private HashSet<string> _doneIds => Rt.DoneIds;
+    private HashSet<string> _seededIds => Rt.SeededIds;
+    private Dictionary<(string ItemId, string TargetId), (MeetingSummarySendState State, MeetingSummarySendResult? Result)> _sendStates => Rt.SendStates;
+    private List<IDisposable> _sendTimers => Rt.SendTimers;
+    private List<string> _announcementHistory => Rt.AnnouncementHistory;
 
     // ---- Backing fields with explicit-set tracking ----
     private MeetingSummaryData? _meeting;
@@ -94,7 +141,7 @@ public sealed partial class MeetingSummary : Component
     private MeetingSummarySimulation? _cachedDefaultSim;
     private MeetingSummaryData? _snapshot;
     // ---- Runtime state (no per-frame State<T>!) ----
-    private readonly State<int> _structuralRevision = new(0);
+    private State<int> _structuralRevision => Rt.StructuralRevision;
     private MeetingSummaryStatus _ownStatus = MeetingSummaryStatus.Ready;
     private string? _ownError;
     private string? _expandedQuoteId;
@@ -112,21 +159,23 @@ public sealed partial class MeetingSummary : Component
     private bool _lastShownEmpty;
 
     // Unified UIClock loop + one-shot timers
-    private readonly Action _stepFrameAction;
-    private readonly Action<ArcThemeState> _onThemeChanged;
+    private Action _stepFrameAction => Rt.StepFrameAction;
+    private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
     private IDisposable? _animLoop;
     private IDisposable? _passTimer;
     private IDisposable? _streamTimer;
     private IDisposable? _sampleTimer;
-    private CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource _lifetime
+    {
+        get => Rt.Lifetime;
+        set => Rt.Lifetime = value;
+    }
     private TimeSpan _lastFrameTime;
     private bool _hasLastFrameTime;
     private bool _themeSubscribed;
 
     public MeetingSummary()
     {
-        _stepFrameAction = StepFrame;
-        _onThemeChanged = OnThemeChanged;
     }
 
     // ---- Public API (100% backward compatible + 1:1 TKCode.Arc parity) ----

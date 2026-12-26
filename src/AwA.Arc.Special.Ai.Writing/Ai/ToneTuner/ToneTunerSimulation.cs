@@ -113,6 +113,44 @@ public sealed partial class ToneTunerSimulation
         return string.Join("\n\n", paragraphs.Where(static p => p.Length > 0));
     }
 
+    private static readonly ToneTunerVersion[] s_defaultVersions =
+    [
+        new(
+            new ToneSettings(0, 1, ToneVoice.Friendly),
+            "Hey Alex,\n\n" +
+            "Quick heads-up! We're shifting the v2.4 launch to Thursday afternoon so QA can wrap up the offline sync checks. All API endpoints remain backwards compatible.\n\n" +
+            "Cheers,\nMaya"),
+        new(
+            new ToneSettings(1, 0, ToneVoice.Confident),
+            "Hi Alex,\n\n" +
+            "We've moved the v2.4 launch to Thursday afternoon while QA completes offline sync verification. All API endpoints remain backwards compatible.\n\n" +
+            "Best,\nMaya"),
+        new(
+            new ToneSettings(1, 2, ToneVoice.Empathetic),
+            "Hi Alex,\n\n" +
+            "Thanks for your patience with the schedule shift. We are moving the v2.4 launch to Thursday afternoon so QA can finish verifying the offline sync migration without rushing. All API endpoints remain backwards compatible, and I will share a green-light note as soon as the final check passes.\n\n" +
+            "Best,\nMaya"),
+    ];
+
+    private static readonly ToneTunerVersion[] s_supportVersions =
+    [
+        new(
+            new ToneSettings(0, 1, ToneVoice.Friendly),
+            "Hey Jordan,\n\n" +
+            "Thanks for flagging this! We caught the duplicate $148.00 charge on invoice #4821 and sent a full refund right away. You'll see it back on your statement in 3 to 5 business days.\n\n" +
+            "Cheers,\nSupport Team"),
+        new(
+            new ToneSettings(1, 0, ToneVoice.Confident),
+            "Hi Jordan,\n\n" +
+            "The duplicate $148.00 charge on invoice #4821 has been refunded in full. Funds settle within 3 to 5 business days.\n\n" +
+            "Best,\nSupport Team"),
+        new(
+            new ToneSettings(1, 2, ToneVoice.Empathetic),
+            "Hi Jordan,\n\n" +
+            "I'm really sorry for the frustration of seeing a duplicate charge. We located the $148.00 charge on invoice #4821 and processed a full refund immediately. It will appear on your statement within 3 to 5 business days, and I'm happy to send a receipt confirmation if you need one for accounting.\n\n" +
+            "Warmly,\nSupport Team"),
+    ];
+
     /// <summary>Creates a rich default customer-reply simulation with crafted preset versions and realistic latency.</summary>
     public static ToneTunerSimulation CreateDefault() => new()
     {
@@ -124,24 +162,7 @@ public sealed partial class ToneTunerSimulation
             "Hi Alex,\n\n" +
             "We are moving the v2.4 launch to Thursday afternoon so QA can finish verifying the offline sync migration. All API endpoints remain backwards compatible.\n\n" +
             "Best,\nMaya",
-        Versions =
-        [
-            new(
-                new ToneSettings(0, 1, ToneVoice.Friendly),
-                "Hey Alex,\n\n" +
-                "Quick heads-up! We're shifting the v2.4 launch to Thursday afternoon so QA can wrap up the offline sync checks. All API endpoints remain backwards compatible.\n\n" +
-                "Cheers,\nMaya"),
-            new(
-                new ToneSettings(1, 0, ToneVoice.Confident),
-                "Hi Alex,\n\n" +
-                "We've moved the v2.4 launch to Thursday afternoon while QA completes offline sync verification. All API endpoints remain backwards compatible.\n\n" +
-                "Best,\nMaya"),
-            new(
-                new ToneSettings(1, 2, ToneVoice.Empathetic),
-                "Hi Alex,\n\n" +
-                "Thanks for your patience with the schedule shift. We are moving the v2.4 launch to Thursday afternoon so QA can finish verifying the offline sync migration without rushing. All API endpoints remain backwards compatible, and I will share a green-light note as soon as the final check passes.\n\n" +
-                "Best,\nMaya"),
-        ],
+        Versions = s_defaultVersions,
     };
 
     /// <summary>Creates a billing/support apology simulation demonstrating multi-paragraph crossfades.</summary>
@@ -155,25 +176,41 @@ public sealed partial class ToneTunerSimulation
             "Hi Jordan,\n\n" +
             "We saw the duplicate charge of $148.00 on invoice #4821 and have already issued a full refund. It will appear on your statement within 3 to 5 business days.\n\n" +
             "Best,\nSupport Team",
-        Versions =
-        [
-            new(
-                new ToneSettings(0, 1, ToneVoice.Friendly),
-                "Hey Jordan,\n\n" +
-                "Thanks for flagging this! We caught the duplicate $148.00 charge on invoice #4821 and sent a full refund right away. You'll see it back on your statement in 3 to 5 business days.\n\n" +
-                "Cheers,\nSupport Team"),
-            new(
-                new ToneSettings(1, 0, ToneVoice.Confident),
-                "Hi Jordan,\n\n" +
-                "The duplicate $148.00 charge on invoice #4821 has been refunded in full. Funds settle within 3 to 5 business days.\n\n" +
-                "Best,\nSupport Team"),
-            new(
-                new ToneSettings(1, 2, ToneVoice.Empathetic),
-                "Hi Jordan,\n\n" +
-                "I'm really sorry for the frustration of seeing a duplicate charge. We located the $148.00 charge on invoice #4821 and processed a full refund immediately. It will appear on your statement within 3 to 5 business days, and I'm happy to send a receipt confirmation if you need one for accounting.\n\n" +
-                "Warmly,\nSupport Team"),
-        ],
+        Versions = s_supportVersions,
     };
+
+    public override bool Equals(object? obj)
+    {
+        if (ReferenceEquals(this, obj)) return true;
+        if (obj is not ToneTunerSimulation other) return false;
+        if (!string.Equals(Text, other.Text, StringComparison.Ordinal)
+            || !string.Equals(RecipientName, other.RecipientName, StringComparison.Ordinal)
+            || !string.Equals(RecipientSubject, other.RecipientSubject, StringComparison.Ordinal)
+            || !string.Equals(Model, other.Model, StringComparison.Ordinal)
+            || Latency != other.Latency)
+        {
+            return false;
+        }
+        if (ReferenceEquals(Versions, other.Versions)) return true;
+        if (Versions is null || other.Versions is null || Versions.Count != other.Versions.Count) return false;
+        for (int i = 0; i < Versions.Count; i++)
+        {
+            if (!Equals(Versions[i], other.Versions[i])) return false;
+        }
+        return true;
+    }
+
+    public override int GetHashCode()
+    {
+        var h = new HashCode();
+        h.Add(Text, StringComparer.Ordinal);
+        h.Add(RecipientName, StringComparer.Ordinal);
+        h.Add(RecipientSubject, StringComparer.Ordinal);
+        h.Add(Model, StringComparer.Ordinal);
+        h.Add(Latency);
+        h.Add(Versions?.Count ?? 0);
+        return h.ToHashCode();
+    }
 
     private static bool IsGreeting(string paragraph) =>
         !paragraph.Contains('\n') && paragraph.Length <= 40 && (paragraph.EndsWith(',') || paragraph.EndsWith('!'));

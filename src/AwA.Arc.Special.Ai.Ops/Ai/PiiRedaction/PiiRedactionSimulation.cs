@@ -90,4 +90,22 @@ public sealed class PiiRedactionSimulation
         var redaction = PiiRedactor.Redact(Message, PiiRedactor.Detect(Message, Names ?? []));
         return PiiRedactor.Restore(reply, redaction.Entities);
     }
+
+    internal static bool ContentEquals(PiiRedactionSimulation? a, PiiRedactionSimulation? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        if (!string.Equals(a.Message, b.Message, StringComparison.Ordinal)) return false;
+        if (!string.Equals(a.ModelName, b.ModelName, StringComparison.Ordinal)) return false;
+        if (!string.Equals(a.Reply, b.Reply, StringComparison.Ordinal)) return false;
+        var na = a.Names;
+        var nb = b.Names;
+        if (ReferenceEquals(na, nb)) return true;
+        if (na is null || nb is null || na.Count != nb.Count) return false;
+        for (int i = 0; i < na.Count; i++)
+        {
+            if (!string.Equals(na[i], nb[i], StringComparison.Ordinal)) return false;
+        }
+        return true;
+    }
 }

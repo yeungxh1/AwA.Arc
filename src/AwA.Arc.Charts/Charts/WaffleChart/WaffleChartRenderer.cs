@@ -24,6 +24,9 @@ internal sealed class WaffleChartRenderer
     private static readonly Stroke s_focusStroke = new(2.0f, StrokeCap.Butt, StrokeJoin.Round);
     private static readonly Stroke s_tipBorderStroke = new(1.0f, StrokeCap.Butt, StrokeJoin.Round);
     private static readonly Stroke s_swatchFrameStroke = new(1.0f, StrokeCap.Butt, StrokeJoin.Round);
+    private static readonly Stroke s_framedCellStroke = new(0.75f, StrokeCap.Butt, StrokeJoin.Round);
+    private float _cachedFramedStrokeWidth = 0.75f;
+    private Stroke _cachedFramedStroke = s_framedCellStroke;
 
     // Floating tooltip shadows calibrated for Light & Dark modes
     private static readonly BoxShadow s_tipShadowLight1 = new(0f, 10f, 24f, -4f, Color.FromRgba(0, 0, 0, 28));
@@ -201,7 +204,21 @@ internal sealed class WaffleChartRenderer
                             var ringRect = new Rect(scaled.X + inset, scaled.Y + inset, ringW, ringH);
                             float ringRadius = MathF.Max(0f, (float)(ringW * pose.Round));
                             Color ringColor = WaffleChartMath.WithAlpha(surface, pose.Frame);
-                            var ringStroke = new Stroke((float)(0.75 * totalScale), StrokeCap.Butt, StrokeJoin.Round);
+                            float strokeWidth = (float)(0.75 * totalScale);
+                            Stroke ringStroke;
+                            if (MathF.Abs(strokeWidth - 0.75f) <= 0.001f)
+                            {
+                                ringStroke = s_framedCellStroke;
+                            }
+                            else if (MathF.Abs(strokeWidth - _cachedFramedStrokeWidth) <= 0.001f)
+                            {
+                                ringStroke = _cachedFramedStroke;
+                            }
+                            else
+                            {
+                                _cachedFramedStrokeWidth = strokeWidth;
+                                _cachedFramedStroke = ringStroke = new Stroke(strokeWidth, StrokeCap.Butt, StrokeJoin.Round);
+                            }
                             dc.StrokeRoundRect(new RoundRect(ringRect, ringRadius), ringColor, ringStroke);
                         }
                     }
@@ -332,7 +349,20 @@ internal sealed class WaffleChartRenderer
                     DrawSwatch(dc, tokens, swatchRect, cat.Color, cat.Shape);
 
                     // Rolling share percentage (per-row cache so rolling spring values never bloat shared dictionary)
-                    string shareText = WaffleChartMath.ShareText(cat.LegendShare.Value, engine.Decimals);
+                    double shareVal = cat.LegendShare.Value;
+                    string shareText;
+                    if (!double.IsNaN(cat.CachedShareValue)
+                        && cat.CachedShareDecimals == engine.Decimals
+                        && Math.Abs(shareVal - cat.CachedShareValue) < 1e-6)
+                    {
+                        shareText = cat.CachedShareText;
+                    }
+                    else
+                    {
+                        shareText = WaffleChartMath.ShareText(shareVal, engine.Decimals);
+                        cat.CachedShareValue = shareVal;
+                        cat.CachedShareDecimals = engine.Decimals;
+                    }
                     TextLayout? shareLayout = null;
                     double valueWidth = valueSize * 3.2;
 

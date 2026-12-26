@@ -344,6 +344,56 @@ public sealed class ContextWindowLabels
     public Func<string, string, string> Trimmed { get; init; } = static (label, tokens) => $"Trimmed “{label}” (−{tokens})";
     public Func<string, string> Cleared { get; init; } = static tokens => $"Cleared {tokens} of conversation context";
     public string NothingToClear { get; init; } = "Nothing to clear";
+
+    internal static bool ContentEquals(ContextWindowLabels? a, ContextWindowLabels? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return string.Equals(a.Region, b.Region, StringComparison.Ordinal)
+            && Equals(a.OfTokens, b.OfTokens)
+            && string.Equals(a.Used, b.Used, StringComparison.Ordinal)
+            && Equals(a.FreeTokens, b.FreeTokens)
+            && Equals(a.CellSize, b.CellSize)
+            && Equals(a.CompactsAt, b.CompactsAt)
+            && string.Equals(a.SystemPrompt, b.SystemPrompt, StringComparison.Ordinal)
+            && string.Equals(a.Tools, b.Tools, StringComparison.Ordinal)
+            && string.Equals(a.Files, b.Files, StringComparison.Ordinal)
+            && string.Equals(a.Summary, b.Summary, StringComparison.Ordinal)
+            && string.Equals(a.Messages, b.Messages, StringComparison.Ordinal)
+            && string.Equals(a.Free, b.Free, StringComparison.Ordinal)
+            && string.Equals(a.Reserve, b.Reserve, StringComparison.Ordinal)
+            && string.Equals(a.NoSummary, b.NoSummary, StringComparison.Ordinal)
+            && string.Equals(a.SummaryItem, b.SummaryItem, StringComparison.Ordinal)
+            && string.Equals(a.Legend, b.Legend, StringComparison.Ordinal)
+            && Equals(a.LegendRow, b.LegendRow)
+            && string.Equals(a.Send, b.Send, StringComparison.Ordinal)
+            && string.Equals(a.Attach, b.Attach, StringComparison.Ordinal)
+            && string.Equals(a.Compact, b.Compact, StringComparison.Ordinal)
+            && string.Equals(a.Trim, b.Trim, StringComparison.Ordinal)
+            && string.Equals(a.Clear, b.Clear, StringComparison.Ordinal)
+            && Equals(a.ModelPill, b.ModelPill)
+            && Equals(a.ModelOption, b.ModelOption)
+            && string.Equals(a.ModelMenu, b.ModelMenu, StringComparison.Ordinal)
+            && Equals(a.GridPart, b.GridPart)
+            && Equals(a.GridDescription, b.GridDescription)
+            && Equals(a.Idle, b.Idle)
+            && Equals(a.Sent, b.Sent)
+            && Equals(a.Attached, b.Attached)
+            && Equals(a.Added, b.Added)
+            && Equals(a.NearThreshold, b.NearThreshold)
+            && Equals(a.PastThreshold, b.PastThreshold)
+            && Equals(a.Folding, b.Folding)
+            && Equals(a.FoldingPastThreshold, b.FoldingPastThreshold)
+            && Equals(a.FoldingForModel, b.FoldingForModel)
+            && Equals(a.Folded, b.Folded)
+            && Equals(a.StillOver, b.StillOver)
+            && string.Equals(a.NothingToFold, b.NothingToFold, StringComparison.Ordinal)
+            && Equals(a.Switched, b.Switched)
+            && Equals(a.OverModel, b.OverModel)
+            && Equals(a.Trimmed, b.Trimmed)
+            && Equals(a.Cleared, b.Cleared)
+            && string.Equals(a.NothingToClear, b.NothingToClear, StringComparison.Ordinal);
+    }
 }
 
 /// <summary>Built-in deterministic sample models, items, turns, and files matching official TKCode.Arc.</summary>

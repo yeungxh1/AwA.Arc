@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Platform;
@@ -23,10 +24,10 @@ public sealed partial class AiSpark : Component
     private static readonly TimeSpan s_frameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly Stroke s_borderStroke = new(1f);
 
-    private readonly Ref<Element> _rootRef = new();
-    private readonly Ref<Element> _surfaceRef = new();
-    private readonly AiSparkMark _mark = new();
-    private readonly AiSparkLabelEngine _labelEngine = new();
+    private Ref<Element>? _rootRef;
+    private Ref<Element>? _surfaceRef;
+    private AiSparkMark? _mark;
+    private AiSparkLabelEngine? _labelEngine;
 
     private IDisposable? _timer;
     private TimeSpan _lastClock;
@@ -36,7 +37,7 @@ public sealed partial class AiSpark : Component
     private int _paintVersion;
     private int _layoutVersion;
     private int _buildCount;
-    private ArcDesignTokens _tokens = ArcDesignTokens.Compute(ArcThemeState.Default);
+    private ArcDesignTokens? _tokens;
     private ArcMotionLevel _effectiveMotionLevel = ArcMotionLevel.Full;
 
     private Func<DrawingSurfaceMeasureContext, Size>? _measureDelegate;
@@ -45,7 +46,67 @@ public sealed partial class AiSpark : Component
 
     public AiSpark()
     {
-        _mark.EffectiveStatusChanged += OnMarkStatusChanged;
+    }
+
+    private AiSparkMark EnsureMark()
+    {
+        if (_mark is null)
+        {
+            _mark = new AiSparkMark();
+            _mark.EffectiveStatusChanged += OnMarkStatusChanged;
+        }
+        return _mark;
+    }
+
+    private AiSparkLabelEngine EnsureLabelEngine() => _labelEngine ??= new AiSparkLabelEngine();
+
+    private ArcDesignTokens EffectiveTokens => _tokens ??= ArcThemeManager.PeekTokens();
+
+    protected override bool PropsEqual(Component other) => other is AiSpark o
+        && Status == o.Status
+        && EqualityComparer<float>.Default.Equals(Size, o.Size)
+        && Tone == o.Tone
+        && MarkColor == o.MarkColor
+        && InheritColor == o.InheritColor
+        && Variant == o.Variant
+        && string.Equals(Label, o.Label, StringComparison.Ordinal)
+        && ReferenceEquals(_labelsOverride, o._labelsOverride)
+        && EqualityComparer<double>.Default.Equals(Speed, o.Speed)
+        && Twinkle == o.Twinkle
+        && IsPaused == o.IsPaused
+        && Luminescence == o.Luminescence
+        && Announce == o.Announce
+        && string.Equals(AccessibleName, o.AccessibleName, StringComparison.Ordinal)
+        && MotionLevelOverride == o.MotionLevelOverride
+        && OnStatusChanged == o.OnStatusChanged
+        && OnClick == o.OnClick
+        && OnReady == o.OnReady
+        && string.Equals(Class, o.Class, StringComparison.Ordinal)
+        && EqualityComparer<AttributeDictionary?>.Default.Equals(Rest, o.Rest);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AiSpark)other;
+        Status = o.Status;
+        Size = o.Size;
+        Tone = o.Tone;
+        MarkColor = o.MarkColor;
+        InheritColor = o.InheritColor;
+        Variant = o.Variant;
+        Label = o.Label;
+        _labelsOverride = o._labelsOverride;
+        Speed = o.Speed;
+        Twinkle = o.Twinkle;
+        IsPaused = o.IsPaused;
+        Luminescence = o.Luminescence;
+        Announce = o.Announce;
+        AccessibleName = o.AccessibleName;
+        MotionLevelOverride = o.MotionLevelOverride;
+        OnStatusChanged = o.OnStatusChanged;
+        OnClick = o.OnClick;
+        OnReady = o.OnReady;
+        Class = o.Class;
+        Rest = o.Rest;
     }
 
     /// <summary>What the AI is doing. Leave <see langword="null"/> for self-play (idle → thinking → writing → done).</summary>
@@ -118,10 +179,10 @@ public sealed partial class AiSpark : Component
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     /// <summary>The status currently displayed: <see cref="Status"/> or the active self-play step.</summary>
-    public AiSparkStatus EffectiveStatus => _mark.EffectiveStatus;
+    public AiSparkStatus EffectiveStatus => _mark is not null ? _mark.EffectiveStatus : (Status ?? AiSparkStatus.Idle);
 
     /// <summary>The underlying vector mark engine (pose, spring blend, spin glide, colors, particles).</summary>
-    public AiSparkMark Mark => _mark;
+    public AiSparkMark Mark => EnsureMark();
 
     /// <summary>Resolved mark (or avatar tile) size in px for the active <see cref="Variant"/> and <see cref="Size"/>.</summary>
     public float ResolvedSize => float.IsNaN(Size) || Size <= 0f
@@ -162,10 +223,10 @@ public sealed partial class AiSpark : Component
     public int BuildCount => _buildCount;
 
     /// <summary>Whether the label is currently in its busy shimmer state.</summary>
-    public bool IsLabelShimmering => HasLabel && _labelEngine.IsShimmering;
+    public bool IsLabelShimmering => HasLabel && (_labelEngine?.IsShimmering ?? false);
 
     /// <summary>Whether the label is currently crossfading between two status strings.</summary>
-    public bool IsLabelCrossfading => HasLabel && _labelEngine.IsCrossfading;
+    public bool IsLabelCrossfading => HasLabel && (_labelEngine?.IsCrossfading ?? false);
 
     private bool HasLabel => Variant is AiSparkVariant.Pill or AiSparkVariant.Button or AiSparkVariant.Inline;
     private bool IsBusy => EffectiveStatus is AiSparkStatus.Thinking or AiSparkStatus.Writing;
@@ -173,13 +234,13 @@ public sealed partial class AiSpark : Component
     /// <summary>Advances the spark simulation deterministically by <paramref name="seconds"/> without rebuilding the DOM.</summary>
     public bool Advance(double seconds)
     {
-        bool markNeeds = _mark.Advance(seconds);
+        bool markNeeds = EnsureMark().Advance(seconds);
         bool labelNeeds = false;
         bool layoutChanged = false;
-        if (HasLabel)
+        if (HasLabel && _labelEngine is { } le)
         {
-            layoutChanged = _labelEngine.Advance(seconds);
-            labelNeeds = _labelEngine.NeedsFrames();
+            layoutChanged = le.Advance(seconds);
+            labelNeeds = le.NeedsFrames();
         }
         if (layoutChanged)
         {
@@ -196,7 +257,7 @@ public sealed partial class AiSpark : Component
     {
         _tokens = ArcThemeManager.PeekTokens();
         _effectiveMotionLevel = ResolveMotionLevel();
-        _mark.SetMounted(true, _effectiveMotionLevel);
+        EnsureMark().SetMounted(true, _effectiveMotionLevel);
         SyncEngines(_tokens, _effectiveMotionLevel);
         SyncLiveAttributes();
         UpdateLoop();
@@ -207,7 +268,7 @@ public sealed partial class AiSpark : Component
     protected override void OnUnmount()
     {
         StopLoop();
-        _mark.SetMounted(false, ArcMotionLevel.Off);
+        _mark?.SetMounted(false, ArcMotionLevel.Off);
     }
 
     protected override Node Build()
@@ -234,6 +295,8 @@ public sealed partial class AiSpark : Component
 
         _measureDelegate ??= MeasureSurface;
         _paintDelegate ??= PaintSurface;
+        _rootRef ??= new Ref<Element>();
+        _surfaceRef ??= new Ref<Element>();
 
         var surface = new DrawingSurface(_paintDelegate)
         {
@@ -261,14 +324,14 @@ public sealed partial class AiSpark : Component
             root.OnPointerEnter = _ =>
             {
                 _hovered = true;
-                _mark.HoverBoost = 1.0;
+                EnsureMark().HoverBoost = 1.0;
                 InvalidateSurfacePaint();
             };
             root.OnPointerLeave = _ =>
             {
                 _hovered = false;
                 _pressed = false;
-                _mark.HoverBoost = 0.0;
+                EnsureMark().HoverBoost = 0.0;
                 InvalidateSurfacePaint();
             };
             root.OnPointerDown = _ =>
@@ -332,7 +395,7 @@ public sealed partial class AiSpark : Component
     private bool SyncEngines(ArcDesignTokens tokens, ArcMotionLevel motionLevel)
     {
         float side = ResolvedSize;
-        _mark.Configure(
+        EnsureMark().Configure(
             requestedStatus: Status,
             tone: Tone,
             overrideColor: MarkColor,
@@ -348,7 +411,7 @@ public sealed partial class AiSpark : Component
 
         if (HasLabel)
         {
-            return _labelEngine.Configure(LabelText, IsBusy, motionLevel, IsMounted);
+            return EnsureLabelEngine().Configure(LabelText, IsBusy, motionLevel, IsMounted);
         }
         return false;
     }
@@ -357,7 +420,7 @@ public sealed partial class AiSpark : Component
     {
         if (HasLabel)
         {
-            bool changed = _labelEngine.Configure(LabelText, IsBusy, _effectiveMotionLevel, IsMounted);
+            bool changed = EnsureLabelEngine().Configure(LabelText, IsBusy, _effectiveMotionLevel, IsMounted);
             if (changed)
             {
                 InvalidateSurfaceLayout();
@@ -372,7 +435,7 @@ public sealed partial class AiSpark : Component
     {
         if (Status is null)
         {
-            _mark.CycleSampleStatus();
+            EnsureMark().CycleSampleStatus();
             UpdateLoop();
             InvalidateSurfacePaint();
         }
@@ -381,7 +444,7 @@ public sealed partial class AiSpark : Component
 
     private void SyncLiveAttributes()
     {
-        if (_rootRef.Current is not { } el)
+        if (_rootRef?.Current is not { } el)
         {
             return;
         }
@@ -393,7 +456,8 @@ public sealed partial class AiSpark : Component
     private Size MeasureSurface(DrawingSurfaceMeasureContext ctx)
     {
         float markSize = ResolvedSize;
-        AiSparkTokens st = AiSparkTokens.For(_tokens.IsDark);
+        var tokens = EffectiveTokens;
+        AiSparkTokens st = AiSparkTokens.For(tokens.IsDark);
 
         if (!HasLabel)
         {
@@ -401,7 +465,7 @@ public sealed partial class AiSpark : Component
         }
 
         float fontSize = ResolveLabelFontSize();
-        float labelW = _labelEngine.MeasureWidth(ctx.TextEngine, fontSize);
+        float labelW = EnsureLabelEngine().MeasureWidth(ctx.TextEngine, fontSize);
 
         return Variant switch
         {
@@ -427,23 +491,26 @@ public sealed partial class AiSpark : Component
             return;
         }
 
+        var tokens = EffectiveTokens;
+        var mark = EnsureMark();
+
         // Support Tone == Inherit from computed CSS color when InheritColor isn't explicitly set.
         if (Tone == AiSparkTone.Inherit && !InheritColor.HasValue && !MarkColor.HasValue)
         {
             Color styleColor = ctx.Style.Color.Value;
-            if (styleColor.A > 0f && !styleColor.Equals(_mark.RayColor) && _mark.ErrorMix <= 0.001)
+            if (styleColor.A > 0f && !styleColor.Equals(mark.RayColor) && mark.ErrorMix <= 0.001)
             {
-                _mark.ApplyTheme(_tokens, styleColor);
+                mark.ApplyTheme(tokens, styleColor);
             }
         }
 
         float markSize = ResolvedSize;
-        AiSparkTokens st = AiSparkTokens.For(_tokens.IsDark);
+        AiSparkTokens st = AiSparkTokens.For(tokens.IsDark);
 
         if (!HasLabel)
         {
-            _mark.UpdateRenderedSide(MathF.Min(box.Width, box.Height));
-            _mark.Paint(dc, box);
+            mark.UpdateRenderedSide(MathF.Min(box.Width, box.Height));
+            mark.Paint(dc, box);
             return;
         }
 
@@ -458,9 +525,9 @@ public sealed partial class AiSpark : Component
             gap = st.PillGap;
             float radius = MathF.Min(st.PillCornerRadius, box.Height * 0.5f);
             var rr = new RoundRect(box, radius);
-            dc.FillRoundRect(in rr, _tokens.Surface);
+            dc.FillRoundRect(in rr, tokens.Surface);
             var strokeRect = new RoundRect(box.Inflate(-0.5f), MathF.Max(0f, radius - 0.5f));
-            dc.StrokeRoundRect(in strokeRect, _tokens.Border, s_borderStroke);
+            dc.StrokeRoundRect(in strokeRect, tokens.Border, s_borderStroke);
         }
         else if (Variant == AiSparkVariant.Button)
         {
@@ -470,13 +537,13 @@ public sealed partial class AiSpark : Component
             float radius = MathF.Min(st.ButtonCornerRadius, box.Height * 0.5f);
             var rr = new RoundRect(box, radius);
             Color bg = _pressed
-                ? Oklch.MixOklab(_tokens.SurfaceMuted, _mark.RayColor, _tokens.IsDark ? 0.14 : 0.09)
+                ? Oklch.MixOklab(tokens.SurfaceMuted, mark.RayColor, tokens.IsDark ? 0.14 : 0.09)
                 : _hovered
-                    ? Oklch.MixOklab(_tokens.Surface, _tokens.SurfaceMuted, 0.72)
-                    : _tokens.Surface;
+                    ? Oklch.MixOklab(tokens.Surface, tokens.SurfaceMuted, 0.72)
+                    : tokens.Surface;
             Color border = _hovered || IsBusy
-                ? Oklch.MixOklab(_tokens.Border, _mark.RayColor, _tokens.IsDark ? 0.36 : 0.28)
-                : _tokens.Border;
+                ? Oklch.MixOklab(tokens.Border, mark.RayColor, tokens.IsDark ? 0.36 : 0.28)
+                : tokens.Border;
             dc.FillRoundRect(in rr, bg);
             var strokeRect = new RoundRect(box.Inflate(-0.5f), MathF.Max(0f, radius - 0.5f));
             dc.StrokeRoundRect(in strokeRect, border, s_borderStroke);
@@ -493,8 +560,8 @@ public sealed partial class AiSpark : Component
         float markX = box.X + padLeft;
         float markY = box.Y + (box.Height - markSize) * 0.5f;
         var markBox = new Rect(markX, markY, markSize, markSize);
-        _mark.UpdateRenderedSide(markSize);
-        _mark.Paint(dc, markBox);
+        mark.UpdateRenderedSide(markSize);
+        mark.Paint(dc, markBox);
 
         // Draw smooth crossfading / shimmering status label
         float labelX = markX + markSize + gap;
@@ -504,19 +571,20 @@ public sealed partial class AiSpark : Component
             float fontSize = ResolveLabelFontSize();
             var labelRect = new Rect(labelX, box.Y, labelW, box.Height);
             Color textColor = Variant == AiSparkVariant.Button
-                ? _tokens.Foreground
-                : _tokens.TextSecondary;
-            Color highlightColor = _tokens.Foreground;
-            _labelEngine.Paint(dc, ctx.TextEngine, labelRect, fontSize, textColor, _tokens.TextMuted, highlightColor);
+                ? tokens.Foreground
+                : tokens.TextSecondary;
+            Color highlightColor = tokens.Foreground;
+            EnsureLabelEngine().Paint(dc, ctx.TextEngine, labelRect, fontSize, textColor, tokens.TextMuted, highlightColor);
         }
     }
 
     private float ResolveLabelFontSize()
     {
-        float baseXs = (float)(_tokens.TypeXS > 0.0 ? _tokens.TypeXS : 12.0);
+        var tokens = EffectiveTokens;
+        float baseXs = (float)(tokens.TypeXS > 0.0 ? tokens.TypeXS : 12.0);
         return Variant switch
         {
-            AiSparkVariant.Button => (float)(_tokens.TypeSM > 0.0 ? _tokens.TypeSM : 13.0),
+            AiSparkVariant.Button => (float)(tokens.TypeSM > 0.0 ? tokens.TypeSM : 13.0),
             AiSparkVariant.Inline => MathF.Max(11f, ResolvedSize * 0.86f),
             _ => baseXs,
         };
@@ -525,7 +593,7 @@ public sealed partial class AiSpark : Component
     private ArcMotionLevel ResolveMotionLevel() => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
 
     private bool NeedsFrames() =>
-        !IsPaused && (_mark.NeedsFrames() || (HasLabel && _labelEngine.NeedsFrames()));
+        !IsPaused && ((_mark?.NeedsFrames() ?? false) || (HasLabel && (_labelEngine?.NeedsFrames() ?? false)));
 
     private void UpdateLoop()
     {
@@ -585,12 +653,12 @@ public sealed partial class AiSpark : Component
 
     private void InvalidateSurfacePaint()
     {
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_surfaceRef?.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
     private void InvalidateSurfaceLayout()
     {
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
+        (_surfaceRef?.Current as DrawingSurfaceElement)?.InvalidateLayout();
     }
 
     private static string StatusKey(AiSparkStatus s) => s switch

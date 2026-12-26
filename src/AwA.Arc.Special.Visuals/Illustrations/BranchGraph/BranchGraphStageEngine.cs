@@ -152,6 +152,9 @@ internal sealed class BranchGraphStageEngine
     private readonly Dictionary<long, BranchGraphPath> _paths = new();
     private readonly Dictionary<long, (Point From, Point To, bool MergeIn)> _pathKeys = new();
     private readonly Dictionary<string, (Color A, Color B)> _avatarColors = new(StringComparer.Ordinal);
+    private (Color A, Color B)[] _itemAvatarColors = [];
+    private (Point Center, float Radius, LinearGradientBrush? Brush)[] _itemAvatarBrushes = [];
+    private int[] _drawOrder = [];
     private readonly Dictionary<TextCacheKey, TextLayout> _textCache = new();
     private TextEngine? _cachedTextEngine;
 
@@ -230,9 +233,13 @@ internal sealed class BranchGraphStageEngine
         _fillFrom = new double[n];
         _fillTo = new double[n];
         _hoverScale = new double[n];
+        _drawOrder = new int[n];
+        _itemAvatarColors = new (Color, Color)[n];
+        _itemAvatarBrushes = new (Point, float, LinearGradientBrush?)[n];
 
         for (int i = 0; i < n; i++)
         {
+            _itemAvatarColors[i] = ComputeAvatarColors(model.Items[i]);
             int row = _layout.Row[i];
             double x = LaneX(_layout.Lane[i]);
             double y = Math.Max(0, row) * RowHeight;
@@ -1053,18 +1060,18 @@ internal sealed class BranchGraphStageEngine
 
         if (_model is not null && _layout is not null)
         {
-            int[] order = DrawOrder();
-            for (int k = 0; k < order.Length; k++)
+            int orderCount = FillDrawOrder();
+            for (int k = 0; k < orderCount; k++)
             {
-                int i = order[k];
+                int i = _drawOrder[k];
                 if (_poses[i].Lift <= 0.001)
                 {
                     DrawRow(dc, textEngine, tokens, i, width, lifted: false);
                 }
             }
-            for (int k = 0; k < order.Length; k++)
+            for (int k = 0; k < orderCount; k++)
             {
-                int i = order[k];
+                int i = _drawOrder[k];
                 if (_poses[i].Lift > 0.001)
                 {
                     DrawRow(dc, textEngine, tokens, i, width, lifted: true);
@@ -1084,21 +1091,31 @@ internal sealed class BranchGraphStageEngine
         dc.Restore();
     }
 
-    private int[] DrawOrder()
+    private int FillDrawOrder()
     {
+        if (_drawOrder.Length < _poses.Length)
+        {
+            _drawOrder = new int[_poses.Length];
+        }
         int count = 0;
         for (int i = 0; i < _poses.Length; i++)
         {
-            if (_poses[i].IsShown) count++;
+            if (_poses[i].IsShown) _drawOrder[count++] = i;
         }
-        var order = new int[count];
-        int k = 0;
-        for (int i = 0; i < _poses.Length; i++)
+        // Zero-allocation insertion sort (typically <= 16 rows)
+        for (int k = 1; k < count; k++)
         {
-            if (_poses[i].IsShown) order[k++] = i;
+            int item = _drawOrder[k];
+            double lift = _poses[item].Lift;
+            int j = k - 1;
+            while (j >= 0 && _poses[_drawOrder[j]].Lift > lift)
+            {
+                _drawOrder[j + 1] = _drawOrder[j];
+                j--;
+            }
+            _drawOrder[j + 1] = item;
         }
-        Array.Sort(order, (a, b) => _poses[a].Lift.CompareTo(_poses[b].Lift));
-        return order;
+        return count;
     }
 
     private void DrawRow(DrawingContext dc, TextEngine te, ArcDesignTokens tokens, int i, double width, bool lifted)
@@ -1325,17 +1342,42 @@ internal sealed class BranchGraphStageEngine
         }
         else
         {
-            var (colA, colB) = GetAvatarColors(item);
-            var grad = new LinearGradientBrush(
-                new Point(circle.Left, circle.Top),
-                new Point(circle.Right, circle.Bottom),
-                [new GradientStop(0f, colA), new GradientStop(1f, colB)]);
+            int idx = item.Index;
+            LinearGradientBrush grad;
+            if ((uint)idx < (uint)_itemAvatarBrushes.Length)
+            {
+                ref var slot = ref _itemAvatarBrushes[idx];
+                if (slot.Brush is not null
+                    && slot.Center.X == center.X
+                    && slot.Center.Y == center.Y
+                    && slot.Radius == radius)
+                {
+                    grad = slot.Brush;
+                }
+                else
+                {
+                    var (colA, colB) = _itemAvatarColors[idx];
+                    grad = new LinearGradientBrush(
+                        new Point(circle.Left, circle.Top),
+                        new Point(circle.Right, circle.Bottom),
+                        [new GradientStop(0f, colA), new GradientStop(1f, colB)]);
+                    slot = (center, radius, grad);
+                }
+            }
+            else
+            {
+                var (colA, colB) = ComputeAvatarColors(item);
+                grad = new LinearGradientBrush(
+                    new Point(circle.Left, circle.Top),
+                    new Point(circle.Right, circle.Bottom),
+                    [new GradientStop(0f, colA), new GradientStop(1f, colB)]);
+            }
             dc.FillCircle(center, radius, new Paint(grad));
         }
         ArcSpecialParts.StrokeCircle(dc, center.X, center.Y, radius + 0.5f, tokens.BorderSubtle, s_hairlineStroke);
     }
 
-    private (Color A, Color B) GetAvatarColors(BranchGraphItem item)
+    private (Color A, Color B) ComputeAvatarColors(BranchGraphItem item)
     {
         string key = item.Author + "|" + (item.AuthorColor.HasValue ? item.AuthorColor.Value.ToString() : "");
         if (_avatarColors.TryGetValue(key, out var cached))

@@ -52,11 +52,9 @@ public sealed record SiteFooterColumn(string Title, IReadOnlyList<SiteFooterLink
 public sealed record SiteFooterNavigateEventArgs(SiteFooterLink Link, SiteFooterNavigationKind Kind);
 
 /// <summary>
-/// Faithful marketing website footer matching official <c>uiarc.dev/components/blocks/site-footer</c>:
-/// <see cref="SiteFooterVariant.Columns"/>, <see cref="SiteFooterVariant.Minimal"/>, and
-/// <see cref="SiteFooterVariant.Logo"/> (with 900ms rising oversized fading brand-gradient arch mark),
-/// inline validated newsletter signup with loading and confirmation morph, status dot with halo ring,
-/// and outward-nudging external arrows.
+/// Marketing website footer ported from Arc's site-footer block: link columns beside an inline newsletter signup
+/// (<see cref="SiteFooterVariant.Columns"/>), two quiet rows (<see cref="SiteFooterVariant.Minimal"/>), or a closing arch that
+/// rises in when it scrolls into view (<see cref="SiteFooterVariant.Logo"/>). It adapts to the width of its container.
 /// </summary>
 public sealed partial class SiteFooter : Component
 {
@@ -68,20 +66,25 @@ public sealed partial class SiteFooter : Component
     private readonly State<string?> _confirmedEmail = new((string?)null);
     private readonly State<bool> _touched = new(false);
 
-    // Oversized arch rise-in (900ms ease.enter: opacity 0->1, Y 40->0) on Logo variant
-    private readonly Ref<Element> _archSurfaceRef = new();
-    private Action<DrawingSurfacePaintContext>? _archPaintDelegate;
-    private double _archElapsed;
-    private bool _archRevealed;
-    private IDisposable? _frameSchedule;
-    private Action? _tickAction;
+    // The arch is drawn once; its 900ms rise is a compositor slot
+    private readonly Ref<Element> _archRef = new();
+    private readonly SiteFrameLoop _loop;
+    private readonly SiteViewObserver _archView;
+    private SiteTween _arch;
+    private bool _archSeen;
 
     // Async simulated delay timer
     private IDisposable? _sendTimer;
     private CancellationTokenSource? _sendCts;
 
+    public SiteFooter()
+    {
+        _loop = new SiteFrameLoop(Step);
+        _archView = new SiteViewObserver(_archRef, OnArchView);
+    }
+
     internal int BuildCount { get; private set; }
-    internal bool IsAnimationLoopActive => _frameSchedule is not null;
+    internal bool IsAnimationLoopActive => _loop.IsActive;
 
     public SiteFooterVariant Variant { get; set; } = SiteFooterVariant.Columns;
     public string BrandName { get; set; } = "Arc";
@@ -118,13 +121,13 @@ public sealed partial class SiteFooter : Component
     protected override void OnMount()
     {
         base.OnMount();
-        if (Variant == SiteFooterVariant.Logo) StartArchReveal();
         OnReady?.Invoke(this);
     }
 
     protected override void OnUnmount()
     {
-        StopArchLoop();
+        _loop.Stop();
+        _archView.Detach();
         _sendTimer?.Dispose();
         _sendTimer = null;
         _sendCts?.Cancel();
@@ -133,61 +136,27 @@ public sealed partial class SiteFooter : Component
         base.OnUnmount();
     }
 
-    private void StartArchReveal()
+    private void OnArchView(double shown)
     {
-        if (!Animates)
-        {
-            _archElapsed = 0.9;
-            _archRevealed = true;
-            InvalidateArch();
-            return;
-        }
-        _archElapsed = 0;
-        _archRevealed = false;
-        EnsureArchLoop();
+        if (shown < 0.3) return;
+        _archSeen = true;
+        _archView.Detach();
+        _arch.To(1, 0.9, SiteEase.Enter);
+        _loop.Start(Root?.Clock);
     }
 
-    private void EnsureArchLoop()
+    private bool Step(double dt)
     {
-        if (_frameSchedule is not null || !IsMounted) return;
-        var clock = Root?.Clock;
-        if (clock is null) { _archElapsed = 0.9; _archRevealed = true; InvalidateArch(); return; }
-        _tickAction ??= OnArchTick;
-        _frameSchedule = clock.Schedule(SiteMotion.FrameStep, _tickAction);
+        if (!IsMounted) return false;
+        if (_arch.Step(dt)) ApplyArch();
+        return _arch.IsMoving;
     }
 
-    private void StopArchLoop()
+    private void ApplyArch() => _archRef.Current?.SetVisualOverride(new VisualProps
     {
-        _frameSchedule?.Dispose();
-        _frameSchedule = null;
-    }
-
-    private void OnArchTick()
-    {
-        _frameSchedule = null;
-        if (!IsMounted) return;
-        _archElapsed += 1.0 / 60.0;
-        if (_archElapsed >= 0.9)
-        {
-            _archElapsed = 0.9;
-            _archRevealed = true;
-            InvalidateArch();
-            return;
-        }
-        InvalidateArch();
-        EnsureArchLoop();
-    }
-
-    private void InvalidateArch() => (_archSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
-
-    private void PaintArch(DrawingSurfacePaintContext ctx)
-    {
-        var tokens = ArcThemeManager.PeekTokens();
-        double p = Animates ? SiteMotion.EaseEnter(_archElapsed / 0.9) : 1.0;
-        float alpha = (float)p;
-        float offsetY = (float)((1.0 - p) * 40.0);
-        SiteArtwork.PaintFooterLogoArch(ctx.DrawingContext, ctx.ContentBox, tokens, alpha, offsetY);
-    }
+        TranslateY = 40f * (1f - (float)_arch.Value),
+        Opacity = (float)_arch.Value,
+    });
 
     private IReadOnlyList<SiteFooterColumn> EffectiveColumns() =>
         Columns is { Count: > 0 } custom ? custom : DefaultColumns;
@@ -300,18 +269,23 @@ public sealed partial class SiteFooter : Component
     private void FireNavigate(SiteFooterLink link, SiteFooterNavigationKind kind) =>
         OnNavigate?.Invoke(new SiteFooterNavigateEventArgs(link, kind));
 
-    private Node BuildLinkButton(SiteFooterLink link, SiteFooterNavigationKind kind, string extraClass = "")
+    /// <summary>Joins the wide classes with the ones for narrow containers; <see cref="CompactLayout"/> forces the narrow ones.</summary>
+    private string Responsive(string wide, string narrow, string container) =>
+        CompactLayout ? narrow : $"{wide} {container}";
+
+    private Node BuildLinkButton(SiteFooterLink link, SiteFooterNavigationKind kind)
     {
         var kids = new NodeList { new UIText(link.Label) };
         if (link.IsExternal)
         {
-            kids.Add(BlockParts.Glyph(SiteArtwork.ArrowUpRightSvg, "size-[13px] text-muted shrink-0"));
+            kids.Add(BlockParts.Glyph(
+                SiteArtwork.ArrowUpRightSvg,
+                "size-[13px] text-muted shrink-0 transition-transform duration-[160ms] group-hover:translate-x-px group-hover:-translate-y-px"));
         }
         var btn = new UIButton
         {
-            Class = BlockParts.Cn(
-                "border-0 bg-transparent inline-flex items-center gap-[3px] py-0.5 text-[13.5px] text-secondary hover:text-foreground cursor-pointer transition-colors",
-                extraClass),
+            Key = link.Label,
+            Class = "group border-0 bg-transparent inline-flex items-center gap-[3px] px-0 py-0.5 text-sm text-secondary hover:text-foreground focus-visible:text-foreground cursor-pointer transition-colors duration-[160ms]",
             OnClick = _ => FireNavigate(link, kind),
             Children = kids,
         };
@@ -329,21 +303,21 @@ public sealed partial class SiteFooter : Component
         };
         string haloBg = StatusTone switch
         {
-            SiteStatusTone.Warning => "bg-warning/20",
-            SiteStatusTone.Danger => "bg-danger/20",
-            _ => "bg-success/20",
+            SiteStatusTone.Warning => "bg-warning/18",
+            SiteStatusTone.Danger => "bg-danger/18",
+            _ => "bg-success/18",
         };
 
         var btn = new UIButton
         {
-            Class = "border-0 bg-transparent inline-flex items-center gap-2 text-[13.5px] text-secondary hover:text-foreground cursor-pointer transition-colors",
+            Class = "border-0 bg-transparent inline-flex items-center gap-2 px-0 py-0.5 text-sm text-secondary hover:text-foreground cursor-pointer transition-colors duration-[160ms]",
             OnClick = _ => FireNavigate(new SiteFooterLink(StatusLabel, StatusHref), SiteFooterNavigationKind.Status),
             Children =
             [
                 new Div
                 {
-                    Class = $"flex items-center justify-center size-[13px] rounded-full {haloBg} shrink-0",
-                    Children = [new Div { Class = $"size-[7px] rounded-full {dotBg}" }],
+                    Class = $"relative size-[7px] shrink-0 rounded-full {dotBg}",
+                    Children = [new Div { Class = $"absolute -inset-[3px] rounded-full {haloBg}" }],
                 },
                 new UIText(StatusLabel),
             ],
@@ -356,7 +330,7 @@ public sealed partial class SiteFooter : Component
     {
         var btn = new UIButton
         {
-            Class = "border-0 bg-transparent inline-flex items-center gap-2 text-[15px] font-medium text-foreground hover:opacity-85 cursor-pointer transition-opacity w-fit",
+            Class = "border-0 bg-transparent inline-flex items-center gap-2 p-0 text-base font-medium text-foreground cursor-pointer w-fit",
             OnClick = _ => FireNavigate(new SiteFooterLink(BrandName, BrandHref), SiteFooterNavigationKind.Brand),
             Children =
             [
@@ -378,42 +352,53 @@ public sealed partial class SiteFooter : Component
 
         string pillBorder = err is not null
             ? "border-danger"
-            : isDone
-                ? "border-success/50"
-                : "border-border focus-within:border-border-strong";
+            : "border-border focus-within:border-border-strong";
 
-        var submitBtn = new UIButton
+        // The button keeps its place while the label becomes a spinner and then a confirmation
+        var submitBtn = new Button
         {
-            Class = BlockParts.Cn(
-                "border-0 inline-flex items-center justify-center gap-1.5 h-[34px] px-3.5 rounded-[11px] text-xs font-medium shrink-0 transition-colors",
-                isDone
-                    ? "bg-success/15 text-success cursor-default"
-                    : "bg-foreground text-background hover:opacity-90 cursor-pointer"),
+            Size = ControlSize.Small,
+            IsLoading = isSending,
+            Class = "shrink-0 rounded-[15px]",
             OnClick = _ => SubmitNewsletter(),
             Children = isDone
-                ? [BlockParts.Glyph(ArcIcons.Check, "size-3.5"), new UIText(NewsletterSubscribedLabel)]
-                : isSending
-                    ? [new UIText("Subscribing…")]
-                    : [new UIText(NewsletterSubscribeLabel)],
+                ? [BlockParts.Glyph(ArcIcons.Check, "size-[15px]"), new UIText(NewsletterSubscribedLabel)]
+                : [new UIText(NewsletterSubscribeLabel)],
         };
-        submitBtn.Attributes["type"] = "button";
+        if (isDone) (submitBtn.Rest ??= [])["aria-disabled"] = "true";
 
-        string msgText = err is not null
-            ? err
-            : isDone && confirmed is not null
-                ? $"Check {confirmed} to confirm"
-                : NewsletterDescription;
+        string msgText = err ?? (isDone && confirmed is not null ? $"Check {confirmed} to confirm" : NewsletterDescription);
         string msgTone = err is not null ? "text-danger" : isDone ? "text-success" : "text-muted";
+        var message = new Div
+        {
+            Class = "min-h-5",
+            Children =
+            [
+                new SiteSwap
+                {
+                    ContentKey = msgText,
+                    MotionLevel = EffectiveMotionLevel,
+                    Content = new UIText(msgText) { Class = $"text-xs leading-5 {msgTone}" },
+                },
+            ],
+        };
+        message.Attributes["aria-live"] = "polite";
 
         return new Div
         {
-            Class = CompactLayout ? "flex flex-col gap-2 mt-5 w-full" : "flex flex-col gap-2 mt-5 max-w-[400px] w-full",
+            Class = Responsive("mt-5 flex w-full max-w-[400px] flex-col gap-2", "mt-5 flex w-full flex-col gap-2", "@max-[520px]:max-w-none"),
             Children =
             [
-                new UIText(NewsletterTitle) { Class = "text-[13.5px] font-medium text-foreground" },
+                new UIText(NewsletterTitle) { Class = "text-sm font-medium text-foreground" },
                 new Div
                 {
-                    Class = $"flex items-center gap-2 h-10 rounded-[14px] border {pillBorder} bg-surface pl-4 pr-[3px] transition-colors",
+                    Class = $"flex h-11 items-center gap-2 rounded-control border {pillBorder} bg-surface py-[3px] pl-4 pr-[3px] transition-colors duration-[160ms]",
+                    OnFocusOut = _ =>
+                    {
+                        if (_phase.Peek() != SubscribePhase.Idle || _email.Peek().Length == 0) return;
+                        _touched.Value = true;
+                        ValidateEmail(_email.Peek(), force: true);
+                    },
                     Children =
                     [
                         new Input
@@ -422,18 +407,18 @@ public sealed partial class SiteFooter : Component
                             ValueChanged = v =>
                             {
                                 _email.Value = v;
-                                if (_touched.Peek()) ValidateEmail(v, force: false);
-                                else if (_error.Peek() is not null) _error.Value = null;
+                                if (_touched.Peek()) ValidateEmail(v, force: true);
                             },
                             Placeholder = NewsletterPlaceholder,
                             InputType = "email",
-                            Disabled = isSending || isDone,
-                            Class = "flex-1 min-w-0 border-0 bg-transparent shadow-none h-full text-[13.5px]",
+                            ReadOnly = phase != SubscribePhase.Idle,
+                            OnSubmit = _ => SubmitNewsletter(),
+                            Class = BlockParts.Cn("h-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-sm shadow-none", isDone ? "text-secondary" : null),
                         },
                         submitBtn,
                     ],
                 },
-                new UIText(msgText) { Class = $"min-h-[20px] text-xs leading-5 {msgTone}" },
+                message,
             ],
         };
     }
@@ -465,7 +450,7 @@ public sealed partial class SiteFooter : Component
             var minRoot = new Div
             {
                 Class = BlockParts.Cn(
-                    "w-full bg-background px-6 pt-8 pb-6 flex flex-col overflow-hidden",
+                    "@container w-full bg-background px-6 pt-8 pb-6 flex flex-col overflow-hidden",
                     ShowTopBorder ? "border-t border-border" : "",
                     Class),
                 Children =
@@ -476,17 +461,15 @@ public sealed partial class SiteFooter : Component
                         Children =
                         [
                             BuildBrandButton(),
-                            new Div { Class = "flex flex-wrap items-center gap-x-5 gap-y-1.5", Children = mLinkNodes },
+                            new Div { Class = "flex flex-wrap items-center gap-x-4 gap-y-1", Children = mLinkNodes },
                         ],
                     },
                     new Div
                     {
-                        Class = CompactLayout
-                            ? "mt-6 pt-5 border-t border-border-subtle flex flex-col items-start gap-3"
-                            : "mt-6 pt-5 border-t border-border-subtle flex flex-wrap items-center justify-between gap-x-6 gap-y-3",
+                        Class = "mt-6 pt-5 border-t border-border-subtle flex flex-wrap items-center justify-between gap-x-6 gap-y-3",
                         Children =
                         [
-                            new UIText(minCopy) { Class = "text-[13.5px] text-muted" },
+                            new UIText(minCopy) { Class = "text-sm text-muted" },
                             new Div { Class = "flex flex-wrap items-center gap-x-5 gap-y-2", Children = socialRow },
                         ],
                     },
@@ -500,7 +483,7 @@ public sealed partial class SiteFooter : Component
         // Columns & Logo layouts share the top brand+columns section and bottom legal bar
         var introKids = new NodeList { BuildBrandButton() };
         if (!string.IsNullOrEmpty(Tagline))
-            introKids.Add(new UIText(Tagline) { Class = "max-w-[320px] text-[13.5px] leading-relaxed text-secondary" });
+            introKids.Add(new UIText(Tagline) { Class = "max-w-[320px] text-sm leading-[1.4] text-secondary" });
         if (Variant == SiteFooterVariant.Columns && IsNewsletterVisible)
             introKids.Add(BuildNewsletterBox());
 
@@ -518,7 +501,7 @@ public sealed partial class SiteFooter : Component
                 Class = "flex flex-col",
                 Children =
                 [
-                    new UIText(col.Title) { Class = "text-[13.5px] font-medium text-foreground mb-3" },
+                    new UIText(col.Title) { Class = "text-sm font-medium text-foreground mb-3" },
                     new Div { Class = "flex flex-col gap-2 items-start", Children = linkNodes },
                 ],
             });
@@ -532,24 +515,29 @@ public sealed partial class SiteFooter : Component
         {
             new Div
             {
-                Class = CompactLayout
-                    ? "flex flex-col gap-10"
-                    : "grid grid-cols-[minmax(0,360px)_1fr] gap-12 items-start",
+                Class = Responsive(
+                    "grid grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] gap-12",
+                    "grid grid-cols-1 gap-10",
+                    "@max-[760px]:grid-cols-1 @max-[760px]:gap-10"),
                 Children =
                 [
-                    new Div { Class = "flex flex-col gap-3", Children = introKids },
+                    new Div { Class = "flex min-w-0 flex-col gap-3", Children = introKids },
                     new Div
                     {
-                        Class = CompactLayout ? "grid grid-cols-2 gap-x-4 gap-y-8" : "grid grid-cols-3 gap-6",
+                        Class = Responsive(
+                            "grid grid-cols-3 content-start gap-6",
+                            "grid grid-cols-2 content-start gap-x-4 gap-y-8",
+                            "@max-[520px]:grid-cols-2 @max-[520px]:gap-x-4 @max-[520px]:gap-y-8"),
                         Children = colNodes,
                     },
                 ],
             },
             new Div
             {
-                Class = CompactLayout
-                    ? "mt-12 pt-5 border-t border-border-subtle flex flex-col items-start gap-3"
-                    : "mt-12 pt-5 border-t border-border-subtle flex flex-wrap items-center justify-between gap-x-6 gap-y-3",
+                Class = Responsive(
+                    "mt-12 pt-5 border-t border-border-subtle flex flex-wrap items-center justify-between gap-x-6 gap-y-3",
+                    "mt-12 pt-5 border-t border-border-subtle flex flex-col items-start gap-3",
+                    "@max-[520px]:flex-col @max-[520px]:items-start"),
                 Children =
                 [
                     new Div
@@ -557,7 +545,7 @@ public sealed partial class SiteFooter : Component
                         Class = "flex flex-wrap items-center gap-x-5 gap-y-2",
                         Children =
                         [
-                            new UIText(copyright) { Class = "text-[13.5px] text-muted" },
+                            new UIText(copyright) { Class = "text-sm text-muted" },
                             new Div { Class = "flex flex-wrap items-center gap-x-4 gap-y-1", Children = legalNodes },
                         ],
                     },
@@ -568,25 +556,21 @@ public sealed partial class SiteFooter : Component
 
         if (Variant == SiteFooterVariant.Logo)
         {
+            bool dark = SiteBrandPalette.IsDarkTheme(ArcThemeManager.Tokens);
             UseEffect(() =>
             {
-                if (!_archRevealed) StartArchReveal();
+                if (_archSeen || !Animates) { _archSeen = true; _arch.Jump(1); }
+                else _archView.Attach(Root);
+                ApplyArch();
                 return null;
             }, Variant);
 
-            _archPaintDelegate ??= PaintArch;
             footerKids.Add(new Div
             {
-                Class = "mt-8 -mx-6 h-[270px] overflow-hidden",
-                Children =
-                [
-                    new DrawingSurface(_archPaintDelegate)
-                    {
-                        Ref = _archSurfaceRef,
-                        ClipToBounds = true,
-                        Class = "w-full h-full block",
-                    },
-                ],
+                Key = "arch",
+                Ref = _archRef,
+                Class = "pointer-events-none mt-10 -mx-6 w-[calc(100%+48px)] shrink-0 aspect-[64/30]",
+                Children = [new DrawingSurface(SiteArtwork.FooterArchPainter(dark)) { Class = "block h-full w-full" }],
             });
         }
 
@@ -594,8 +578,8 @@ public sealed partial class SiteFooter : Component
         {
             Class = BlockParts.Cn(
                 Variant == SiteFooterVariant.Logo
-                    ? "w-full bg-background px-6 pt-12 pb-0 flex flex-col overflow-hidden"
-                    : "w-full bg-background px-6 pt-12 pb-6 flex flex-col overflow-hidden",
+                    ? "@container w-full bg-background px-6 pt-12 pb-0 flex flex-col overflow-hidden"
+                    : "@container w-full bg-background px-6 pt-12 pb-6 flex flex-col overflow-hidden",
                 ShowTopBorder ? "border-t border-border" : "",
                 Class),
             Children = footerKids,

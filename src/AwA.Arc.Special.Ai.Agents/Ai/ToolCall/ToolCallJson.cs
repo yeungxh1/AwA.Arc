@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -49,19 +50,20 @@ public static class ToolCallJson
         {
             return "null";
         }
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream, s_writerOptions))
+        var buffer = new ArrayBufferWriter<byte>(256);
+        using (var writer = new Utf8JsonWriter(buffer, s_writerOptions))
         {
             node.WriteTo(writer);
         }
-        return Encoding.UTF8.GetString(stream.ToArray()).Replace("\r\n", "\n", StringComparison.Ordinal);
+        string text = Encoding.UTF8.GetString(buffer.WrittenSpan);
+        return text.IndexOf('\r') >= 0 ? text.Replace("\r\n", "\n", StringComparison.Ordinal) : text;
     }
 
     /// <summary>Formats key/value input arguments as an indented JSON object (used for Input copy clipboard text).</summary>
     public static string FormatObject(IEnumerable<KeyValuePair<string, string>> pairs)
     {
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream, s_writerOptions))
+        var buffer = new ArrayBufferWriter<byte>(256);
+        using (var writer = new Utf8JsonWriter(buffer, s_writerOptions))
         {
             writer.WriteStartObject();
             foreach (var (key, value) in pairs)
@@ -70,14 +72,15 @@ public static class ToolCallJson
             }
             writer.WriteEndObject();
         }
-        return Encoding.UTF8.GetString(stream.ToArray()).Replace("\r\n", "\n", StringComparison.Ordinal);
+        string text = Encoding.UTF8.GetString(buffer.WrittenSpan);
+        return text.IndexOf('\r') >= 0 ? text.Replace("\r\n", "\n", StringComparison.Ordinal) : text;
     }
 
     /// <summary>Formats <see cref="ToolCallArgument"/> entries as an indented JSON object.</summary>
     public static string FormatArguments(IReadOnlyList<ToolCallArgument> arguments)
     {
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream, s_writerOptions))
+        var buffer = new ArrayBufferWriter<byte>(256);
+        using (var writer = new Utf8JsonWriter(buffer, s_writerOptions))
         {
             writer.WriteStartObject();
             for (int i = 0; i < arguments.Count; i++)
@@ -86,7 +89,8 @@ public static class ToolCallJson
             }
             writer.WriteEndObject();
         }
-        return Encoding.UTF8.GetString(stream.ToArray()).Replace("\r\n", "\n", StringComparison.Ordinal);
+        string text = Encoding.UTF8.GetString(buffer.WrittenSpan);
+        return text.IndexOf('\r') >= 0 ? text.Replace("\r\n", "\n", StringComparison.Ordinal) : text;
     }
 
     /// <summary>Splits indented JSON <paramref name="text"/> into tokenized lines.</summary>

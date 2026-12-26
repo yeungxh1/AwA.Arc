@@ -78,7 +78,7 @@ public static class A2UIJsonPointer
 
     /// <summary>Escapes one segment (<c>~</c> to <c>~0</c>, <c>/</c> to <c>~1</c>).</summary>
     public static string Escape(string segment)
-        => segment.IndexOfAny(['~', '/']) < 0 ? segment : segment.Replace("~", "~0").Replace("/", "~1");
+        => segment.AsSpan().IndexOfAny('~', '/') < 0 ? segment : segment.Replace("~", "~0").Replace("/", "~1");
 
     /// <summary>Unescapes one segment (<c>~1</c> to <c>/</c> first, then <c>~0</c> to <c>~</c>).</summary>
     public static string Unescape(string segment)

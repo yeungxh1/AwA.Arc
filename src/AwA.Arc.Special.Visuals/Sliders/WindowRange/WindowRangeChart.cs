@@ -47,11 +47,13 @@ public static class WindowRangeChart
         double left,
         double right,
         double top,
-        double bottom)
+        double bottom,
+        PathBuilder? lineBuilder = null,
+        PathBuilder? areaBuilder = null)
     {
         int n = values.Length;
-        var lineBuilder = new PathBuilder();
-        var areaBuilder = new PathBuilder();
+        lineBuilder = lineBuilder is not null ? lineBuilder.Clear() : new PathBuilder();
+        areaBuilder = areaBuilder is not null ? areaBuilder.Clear() : new PathBuilder();
         if (n == 0)
         {
             return (lineBuilder.ToPath(), areaBuilder.ToPath());

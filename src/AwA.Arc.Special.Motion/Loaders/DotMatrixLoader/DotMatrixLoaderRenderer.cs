@@ -59,6 +59,70 @@ internal static class DotMatrixLoaderRenderer
         Color inactiveBase = inactiveColor ?? default;
         bool staticTrackFull = hasInactive && !engine.HasAnyResultMix;
 
+        if (dotShape == DotMatrixDotShape.Circle)
+        {
+            int maxCircles = n * n * (hasInactive ? 3 : 2);
+            Span<CircleInstance> circles = maxCircles <= 256
+                ? stackalloc CircleInstance[maxCircles]
+                : new CircleInstance[maxCircles];
+            int count = 0;
+
+            for (int r = 0; r < n; r++)
+            {
+                float cy = originY + (r + 0.5f) * cellStepPx;
+                int rowOffset = r * n;
+                for (int c = 0; c < n; c++)
+                {
+                    int i = rowOffset + c;
+                    float cx = originX + (c + 0.5f) * cellStepPx;
+
+                    if (hasInactive)
+                    {
+                        double trackWeight = staticTrackFull ? 1.0 : 1.0 - Math.Clamp(resultMix[i], 0.0, 1.0);
+                        if (trackWeight > 0.01)
+                        {
+                            Color trackCol = ArcColor.WithOpacity(inactiveBase, trackWeight * clampedPulse);
+                            circles[count++] = new CircleInstance(new Point(cx, cy), baseTrackRadiusPx, trackCol);
+                        }
+                    }
+
+                    double radiusUnits = radii[i];
+                    double opacity = opacities[i];
+                    if (radiusUnits <= 0.01 || opacity <= 0.002)
+                    {
+                        continue;
+                    }
+
+                    float radiusPx = (float)(radiusUnits * unit);
+                    if (radiusPx <= 0.05f)
+                    {
+                        continue;
+                    }
+
+                    double glow = glows[i];
+                    if (glow > 0.04)
+                    {
+                        double haloOpacity = glow * opacity * 0.16 * clampedPulse;
+                        if (haloOpacity > 0.004)
+                        {
+                            float haloRadiusPx = MathF.Min(radiusPx * 1.48f, maxHaloRadiusPx);
+                            Color haloCol = ArcColor.WithOpacity(inkColor, haloOpacity);
+                            circles[count++] = new CircleInstance(new Point(cx, cy), haloRadiusPx, haloCol);
+                        }
+                    }
+
+                    Color dotCol = ArcColor.WithOpacity(inkColor, opacity * clampedPulse);
+                    circles[count++] = new CircleInstance(new Point(cx, cy), radiusPx, dotCol);
+                }
+            }
+
+            if (count > 0)
+            {
+                dc.FillCircles(circles[..count]);
+            }
+            return;
+        }
+
         for (int r = 0; r < n; r++)
         {
             float cy = originY + (r + 0.5f) * cellStepPx;

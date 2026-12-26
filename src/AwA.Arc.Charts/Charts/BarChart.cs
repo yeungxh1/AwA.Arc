@@ -111,6 +111,12 @@ public sealed partial class BarChart : Component
     private bool _tipOpen;
     private bool _tipPosInitialized;
     private bool _tipHiddenApplied = true;
+    private bool _tipWasOpenAttr;
+    private double _lastTipAppliedX = double.NaN;
+    private double _lastTipAppliedY = double.NaN;
+    private double _lastTipAppliedOpacity = double.NaN;
+    private double _lastTipAppliedScale = double.NaN;
+    private readonly List<TooltipRowData> _tooltipRowsScratch = new();
     private double _average;
     private double _lastMeanLabelVal = double.NaN;
     private string _meanLabelText = string.Empty;
@@ -1639,24 +1645,24 @@ public sealed partial class BarChart : Component
         else
         {
             int activeS = ResolveEffectiveActiveSeries();
-            var rows = new List<TooltipRowData>(_seriesCount);
+            _tooltipRowsScratch.Clear();
             double total = 0.0;
             for (int s = 0; s < _seriesCount; s++)
             {
                 if (_presenceTargets[s] <= 0.5) continue;
                 double v = _targetValues[s * _categoryCount + cat];
                 total += v;
-                rows.Add(new TooltipRowData(
+                _tooltipRowsScratch.Add(new TooltipRowData(
                     _seriesNames[s],
                     BarChartMath.FormatWithUnit(v, Unit, FormatValue),
                     _seriesColors[s],
                     Emphasized: activeS == s,
                     Dimmed: activeS >= 0 && activeS != s));
             }
-            string? totalText = Mode == BarChartMode.Stacked && rows.Count > 1
+            string? totalText = Mode == BarChartMode.Stacked && _tooltipRowsScratch.Count > 1
                 ? BarChartMath.FormatWithUnit(total, Unit, FormatValue)
                 : null;
-            _tooltipState.UpdateMulti(catLabel, rows, totalText);
+            _tooltipState.UpdateMulti(catLabel, _tooltipRowsScratch, totalText);
             _announcement = $"{catLabel}: {BarChartMath.FormatWithUnit(total, Unit, FormatValue)}";
         }
     }
@@ -1703,26 +1709,80 @@ public sealed partial class BarChart : Component
             {
                 _tipHiddenApplied = true;
                 _tipPosInitialized = false;
+                _lastTipAppliedX = double.NaN;
+                _lastTipAppliedY = double.NaN;
+                _lastTipAppliedOpacity = double.NaN;
+                _lastTipAppliedScale = double.NaN;
                 tipEl.SetAttributeOverride("data-slot", null);
                 tipEl.SetAttributeOverride("data-state", null);
-                _tipStyleBuf[0] = new KeyValuePair<string, string>("display", "none");
-                _tipStyleBuf[1] = new KeyValuePair<string, string>("opacity", "0");
-                tipEl.SetStyleOverrides(_tipStyleBuf.AsSpan(0, 2));
+                tipEl.SetStyleOverride("opacity", null);
+                tipEl.SetStyleOverride("transform", null);
+                tipEl.SetStyleOverride("display", "none");
             }
             return;
         }
 
+        bool wasHidden = _tipHiddenApplied;
         _tipHiddenApplied = false;
-        double scale = 0.96 + 0.04 * p;
-        tipEl.SetAttributeOverride("data-slot", "arc-chart-tooltip");
-        tipEl.SetAttributeOverride("data-state", _tipOpen ? "open" : "closed");
+        if (wasHidden)
+        {
+            tipEl.SetAttributeOverride("data-slot", "arc-chart-tooltip");
+        }
+        if (wasHidden || _tipWasOpenAttr != _tipOpen)
+        {
+            _tipWasOpenAttr = _tipOpen;
+            tipEl.SetAttributeOverride("data-state", _tipOpen ? "open" : "closed");
+        }
 
-        _tipStyleBuf[0] = new KeyValuePair<string, string>("display", "flex");
-        _tipStyleBuf[1] = new KeyValuePair<string, string>("left", FormattableString.Invariant($"{_tipX.Value:0.##}px"));
-        _tipStyleBuf[2] = new KeyValuePair<string, string>("top", FormattableString.Invariant($"{_tipY.Value:0.##}px"));
-        _tipStyleBuf[3] = new KeyValuePair<string, string>("opacity", FormattableString.Invariant($"{p:0.###}"));
-        _tipStyleBuf[4] = new KeyValuePair<string, string>("transform", FormattableString.Invariant($"translate(-50%, 0%) scale({scale:0.####})"));
-        tipEl.SetStyleOverrides(_tipStyleBuf);
+        double x = _tipX.Value;
+        double y = _tipY.Value;
+        double scale = 0.96 + 0.04 * p;
+        bool fullPresence = p >= 0.9995;
+        int n = 0;
+
+        if (wasHidden)
+        {
+            _tipStyleBuf[n++] = new KeyValuePair<string, string>("display", "flex");
+        }
+        if (wasHidden || double.IsNaN(_lastTipAppliedX) || Math.Abs(x - _lastTipAppliedX) > 0.001)
+        {
+            _lastTipAppliedX = x;
+            _tipStyleBuf[n++] = new KeyValuePair<string, string>("left", FormattableString.Invariant($"{x:0.##}px"));
+        }
+        if (wasHidden || double.IsNaN(_lastTipAppliedY) || Math.Abs(y - _lastTipAppliedY) > 0.001)
+        {
+            _lastTipAppliedY = y;
+            _tipStyleBuf[n++] = new KeyValuePair<string, string>("top", FormattableString.Invariant($"{y:0.##}px"));
+        }
+
+        if (fullPresence)
+        {
+            if (!double.IsNaN(_lastTipAppliedOpacity) && _lastTipAppliedOpacity < 0.9995)
+            {
+                tipEl.SetStyleOverride("opacity", null);
+                tipEl.SetStyleOverride("transform", null);
+            }
+            _lastTipAppliedOpacity = 1.0;
+            _lastTipAppliedScale = 1.0;
+        }
+        else
+        {
+            if (wasHidden || double.IsNaN(_lastTipAppliedOpacity) || Math.Abs(p - _lastTipAppliedOpacity) > 0.0001)
+            {
+                _lastTipAppliedOpacity = p;
+                _tipStyleBuf[n++] = new KeyValuePair<string, string>("opacity", FormattableString.Invariant($"{p:0.###}"));
+            }
+            if (wasHidden || double.IsNaN(_lastTipAppliedScale) || Math.Abs(scale - _lastTipAppliedScale) > 0.00001)
+            {
+                _lastTipAppliedScale = scale;
+                _tipStyleBuf[n++] = new KeyValuePair<string, string>("transform", FormattableString.Invariant($"translate(-50%, 0%) scale({scale:0.####})"));
+            }
+        }
+
+        if (n > 0)
+        {
+            tipEl.SetStyleOverrides(_tipStyleBuf.AsSpan(0, n));
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -1998,14 +2058,34 @@ public sealed partial class BarChart : Component
     private sealed class TooltipBridgeState
     {
         public readonly Ref<Element> ElementRef = new();
-        public readonly State<int> ContentRevision = new(0);
+        public readonly Ref<Element> SingleSwatchRef = new();
+        public readonly List<Ref<Element>> RowRefs = new();
+        public readonly List<Ref<Element>> RowSwatchRefs = new();
+        public readonly List<Ref<Element>> RowNameRefs = new();
+        public readonly State<int> StructureRevision = new(0);
+        public readonly State<int> TextRevision = new(0);
         public bool IsMulti;
+        public bool HasTitle;
+        public bool HasTotal;
         public string Title = string.Empty;
         public string SingleValue = string.Empty;
         public Color SingleSwatch;
         public List<TooltipRowData> Rows = new();
         public string? TotalValue;
         public int BuildCount;
+
+        private Color _lastAppliedSingleSwatch;
+        private bool _hasLastAppliedSingleSwatch;
+        private readonly List<Color> _lastAppliedRowSwatches = new();
+        private readonly List<bool> _lastAppliedRowDimmed = new();
+        private readonly List<bool> _lastAppliedRowEmphasized = new();
+
+        public void EnsureRowRefs(int count)
+        {
+            while (RowRefs.Count < count) RowRefs.Add(new Ref<Element>());
+            while (RowSwatchRefs.Count < count) RowSwatchRefs.Add(new Ref<Element>());
+            while (RowNameRefs.Count < count) RowNameRefs.Add(new Ref<Element>());
+        }
 
         public void UpdateSingle(string label, string value, Color swatch)
         {
@@ -2015,33 +2095,197 @@ public sealed partial class BarChart : Component
             {
                 return;
             }
+            bool structureChanged = IsMulti;
             IsMulti = false;
+            HasTitle = false;
+            HasTotal = false;
             Title = label;
             SingleValue = value;
             SingleSwatch = swatch;
             Rows.Clear();
             TotalValue = null;
-            ContentRevision.Value = ContentRevision.Peek() + 1;
+
+            if (structureChanged)
+            {
+                StructureRevision.Value = StructureRevision.Peek() + 1;
+            }
+            else
+            {
+                if ((!_hasLastAppliedSingleSwatch || _lastAppliedSingleSwatch != swatch) && SingleSwatchRef.Current is { IsAttached: true } dotEl)
+                {
+                    _hasLastAppliedSingleSwatch = true;
+                    _lastAppliedSingleSwatch = swatch;
+                    dotEl.SetStyleOverride("background-color", Oklch.ToCssHex(swatch));
+                }
+                TextRevision.Value = TextRevision.Peek() + 1;
+            }
         }
 
         public void UpdateMulti(string title, List<TooltipRowData> rows, string? totalValue)
         {
+            bool nextHasTitle = !string.IsNullOrEmpty(title);
+            bool nextHasTotal = !string.IsNullOrEmpty(totalValue);
+            bool structureChanged = !IsMulti
+                || HasTitle != nextHasTitle
+                || HasTotal != nextHasTotal
+                || Rows.Count != rows.Count;
+
+            if (!structureChanged
+                && string.Equals(Title, title, StringComparison.Ordinal)
+                && string.Equals(TotalValue, totalValue, StringComparison.Ordinal))
+            {
+                bool same = true;
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    if (Rows[i] != rows[i])
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+                if (same)
+                {
+                    return;
+                }
+            }
+
             IsMulti = true;
+            HasTitle = nextHasTitle;
+            HasTotal = nextHasTotal;
             Title = title;
-            Rows = rows;
+            Rows.Clear();
+            for (int i = 0; i < rows.Count; i++)
+            {
+                Rows.Add(rows[i]);
+            }
             TotalValue = totalValue;
-            ContentRevision.Value = ContentRevision.Peek() + 1;
+
+            if (structureChanged)
+            {
+                StructureRevision.Value = StructureRevision.Peek() + 1;
+            }
+            else
+            {
+                ApplyMultiImperativeStyles();
+                TextRevision.Value = TextRevision.Peek() + 1;
+            }
+        }
+
+        private void ApplyMultiImperativeStyles()
+        {
+            int count = Rows.Count;
+            while (_lastAppliedRowSwatches.Count < count) _lastAppliedRowSwatches.Add(default);
+            while (_lastAppliedRowDimmed.Count < count) _lastAppliedRowDimmed.Add(false);
+            while (_lastAppliedRowEmphasized.Count < count) _lastAppliedRowEmphasized.Add(false);
+
+            var tokens = ArcThemeManager.PeekTokens();
+            string? fgHex = null;
+            string? secHex = null;
+
+            for (int i = 0; i < count; i++)
+            {
+                var r = Rows[i];
+                if (i < RowRefs.Count && RowRefs[i].Current is { IsAttached: true } rowEl)
+                {
+                    if (_lastAppliedRowDimmed[i] != r.Dimmed)
+                    {
+                        _lastAppliedRowDimmed[i] = r.Dimmed;
+                        if (r.Dimmed)
+                        {
+                            rowEl.SetVisualOverride(new VisualProps { Opacity = 0.5f });
+                        }
+                        else
+                        {
+                            rowEl.ClearVisualOverride();
+                        }
+                    }
+                }
+                if (i < RowSwatchRefs.Count && RowSwatchRefs[i].Current is { IsAttached: true } swEl)
+                {
+                    if (_lastAppliedRowSwatches[i] != r.Swatch)
+                    {
+                        _lastAppliedRowSwatches[i] = r.Swatch;
+                        swEl.SetStyleOverride("background-color", Oklch.ToCssHex(r.Swatch));
+                    }
+                }
+                if (i < RowNameRefs.Count && RowNameRefs[i].Current is { IsAttached: true } nameEl)
+                {
+                    if (_lastAppliedRowEmphasized[i] != r.Emphasized)
+                    {
+                        _lastAppliedRowEmphasized[i] = r.Emphasized;
+                        string colCss = r.Emphasized
+                            ? (fgHex ??= Oklch.ToCssHex(tokens.Foreground))
+                            : (secHex ??= Oklch.ToCssHex(tokens.TextSecondary));
+                        nameEl.SetStyleOverrides([
+                            new("color", colCss),
+                            new("font-weight", r.Emphasized ? "500" : "400"),
+                        ]);
+                    }
+                }
+            }
+        }
+
+        public void SyncInitialImperativeTracking()
+        {
+            if (SingleSwatchRef.Current is { IsAttached: true } dotEl)
+            {
+                dotEl.SetStyleOverride("background-color", null);
+            }
+            for (int i = 0; i < RowRefs.Count; i++)
+            {
+                if (RowRefs[i].Current is { IsAttached: true } rowEl)
+                {
+                    rowEl.ClearVisualOverride();
+                }
+            }
+            for (int i = 0; i < RowSwatchRefs.Count; i++)
+            {
+                if (RowSwatchRefs[i].Current is { IsAttached: true } swEl)
+                {
+                    swEl.SetStyleOverride("background-color", null);
+                }
+            }
+            for (int i = 0; i < RowNameRefs.Count; i++)
+            {
+                if (RowNameRefs[i].Current is { IsAttached: true } nameEl)
+                {
+                    nameEl.SetStyleOverride("color", null);
+                    nameEl.SetStyleOverride("font-weight", null);
+                }
+            }
+            _hasLastAppliedSingleSwatch = !IsMulti;
+            _lastAppliedSingleSwatch = SingleSwatch;
+            _lastAppliedRowSwatches.Clear();
+            _lastAppliedRowDimmed.Clear();
+            _lastAppliedRowEmphasized.Clear();
+            for (int i = 0; i < Rows.Count; i++)
+            {
+                _lastAppliedRowSwatches.Add(Rows[i].Swatch);
+                _lastAppliedRowDimmed.Add(Rows[i].Dimmed);
+                _lastAppliedRowEmphasized.Add(Rows[i].Emphasized);
+            }
         }
     }
 
     private sealed partial class BarChartTooltipBridge : Component
     {
+        private Func<string?>? _titleGetter;
+        private Func<string?>? _singleValueGetter;
+        private Func<string?>? _totalValueGetter;
+        private readonly List<Func<string?>> _rowNameGetters = new();
+        private readonly List<Func<string?>> _rowValueGetters = new();
+
         public TooltipBridgeState State { get; set; } = new();
 
         protected override Node Build()
         {
             State.BuildCount++;
-            _ = State.ContentRevision.Value;
+            _ = State.StructureRevision.Value;
+            State.SyncInitialImperativeTracking();
+
+            _titleGetter ??= () => { _ = State.TextRevision.Value; return State.Title; };
+            _singleValueGetter ??= () => { _ = State.TextRevision.Value; return State.SingleValue; };
+            _totalValueGetter ??= () => { _ = State.TextRevision.Value; return State.TotalValue ?? string.Empty; };
 
             var children = new NodeList(State.IsMulti ? State.Rows.Count + 2 : 3);
             if (!State.IsMulti)
@@ -2053,29 +2297,37 @@ public sealed partial class BarChart : Component
                     [
                         new Div
                         {
+                            Ref = State.SingleSwatchRef,
                             Class = "size-2 rounded-pill shrink-0",
                             Style = "background-color: " + Oklch.ToCssHex(State.SingleSwatch) + ";",
                         },
-                        new UIText(State.Title) { Class = "text-secondary font-medium" },
-                        new UIText(State.SingleValue) { Class = "text-foreground font-semibold tabular-nums" },
+                        new UIText { BindContent = _titleGetter, Class = "text-secondary font-medium" },
+                        new UIText { BindContent = _singleValueGetter, Class = "text-foreground font-semibold tabular-nums" },
                     ],
                 };
                 children.Add(row);
             }
             else
             {
-                if (!string.IsNullOrEmpty(State.Title))
+                State.EnsureRowRefs(State.Rows.Count);
+                while (_rowNameGetters.Count < State.Rows.Count)
                 {
-                    children.Add(new UIText(State.Title) { Class = "text-[11px] font-medium text-secondary mb-1 whitespace-nowrap" });
+                    int idx = _rowNameGetters.Count;
+                    _rowNameGetters.Add(() => { _ = State.TextRevision.Value; return idx < State.Rows.Count ? State.Rows[idx].Name : string.Empty; });
+                    _rowValueGetters.Add(() => { _ = State.TextRevision.Value; return idx < State.Rows.Count ? State.Rows[idx].Value : string.Empty; });
+                }
+
+                if (State.HasTitle)
+                {
+                    children.Add(new UIText { BindContent = _titleGetter, Class = "text-[11px] font-medium text-secondary mb-1 whitespace-nowrap" });
                 }
                 for (int i = 0; i < State.Rows.Count; i++)
                 {
                     var r = State.Rows[i];
                     var rowNode = new Div
                     {
-                        Class = ArcParts.Cn(
-                            "flex items-center justify-between gap-4 text-xs whitespace-nowrap",
-                            r.Dimmed ? "opacity-50" : null),
+                        Ref = State.RowRefs[i],
+                        Class = "flex items-center justify-between gap-4 text-xs whitespace-nowrap",
                         Children =
                         [
                             new Div
@@ -2085,18 +2337,24 @@ public sealed partial class BarChart : Component
                                 [
                                     new Div
                                     {
+                                        Ref = State.RowSwatchRefs[i],
                                         Class = "w-2.5 h-[3px] rounded-pill shrink-0",
                                         Style = "background-color: " + Oklch.ToCssHex(r.Swatch) + ";",
                                     },
-                                    new UIText(r.Name) { Class = r.Emphasized ? "text-foreground font-medium truncate" : "text-secondary truncate" },
+                                    new UIText
+                                    {
+                                        Ref = State.RowNameRefs[i],
+                                        BindContent = _rowNameGetters[i],
+                                        Class = r.Emphasized ? "text-foreground font-medium truncate" : "text-secondary truncate",
+                                    },
                                 ],
                             },
-                            new UIText(r.Value) { Class = "text-foreground font-semibold tabular-nums" },
+                            new UIText { BindContent = _rowValueGetters[i], Class = "text-foreground font-semibold tabular-nums" },
                         ],
                     };
                     children.Add(rowNode);
                 }
-                if (!string.IsNullOrEmpty(State.TotalValue))
+                if (State.HasTotal)
                 {
                     children.Add(new Div
                     {
@@ -2104,17 +2362,39 @@ public sealed partial class BarChart : Component
                         Children =
                         [
                             new UIText("Total") { Class = "text-muted font-medium" },
-                            new UIText(State.TotalValue) { Class = "text-foreground font-semibold tabular-nums" },
+                            new UIText { BindContent = _totalValueGetter, Class = "text-foreground font-semibold tabular-nums" },
                         ],
                     });
                 }
+            }
+
+            if (State.IsMulti)
+            {
+                UseEffect(() =>
+                {
+                    for (int i = 0; i < State.Rows.Count && i < State.RowRefs.Count; i++)
+                    {
+                        if (State.RowRefs[i].Current is { IsAttached: true } rowEl)
+                        {
+                            if (State.Rows[i].Dimmed)
+                            {
+                                rowEl.SetVisualOverride(new VisualProps { Opacity = 0.5f });
+                            }
+                            else
+                            {
+                                rowEl.ClearVisualOverride();
+                            }
+                        }
+                    }
+                    return null;
+                });
             }
 
             return new Div
             {
                 Ref = State.ElementRef,
                 Class = "pointer-events-none absolute z-30 flex-col rounded-panel border border-border bg-surface-raised/96 px-2.5 py-1.5 shadow-floating",
-                Style = "display: none; left: 0px; top: 0px; opacity: 0;",
+                Style = "display: none; left: 0px; top: 0px; transform: translate(-50%, 0%);",
                 Children = children,
             };
         }
@@ -2150,20 +2430,28 @@ public sealed partial class BarChart : Component
 
     private sealed partial class BarChartHeadlineBridge : Component
     {
+        private Func<string?>? _kindGetter;
+        private Func<string?>? _valueGetter;
+        private Func<string?>? _unitGetter;
+        private Func<string?>? _whenGetter;
+
         public HeadlineBridgeState State { get; set; } = new();
 
         protected override Node Build()
         {
-            _ = State.Revision.Value;
+            _kindGetter ??= () => { _ = State.Revision.Value; return State.Kind; };
+            _valueGetter ??= () => { _ = State.Revision.Value; return State.Value; };
+            _unitGetter ??= () => { _ = State.Revision.Value; return State.Unit; };
+            _whenGetter ??= () => { _ = State.Revision.Value; return State.When; };
 
             var valueRow = new Div
             {
                 Class = "flex items-baseline gap-1.5",
-                Children = [new UIText(State.Value) { Class = "text-2xl font-semibold tracking-tight text-foreground tabular-nums leading-tight" }],
+                Children = [new UIText { BindContent = _valueGetter, Class = "text-2xl font-semibold tracking-tight text-foreground tabular-nums leading-tight" }],
             };
             if (!string.IsNullOrEmpty(State.Unit))
             {
-                valueRow.Children.Add(new UIText(State.Unit) { Class = "text-sm font-normal text-secondary" });
+                valueRow.Children.Add(new UIText { BindContent = _unitGetter, Class = "text-sm font-normal text-secondary" });
             }
 
             var col = new Div
@@ -2171,13 +2459,13 @@ public sealed partial class BarChart : Component
                 Class = "flex flex-col gap-0.5 mb-4",
                 Children =
                 [
-                    new UIText(State.Kind) { Class = "text-xs text-secondary leading-snug" },
+                    new UIText { BindContent = _kindGetter, Class = "text-xs text-secondary leading-snug" },
                     valueRow,
                 ],
             };
             if (!string.IsNullOrEmpty(State.When))
             {
-                col.Children.Add(new UIText(State.When) { Class = "text-xs text-muted leading-snug" });
+                col.Children.Add(new UIText { BindContent = _whenGetter, Class = "text-xs text-muted leading-snug" });
             }
             col.Attributes["data-slot"] = "arc-bar-chart-headline";
             return col;

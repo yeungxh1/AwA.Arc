@@ -32,7 +32,9 @@ public sealed partial class SpotlightGrid : Component
         new("compose", "Composable slots", "Every block accepts custom Class, Rest attributes, and typed sample overrides.", "100%", "Parameterless defaults", ArcIcons.Layers),
     ];
 
-    private readonly State<string> _litId = new("perf");
+    private Dictionary<string, State<bool>>? _litStates;
+    private Action<string>? _onActivate;
+    private string _litId = "perf";
 
     public string Heading { get; set; } = "Crafted primitives, illuminated on focus";
     public string Subheading { get; set; } = "Hover or click any card to focus the spotlight and reveal its benchmark metric.";
@@ -40,19 +42,73 @@ public sealed partial class SpotlightGrid : Component
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    private void ActivateCard(string id)
+    {
+        if (string.Equals(_litId, id, StringComparison.Ordinal))
+        {
+            return;
+        }
+        if (_litStates is not null && _litStates.TryGetValue(_litId, out var prev))
+        {
+            prev.Value = false;
+        }
+        _litId = id;
+        if (_litStates is not null && _litStates.TryGetValue(id, out var next))
+        {
+            next.Value = true;
+        }
+    }
+
     protected override Node Build()
     {
         var items = Features is { Count: > 0 } ? Features : DefaultFeatures;
-        string litId = _litId.Value;
+        var litStates = _litStates ??= new Dictionary<string, State<bool>>(items.Count, StringComparer.Ordinal);
+        var onActivate = _onActivate ??= ActivateCard;
 
-        var cards = new NodeList();
+        var cards = new NodeList(items.Count);
         for (int i = 0; i < items.Count; i++)
         {
             var item = items[i];
-            bool lit = item.Id == litId;
-            string capturedId = item.Id;
+            if (!litStates.TryGetValue(item.Id, out var litState))
+            {
+                litState = new State<bool>(string.Equals(item.Id, _litId, StringComparison.Ordinal));
+                litStates[item.Id] = litState;
+            }
 
-            var cardChildren = new NodeList
+            cards.Add(new SpotlightCard
+            {
+                Key = item.Id,
+                Feature = item,
+                LitState = litState,
+                OnActivate = onActivate,
+            });
+        }
+
+        return BlockParts.Shell(
+            "arc-block-spotlight-grid",
+            Class,
+            Rest,
+            [
+                BlockParts.HeaderBar(Heading, Subheading, null, ArcIcons.Sparkles),
+                new Div { Class = "p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4", Children = cards },
+            ]);
+    }
+
+    private sealed partial class SpotlightCard : Component
+    {
+        private Action<PointerEvent>? _onActivatePointer;
+
+        public required SpotlightFeature Feature { get; set; }
+        public required State<bool> LitState { get; set; }
+        public required Action<string> OnActivate { get; set; }
+
+        protected override Node Build()
+        {
+            var item = Feature;
+            bool lit = LitState.Value;
+            _onActivatePointer ??= _ => OnActivate(Feature.Id);
+
+            var cardChildren = new NodeList(lit ? 4 : 3)
             {
                 new Div
                 {
@@ -90,26 +146,17 @@ public sealed partial class SpotlightGrid : Component
                 });
             }
 
-            cards.Add(new Div
+            return new Div
             {
                 Class = BlockParts.Cn(
                     "arc-mkt-spotlight rounded-panel border p-5 flex flex-col gap-2 cursor-pointer",
                     lit
                         ? "border-accent bg-accent-subtle/25 shadow-raised"
                         : "border-border bg-surface-raised hover:border-border-strong"),
-                OnClick = _ => _litId.Value = capturedId,
-                OnPointerEnter = _ => _litId.Value = capturedId,
+                OnClick = _onActivatePointer,
+                OnPointerEnter = _onActivatePointer,
                 Children = cardChildren,
-            });
+            };
         }
-
-        return BlockParts.Shell(
-            "arc-block-spotlight-grid",
-            Class,
-            Rest,
-            [
-                BlockParts.HeaderBar(Heading, Subheading, null, ArcIcons.Sparkles),
-                new Div { Class = "p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4", Children = cards },
-            ]);
     }
 }
