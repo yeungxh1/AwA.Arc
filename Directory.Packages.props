@@ -3,27 +3,27 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="AwAUI.Controls" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Desktop.App" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Desktop.Linux" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Desktop.Windows" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Desktop.macOS" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.DevTools" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Foundation" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Generators" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Graphics" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Headless" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Hosting" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Imaging" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Localization" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Localization.Json" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Markup" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Platform" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Render" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Svg" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Tailwind" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.Text" Version="0.3.24-cicd.3" />
-    <PackageVersion Include="AwAUI.UI" Version="0.3.24-cicd.3" />
+    <PackageVersion Include="AwAUI.Controls" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Desktop.App" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Desktop.Linux" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Desktop.Windows" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Desktop.macOS" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.DevTools" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Foundation" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Generators" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Graphics" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Headless" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Hosting" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Imaging" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Localization" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Localization.Json" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Markup" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Platform" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Render" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Svg" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Tailwind" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.Text" Version="0.3.24-cicd.4" />
+    <PackageVersion Include="AwAUI.UI" Version="0.3.24-cicd.4" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
