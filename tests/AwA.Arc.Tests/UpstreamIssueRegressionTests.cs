@@ -502,4 +502,72 @@ public sealed partial class UpstreamIssueRegressionTests
         Assert.True(dpTrigger.BoundingRect.Width <= 140f, $"DatePicker overflowed narrow container: {dpTrigger.BoundingRect.Width}");
         Assert.True(drTrigger.BoundingRect.Width <= 140f, $"DateRangePicker overflowed narrow container: {drTrigger.BoundingRect.Width}");
     }
+
+    private sealed partial class MethodGroupRenderBodyHost : Component
+    {
+        public readonly State<bool> DialogOpen = new(false);
+        public readonly State<bool> DrawerOpen = new(false);
+        public readonly State<int> ParentRev = new(0);
+        public string MutableDraft = "initial";
+        public int DialogCalls;
+        public int DrawerCalls;
+
+        private Node BuildDialogBody()
+        {
+            DialogCalls++;
+            return new UIText($"DialogDraft:{MutableDraft}");
+        }
+
+        protected override Node Build()
+        {
+            _ = ParentRev.Value;
+            return new Div
+            {
+                Children =
+                [
+                    new Dialog
+                    {
+                        Open = DialogOpen.Value,
+                        OpenChanged = v => DialogOpen.Value = v,
+                        Children = [new DialogContent { RenderBody = BuildDialogBody }],
+                    },
+                    new Drawer
+                    {
+                        Open = DrawerOpen.Value,
+                        OpenChanged = v => DrawerOpen.Value = v,
+                        Children = [new DrawerContent { RenderBody = () => { DrawerCalls++; return new UIText($"DrawerDraft:{MutableDraft}"); } }],
+                    },
+                ],
+            };
+        }
+    }
+
+    [Fact]
+    public void DialogAndDrawer_RenderBody_MethodGroupAndThisOnlyLambda_RefreshOnParentRebuildWhileOpen()
+    {
+        using var host = new ArcTestHost(width: 640f, height: 420f);
+        var comp = new MethodGroupRenderBodyHost();
+        host.Mount(comp);
+
+        // Closed rebuilds must never invoke RenderBody
+        comp.MutableDraft = "closed-edit";
+        comp.ParentRev.Value++;
+        host.Frame();
+        Assert.Equal(0, comp.DialogCalls);
+        Assert.Equal(0, comp.DrawerCalls);
+
+        // Open both overlays -> RenderBody renders current non-state field
+        comp.DialogOpen.Value = true;
+        comp.DrawerOpen.Value = true;
+        host.Frame();
+        Assert.Contains("DialogDraft:closed-edit", host.FindBySlot("arc-dialog-content")!.TextContent, StringComparison.Ordinal);
+        Assert.Contains("DrawerDraft:closed-edit", host.FindBySlot("arc-drawer-content")!.TextContent, StringComparison.Ordinal);
+
+        // Mutate non-State field + bump parent State<int> -> both method-group and this-only lambda RenderBody MUST refresh!
+        comp.MutableDraft = "live-updated";
+        comp.ParentRev.Value++;
+        host.Frame();
+        Assert.Contains("DialogDraft:live-updated", host.FindBySlot("arc-dialog-content")!.TextContent, StringComparison.Ordinal);
+        Assert.Contains("DrawerDraft:live-updated", host.FindBySlot("arc-drawer-content")!.TextContent, StringComparison.Ordinal);
+    }
 }

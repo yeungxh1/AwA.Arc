@@ -93,6 +93,23 @@ public sealed partial class DialogContent : Component
     public Action<DismissableLayerEvent<Element>>? OnFocusOutside { get; set; }
     public Action<DismissableLayerEvent<Element>>? OnInteractOutside { get; set; }
 
+    protected override bool PropsEqual(Component other) =>
+        RenderBody is null
+        && other is DialogContent o
+        && o.RenderBody is null
+        && ShowCloseButton == o.ShowCloseButton
+        && CloseLabel == o.CloseLabel
+        && ZOrder == o.ZOrder
+        && Class == o.Class
+        && Equals(Children, o.Children)
+        && Equals(Rest, o.Rest)
+        && Equals(OnOpenAutoFocus, o.OnOpenAutoFocus)
+        && Equals(OnCloseAutoFocus, o.OnCloseAutoFocus)
+        && Equals(OnEscapeKeyDown, o.OnEscapeKeyDown)
+        && Equals(OnPointerDownOutside, o.OnPointerDownOutside)
+        && Equals(OnFocusOutside, o.OnFocusOutside)
+        && Equals(OnInteractOutside, o.OnInteractOutside);
+
     protected override Node Build()
     {
         var children = new NodeList(Children);
