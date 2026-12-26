@@ -42,6 +42,10 @@ public sealed partial class ScrollArea : Component
     public int FadeSizePx { get; set; } = 24;
 
     public string? Class { get; set; }
+
+    /// <summary>Additional Tailwind classes merged onto the inner scrollable viewport (e.g. padding so scrollbars stay flush at the outer edges).</summary>
+    public string? ViewportClass { get; set; }
+
     public NodeList? Children { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
@@ -109,8 +113,9 @@ public sealed partial class ScrollArea : Component
             ScrollController = controller,
             TabIndex = 0,
             Class = ArcParts.Cn(
-                "size-full min-h-0 min-w-0 rounded-[inherit] outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                overflowClass),
+                "box-border size-full min-h-0 min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
+                overflowClass,
+                ViewportClass),
             Children = Children ?? new NodeList(),
         };
         viewport.Attributes["data-slot"] = "arc-scroll-area-viewport";
@@ -181,7 +186,7 @@ public sealed partial class ScrollArea : Component
         var root = ArcParts.Style(
             new Div { Children = rootChildren },
             "arc-scroll-area",
-            "relative overflow-hidden rounded-panel",
+            "relative overflow-hidden",
             Class,
             Rest);
 

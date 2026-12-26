@@ -2813,7 +2813,7 @@ public static partial class ComponentDemoRegistry
                         return new ScrollArea
                         {
                             MaxHeight = "220px",
-                            Class = "w-full max-w-md border border-border bg-surface shadow-resting",
+                            Class = "w-full max-w-md rounded-panel border border-border bg-surface shadow-resting",
                             Children = [new Div { Class = "flex flex-col", Children = rows }],
                         };
                     },
@@ -2822,7 +2822,7 @@ public static partial class ComponentDemoRegistry
                     {
                         MaxHeight = "220px",
                         Orientation = ScrollOrientation.Vertical,
-                        Class = "w-full max-w-md border border-border bg-surface",
+                        Class = "w-full max-w-md rounded-panel border border-border bg-surface",
                         Children = [changelogList],
                     };
                     """,
@@ -2830,7 +2830,7 @@ public static partial class ComponentDemoRegistry
                     AwauiCode: """
                     @using AwA.Arc
 
-                    <ScrollArea MaxHeight="220px" Orientation="@ScrollOrientation.Vertical" class="w-full max-w-md border border-border bg-surface">
+                    <ScrollArea MaxHeight="220px" Orientation="@ScrollOrientation.Vertical" class="w-full max-w-md rounded-panel border border-border bg-surface">
                         <div class="flex flex-col divide-y divide-border-subtle">
                             <div class="px-4 py-2.5 text-sm">v0.1.0 — Initial Arc component suite</div>
                             <div class="px-4 py-2.5 text-sm">v0.1.1 — OKLCH accent generator &amp; 8 presets</div>
@@ -2863,7 +2863,8 @@ public static partial class ComponentDemoRegistry
                         return new ScrollArea
                         {
                             Orientation = ScrollOrientation.Horizontal,
-                            Class = "w-full max-w-lg border border-border bg-surface-muted/50 p-3",
+                            Class = "w-full max-w-lg rounded-panel border border-border bg-surface-muted/50",
+                            ViewportClass = "p-3",
                             Children = [new Div { Class = "flex flex-row gap-3 w-max", Children = cards }],
                         };
                     },
@@ -2871,14 +2872,15 @@ public static partial class ComponentDemoRegistry
                     new ScrollArea
                     {
                         Orientation = ScrollOrientation.Horizontal,
-                        Class = "w-full max-w-lg border border-border p-3",
+                        Class = "w-full max-w-lg rounded-panel border border-border",
+                        ViewportClass = "p-3",
                         Children = [new Div { Class = "flex flex-row gap-3 w-max", Children = cards }],
                     };
                     """,
                     AwauiCode: """
                     @using AwA.Arc
 
-                    <ScrollArea Orientation="@ScrollOrientation.Horizontal" class="w-full max-w-lg border border-border p-3">
+                    <ScrollArea Orientation="@ScrollOrientation.Horizontal" class="w-full max-w-lg rounded-panel border border-border" ViewportClass="p-3">
                         <div class="flex flex-row gap-3 w-max">
                             <div class="h-20 w-36 shrink-0 rounded-control border border-border bg-surface-raised p-3">Indigo</div>
                             <div class="h-20 w-36 shrink-0 rounded-control border border-border bg-surface-raised p-3">Emerald</div>
@@ -2893,6 +2895,7 @@ public static partial class ComponentDemoRegistry
                 new ApiPropSpec("ScrollController", "ScrollController?", "null", "Optional external ScrollController for programmatic scrolling."),
                 new ApiPropSpec("Children", "NodeList?", "null", "Content rendered inside the scrollable viewport."),
                 new ApiPropSpec("Class", "string?", "null", "Additional Tailwind classes merged onto the outer wrapper."),
+                new ApiPropSpec("ViewportClass", "string?", "null", "Additional Tailwind classes merged onto the inner scrollable viewport (e.g. padding)."),
             ]);
 
         map["resizable-panels"] = new ComponentPageSpec(

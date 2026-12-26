@@ -570,4 +570,79 @@ public sealed partial class UpstreamIssueRegressionTests
         Assert.Contains("DialogDraft:live-updated", host.FindBySlot("arc-dialog-content")!.TextContent, StringComparison.Ordinal);
         Assert.Contains("DrawerDraft:live-updated", host.FindBySlot("arc-drawer-content")!.TextContent, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void ScrollArea_DoesNotClipCornersByDefault_AndSupportsViewportClassPadding()
+    {
+        using var host = new ArcTestHost(width: 480f, height: 360f);
+
+        host.Mount(new Div
+        {
+            Class = "flex flex-col gap-4 p-4 bg-surface",
+            Children =
+            [
+                // 1. Default ScrollArea (e.g., dialog/drawer body with ViewportClass padding)
+                new ScrollArea
+                {
+                    Rest = new AttributeDictionary { ["id"] = "sa-default" },
+                    Class = "w-[360px] h-[140px]",
+                    ViewportClass = "px-4 py-3",
+                    ShowFadeMask = false,
+                    Children =
+                    [
+                        new Div
+                        {
+                            Id = "sa-default-box",
+                            Style = "width: 100%; height: 116px; background-color: #111111;",
+                        },
+                    ],
+                },
+                // 2. Explicitly rounded bordered ScrollArea with ViewportClass padding
+                new ScrollArea
+                {
+                    Rest = new AttributeDictionary { ["id"] = "sa-rounded" },
+                    Class = "w-[360px] h-[100px] rounded-panel border border-border",
+                    ViewportClass = "p-3",
+                    ShowFadeMask = false,
+                    Children =
+                    [
+                        new Div { Style = "width: 100%; height: 60px;" },
+                    ],
+                },
+            ],
+        });
+
+        var defaultRoot = host.FindById("sa-default")!;
+        var defaultViewport = host.FindAllBySlot("arc-scroll-area-viewport").First(e => defaultRoot.IsInclusiveAncestorOf(e));
+        var defaultBox = host.FindById("sa-default-box")!;
+
+        // Default ScrollArea must not impose rounded-panel (26px) clipping on root or viewport
+        Assert.Equal(0f, defaultRoot.ComputedStyle!.BorderTopLeftRadius.Horizontal.Resolve(100f));
+        Assert.Equal(0f, defaultRoot.ComputedStyle.BorderBottomRightRadius.Horizontal.Resolve(100f));
+        Assert.Equal(0f, defaultViewport.ComputedStyle!.BorderTopLeftRadius.Horizontal.Resolve(100f));
+        Assert.Equal(0f, defaultViewport.ComputedStyle.BorderBottomLeftRadius.Horizontal.Resolve(100f));
+        Assert.Equal(0f, defaultViewport.ComputedStyle.BorderBottomRightRadius.Horizontal.Resolve(100f));
+
+        // ViewportClass padding must be border-box so viewport fits cleanly inside root with zero horizontal overflow
+        Assert.InRange(MathF.Abs(defaultViewport.BoundingRect.Width - defaultRoot.BoundingRect.Width), 0f, 1f);
+        Assert.Equal(0, defaultViewport.ScrollController.MaxOffset.X, 1);
+        Assert.InRange(defaultBox.BoundingRect.Left - defaultRoot.BoundingRect.Left, 15f, 17f);
+        Assert.InRange(defaultBox.BoundingRect.Top - defaultRoot.BoundingRect.Top, 11f, 13f);
+
+        // Verify actual rendered corners of the child box are completely unclipped (dark pixels, not white surface)
+        using var bmp = host.RenderBitmap(Color.White);
+        var boxRect = defaultBox.BoundingRect;
+        var tl = bmp.GetPixel((int)boxRect.Left + 2, (int)boxRect.Top + 2);
+        var bl = bmp.GetPixel((int)boxRect.Left + 2, (int)boxRect.Bottom - 2);
+        var br = bmp.GetPixel((int)boxRect.Right - 2, (int)boxRect.Bottom - 2);
+        Assert.True(tl.R < 0.2f && tl.G < 0.2f && tl.B < 0.2f, $"Top-left corner clipped: {tl}");
+        Assert.True(bl.R < 0.2f && bl.G < 0.2f && bl.B < 0.2f, $"Bottom-left corner clipped: {bl}");
+        Assert.True(br.R < 0.2f && br.G < 0.2f && br.B < 0.2f, $"Bottom-right corner clipped: {br}");
+
+        // Explicitly rounded ScrollArea keeps radius on root without forcing rounded-[inherit] onto padded viewport
+        var roundedRoot = host.FindById("sa-rounded")!;
+        var roundedViewport = host.FindAllBySlot("arc-scroll-area-viewport").First(e => roundedRoot.IsInclusiveAncestorOf(e));
+        Assert.True(roundedRoot.ComputedStyle!.BorderTopLeftRadius.Horizontal.Resolve(100f) > 0f);
+        Assert.Equal(0f, roundedViewport.ComputedStyle!.BorderTopLeftRadius.Horizontal.Resolve(100f));
+    }
 }
