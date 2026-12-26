@@ -350,11 +350,21 @@ public sealed partial class Table : Component
         }
     }
 
-    /// <summary>Scrolls the virtualized viewport so <paramref name="displayIndex"/> is visible.</summary>
+    /// <summary>Scrolls the viewport so <paramref name="displayIndex"/> is visible.</summary>
     public void ScrollToRow(int displayIndex)
     {
         if (displayIndex < 0 || displayIndex >= _lastTotalRows)
         {
+            return;
+        }
+        if (!_lastVirtualized)
+        {
+            // Non-virtual rows may be taller than the estimate (e.g. custom cells).
+            var row = Rows[_viewIndex.Order[displayIndex]];
+            if (_flipAnimator.GetRowRef(row.Id).Current is { } element)
+            {
+                _ = _scrollController.ScrollIntoView(element, ScrollAlignment.Nearest);
+            }
             return;
         }
         double rowHeight = ResolveRowHeight();
@@ -441,6 +451,23 @@ public sealed partial class Table : Component
         double viewportHeight = ResolveViewportHeight();
         bool isVirtualized = Virtualize ?? (totalRows > TableTokens.VirtualizationThreshold);
         _lastVirtualized = isVirtualized;
+
+        // A flex body gets its actual height after Build. Resizing it need not change
+        // the scroll offset, so OnScroll alone cannot keep the row window in sync.
+        bool watchViewport = isVirtualized && FillHeight;
+        UseEffect(() =>
+        {
+            if (!watchViewport || Root is not { } root) return null;
+            void Measure()
+            {
+                if (!IsMounted || _bodyRef.Current is null) return;
+                _scrollTop = Math.Max(0.0, _scrollController.Offset.Y);
+                UpdateVirtualWindowIfChanged(_scrollTop);
+            }
+            var watch = ArcLayoutWatch.Subscribe(root, Measure);
+            Measure();
+            return watch.Dispose;
+        }, watchViewport);
 
         // Detect sort / filter / data order changes for official Arc Smooth FLIP row glide (zero animation on scroll/hover/select)
         long orderHash = ComputeOrderHash(rows, order, sortKey, sortDir);
@@ -1685,6 +1712,10 @@ public sealed partial class Table : Component
 
     private void HandleKeyDown(KeyEvent e)
     {
+        if (e.DefaultPrevented || IsInteractiveDescendant(e.Target, e.CurrentTarget))
+        {
+            return;
+        }
         int total = _viewIndex.Count;
         if (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal))
         {
@@ -1797,7 +1828,7 @@ public sealed partial class Table : Component
         {
             e.PreventDefault();
             _focusedDisplayIndex.Value = nextFocus.Value;
-            if (_lastVirtualized || MaxHeight.HasValue)
+            if (_lastVirtualized || MaxHeight.HasValue || FillHeight)
             {
                 ScrollToRow(nextFocus.Value);
             }
@@ -1891,7 +1922,7 @@ public sealed partial class Table : Component
 
     private double ResolveViewportHeight()
     {
-        if (MaxHeight.HasValue && MaxHeight.Value > 0)
+        if (!FillHeight && MaxHeight.HasValue && MaxHeight.Value > 0)
         {
             return MaxHeight.Value;
         }
@@ -1904,7 +1935,7 @@ public sealed partial class Table : Component
         {
             return bodyEl.BoundingRect.Height;
         }
-        return TableTokens.DefaultViewportHeight;
+        return MaxHeight is > 0 ? MaxHeight.Value : TableTokens.DefaultViewportHeight;
     }
 
     private double ComputeInnerMinWidth(IReadOnlyList<TableColumn> columns, bool isMultiSelect, bool scrollableBody)

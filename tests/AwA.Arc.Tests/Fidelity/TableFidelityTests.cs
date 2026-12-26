@@ -226,6 +226,72 @@ public sealed partial class TableFidelityTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Table_EnterOnEmbeddedButton_DoesNotActivateAnotherRow()
+    {
+        using var host = new ArcTestHost();
+        var clicks = 0;
+        var button = new AwAUI.UI.Button { OnClick = _ => clicks++, Children = ["Edit"] };
+        button.Attributes["data-slot"] = "inline-action";
+        string? activatedId = null;
+        host.Mount(new Table
+        {
+            Columns = s_columns,
+            Rows = [s_rows[0], s_rows[1] with { CellNodes = new Dictionary<string, Node> { ["notes"] = button } }],
+            OnRowActivated = (row, _) => activatedId = row.Id,
+        });
+
+        var action = host.FindBySlot("inline-action");
+        Assert.NotNull(action);
+        host.KeyDown(action, PhysicalKey.Enter, "Enter");
+        Assert.Null(activatedId);
+        Assert.Equal(1, clicks);
+    }
+
+    [Fact]
+    public void Table_VirtualFillHeight_CoversResizedBodyWithoutScrolling_AndSettles()
+    {
+        using var host = new ArcTestHost(width: 800f, height: 400f);
+        var table = new Table
+        {
+            Columns = s_columns,
+            Rows = Enumerable.Range(0, 500).Select(i => Row($"r{i}", "Name", "", "", "")).ToArray(),
+            Density = TableDensity.Compact,
+            FillHeight = true,
+            OverscanRows = 0,
+        };
+        host.Mount(table);
+        host.Layout(800f, 1100f);
+        var body = host.FindBySlot("arc-table-body")!;
+        Assert.True(body.BoundingRect.Height > 900);
+        Assert.True(table.VisibleRowCount * TableTokens.CompactRowHeight >= body.BoundingRect.Height,
+            $"Only {table.VisibleRowCount} rows for {body.BoundingRect.Height}px body");
+        host.Layout(800f, 400f);
+        Assert.InRange(table.VisibleRowCount, 9, 12);
+        int builds = table.BuildCount;
+        host.Frame();
+        Assert.Equal(builds, table.BuildCount);
+    }
+
+    [Fact]
+    public void Table_KeyboardEnd_RevealsLastRowInNonVirtualFillHeightBody()
+    {
+        using var host = new ArcTestHost(width: 800f, height: 400f);
+        host.Mount(new Table
+        {
+            Columns = s_columns,
+            Rows = Enumerable.Range(0, 30).Select(i => Row($"r{i}", "Name", "", "", "")).ToArray(),
+            FillHeight = true,
+            Virtualize = false,
+        });
+        host.KeyDown(host.FindBySlot("arc-table"), PhysicalKey.End, "End");
+        host.AdvanceClock(500);
+        var body = host.FindBySlot("arc-table-body")!.GetBoundingClientRect();
+        var last = host.FindAllBySlot("arc-table-row").Last();
+        Assert.Equal("true", last.GetAttribute("data-focused"));
+        Assert.InRange(last.GetBoundingClientRect().Bottom, body.Y, body.Bottom + 1f);
+    }
+
+    [Fact]
     public void Table_FullKeyboardNavigation_ArrowsHomeEndPageAndEnterActivate()
     {
         using var host = new ArcTestHost(width: 720f, height: 520f);
