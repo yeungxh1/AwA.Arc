@@ -37,8 +37,9 @@ public sealed partial class NumberField : Component
             [ControlSize.Large] = "h-[var(--arc-control-lg)] px-2 text-[15px]",
         });
 
-    private ControllableState<double> _value => field ??= new();
+    private ControllableState<double?> _value => field ??= new();
     private State<string?> _draft => field ??= new((string?)null);
+    private double? _draftValue;
     private State<int> _shakeCount => field ??= new(0);
     private State<bool> _shaking => field ??= new(false);
     private IDisposable? _shakeTimer;
@@ -46,6 +47,9 @@ public sealed partial class NumberField : Component
     public double? Value { get; set; }
     public double DefaultValue { get; set; }
     public Action<double>? ValueChanged { get; set; }
+    /// <summary>Enables controlled nullable input. A null Value displays an empty field, not DefaultValue.</summary>
+    public Action<double?>? NullableValueChanged { get; set; }
+    public bool Invalid { get; set; }
     public double? Min { get; set; }
     public double? Max { get; set; }
     public double Step { get; set; } = 1;
@@ -80,7 +84,16 @@ public sealed partial class NumberField : Component
     protected override Node Build()
     {
         double clampedDefault = Clamp(DefaultValue);
-        double current = Clamp(_value.Sync(Value, clampedDefault, ValueChanged));
+        bool nullable = NullableValueChanged is not null;
+        double? bound = _value.Sync(nullable || Value.HasValue, Value, clampedDefault, PublishValue);
+        double current = Clamp(bound ?? clampedDefault);
+        // Preserve intermediate text ("1.", "-") across echoed values, but never
+        // commit a previous record's draft after an external value replacement.
+        UseEffect(() =>
+        {
+            if (nullable && _draftValue != Value) _draft.Value = null;
+            return null;
+        }, Value, nullable);
         double step = Step > 0 && double.IsFinite(Step) ? Step : 1;
         bool shaking = _shaking.Value;
         int shakeCount = _shakeCount.Value;
@@ -118,7 +131,7 @@ public sealed partial class NumberField : Component
             Children = [ArcParts.Glyph(ArcIcons.Minus, iconSize + " pointer-events-none")],
         };
         decBtn.Attributes["type"] = "button";
-        decBtn.Attributes["aria-label"] = "Decrease value";
+        decBtn.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.NumberField.Decrease", "Decrease value");
         decBtn.Attributes["data-slot"] = "arc-number-decrement";
 
         var incBtn = new UIButton
@@ -133,10 +146,10 @@ public sealed partial class NumberField : Component
             Children = [ArcParts.Glyph(ArcIcons.Plus, iconSize + " pointer-events-none")],
         };
         incBtn.Attributes["type"] = "button";
-        incBtn.Attributes["aria-label"] = "Increase value";
+        incBtn.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.NumberField.Increase", "Increase value");
         incBtn.Attributes["data-slot"] = "arc-number-increment";
 
-        string display = _draft.Value ?? FormatValue(current);
+        string display = _draft.Value ?? (bound.HasValue ? FormatValue(current) : "");
 
         var input = new UIInput
         {
@@ -149,12 +162,20 @@ public sealed partial class NumberField : Component
                 OnInput = e =>
                 {
                     _draft.Value = e.Value;
+                    _draftValue = bound;
+                    if (nullable && string.IsNullOrWhiteSpace(e.Value))
+                    {
+                        _draftValue = null;
+                        _value.Set(null);
+                        return;
+                    }
                     if (TryParse(e.Value, effectiveUnit, out double parsed))
                     {
                         double clamped = Clamp(parsed);
                         if (clamped == parsed && (AllowZero || Math.Abs(parsed) > 1e-12))
                         {
-                            _value.Set(ApplyPrecision(parsed));
+                            _draftValue = ApplyPrecision(parsed);
+                            _value.Set(_draftValue);
                         }
                     }
                 },
@@ -196,7 +217,8 @@ public sealed partial class NumberField : Component
                 },
             };
             input.Attributes["data-slot"] = "arc-number-input";
-            input.Attributes["aria-valuenow"] = current.ToString("R", CultureInfo.InvariantCulture);
+            if (bound.HasValue) input.Attributes["aria-valuenow"] = current.ToString("R", CultureInfo.InvariantCulture);
+            if (Invalid) input.Attributes["aria-invalid"] = "true";
             if (effMin.HasValue) input.Attributes["aria-valuemin"] = effMin.Value.ToString("R", CultureInfo.InvariantCulture);
             if (Max.HasValue) input.Attributes["aria-valuemax"] = Max.Value.ToString("R", CultureInfo.InvariantCulture);
 
@@ -247,6 +269,7 @@ public sealed partial class NumberField : Component
                 Size,
                 ArcParts.Cn(
                     Disabled ? "pointer-events-none opacity-50" : null,
+                    Invalid ? "border-danger hover:border-danger focus-within:border-danger" : null,
                     shaking ? "animate-arc-limit-shake" : null)),
             Class,
             Rest);
@@ -270,7 +293,7 @@ public sealed partial class NumberField : Component
         for (int i = 0; i < presets.Count; i++)
         {
             double preset = presets[i];
-            bool active = Math.Abs(current - preset) < 1e-9;
+            bool active = bound.HasValue && Math.Abs(current - preset) < 1e-9;
             string label = FormatPresetLabel(preset, effectiveUnit);
             var btn = new UIButton
             {
@@ -306,6 +329,12 @@ public sealed partial class NumberField : Component
         };
         container.Attributes["data-slot"] = "arc-number-field-container";
         return container;
+    }
+
+    private void PublishValue(double? value)
+    {
+        NullableValueChanged?.Invoke(value);
+        if (value is double number) ValueChanged?.Invoke(number);
     }
 
     private void TriggerLimitShake()

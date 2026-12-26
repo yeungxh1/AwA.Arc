@@ -38,6 +38,12 @@ public sealed partial class ResizablePanels : Component
     public double InitialRatio { get; set; } = 0.5;
     public double MinRatio { get; set; } = 0.15;
     public double MaxRatio { get; set; } = 0.85;
+    /// <summary>Optional first pane limits in logical pixels, along the split axis.</summary>
+    public double? MinFirstSize { get; set; }
+    public double? MaxFirstSize { get; set; }
+    /// <summary>Temporarily fix the first pane to this many logical pixels (zero hides it).
+    /// Removes the handle without losing the last split or remounting the second pane.</summary>
+    public double? FixedFirstSize { get; set; }
     public double? Ratio { get; set; }
     public Action<double>? RatioChanged { get; set; }
     public Node? First { get; set; }
@@ -86,12 +92,31 @@ public sealed partial class ResizablePanels : Component
         }
         bool horizontal = !Vertical;
         double renderRatio = (_isDragging || _resetMotion.IsAnimating) && _hasLiveRatio ? _liveRatio : ratio;
+        bool fixedSize = FixedFirstSize is >= 0 and < double.PositiveInfinity;
+        UseEffect(() =>
+        {
+            if (fixedSize)
+            {
+                _drag.End();
+                _isDragging = _hasLastDown = false;
+                _resetMotion.Stop();
+                ClearRatioOverride();
+            }
+            return null;
+        }, fixedSize);
+        string basis = fixedSize ? Pixels(FixedFirstSize.GetValueOrDefault()) : FormatPercent(renderRatio) + "%";
+        string axis = horizontal ? "width" : "height";
+        string limits = "";
+        if (!fixedSize && MinFirstSize is > 0 and < double.PositiveInfinity)
+            limits += $"min-{axis}: {Pixels(MinFirstSize.Value)};";
+        if (!fixedSize && MaxFirstSize is >= 0 and < double.PositiveInfinity)
+            limits += $"max-{axis}: {Pixels(MaxFirstSize.Value)};";
 
         var firstPane = new Div
         {
             Ref = _firstPaneRef,
-            Class = "min-h-0 min-w-0 overflow-auto",
-            Style = "flex: 0 0 " + FormatPercent(renderRatio) + "%; min-width: 0; min-height: 0; box-sizing: border-box;",
+            Class = FixedFirstSize == 0 ? "hidden" : "min-h-0 min-w-0 overflow-auto",
+            Style = $"flex: 0 0 {basis}; min-width: 0; min-height: 0; box-sizing: border-box; {limits}",
             Children = First is null ? [] : [First],
         };
         firstPane.Attributes["data-slot"] = "arc-resizable-pane";
@@ -135,7 +160,7 @@ public sealed partial class ResizablePanels : Component
             OnPointerCancel = _ => HandlePointerCancel(),
             OnKeyDown = e => HandleKeyDown(e, horizontal),
         };
-        handle.AriaLabel = "Resize panels";
+        handle.AriaLabel = ArcLocalization.Text(this, "arc.ResizablePanels.Resize", "Resize panels");
         handle.Attributes["data-slot"] = "arc-resizable-handle";
         handle.Attributes["data-dragging"] = _isDragging ? "true" : "false";
         handle.Attributes["aria-orientation"] = horizontal ? "vertical" : "horizontal";
@@ -155,7 +180,7 @@ public sealed partial class ResizablePanels : Component
             new Div
             {
                 Ref = _containerRef,
-                Children = [firstPane, handle, secondPane],
+                Children = [firstPane, fixedSize ? new Div { Class = "hidden" } : handle, secondPane],
             },
             "arc-resizable-panels",
             horizontal
@@ -208,7 +233,7 @@ public sealed partial class ResizablePanels : Component
         }
 
         _resetMotion.Stop();
-        double startRatio = CurrentRatio;
+        double startRatio = ConstrainToPane(CurrentRatio);
         _drag.Begin(handle, e, startRatio);
         _isDragging = true;
         _handleRef.Current?.SetAttributeOverride("data-dragging", "true");
@@ -226,7 +251,7 @@ public sealed partial class ResizablePanels : Component
 
         var start = _drag.StartPosition;
         double delta = (horizontal ? e.Position.X - start.X : e.Position.Y - start.Y) / extent;
-        double next = Clamp(_drag.State + delta);
+        double next = ConstrainToPane(_drag.State + delta);
         if (Math.Abs(next - _liveRatio) < 1e-5)
             return;
 
@@ -268,7 +293,7 @@ public sealed partial class ResizablePanels : Component
             return;
 
         double step = (e.Modifiers & KeyModifiers.Shift) != 0 ? 0.1 : 0.02;
-        double cur = CurrentRatio;
+        double cur = ConstrainToPane(CurrentRatio);
         double? next = e.Key switch
         {
             "ArrowLeft" when horizontal => cur - step,
@@ -285,7 +310,19 @@ public sealed partial class ResizablePanels : Component
         e.PreventDefault();
         _resetMotion.Stop();
         ClearRatioOverride();
-        _ratio.Set(Clamp(value));
+        _ratio.Set(ConstrainToPane(value));
+    }
+
+    private double ConstrainToPane(double ratio)
+    {
+        double result = Clamp(ratio);
+        if ((!MinFirstSize.HasValue && !MaxFirstSize.HasValue) || _containerRef.Current is not { } container)
+            return result;
+        double extent = Vertical ? container.BoundingRect.Height : container.BoundingRect.Width;
+        if (extent <= 0) return result;
+        if (MaxFirstSize is >= 0 and < double.PositiveInfinity) result = Math.Min(result, MaxFirstSize.Value / extent);
+        if (MinFirstSize is > 0 and < double.PositiveInfinity) result = Math.Max(result, MinFirstSize.Value / extent);
+        return Clamp(result);
     }
 
     private double Clamp(double value)
@@ -299,4 +336,6 @@ public sealed partial class ResizablePanels : Component
 
     private static string FormatPercent(double ratio)
         => (ratio * 100d).ToString("0.###", CultureInfo.InvariantCulture);
+
+    private static string Pixels(double size) => size.ToString("0.###", CultureInfo.InvariantCulture) + "px";
 }

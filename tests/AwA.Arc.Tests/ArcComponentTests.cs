@@ -530,6 +530,43 @@ public sealed class ArcComponentTests
     }
 
     [Fact]
+    public void NumberField_ControlledNullable_DistinguishesEmptyFromZeroAndReplacesPendingDraft()
+    {
+        using var host = new ArcTestHost();
+        var value = new State<double?>((double?)null);
+        host.Mount(() => new NumberField
+        {
+            Value = value.Value,
+            NullableValueChanged = next => value.Value = next,
+            Invalid = value.Value is null,
+            ShowSteppers = false,
+        });
+        var input = Assert.IsType<InputElement>(host.FindBySlot("arc-number-input"));
+        Assert.Equal("", input.Value);
+        Assert.Null(input.GetAttribute("aria-valuenow"));
+        Assert.Equal("true", input.GetAttribute("aria-invalid"));
+        host.Click(input);
+        host.TypeText("0");
+        Assert.Equal(0d, value.Peek());
+        Assert.Equal("0", input.Value);
+        host.KeyDown(input, PhysicalKey.Backspace);
+        Assert.Null(value.Peek());
+        host.TypeText("1.");
+        Assert.Equal("1.", input.Value);
+        Assert.Equal(1d, value.Peek());
+        value.Value = 42d;
+        host.Frame();
+        Assert.Equal("42", input.Value);
+        host.KeyDown(input, PhysicalKey.Enter);
+        Assert.Equal(42d, value.Peek());
+        value.Value = null;
+        host.Frame();
+        Assert.Equal("", input.Value);
+        host.KeyDown(input, PhysicalKey.ArrowUp);
+        Assert.Equal(1d, value.Peek());
+    }
+
+    [Fact]
     public void NumberField_StepsAndClampsWithinMinMax()
     {
         using var host = new ArcTestHost();
@@ -2082,6 +2119,49 @@ public sealed class ArcComponentTests
 
         using var darkBitmap = host.RenderBitmap(Color.White);
         Assert.True(ArcTestHost.CountDifferentPixels(lightBitmap, darkBitmap) > 1000);
+    }
+
+    [Fact]
+    public void ResizablePanels_FixedFirstPanePreservesSecondPaneAndRestoresTheResizedRatio()
+    {
+        using var host = new ArcTestHost(width: 800f, height: 360f);
+        var fixedSize = new State<double?>((double?)null);
+        host.Mount(() => new ResizablePanels
+        {
+            InitialRatio = 0.25,
+            MinFirstSize = 180,
+            MaxFirstSize = 300,
+            FixedFirstSize = fixedSize.Value,
+            First = new Div { Children = [new UIText("Navigation")] },
+            Second = new Input { Id = "editor" },
+        });
+        var editor = host.FindById("editor");
+        Assert.NotNull(editor);
+        float Width() => host.FindAllBySlot("arc-resizable-pane")[0].GetBoundingClientRect().Width;
+        var handle = host.FindBySlot("arc-resizable-handle");
+        host.KeyDown(handle, PhysicalKey.Home);
+        Assert.InRange(Width(), 179f, 181f);
+        host.KeyDown(handle, PhysicalKey.ArrowRight);
+        Assert.InRange(Width(), 194f, 198f);
+        host.KeyDown(handle, PhysicalKey.End);
+        Assert.InRange(Width(), 299f, 301f);
+        host.KeyDown(handle, PhysicalKey.ArrowLeft);
+        var resized = Width();
+        Assert.InRange(resized, 282f, 286f);
+
+        foreach (double size in new[] { 56d, 0d })
+        {
+            fixedSize.Value = size;
+            host.Frame();
+            Assert.Null(host.FindBySlot("arc-resizable-handle"));
+            Assert.InRange(Width(), size - 1, size + 1);
+            Assert.Same(editor, host.FindById("editor"));
+        }
+        fixedSize.Value = null;
+        host.Frame();
+        Assert.NotNull(host.FindBySlot("arc-resizable-handle"));
+        Assert.Same(editor, host.FindById("editor"));
+        Assert.InRange(Width(), resized - 1, resized + 1);
     }
 
     [Fact]
