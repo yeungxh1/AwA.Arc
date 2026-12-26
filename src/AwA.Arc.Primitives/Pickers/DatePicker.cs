@@ -109,7 +109,7 @@ public sealed partial class DatePicker : Component
         }
 
         string triggerClass = ArcParts.Cn(
-            "inline-flex w-full min-w-[200px] items-center justify-between gap-2.5 rounded-control border border-border bg-surface text-left text-foreground shadow-resting transition-colors hover:border-border-strong outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-50 disabled:pointer-events-none cursor-pointer",
+            "inline-flex w-full min-w-0 items-center justify-between gap-2.5 rounded-control border border-border bg-surface text-left text-foreground shadow-resting transition-colors hover:border-border-strong outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-50 disabled:pointer-events-none cursor-pointer",
             ArcParts.SizeInputHeightClass(Size),
             Class);
 

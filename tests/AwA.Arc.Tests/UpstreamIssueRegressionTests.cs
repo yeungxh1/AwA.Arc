@@ -426,4 +426,80 @@ public sealed partial class UpstreamIssueRegressionTests
         }
         Assert.True(visibleLegendPixels > 120, $"Expected visible legend swatch dots and text pixels, got only {visibleLegendPixels}");
     }
+
+    [Fact]
+    public void WindowCaptionButtons_EmitsWindowRegionsByDefault_AndSupportsOptOutAndCustomClasses()
+    {
+        using var host = new ArcTestHost(width: 480f, height: 120f);
+        host.Mount(new Div
+        {
+            Class = "flex items-center gap-4 p-4",
+            Children =
+            [
+                new WindowCaptionButtons
+                {
+                    IsMaximized = true,
+                    MaximizeIcon = ArcIcons.Square,
+                    RestoreIcon = ArcIcons.Copy,
+                    ButtonClass = "h-12 w-11 rounded-none",
+                    CloseButtonClass = "h-12 w-11 rounded-none hover:bg-[#c42b1c]",
+                },
+                new WindowCaptionButtons
+                {
+                    EmitWindowRegions = false,
+                },
+            ],
+        });
+
+        var minBtns = host.FindAllBySlot("arc-caption-minimize");
+        var maxBtns = host.FindAllBySlot("arc-caption-maximize");
+        var closeBtns = host.FindAllBySlot("arc-caption-close");
+        Assert.Equal(2, minBtns.Count);
+        Assert.Equal(2, maxBtns.Count);
+        Assert.Equal(2, closeBtns.Count);
+
+        Assert.Equal("minimize", minBtns[0].GetAttribute("data-window-region"));
+        Assert.Equal("maximize", maxBtns[0].GetAttribute("data-window-region"));
+        Assert.Equal("close", closeBtns[0].GetAttribute("data-window-region"));
+
+        Assert.Null(minBtns[1].GetAttribute("data-window-region"));
+        Assert.Null(maxBtns[1].GetAttribute("data-window-region"));
+        Assert.Null(closeBtns[1].GetAttribute("data-window-region"));
+    }
+
+    [Fact]
+    public void PasswordField_ForwardsLeadingAndOnSubmit_AndDatePickersStayNarrowSafe()
+    {
+        using var host = new ArcTestHost(width: 320f, height: 240f);
+        int submitted = 0;
+
+        host.Mount(new Div
+        {
+            Style = "width: 140px;",
+            Class = "flex flex-col gap-2 p-2",
+            Children =
+            [
+                new PasswordField
+                {
+                    Id = "pw-leading",
+                    Value = "secret",
+                    Leading = new UIText("LOCK"),
+                    OnSubmit = _ => submitted++,
+                },
+                new DatePicker { Placeholder = "Pick" },
+                new DateRangePicker { Placeholder = "Range" },
+            ],
+        });
+
+        Assert.NotNull(host.FindBySlot("arc-input-leading"));
+        var inputEl = host.FindById("pw-leading")!;
+        host.Click(inputEl);
+        host.KeyDown(inputEl, PhysicalKey.Enter, "Enter");
+        Assert.Equal(1, submitted);
+
+        var dpTrigger = host.FindBySlot("arc-date-picker-trigger")!;
+        var drTrigger = host.FindBySlot("arc-date-range-picker-trigger")!;
+        Assert.True(dpTrigger.BoundingRect.Width <= 140f, $"DatePicker overflowed narrow container: {dpTrigger.BoundingRect.Width}");
+        Assert.True(drTrigger.BoundingRect.Width <= 140f, $"DateRangePicker overflowed narrow container: {drTrigger.BoundingRect.Width}");
+    }
 }

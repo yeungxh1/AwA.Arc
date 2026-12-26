@@ -12,9 +12,14 @@ public sealed partial class PasswordField : Component
     public Action<string>? ValueChanged { get; set; }
     public string? Placeholder { get; set; }
     public ControlSize Size { get; set; } = ControlSize.Medium;
+    public FieldVariant Variant { get; set; } = FieldVariant.Outline;
     public bool Invalid { get; set; }
     public bool Disabled { get; set; }
+    public bool ReadOnly { get; set; }
     public string? Id { get; set; }
+    public Node? Leading { get; set; }
+    public Ref<Element>? Ref { get; set; }
+    public Action<SubmitEvent>? OnSubmit { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
@@ -39,9 +44,14 @@ public sealed partial class PasswordField : Component
             Placeholder = Placeholder,
             InputType = revealed ? "text" : "password",
             Size = Size,
+            Variant = Variant,
             Invalid = Invalid,
             Disabled = Disabled,
+            ReadOnly = ReadOnly,
+            Leading = Leading,
             Trailing = toggle,
+            Ref = Ref,
+            OnSubmit = OnSubmit,
             Class = Class,
             Rest = Rest,
         };
