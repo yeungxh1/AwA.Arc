@@ -6,7 +6,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
-    <Version>0.3.10-cicd.4</Version>
+    <Version>0.3.10-cicd.6</Version>
     <!-- 发布工作流用 -p:ArcPackageVersion=<tag> 覆盖包版本（AwA.Arc 与 AwAUI 版本线相互独立）。 -->
     <Version Condition="'$(ArcPackageVersion)' != ''">$(ArcPackageVersion)</Version>
     <Authors>AwA.Arc</Authors>
