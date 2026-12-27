@@ -107,9 +107,9 @@ public static class A2UIArcViews
     {
         double val = node.GetNumber("value") ?? 0;
         int decimals = Math.Clamp((int)(node.GetNumber("decimals") ?? 0), 0, 4);
-        string prefix = node.GetString("prefix") ?? string.Empty;
-        string suffix = node.GetString("suffix") ?? string.Empty;
-        string formatted = prefix + val.ToString("N" + decimals.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) + suffix;
+        string? prefix = node.GetString("prefix");
+        string? suffix = node.GetString("suffix");
+        string formatted = val.ToString("N" + decimals.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
         string? change = node.GetString("change");
         bool? positive = change is not null
             ? !change.TrimStart().StartsWith("-", StringComparison.Ordinal)
@@ -118,7 +118,9 @@ public static class A2UIArcViews
         return new MetricCard
         {
             Label = node.GetString("label"),
+            Prefix = string.IsNullOrEmpty(prefix) ? null : prefix,
             Value = formatted,
+            Suffix = string.IsNullOrEmpty(suffix) ? null : suffix,
             Delta = change,
             DeltaPositive = positive,
             Subtext = node.GetString("context"),

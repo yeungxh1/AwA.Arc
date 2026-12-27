@@ -133,4 +133,56 @@ public sealed class A2UITests
         using var bmp = host.RenderBitmap(Color.White);
         Assert.True(MediaProtocolHost.CountNonColorPixels(bmp, Color.White) > 5000);
     }
+
+    [Fact]
+    public void Metric_PassesPrefixAndSuffixSeparately_AndNeverOverflowsNarrowRow()
+    {
+        var renderer = new A2UIRenderer(new A2UIRendererOptions
+        {
+            Catalogs = [A2UICatalogs.Basic, A2UICatalogs.Arc],
+            ValidationMode = A2UIValidationMode.Lenient,
+        });
+
+        Assert.True(renderer.Process($$$"""{"version":"1.0","createSurface":{"surfaceId":"narrow","catalogId":"{{{A2UICatalogs.BasicCatalogId}}}"}}"""));
+        Assert.True(renderer.Process($$$"""
+        {"version":"1.0","updateComponents":{"surfaceId":"narrow","components":[
+          {"id":"root","component":"Card","child":"body"},
+          {"id":"body","component":"Column","children":["metricsRow"]},
+          {"id":"metricsRow","component":"Row","children":["mSteps","mScore"]},
+          {"id":"mSteps","@catalogId":"{{{A2UICatalogs.ArcCatalogId}}}","component":"Metric","label":"步骤数","value":3,"weight":1},
+          {"id":"mScore","@catalogId":"{{{A2UICatalogs.ArcCatalogId}}}","component":"Metric","label":"质量分","value":100,"suffix":"/100","weight":1}
+        ]}}
+        """));
+
+        using var host = new MediaProtocolHost(310f, 240f);
+        host.Mount(new AwAUI.UI.Div
+        {
+            Class = "w-full p-2 bg-white",
+            Children =
+            [
+                new A2UISurfaceView
+                {
+                    Renderer = renderer,
+                    SurfaceId = "narrow",
+                },
+            ],
+        });
+
+        var cards = host.FindAllBySlot("arc-metric-card");
+        Assert.Equal(2, cards.Count);
+
+        var suffix = host.FindBySlot("arc-metric-suffix");
+        Assert.NotNull(suffix);
+        Assert.Equal("/100", suffix!.TextContent);
+
+        var values = host.FindAllBySlot("arc-metric-value");
+        Assert.Equal(2, values.Count);
+        Assert.Equal("100/100", values[1].TextContent);
+        Assert.True(suffix.ComputedStyle!.FontSize < values[1].ComputedStyle!.FontSize);
+
+        var scoreCardRect = cards[1].BoundingRect;
+        var scoreValueRect = values[1].BoundingRect;
+        Assert.True(scoreValueRect.Right <= scoreCardRect.Right + 0.5f,
+            $"Expected score value right ({scoreValueRect.Right}) <= card right ({scoreCardRect.Right}).");
+    }
 }
