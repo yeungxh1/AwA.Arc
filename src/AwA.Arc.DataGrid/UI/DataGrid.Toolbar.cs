@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwAUI.Controls.Primitives;
 using AwAUI.UI;
+using PopoverPrimitive = AwAUI.Controls.Primitives.Popover;
 using UIButton = AwAUI.UI.Button;
 using UIInput = AwAUI.UI.Input;
 using UIText = AwAUI.UI.Text;
@@ -187,20 +189,31 @@ public sealed partial class DataGrid
             Class = ArcDataGridParts.Cn(
                 "inline-flex size-8 items-center justify-center rounded-control border-0 transition-colors cursor-pointer outline-none",
                 historyMenuOpen ? "bg-surface-muted text-foreground" : "bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground"),
-            OnClick = _ =>
-            {
-                _historyMenuOpen.Value = !_historyMenuOpen.Peek();
-                _columnsMenuOpen.Value = false;
-                _groupMenuOpen.Value = false;
-                _exportMenuOpen.Value = false;
-            },
             Children = [ArcDataGridParts.Glyph(ArcIcons.Clock3)],
         };
         historyTrigger.Attributes["type"] = "button";
         historyTrigger.Attributes["aria-label"] = "Filter history";
-        var historyKids = new NodeList { historyTrigger };
-        if (historyMenuOpen) historyKids.Add(BuildFilterHistoryMenu());
-        rightItems.Add(new Div { Class = "relative", Children = historyKids });
+        rightItems.Add(BuildAnchoredPopover(
+            key: "dg-history-popover",
+            open: historyMenuOpen,
+            onOpenChange: open =>
+            {
+                _historyMenuOpen.Value = open;
+                if (open)
+                {
+                    _columnsMenuOpen.Value = false;
+                    _groupMenuOpen.Value = false;
+                    _exportMenuOpen.Value = false;
+                    _openFilterColKey.Value = null;
+                    _aggMenuTarget.Value = null;
+                }
+            },
+            trigger: historyTrigger,
+            contentItemsFactory: BuildFilterHistoryMenuItems,
+            contentClass: "z-50 flex w-[280px] max-w-[calc(100vw-16px)] flex-col gap-1.5 rounded-panel border border-border bg-surface-raised p-2 shadow-floating outline-none",
+            side: Side.Bottom,
+            align: PopperAlign.End,
+            contentSlot: "arc-datagrid-filter-history"));
 
         // Validate button when rules/validators exist
         bool hasValidators = store.RowValidator is not null;
@@ -241,74 +254,81 @@ public sealed partial class DataGrid
             Class = ArcDataGridParts.Cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-control border-0 px-2.5 text-xs font-medium transition-colors cursor-pointer outline-none",
                 groupMenuOpen || groupBy.Count > 0 ? "bg-surface-muted text-foreground" : "bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground"),
-            OnClick = _ =>
-            {
-                _groupMenuOpen.Value = !_groupMenuOpen.Peek();
-                _columnsMenuOpen.Value = false;
-                _exportMenuOpen.Value = false;
-                _historyMenuOpen.Value = false;
-            },
             Children = [ArcDataGridParts.Glyph(ArcIcons.Layers), new UIText("Group")],
         };
         groupTrigger.Attributes["type"] = "button";
 
-        var groupContainerKids = new NodeList { groupTrigger };
-        if (groupMenuOpen)
-        {
-            var gItems = new NodeList
+        rightItems.Add(BuildAnchoredPopover(
+            key: "dg-group-popover",
+            open: groupMenuOpen,
+            onOpenChange: open =>
             {
-                MakeMenuAction(_groupPanelOpen.Peek() ? "Hide group panel" : "Show group panel", () =>
+                _groupMenuOpen.Value = open;
+                if (open)
                 {
-                    _groupPanelOpen.Value = !_groupPanelOpen.Peek();
-                    _groupMenuOpen.Value = false;
-                }),
-                MakeMenuAction(showGroupFooters ? "Hide group footers" : "Show group footers", () =>
-                {
-                    _showGroupFooters.Value = !showGroupFooters;
-                    _cachedViewKey = int.MinValue;
-                    NotifyLayoutChanged();
-                }),
-            };
-            for (int i = 0; i < store.ColumnCount; i++)
+                    _columnsMenuOpen.Value = false;
+                    _exportMenuOpen.Value = false;
+                    _historyMenuOpen.Value = false;
+                    _openFilterColKey.Value = null;
+                    _aggMenuTarget.Value = null;
+                }
+            },
+            trigger: groupTrigger,
+            contentItemsFactory: () =>
             {
-                DataGridColumn col = store.Columns[i];
-                bool isGrouped = groupBy.Contains(col.Key);
-                var item = new UIButton
+                var gItems = new NodeList
                 {
-                    Key = "gopt-" + col.Key,
-                    Class = ArcDataGridParts.Cn(
-                        "flex w-full items-center justify-between gap-2 rounded-[5px] border-0 px-2 py-1.5 text-left text-xs cursor-pointer",
-                        isGrouped ? "bg-accent-subtle text-accent font-medium" : "bg-transparent text-foreground hover:bg-surface-muted"),
-                    OnClick = _ => ToggleGroupBy(col.Key),
-                    Children =
-                    [
-                        new UIText(col.Header),
-                        isGrouped ? ArcDataGridParts.Glyph(ArcIcons.Check, "size-3 text-accent") : new Span(string.Empty),
-                    ],
+                    MakeMenuAction(_groupPanelOpen.Peek() ? "Hide group panel" : "Show group panel", () =>
+                    {
+                        _groupPanelOpen.Value = !_groupPanelOpen.Peek();
+                        _groupMenuOpen.Value = false;
+                    }),
+                    MakeMenuAction(showGroupFooters ? "Hide group footers" : "Show group footers", () =>
+                    {
+                        _showGroupFooters.Value = !showGroupFooters;
+                        _cachedViewKey = int.MinValue;
+                        NotifyLayoutChanged();
+                    }),
                 };
-                item.Attributes["type"] = "button";
-                gItems.Add(item);
-            }
-            if (groupBy.Count > 0)
-            {
-                gItems.Add(MakeMenuAction("Expand all", ExpandAllGroups));
-                gItems.Add(MakeMenuAction("Collapse all", CollapseAllGroups));
-                gItems.Add(MakeMenuAction("Clear grouping", () =>
+                for (int i = 0; i < store.ColumnCount; i++)
                 {
-                    _groupBy.Value = new List<string>();
-                    _groupMenuOpen.Value = false;
-                    _cachedViewKey = int.MinValue;
-                    NotifyLayoutChanged();
-                    OnQueryStateChanged();
-                }));
-            }
-            groupContainerKids.Add(new Div
-            {
-                Class = "absolute right-0 top-full z-40 mt-1 flex min-w-[190px] flex-col rounded-panel border border-border bg-surface-raised p-1 shadow-floating",
-                Children = gItems,
-            });
-        }
-        rightItems.Add(new Div { Class = "relative", Children = groupContainerKids });
+                    DataGridColumn col = store.Columns[i];
+                    bool isGrouped = groupBy.Contains(col.Key);
+                    var item = new UIButton
+                    {
+                        Key = "gopt-" + col.Key,
+                        Class = ArcDataGridParts.Cn(
+                            "flex w-full items-center justify-between gap-2 rounded-[5px] border-0 px-2 py-1.5 text-left text-xs cursor-pointer",
+                            isGrouped ? "bg-accent-subtle text-accent font-medium" : "bg-transparent text-foreground hover:bg-surface-muted"),
+                        OnClick = _ => ToggleGroupBy(col.Key),
+                        Children =
+                        [
+                            new UIText(col.Header),
+                            isGrouped ? ArcDataGridParts.Glyph(ArcIcons.Check, "size-3 text-accent") : new Span(string.Empty),
+                        ],
+                    };
+                    item.Attributes["type"] = "button";
+                    gItems.Add(item);
+                }
+                if (groupBy.Count > 0)
+                {
+                    gItems.Add(MakeMenuAction("Expand all", ExpandAllGroups));
+                    gItems.Add(MakeMenuAction("Collapse all", CollapseAllGroups));
+                    gItems.Add(MakeMenuAction("Clear grouping", () =>
+                    {
+                        _groupBy.Value = new List<string>();
+                        _groupMenuOpen.Value = false;
+                        _cachedViewKey = int.MinValue;
+                        NotifyLayoutChanged();
+                        OnQueryStateChanged();
+                    }));
+                }
+                return gItems;
+            },
+            contentClass: "z-50 flex min-w-[190px] max-w-[calc(100vw-16px)] flex-col rounded-panel border border-border bg-surface-raised p-1 shadow-floating outline-none",
+            side: Side.Bottom,
+            align: PopperAlign.End,
+            contentSlot: "arc-datagrid-group-menu"));
 
         // Density switcher
         string densityLbl = density switch
@@ -334,23 +354,32 @@ public sealed partial class DataGrid
             Class = ArcDataGridParts.Cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-control border-0 px-2.5 text-xs font-medium transition-colors cursor-pointer outline-none",
                 colsMenuOpen ? "bg-surface-muted text-foreground" : "bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground"),
-            OnClick = _ =>
-            {
-                _columnsMenuOpen.Value = !_columnsMenuOpen.Peek();
-                _groupMenuOpen.Value = false;
-                _exportMenuOpen.Value = false;
-                _historyMenuOpen.Value = false;
-            },
             Children = [ArcDataGridParts.Glyph(ArcIcons.Columns2), new UIText("Columns")],
         };
         colsTrigger.Attributes["type"] = "button";
+        colsTrigger.Attributes["data-slot"] = "arc-datagrid-columns-trigger";
 
-        var colsWrapperKids = new NodeList { colsTrigger };
-        if (colsMenuOpen)
-        {
-            colsWrapperKids.Add(BuildColumnsChooserMenu(store, hiddenCols, pinOverrides));
-        }
-        rightItems.Add(new Div { Class = "relative", Children = colsWrapperKids });
+        rightItems.Add(BuildAnchoredPopover(
+            key: "dg-columns-popover",
+            open: colsMenuOpen,
+            onOpenChange: open =>
+            {
+                _columnsMenuOpen.Value = open;
+                if (open)
+                {
+                    _groupMenuOpen.Value = false;
+                    _exportMenuOpen.Value = false;
+                    _historyMenuOpen.Value = false;
+                    _openFilterColKey.Value = null;
+                    _aggMenuTarget.Value = null;
+                }
+            },
+            trigger: colsTrigger,
+            contentItemsFactory: () => BuildColumnsChooserMenuItems(store, hiddenCols, pinOverrides),
+            contentClass: "z-50 flex w-[268px] max-w-[calc(100vw-16px)] flex-col gap-1.5 rounded-panel border border-border bg-surface-raised p-2 shadow-floating outline-none",
+            side: Side.Bottom,
+            align: PopperAlign.End,
+            contentSlot: "arc-datagrid-column-chooser"));
 
         // Export dropdown with scope selector (All / Filtered / Selected) + CSV/TSV/JSON/XLSX/HTML/PDF/Print preview
         var exportTrigger = new UIButton
@@ -358,39 +387,44 @@ public sealed partial class DataGrid
             Class = ArcDataGridParts.Cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-control border-0 px-2.5 text-xs font-medium transition-colors cursor-pointer outline-none",
                 exportMenuOpen ? "bg-surface-muted text-foreground" : "bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground"),
-            OnClick = _ =>
-            {
-                _exportMenuOpen.Value = !_exportMenuOpen.Peek();
-                _columnsMenuOpen.Value = false;
-                _groupMenuOpen.Value = false;
-                _historyMenuOpen.Value = false;
-            },
             Children = [ArcDataGridParts.Glyph(ArcIcons.Download), new UIText("Export")],
         };
         exportTrigger.Attributes["type"] = "button";
 
-        var exportKids = new NodeList { exportTrigger };
-        if (exportMenuOpen)
-        {
-            DataGridExportScope curScope = _exportScope.Value;
-            Node MakeScopeBtn(DataGridExportScope s, string lbl)
+        rightItems.Add(BuildAnchoredPopover(
+            key: "dg-export-popover",
+            open: exportMenuOpen,
+            onOpenChange: open =>
             {
-                var b = new UIButton(lbl)
+                _exportMenuOpen.Value = open;
+                if (open)
                 {
-                    Class = ArcDataGridParts.Cn(
-                        "flex-1 rounded-[4px] border-0 px-1.5 py-1 text-[10px] font-medium cursor-pointer",
-                        curScope == s ? "bg-accent text-accent-foreground" : "bg-surface-muted text-muted hover:text-foreground"),
-                    OnClick = _ => _exportScope.Value = s,
-                };
-                b.Attributes["type"] = "button";
-                return b;
-            }
-
-            exportKids.Add(new Div
+                    _columnsMenuOpen.Value = false;
+                    _groupMenuOpen.Value = false;
+                    _historyMenuOpen.Value = false;
+                    _openFilterColKey.Value = null;
+                    _aggMenuTarget.Value = null;
+                }
+            },
+            trigger: exportTrigger,
+            contentItemsFactory: () =>
             {
-                Class = "absolute right-0 top-full z-40 mt-1 flex min-w-[190px] flex-col gap-0.5 rounded-panel border border-border bg-surface-raised p-1.5 shadow-floating",
-                Children =
-                [
+                DataGridExportScope curScope = _exportScope.Value;
+                Node MakeScopeBtn(DataGridExportScope s, string lbl)
+                {
+                    var b = new UIButton(lbl)
+                    {
+                        Class = ArcDataGridParts.Cn(
+                            "flex-1 rounded-[4px] border-0 px-1.5 py-1 text-[10px] font-medium cursor-pointer",
+                            curScope == s ? "bg-accent text-accent-foreground" : "bg-surface-muted text-muted hover:text-foreground"),
+                        OnClick = _ => _exportScope.Value = s,
+                    };
+                    b.Attributes["type"] = "button";
+                    return b;
+                }
+
+                return new NodeList
+                {
                     new UIText("Scope") { Class = "px-1 text-[10px] font-semibold uppercase tracking-wide text-muted" },
                     new Div
                     {
@@ -410,10 +444,12 @@ public sealed partial class DataGrid
                     MakeMenuAction("Export PDF", () => TriggerExport(DataGridExportFormat.Pdf)),
                     new Div { Class = "my-0.5 border-t border-border-subtle" },
                     MakeMenuAction("Print preview...", () => OpenPrintPreview(_exportScope.Peek())),
-                ],
-            });
-        }
-        rightItems.Add(new Div { Class = "relative", Children = exportKids });
+                };
+            },
+            contentClass: "z-50 flex min-w-[190px] max-w-[calc(100vw-16px)] flex-col gap-0.5 rounded-panel border border-border bg-surface-raised p-1.5 shadow-floating outline-none",
+            side: Side.Bottom,
+            align: PopperAlign.End,
+            contentSlot: "arc-datagrid-export-menu"));
 
         var toolbar = new Div
         {
@@ -428,7 +464,61 @@ public sealed partial class DataGrid
         return toolbar;
     }
 
-    private Node BuildColumnsChooserMenu(
+    private static Node BuildAnchoredPopover(
+        string key,
+        bool open,
+        Action<bool> onOpenChange,
+        Node trigger,
+        Func<NodeList> contentItemsFactory,
+        string contentClass,
+        Side side = Side.Bottom,
+        PopperAlign align = PopperAlign.End,
+        float sideOffset = 4f,
+        float collisionPadding = 8f,
+        string? contentSlot = null,
+        string? contentRole = null,
+        string? contentAriaLabel = null)
+    {
+        var contentAttrs = new AttributeDictionary();
+        if (!string.IsNullOrEmpty(contentSlot)) contentAttrs["data-slot"] = contentSlot;
+        if (!string.IsNullOrEmpty(contentRole)) contentAttrs["role"] = contentRole;
+        if (!string.IsNullOrEmpty(contentAriaLabel)) contentAttrs["aria-label"] = contentAriaLabel;
+
+        return new PopoverPrimitive.Root
+        {
+            Key = key,
+            Open = open,
+            OnOpenChange = onOpenChange,
+            Children =
+            [
+                new PopoverPrimitive.Trigger
+                {
+                    AsChild = true,
+                    Children = [trigger],
+                },
+                new PopoverPrimitive.Portal
+                {
+                    Children =
+                    [
+                        new PopoverPrimitive.Content
+                        {
+                            Side = side,
+                            Align = align,
+                            SideOffset = sideOffset,
+                            AvoidCollisions = true,
+                            CollisionPadding = collisionPadding,
+                            Sticky = PopperSticky.Partial,
+                            Class = contentClass,
+                            Attributes = contentAttrs.Count > 0 ? contentAttrs : null,
+                            Children = open ? contentItemsFactory() : new NodeList(),
+                        },
+                    ],
+                },
+            ],
+        };
+    }
+
+    private NodeList BuildColumnsChooserMenuItems(
         DataGridStore store,
         HashSet<string> hiddenCols,
         Dictionary<string, DataGridPinSide> pinOverrides)
@@ -525,18 +615,12 @@ public sealed partial class DataGrid
             },
         };
 
-        var menu = new Div
+        return new NodeList
         {
-            Class = "absolute right-0 top-full z-40 mt-1 flex w-[268px] flex-col gap-1.5 rounded-panel border border-border bg-surface-raised p-2 shadow-floating",
-            Children =
-            [
-                searchInput,
-                new Div { Class = "flex max-h-[240px] flex-col overflow-y-auto", Children = colItems },
-                new Div { Class = "border-t border-border-subtle pt-1.5 px-1", Children = [autoHeightToggle] },
-            ],
+            searchInput,
+            new Div { Class = "flex max-h-[240px] flex-col overflow-y-auto", Children = colItems },
+            new Div { Class = "border-t border-border-subtle pt-1.5 px-1", Children = [autoHeightToggle] },
         };
-        menu.Attributes["data-slot"] = "arc-datagrid-column-chooser";
-        return menu;
     }
 
     private Node BuildGroupPanel(DataGridStore store, List<string> groupBy, bool isGrouped, bool showGroupFooters)

@@ -11,7 +11,7 @@ namespace AwA.Arc.DataGrid;
 
 public sealed partial class DataGrid
 {
-    private Node BuildHeaderFilterPopup(DataGridStore store, DataGridColumn col, Dictionary<string, DataGridFilter> filters)
+    private NodeList BuildHeaderFilterPopupItems(DataGridStore store, DataGridColumn col, Dictionary<string, DataGridFilter> filters)
     {
         bool showConditionTab = _headerFilterTab.Value == 1;
         filters.TryGetValue(col.Key, out DataGridFilter? currentFilter);
@@ -54,18 +54,7 @@ public sealed partial class DataGrid
             ? BuildHeaderConditionTab(col, currentFilter)
             : BuildHeaderValuesTab(store, col, currentFilter);
 
-        var popup = new Div
-        {
-            Key = "hflt-popup-" + col.Key,
-            Class = "absolute left-0 top-full z-50 mt-1 flex w-[268px] flex-col gap-2 rounded-panel border border-border bg-surface-raised p-2.5 shadow-floating",
-            OnPointerDown = e => e.StopPropagation(),
-            OnClick = e => e.StopPropagation(),
-            Children = [headerBar, tabRow, bodyNode],
-        };
-        popup.Attributes["role"] = "dialog";
-        popup.Attributes["aria-label"] = "Filter options for " + col.Header;
-        popup.Attributes["data-slot"] = "arc-datagrid-filter-popup";
-        return popup;
+        return new NodeList { headerBar, tabRow, bodyNode };
     }
 
     private Node BuildHeaderValuesTab(DataGridStore store, DataGridColumn col, DataGridFilter? currentFilter)
@@ -794,7 +783,7 @@ public sealed partial class DataGrid
         return overlay;
     }
 
-    private Node BuildFilterHistoryMenu()
+    private NodeList BuildFilterHistoryMenuItems()
     {
         List<DataGridFilterPreset> history = _filterHistory.Value;
         var items = new NodeList();
@@ -844,24 +833,17 @@ public sealed partial class DataGrid
         };
         clearBtn.Attributes["type"] = "button";
 
-        var menu = new Div
+        return new NodeList
         {
-            Class = "absolute right-0 top-full z-40 mt-1 flex w-[280px] flex-col gap-1.5 rounded-panel border border-border bg-surface-raised p-2 shadow-floating",
-            OnPointerDown = e => e.StopPropagation(),
-            Children =
-            [
-                new UIText("Filter history & presets") { Class = "px-1 text-[11px] font-semibold text-secondary" },
-                new Div { Class = "flex max-h-[210px] flex-col overflow-y-auto", Children = items },
-                new Div { Class = "flex items-center gap-1.5 border-t border-border-subtle pt-1.5", Children = [saveCurBtn, clearBtn] },
-            ],
+            new UIText("Filter history & presets") { Class = "px-1 text-[11px] font-semibold text-secondary" },
+            new Div { Class = "flex max-h-[210px] flex-col overflow-y-auto", Children = items },
+            new Div { Class = "flex items-center gap-1.5 border-t border-border-subtle pt-1.5", Children = [saveCurBtn, clearBtn] },
         };
-        menu.Attributes["data-slot"] = "arc-datagrid-filter-history";
-        return menu;
     }
 
-    private void OpenHeaderFilterPopup(DataGridColumn col, Dictionary<string, DataGridFilter> filters)
+    private void OpenHeaderFilterPopup(DataGridColumn col, Dictionary<string, DataGridFilter> filters, bool forceOpen = false)
     {
-        if (string.Equals(_openFilterColKey.Peek(), col.Key, StringComparison.Ordinal))
+        if (!forceOpen && string.Equals(_openFilterColKey.Peek(), col.Key, StringComparison.Ordinal))
         {
             CloseHeaderFilterPopup();
             return;

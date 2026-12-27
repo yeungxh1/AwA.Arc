@@ -417,4 +417,58 @@ public sealed class DataGridTests
             PointerButtons.Left, PointerButtons.None, KeyModifiers.None, t));
         host.Frame();
     }
+
+    [Fact]
+    public void DataGrid_NarrowSplitPane_ToolbarColumnsChooserPopover_StaysUnclippedWithinViewport()
+    {
+        using var host = new ProductivityHost(720, 560);
+        var store = CreateSampleStore(rowCount: 15);
+        var grid = new AwA.Arc.DataGrid.DataGrid
+        {
+            Store = store,
+            ShowToolbar = true,
+            ShowRowNumbers = true,
+            ShowStatusBar = true,
+            Height = 360f,
+        };
+
+        // Narrow right detail pane next to a 260px sidebar so toolbar wraps Columns onto the left edge of the grid
+        host.Mount(new Div
+        {
+            Class = "flex h-full w-full",
+            Children =
+            [
+                new Div { Class = "w-[260px] shrink-0" },
+                new Div { Class = "min-w-0 flex-1 overflow-hidden p-4", Children = [grid] },
+            ],
+        });
+
+        var gridEl = Assert.Single(host.FindAllBySlot("arc-datagrid"));
+        var colsTrigger = Assert.Single(host.FindAllBySlot("arc-datagrid-columns-trigger"));
+        host.Click(colsTrigger);
+
+        var chooser = Assert.Single(host.FindAllBySlot("arc-datagrid-column-chooser"));
+        // Rendered inside overlay portal (not clipped by DataGrid's overflow-hidden root)
+        Assert.False(gridEl.IsInclusiveAncestorOf(chooser));
+
+        var rect = chooser.GetBoundingClientRect();
+        Assert.True(rect.Width >= 260f, $"Expected full column chooser width >= 260px, got {rect.Width:0.0}px.");
+        Assert.True(rect.Left >= 7.5f, $"Expected column chooser to avoid left clipping (>= 8px padding), got Left={rect.Left:0.0}px.");
+        Assert.True(rect.Right <= 720f - 7.5f, $"Expected column chooser within right viewport edge, got Right={rect.Right:0.0}px.");
+        Assert.True(rect.Bottom <= 560f - 7.5f, $"Expected column chooser within bottom viewport edge, got Bottom={rect.Bottom:0.0}px.");
+
+        // Clicking a column visibility button inside the portal popover toggles visibility without dismissing the popover
+        var nameToggle = host.FindAll(e =>
+            chooser.IsInclusiveAncestorOf(e)
+            && string.Equals(e.Tag, "button", StringComparison.OrdinalIgnoreCase)
+            && e.TextContent.Contains("Name", StringComparison.Ordinal)).First();
+        host.Click(nameToggle);
+
+        Assert.Single(host.FindAllBySlot("arc-datagrid-column-chooser"));
+        Assert.Contains("name", grid.GetLayoutState().HiddenColumns ?? []);
+
+        // Clicking outside closes the popover cleanly
+        host.ClickPoint(new Point(40f, 40f));
+        Assert.Empty(host.FindAllBySlot("arc-datagrid-column-chooser"));
+    }
 }

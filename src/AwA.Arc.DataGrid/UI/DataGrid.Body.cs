@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using AwAUI.Controls.Primitives;
 using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
@@ -167,9 +168,7 @@ public sealed partial class DataGrid
                 leftPinCount, rightPinStart, visCenterStart, visCenterEnd, centerWin.LeftSpacerWidth, centerWin.RightSpacerWidth));
         }
 
-        string viewportStyle = _openFilterColKey.Peek() is not null
-            ? FormattableString.Invariant($"min-height: {Math.Min(viewHeight, 380.0):0}px; max-height: {viewHeight:0}px;")
-            : FormattableString.Invariant($"max-height: {viewHeight:0}px;");
+        string viewportStyle = FormattableString.Invariant($"max-height: {viewHeight:0}px;");
 
         var viewport = new Div
         {
@@ -454,28 +453,46 @@ public sealed partial class DataGrid
 
             var cellKids = new NodeList { headerBtn };
 
-            // Header filter popup trigger icon
+            // Header filter popup trigger icon + anchored portal popover
             if (col.Filterable)
             {
+                bool isFilterPopupOpen = string.Equals(openFilterCol, col.Key, StringComparison.Ordinal);
                 var fltBtn = new UIButton
                 {
                     Class = ArcDataGridParts.Cn(
                         "mr-1.5 inline-flex size-5 shrink-0 items-center justify-center rounded-[4px] border-0 cursor-pointer",
-                        isFiltered
+                        isFiltered || isFilterPopupOpen
                             ? "bg-accent-subtle text-accent"
                             : "bg-transparent text-muted/60 hover:bg-surface-muted hover:text-foreground"),
                     OnPointerDown = e => e.StopPropagation(),
-                    OnClick = e =>
-                    {
-                        e.StopPropagation();
-                        OpenHeaderFilterPopup(col, filters);
-                    },
+                    OnClick = e => e.StopPropagation(),
                     Children = [ArcDataGridParts.Glyph(ArcIcons.Filter, "size-3 pointer-events-none")],
                 };
                 fltBtn.Attributes["type"] = "button";
                 fltBtn.Attributes["aria-label"] = "Filter " + col.Header;
                 fltBtn.Attributes["data-slot"] = "arc-datagrid-header-filter-btn";
-                cellKids.Add(fltBtn);
+                cellKids.Add(BuildAnchoredPopover(
+                    key: "hflt-" + col.Key,
+                    open: isFilterPopupOpen,
+                    onOpenChange: open =>
+                    {
+                        if (open)
+                        {
+                            OpenHeaderFilterPopup(col, filters, forceOpen: true);
+                        }
+                        else if (string.Equals(_openFilterColKey.Peek(), col.Key, StringComparison.Ordinal))
+                        {
+                            CloseHeaderFilterPopup();
+                        }
+                    },
+                    trigger: fltBtn,
+                    contentItemsFactory: () => BuildHeaderFilterPopupItems(store, col, filters),
+                    contentClass: "z-50 flex w-[268px] max-w-[calc(100vw-16px)] flex-col gap-2 rounded-panel border border-border bg-surface-raised p-2.5 shadow-floating outline-none",
+                    side: Side.Bottom,
+                    align: PopperAlign.Start,
+                    contentSlot: "arc-datagrid-filter-popup",
+                    contentRole: "dialog",
+                    contentAriaLabel: "Filter options for " + col.Header));
             }
 
             // Resize handle
@@ -490,20 +507,13 @@ public sealed partial class DataGrid
             resizeHandle.Attributes["data-slot"] = "arc-datagrid-resize-handle";
             cellKids.Add(resizeHandle);
 
-            // Anchored filter popup dialog
-            if (string.Equals(openFilterCol, col.Key, StringComparison.Ordinal))
-            {
-                cellKids.Add(BuildHeaderFilterPopup(store, col, filters));
-            }
-
             var cell = new Div
             {
                 Key = "hdr-" + col.Key,
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: true),
                     "flex h-9 shrink-0 items-center border-r border-border-subtle/60 select-none",
-                    isDropTarget ? "border-l-2 border-l-accent" : null,
-                    string.Equals(openFilterCol, col.Key, StringComparison.Ordinal) ? "z-50 overflow-visible" : null),
+                    isDropTarget ? "border-l-2 border-l-accent" : null),
                 Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
                 OnPointerEnter = _ =>
                 {
@@ -1186,24 +1196,41 @@ public sealed partial class DataGrid
 
             string targetId = "grp:" + group.Id + ":" + col.Key;
             bool menuOpen = string.Equals(openAggTarget, targetId, StringComparison.Ordinal);
-            var cellKids = new NodeList { inner };
-            if (menuOpen)
-            {
-                cellKids.Add(BuildAggregateSelectorMenu(col));
-            }
 
-            return new Div
+            var groupFooterCell = new Div
             {
-                Key = "gfc-" + col.Key,
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
                     "relative flex shrink-0 items-center bg-surface-muted/45 px-3 cursor-pointer hover:bg-surface-muted/70",
-                    menuOpen ? "z-50 overflow-visible" : null,
                     AlignClass(col.EffectiveAlign)),
                 Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
-                OnClick = _ => _aggMenuTarget.Value = menuOpen ? null : targetId,
-                Children = cellKids,
+                Children = [inner],
             };
+            return BuildAnchoredPopover(
+                key: "gfc-" + col.Key,
+                open: menuOpen,
+                onOpenChange: open =>
+                {
+                    if (open)
+                    {
+                        _aggMenuTarget.Value = targetId;
+                        _columnsMenuOpen.Value = false;
+                        _groupMenuOpen.Value = false;
+                        _exportMenuOpen.Value = false;
+                        _historyMenuOpen.Value = false;
+                        _openFilterColKey.Value = null;
+                    }
+                    else if (string.Equals(_aggMenuTarget.Peek(), targetId, StringComparison.Ordinal))
+                    {
+                        _aggMenuTarget.Value = null;
+                    }
+                },
+                trigger: groupFooterCell,
+                contentItemsFactory: () => BuildAggregateSelectorMenuItems(col),
+                contentClass: "z-50 flex min-w-[140px] max-w-[calc(100vw-16px)] flex-col rounded-panel border border-border bg-surface-raised p-1 shadow-floating outline-none",
+                side: Side.Top,
+                align: PopperAlign.End,
+                contentSlot: "arc-datagrid-aggregate-menu");
         });
 
         var rowDiv = new Div
@@ -1787,26 +1814,42 @@ public sealed partial class DataGrid
 
             string targetId = "tot:" + col.Key;
             bool menuOpen = string.Equals(openAggTarget, targetId, StringComparison.Ordinal);
-            var cellKids = new NodeList { content };
-            if (menuOpen)
-            {
-                cellKids.Add(BuildAggregateSelectorMenu(col));
-            }
 
             var totCell = new Div
             {
-                Key = "tot-" + col.Key,
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
-                    "relative flex min-h-9 shrink-0 items-center bg-surface px-3 cursor-pointer hover:bg-surface-muted/50",
-                    menuOpen ? "z-50 overflow-visible" : "overflow-hidden",
+                    "relative flex min-h-9 shrink-0 items-center overflow-hidden bg-surface px-3 cursor-pointer hover:bg-surface-muted/50",
                     AlignClass(col.EffectiveAlign)),
                 Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
-                OnClick = _ => _aggMenuTarget.Value = menuOpen ? null : targetId,
-                Children = cellKids,
+                Children = [content],
             };
             totCell.Attributes["data-col-key"] = col.Key;
-            return totCell;
+            return BuildAnchoredPopover(
+                key: "tot-" + col.Key,
+                open: menuOpen,
+                onOpenChange: open =>
+                {
+                    if (open)
+                    {
+                        _aggMenuTarget.Value = targetId;
+                        _columnsMenuOpen.Value = false;
+                        _groupMenuOpen.Value = false;
+                        _exportMenuOpen.Value = false;
+                        _historyMenuOpen.Value = false;
+                        _openFilterColKey.Value = null;
+                    }
+                    else if (string.Equals(_aggMenuTarget.Peek(), targetId, StringComparison.Ordinal))
+                    {
+                        _aggMenuTarget.Value = null;
+                    }
+                },
+                trigger: totCell,
+                contentItemsFactory: () => BuildAggregateSelectorMenuItems(col),
+                contentClass: "z-50 flex min-w-[140px] max-w-[calc(100vw-16px)] flex-col rounded-panel border border-border bg-surface-raised p-1 shadow-floating outline-none",
+                side: Side.Top,
+                align: PopperAlign.End,
+                contentSlot: "arc-datagrid-aggregate-menu");
         });
 
         var row = new Div
@@ -1819,7 +1862,7 @@ public sealed partial class DataGrid
         return row;
     }
 
-    private Node BuildAggregateSelectorMenu(DataGridColumn col)
+    private NodeList BuildAggregateSelectorMenuItems(DataGridColumn col)
     {
         DataGridAggregate[] kinds =
         [
@@ -1861,14 +1904,7 @@ public sealed partial class DataGrid
             items.Add(btn);
         }
 
-        var menu = new Div
-        {
-            Class = "absolute bottom-full right-0 z-50 mb-1 flex min-w-[140px] flex-col rounded-panel border border-border bg-surface-raised p-1 shadow-floating",
-            OnClick = e => e.StopPropagation(),
-            Children = items,
-        };
-        menu.Attributes["data-slot"] = "arc-datagrid-aggregate-menu";
-        return menu;
+        return items;
     }
 
     private static string AlignClass(DataGridAlign align) => align switch
