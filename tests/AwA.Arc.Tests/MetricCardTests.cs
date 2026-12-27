@@ -336,6 +336,49 @@ public sealed class MetricCardTests
             $"Truncated sibling card height ({cards[1].BoundingRect.Height}) diverged from normal sibling ({cards[0].BoundingRect.Height}).");
     }
 
+    [Fact]
+    public void MetricCard_ContainerResponsiveTypographyAndPadding_SurviveLateUtilityStylesheet()
+    {
+        using var host = new ArcTestHost(width: 140f, height: 260f);
+        // Simulate a downstream package or host app stylesheet registering plain utilities after AwA.Arc.Primitives.
+        host.Pipeline.AddStyleSheet(
+            "@layer utilities { .text-xl { font-size: 1.25rem; } .p-3 { padding: 0.75rem; } }",
+            "late-downstream-package.css");
+
+        host.Mount(new Div
+        {
+            Class = "w-full",
+            Children =
+            [
+                new MetricCard
+                {
+                    Label = "Quality",
+                    Value = "100",
+                    Suffix = "/100",
+                },
+            ],
+        });
+
+        var body = host.FindBySlot("arc-metric-body")!;
+        var value = host.FindBySlot("arc-metric-value")!;
+
+        double narrowFont = value.ComputedStyle!.FontSize;
+        double narrowPadding = body.ComputedStyle!.PaddingLeft.Resolve(0);
+
+        host.Layout(200f, 260f);
+        double mediumFont = value.ComputedStyle!.FontSize;
+        double mediumPadding = body.ComputedStyle!.PaddingLeft.Resolve(0);
+
+        host.Layout(280f, 260f);
+        double wideFont = value.ComputedStyle!.FontSize;
+        double widePadding = body.ComputedStyle!.PaddingLeft.Resolve(0);
+
+        Assert.True(narrowFont < mediumFont && mediumFont < wideFont,
+            $"Expected container-responsive font sizes to resist late utility sheets: narrow({narrowFont}) < medium({mediumFont}) < wide({wideFont}).");
+        Assert.True(narrowPadding < mediumPadding && mediumPadding < widePadding,
+            $"Expected container-responsive padding to resist late utility sheets: narrow({narrowPadding}) < medium({mediumPadding}) < wide({widePadding}).");
+    }
+
     private static int CountNonWhitePixels(Bitmap bmp, int x0, int y0, int x1, int y1)
     {
         int sx = Math.Clamp(x0, 0, bmp.Width);

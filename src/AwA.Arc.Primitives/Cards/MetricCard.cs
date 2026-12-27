@@ -103,15 +103,15 @@ public sealed partial class MetricCard : Component
         {
             headerChildren.Add(new UIText(Label)
             {
-                Class = "min-w-0 truncate text-xs @[170px]:text-sm font-medium text-secondary",
+                Class = "min-w-0 truncate text-xs @[170px]:text-sm! font-medium text-secondary",
             });
         }
         if (Icon is not null)
         {
             headerChildren.Add(new Div
             {
-                Class = "ml-auto flex size-7 @[170px]:size-9 shrink-0 items-center justify-center rounded-control bg-surface-muted text-secondary",
-                Children = [ArcParts.Glyph(Icon, "size-3.5 @[170px]:size-4 pointer-events-none")],
+                Class = "ml-auto flex size-7 @[170px]:size-9! shrink-0 items-center justify-center rounded-control bg-surface-muted text-secondary",
+                Children = [ArcParts.Glyph(Icon, "size-3.5 @[170px]:size-4! pointer-events-none")],
             });
         }
 
@@ -156,7 +156,8 @@ public sealed partial class MetricCard : Component
             var figureScaler = new UIText
             {
                 Ref = _figureScalerRef,
-                Class = "block shrink-0 w-max whitespace-nowrap text-xl @[170px]:text-2xl @[230px]:text-3xl font-bold leading-none tracking-tight text-foreground tabular-nums",
+                // Keep container-query font sizes resilient when later package/app stylesheets re-emit plain .text-xl (AwAUI/AwA.Arc#14).
+                Class = "block shrink-0 w-max whitespace-nowrap text-xl @[170px]:text-2xl! @[230px]:text-3xl! font-bold leading-none tracking-tight text-foreground tabular-nums",
                 Style = "transform-origin: 0px 50%; transition-property: none; animation-name: none;",
                 Children = figureParts,
             };
@@ -221,7 +222,7 @@ public sealed partial class MetricCard : Component
 
             var pill = new Div
             {
-                Class = ArcParts.Cn("inline-flex max-w-full min-w-0 items-center gap-1 rounded-pill px-2 py-0.5 @[170px]:px-2.5 text-xs font-semibold", pillClass),
+                Class = ArcParts.Cn("inline-flex max-w-full min-w-0 items-center gap-1 rounded-pill px-2 py-0.5 @[170px]:px-2.5! text-xs font-semibold", pillClass),
                 Children = deltaChildren,
             };
             pill.Attributes["data-slot"] = "arc-metric-delta";
@@ -231,14 +232,14 @@ public sealed partial class MetricCard : Component
         var bodyChildren = new NodeList();
         if (headerChildren.Count > 0)
         {
-            bodyChildren.Add(new Div { Class = "flex min-w-0 items-center justify-between gap-2 @[170px]:gap-3", Children = headerChildren });
+            bodyChildren.Add(new Div { Class = "flex min-w-0 items-center justify-between gap-2 @[170px]:gap-3!", Children = headerChildren });
         }
         if (valueRowChildren.Count > 0)
         {
             bodyChildren.Add(new Div
             {
                 Ref = _valueRowRef,
-                Class = "flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1.5 @[170px]:gap-x-2.5",
+                Class = "flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1.5 @[170px]:gap-x-2.5!",
                 Children = valueRowChildren,
             });
         }
@@ -250,14 +251,16 @@ public sealed partial class MetricCard : Component
         {
             bodyChildren.Add(new Div
             {
-                Class = "mt-1 min-w-0 border-t border-border-subtle pt-2.5 @[170px]:pt-3 text-xs text-secondary",
+                Class = "mt-1 min-w-0 border-t border-border-subtle pt-2.5 @[170px]:pt-3! text-xs text-secondary",
                 Children = [Footer],
             });
         }
 
+        // AwA.Arc.Primitives registers before dependent packages and host apps; suffix container-query
+        // overrides with `!` so late plain utilities (.p-3, .gap-1.5, etc.) cannot win by document order (AwAUI/AwA.Arc#14).
         var body = new Div
         {
-            Class = "flex min-w-0 flex-col gap-1.5 p-3 @[170px]:gap-2 @[170px]:p-4 @[230px]:gap-3 @[230px]:p-5",
+            Class = "flex min-w-0 flex-col gap-1.5 p-3 @[170px]:gap-2! @[170px]:p-4! @[230px]:gap-3! @[230px]:p-5!",
             Children = bodyChildren,
         };
         body.Attributes["data-slot"] = "arc-metric-body";
