@@ -1201,7 +1201,7 @@ public sealed partial class DataGrid
             {
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
-                    "relative flex shrink-0 items-center bg-surface-muted/45 px-3 cursor-pointer hover:bg-surface-muted/70",
+                    "flex shrink-0 items-center bg-surface-muted/45 px-3 cursor-pointer hover:bg-surface-muted/70",
                     AlignClass(col.EffectiveAlign)),
                 Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
                 Children = [inner],
@@ -1470,8 +1470,8 @@ public sealed partial class DataGrid
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
                     isEditing
-                        ? "relative flex shrink-0 items-center overflow-visible border-r border-border-subtle/40 px-3 cursor-cell select-none"
-                        : "relative flex shrink-0 items-center overflow-hidden border-r border-border-subtle/40 px-3 cursor-cell select-none",
+                        ? "flex shrink-0 items-center overflow-visible border-r border-border-subtle/40 px-3 cursor-cell select-none"
+                        : "flex shrink-0 items-center overflow-hidden border-r border-border-subtle/40 px-3 cursor-cell select-none",
                     AlignClass(col.EffectiveAlign),
                     ArcDataGridParts.Cn(
                         bgClass,
@@ -1819,7 +1819,7 @@ public sealed partial class DataGrid
             {
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
-                    "relative flex min-h-9 shrink-0 items-center overflow-hidden bg-surface px-3 cursor-pointer hover:bg-surface-muted/50",
+                    "flex min-h-9 shrink-0 items-center overflow-hidden bg-surface px-3 cursor-pointer hover:bg-surface-muted/50",
                     AlignClass(col.EffectiveAlign)),
                 Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
                 Children = [content],

@@ -471,4 +471,68 @@ public sealed class DataGridTests
         host.ClickPoint(new Point(40f, 40f));
         Assert.Empty(host.FindAllBySlot("arc-datagrid-column-chooser"));
     }
+
+    [Fact]
+    public void DataGrid_PinnedColumns_AlignWithHeaderCells_WithoutRelativeStickyOverride()
+    {
+        using var host = new ProductivityHost(960, 560);
+        var store = CreateSampleStore(rowCount: 8);
+        var grid = new AwA.Arc.DataGrid.DataGrid
+        {
+            Store = store,
+            ShowCheckboxes = true,
+            ShowRowNumbers = true,
+            ShowTotals = true,
+            ShowGroupFooters = true,
+            Height = 420f,
+        };
+
+        host.Mount(grid);
+
+        var header = Assert.Single(host.FindAllBySlot("arc-datagrid-header"));
+        var nameHeader = host.FindAll(e =>
+            header.IsInclusiveAncestorOf(e) && e.GetAttribute("data-col-key") == "name").Single();
+        var regionHeader = host.FindAll(e =>
+            header.IsInclusiveAncestorOf(e) && e.GetAttribute("data-col-key") == "region").Single();
+        var statusHeader = host.FindAll(e =>
+            header.IsInclusiveAncestorOf(e) && e.GetAttribute("data-col-key") == "status").Single();
+
+        var firstRow = host.FindAllBySlot("arc-datagrid-row").First();
+        var nameCell = host.FindAll(e =>
+            firstRow.IsInclusiveAncestorOf(e) && e.GetAttribute("data-col-key") == "name").Single();
+        var regionCell = host.FindAll(e =>
+            firstRow.IsInclusiveAncestorOf(e) && e.GetAttribute("data-col-key") == "region").Single();
+        var statusCell = host.FindAll(e =>
+            firstRow.IsInclusiveAncestorOf(e) && e.GetAttribute("data-col-key") == "status").Single();
+
+        var nameHeaderRect = nameHeader.GetBoundingClientRect();
+        var regionHeaderRect = regionHeader.GetBoundingClientRect();
+        var statusHeaderRect = statusHeader.GetBoundingClientRect();
+        var nameCellRect = nameCell.GetBoundingClientRect();
+        var regionCellRect = regionCell.GetBoundingClientRect();
+        var statusCellRect = statusCell.GetBoundingClientRect();
+
+        // Pinned body cells must keep position: sticky (not overridden by relative + left/right offset).
+        Assert.InRange(MathF.Abs(nameCellRect.X - nameHeaderRect.X), 0f, 1f);
+        Assert.True(nameCellRect.Right <= regionCellRect.X + 1f,
+            $"Left-pinned 'name' cell ({nameCellRect}) overlapped adjacent 'region' cell ({regionCellRect}).");
+        Assert.InRange(MathF.Abs(regionCellRect.X - regionHeaderRect.X), 0f, 1f);
+        Assert.InRange(MathF.Abs(statusCellRect.X - statusHeaderRect.X), 0f, 1f);
+
+        // Totals row pinned cells must also align with header columns.
+        var totalsRow = Assert.Single(host.FindAllBySlot("arc-datagrid-totals"));
+        var nameTotals = host.FindAll(e =>
+            totalsRow.IsInclusiveAncestorOf(e) && e.GetAttribute("data-col-key") == "name").Single();
+        var nameTotalsRect = nameTotals.GetBoundingClientRect();
+        Assert.InRange(MathF.Abs(nameTotalsRect.X - nameHeaderRect.X), 0f, 1f);
+
+        // Group footer pinned cells must also align with header columns.
+        grid.SetLayoutState(new DataGridLayoutState { GroupBy = ["region"], ShowGroupFooters = true });
+        host.Frame();
+        var groupFooter = host.FindAllBySlot("arc-datagrid-group-footer").First();
+        // Child 0 is the gutter cell, child 1 is the first visible column ('name', pinned left).
+        var groupFooterPinnedCell = groupFooter.ElementChildren[1];
+        var groupFooterPinnedRect = groupFooterPinnedCell.GetBoundingClientRect();
+        Assert.InRange(MathF.Abs(groupFooterPinnedRect.X - nameHeaderRect.X), 0f, 1f);
+    }
 }
