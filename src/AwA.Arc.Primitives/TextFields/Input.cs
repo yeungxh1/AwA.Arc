@@ -9,8 +9,9 @@ namespace AwA.Arc;
 /// <summary>Arc text input field with outline/ghost chrome, size scale, and optional leading/trailing slots.</summary>
 public sealed partial class Input : Component
 {
-    private const string InnerInputClass =
-        "h-full w-full min-w-0 flex-1 border-0 bg-transparent text-foreground placeholder:text-muted outline-none disabled:cursor-not-allowed";
+    internal const string InnerInputClass =
+        "h-full w-full min-w-0 flex-1 border-0 bg-transparent text-foreground placeholder:text-muted " +
+        "placeholder-shown:overflow-hidden placeholder-shown:text-ellipsis outline-none disabled:cursor-not-allowed";
 
     private static readonly Cva<FieldVariant, ControlSize> Variants = new(
         "inline-flex w-full min-w-0 items-center rounded-control transition-[border-color,background-color,box-shadow] outline-none",

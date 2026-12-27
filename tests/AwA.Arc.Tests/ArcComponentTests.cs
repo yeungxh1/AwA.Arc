@@ -1,5 +1,6 @@
 using AwA.Arc.Themes.Corners;
 using AwAUI;
+using AwAUI.Css.Values;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Button = AwA.Arc.Button;
@@ -527,6 +528,57 @@ public sealed class ArcComponentTests
 
         Assert.Equal("", latest);
         Assert.Null(host.FindBySlot("arc-search-clear"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SearchField_And_SearchBox_EllipsizeOnlyThePlaceholder(bool useSearchBox)
+    {
+        using var host = new ArcTestHost(width: 480f, height: 160f);
+        const string hint = "Mention step, variable, component, or sample";
+        Node search = useSearchBox
+            ? new SearchBox { Size = ControlSize.Small, Placeholder = hint }
+            : new SearchField { Size = ControlSize.Small, Placeholder = hint };
+        host.Mount(new Div
+        {
+            Style = "padding: 16px; background-color: white;",
+            Children = [new Div { Style = "width: 220px;", Children = [search] }],
+        });
+
+        var wrapper = host.FindBySlot(useSearchBox ? "arc-field-frame" : "arc-input");
+        Assert.NotNull(wrapper);
+        var box = wrapper.BoundingRect;
+        Assert.Equal(220f, box.Width, 0.5f);
+        var input = Assert.IsType<InputElement>(host.FindBySlot(useSearchBox ? "arc-search-box-input" : "arc-search-field"));
+
+        void AssertPlaceholder()
+        {
+            Assert.True(input.States.HasFlag(PseudoStates.PlaceholderShown));
+            Assert.Equal(CssOverflow.Hidden, input.ComputedStyle!.OverflowX);
+            Assert.Equal(CssTextOverflow.Ellipsis, input.ComputedStyle.TextOverflow);
+        }
+
+        AssertPlaceholder();
+        using var bmp = host.RenderBitmap(Color.White);
+        int y = (int)input.BoundingRect.Center.Y;
+        for (int x = (int)MathF.Ceiling(box.Right); x < bmp.Width; x++)
+            Assert.Equal(Color.White, bmp.GetPixel(x, y));
+
+        host.Click(input);
+        var query = new string('m', 40);
+        host.TypeText(query);
+        Assert.Equal(query, input.Value);
+        Assert.Equal(CssOverflow.Visible, input.ComputedStyle!.OverflowX);
+        Assert.Equal(CssTextOverflow.Clip, input.ComputedStyle.TextOverflow);
+        host.KeyDown(input, PhysicalKey.ArrowLeft);
+        Assert.Equal(query.Length - 1, input.SelectionFocus);
+
+        var clear = host.FindBySlot(useSearchBox ? "arc-search-box-clear" : "arc-search-clear");
+        Assert.NotNull(clear);
+        host.Click(clear);
+        Assert.Empty(input.Value);
+        AssertPlaceholder();
     }
 
     [Fact]

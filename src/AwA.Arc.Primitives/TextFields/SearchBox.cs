@@ -119,7 +119,7 @@ public sealed partial class SearchBox : Component
             Placeholder = Placeholder,
             InputType = "search",
             Disabled = Disabled,
-            Class = "h-full w-full min-w-0 flex-1 border-0 bg-transparent text-foreground placeholder:text-muted outline-none disabled:cursor-not-allowed",
+            Class = Input.InnerInputClass,
             OnFocus = _ =>
             {
                 if (!Disabled && OpenOnFocus)
