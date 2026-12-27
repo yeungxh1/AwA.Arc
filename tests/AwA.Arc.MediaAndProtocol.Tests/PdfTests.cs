@@ -242,4 +242,42 @@ public sealed class PdfTests
         using var bmpCont = host.RenderBitmap(Color.Black);
         Assert.True(MediaProtocolHost.CountNonColorPixels(bmpCont, Color.Black) > 100000);
     }
+
+    [Fact]
+    public void PdfViewer_DrawBoxAnnotation_MapsPointerAccuratelyInsideCssTransformedAncestor()
+    {
+        using var doc = new SimulatedPdfDocument(2);
+        PdfBoxAnnotation? added = null;
+
+        var viewer = new PdfViewer
+        {
+            Document = doc,
+            Width = 760f,
+            Height = 520f,
+            AllowManualBoxAnnotation = true,
+            DefaultInteractionMode = PdfInteractionMode.DrawBox,
+            OnBoxAnnotationAdded = b => added = b,
+        };
+
+        using var host = new MediaProtocolHost(1280f, 800f);
+        host.Mount(new AwAUI.UI.Div
+        {
+            Style = "position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);",
+            Children = [viewer],
+        });
+
+        var canvas = host.FindBySlot("arc-pdf-canvas")!;
+        var rect = canvas.GetBoundingClientRect();
+        var p0 = new Point(rect.Left + rect.Width * 0.35f, rect.Top + rect.Height * 0.35f);
+        var p1 = new Point(rect.Left + rect.Width * 0.55f, rect.Top + rect.Height * 0.55f);
+
+        host.PointerDown(p0);
+        host.PointerMove(new Point((p0.X + p1.X) * 0.5f, (p0.Y + p1.Y) * 0.5f));
+        host.PointerUp(p1);
+
+        Assert.NotNull(added);
+        Assert.Equal(0, added!.PageIndex);
+        Assert.True(added.Bounds.Width > 20f && added.Bounds.Height > 20f,
+            $"Expected non-degenerate box inside CSS-transformed ancestor, got {added.Bounds}.");
+    }
 }

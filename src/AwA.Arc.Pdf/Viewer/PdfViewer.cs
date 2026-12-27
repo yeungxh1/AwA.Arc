@@ -1033,10 +1033,16 @@ public sealed partial class PdfViewer : Component
         float ly = e.Position.Y;
         if (_canvasRef.Current is { } el)
         {
-            var rect = el.BoundingRect;
-            if (!rect.IsFinite || rect.Width <= 0f) rect = el.GetBoundingClientRect();
+            // Prefer post-transform viewport bounds so pointer mapping stays accurate inside
+            // CSS-transformed or scrolled ancestors (e.g., centered Dialog/Drawer overlays).
+            var rect = el.GetBoundingClientRect();
+            if (!rect.IsFinite || rect.Width <= 0f) rect = el.BoundingRect;
             lx -= rect.Left;
             ly -= rect.Top;
+            if (rect.Width > 0f && stageW > 0f && MathF.Abs(rect.Width - stageW) > 0.5f)
+                lx *= stageW / rect.Width;
+            if (rect.Height > 0f && stageH > 0f && MathF.Abs(rect.Height - stageH) > 0.5f)
+                ly *= stageH / rect.Height;
         }
         float px = MathF.Max(12f, (stageW - pageW) * 0.5f);
         float py = MathF.Max(12f, (stageH - pageH) * 0.5f);
