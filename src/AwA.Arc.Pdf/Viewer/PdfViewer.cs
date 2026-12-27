@@ -5,7 +5,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
 using AwAUI.Tailwind;
+using AwAUI.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -60,6 +62,8 @@ public sealed partial class PdfViewer : Component
     private readonly State<string> _searchQuery = new(string.Empty);
     private readonly State<int> _activeMatchIndex = new(-1);
     private readonly State<string> _passwordInput = new(string.Empty);
+    private readonly State<PdfInteractionMode> _interactionMode = new(PdfInteractionMode.SelectText);
+    private readonly State<string?> _selectedBoxId = new((string?)null);
     private readonly Ref<Element> _canvasRef = new();
 
     private PdfDocument? _lastDocument;
@@ -74,6 +78,16 @@ public sealed partial class PdfViewer : Component
     private float _lastStageWidth = 688f;
     private float _lastStageHeight = 596f;
     private bool _layoutModeInitialized;
+    private bool _interactionModeInitialized;
+    private readonly List<PdfBoxAnnotation> _manualBoxes = new();
+    private int _nextBoxId;
+    private bool _drawingBox;
+    private Point _boxDrawStart;
+    private Point _boxDrawCurrent;
+    private Size _stagePageRawSize;
+    private int _stagePageIndex;
+    private readonly List<PdfBoxAnnotation> _stagePageBoxes = new();
+    private string? _stageSelectedBoxId;
     private IReadOnlyList<PdfOutlineItem> _outline = [];
     private PdfPageText? _currentPageText;
     private IReadOnlyList<PdfLink> _currentLinks = [];
@@ -113,6 +127,24 @@ public sealed partial class PdfViewer : Component
     public Action<Uri>? OnExternalLinkClick { get; set; }
     public Action<string>? OnPasswordSubmit { get; set; }
     public Action<string>? OnSelectionChanged { get; set; }
+    /// <summary>External/programmatic box annotations to display on pages (e.g., OCR bounding boxes).</summary>
+    public IReadOnlyList<PdfBoxAnnotation>? BoxAnnotations { get; set; }
+    /// <summary>Enables interactive manual rectangle annotation drawing and the toolbar draw-box toggle.</summary>
+    public bool AllowManualBoxAnnotation { get; set; }
+    /// <summary>Initial canvas interaction mode (<see cref="PdfInteractionMode.SelectText"/> or <see cref="PdfInteractionMode.DrawBox"/>).</summary>
+    public PdfInteractionMode DefaultInteractionMode { get; set; } = PdfInteractionMode.SelectText;
+    /// <summary>Optional controlled selected box annotation id.</summary>
+    public string? SelectedAnnotationId { get; set; }
+    /// <summary>Default stroke color for box annotations when <see cref="PdfBoxAnnotation.StrokeColor"/> is null.</summary>
+    public Color? DefaultBoxStrokeColor { get; set; }
+    /// <summary>Default fill color for box annotations when <see cref="PdfBoxAnnotation.FillColor"/> is null.</summary>
+    public Color? DefaultBoxFillColor { get; set; }
+    /// <summary>Invoked when a user finishes drawing a new box annotation manually.</summary>
+    public Action<PdfBoxAnnotation>? OnBoxAnnotationAdded { get; set; }
+    /// <summary>Invoked when the selected box annotation changes (or is cleared with <c>null</c>).</summary>
+    public Action<PdfBoxAnnotation?>? OnBoxAnnotationSelected { get; set; }
+    /// <summary>Invoked when a manual box annotation is removed.</summary>
+    public Action<PdfBoxAnnotation>? OnBoxAnnotationRemoved { get; set; }
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
@@ -126,6 +158,26 @@ public sealed partial class PdfViewer : Component
     public IReadOnlyList<PdfOutlineItem> Outline => _outline;
     public IReadOnlyList<PdfSearchMatch> SearchMatches => _matches;
     public int ActiveMatchIndex => _activeMatchIndex.Peek();
+    /// <summary>Active canvas interaction mode.</summary>
+    public PdfInteractionMode CurrentInteractionMode => _interactionMode.Peek();
+    /// <summary>Currently selected box annotation id (controlled <see cref="SelectedAnnotationId"/> or uncontrolled).</summary>
+    public string? ActiveAnnotationId => SelectedAnnotationId ?? _selectedBoxId.Peek();
+    /// <summary>Boxes drawn manually by the user or added via <see cref="AddBoxAnnotation"/>.</summary>
+    public IReadOnlyList<PdfBoxAnnotation> ManualBoxAnnotations => _manualBoxes;
+    /// <summary>All box annotations currently shown (external <see cref="BoxAnnotations"/> followed by manual annotations).</summary>
+    public IReadOnlyList<PdfBoxAnnotation> AllBoxAnnotations
+    {
+        get
+        {
+            var external = BoxAnnotations;
+            if (external is null || external.Count == 0) return _manualBoxes;
+            if (_manualBoxes.Count == 0) return external;
+            var combined = new List<PdfBoxAnnotation>(external.Count + _manualBoxes.Count);
+            combined.AddRange(external);
+            combined.AddRange(_manualBoxes);
+            return combined;
+        }
+    }
 
     public string SelectedText
     {
@@ -207,6 +259,114 @@ public sealed partial class PdfViewer : Component
     public void RotateClockwise()
     {
         _rotation.Value = (_rotation.Peek() + 90) % 360;
+    }
+
+    /// <summary>Switches between text selection and manual rectangle box annotation drawing.</summary>
+    public void SetInteractionMode(PdfInteractionMode mode)
+    {
+        _interactionModeInitialized = true;
+        _drawingBox = false;
+        _selecting = false;
+        _interactionMode.Value = mode;
+    }
+
+    /// <summary>Selects a box annotation by id, or clears the selection when <paramref name="id"/> is null.</summary>
+    public void SelectAnnotation(string? id)
+    {
+        if (SelectedAnnotationId is null)
+        {
+            _selectedBoxId.Value = id;
+        }
+        _stageSelectedBoxId = id;
+        PdfBoxAnnotation? found = id is null ? null : FindAnnotationById(id);
+        OnBoxAnnotationSelected?.Invoke(found);
+        InvalidateCanvasSurface();
+    }
+
+    /// <summary>Appends a manual box annotation and repaints the viewer.</summary>
+    public void AddBoxAnnotation(PdfBoxAnnotation annotation)
+    {
+        ArgumentNullException.ThrowIfNull(annotation);
+        _manualBoxes.Add(annotation);
+        _revision.Value = _revision.Peek() + 1;
+    }
+
+    /// <summary>Removes a manually added box annotation by <paramref name="id"/>.</summary>
+    public bool RemoveBoxAnnotation(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return false;
+        for (int i = 0; i < _manualBoxes.Count; i++)
+        {
+            if (string.Equals(_manualBoxes[i].Id, id, StringComparison.Ordinal))
+            {
+                var removed = _manualBoxes[i];
+                _manualBoxes.RemoveAt(i);
+                if (string.Equals(_selectedBoxId.Peek(), id, StringComparison.Ordinal))
+                {
+                    _selectedBoxId.Value = null;
+                    OnBoxAnnotationSelected?.Invoke(null);
+                }
+                OnBoxAnnotationRemoved?.Invoke(removed);
+                _revision.Value = _revision.Peek() + 1;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Removes all manually added box annotations.</summary>
+    public void ClearManualBoxAnnotations()
+    {
+        if (_manualBoxes.Count == 0) return;
+        _manualBoxes.Clear();
+        if (_selectedBoxId.Peek() is { } sel && FindAnnotationById(sel) is null)
+        {
+            _selectedBoxId.Value = null;
+            OnBoxAnnotationSelected?.Invoke(null);
+        }
+        _revision.Value = _revision.Peek() + 1;
+    }
+
+    private PdfBoxAnnotation? FindAnnotationById(string id)
+    {
+        if (BoxAnnotations is { } ext)
+        {
+            for (int i = 0; i < ext.Count; i++)
+            {
+                if (string.Equals(ext[i].Id, id, StringComparison.Ordinal)) return ext[i];
+            }
+        }
+        for (int i = 0; i < _manualBoxes.Count; i++)
+        {
+            if (string.Equals(_manualBoxes[i].Id, id, StringComparison.Ordinal)) return _manualBoxes[i];
+        }
+        return null;
+    }
+
+    private bool IsManualAnnotation(string? id)
+    {
+        if (string.IsNullOrEmpty(id)) return false;
+        for (int i = 0; i < _manualBoxes.Count; i++)
+        {
+            if (string.Equals(_manualBoxes[i].Id, id, StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    private void CollectPageBoxes(int pageIndex, List<PdfBoxAnnotation> target)
+    {
+        target.Clear();
+        if (BoxAnnotations is { } ext)
+        {
+            for (int i = 0; i < ext.Count; i++)
+            {
+                if (ext[i].PageIndex == pageIndex) target.Add(ext[i]);
+            }
+        }
+        for (int i = 0; i < _manualBoxes.Count; i++)
+        {
+            if (_manualBoxes[i].PageIndex == pageIndex) target.Add(_manualBoxes[i]);
+        }
     }
 
     public void SelectRange(int startChar, int endChar)
@@ -390,11 +550,18 @@ public sealed partial class PdfViewer : Component
             _layoutModeInitialized = true;
             _layoutMode.Value = DefaultLayoutMode;
         }
+        if (!_interactionModeInitialized)
+        {
+            _interactionModeInitialized = true;
+            _interactionMode.Value = DefaultInteractionMode;
+        }
 
         int pageIdx = doc is not null && doc.PageCount > 0 ? Math.Clamp(_currentPage.Value, 0, doc.PageCount - 1) : 0;
         if (doc is not null && _currentPageText is null) SyncCurrentPageData(doc, pageIdx);
         var layoutMode = _layoutMode.Value;
         var fitMode = _fitMode.Value;
+        var interactionMode = _interactionMode.Value;
+        string? selectedBoxId = SelectedAnnotationId ?? _selectedBoxId.Value;
         int rotation = _rotation.Value;
         bool sidebarOpen = ShowSidebar && _sidebarOpen.Value;
         var sidebarTab = _sidebarTab.Value;
@@ -417,7 +584,7 @@ public sealed partial class PdfViewer : Component
 
         if (ShowToolbar)
         {
-            rows.Add(BuildToolbar(doc, pageIdx, zoom, layoutMode, fitMode, sidebarOpen, searchOpen));
+            rows.Add(BuildToolbar(doc, pageIdx, zoom, layoutMode, fitMode, interactionMode, selectedBoxId, sidebarOpen, searchOpen));
         }
 
         if (searchOpen)
@@ -473,6 +640,7 @@ public sealed partial class PdfViewer : Component
             PdfFitMode.FitPage => "fit-page",
             _ => "custom",
         };
+        root.Attributes["data-interaction-mode"] = interactionMode == PdfInteractionMode.DrawBox ? "draw-box" : "select-text";
         if (doc is not null)
         {
             root.Attributes["data-page-count"] = doc.PageCount.ToString(CultureInfo.InvariantCulture);
@@ -482,7 +650,7 @@ public sealed partial class PdfViewer : Component
         return root;
     }
 
-    private Node BuildToolbar(PdfDocument? doc, int pageIdx, double zoom, PdfLayoutMode layoutMode, PdfFitMode fitMode, bool sidebarOpen, bool searchOpen)
+    private Node BuildToolbar(PdfDocument? doc, int pageIdx, double zoom, PdfLayoutMode layoutMode, PdfFitMode fitMode, PdfInteractionMode interactionMode, string? selectedBoxId, bool sidebarOpen, bool searchOpen)
     {
         int count = doc?.PageCount ?? 0;
         string title = doc?.Info.Title ?? Source?.DisplayName ?? "PDF Viewer";
@@ -504,6 +672,38 @@ public sealed partial class PdfViewer : Component
         var fitPageBtn = ToolBtn("Fit Page", FitPage, active: fitMode == PdfFitMode.FitPage);
         fitPageBtn.Attributes["data-slot"] = "arc-pdf-fit-page";
         fitPageBtn.Attributes["aria-pressed"] = fitMode == PdfFitMode.FitPage ? "true" : "false";
+
+        var rightTools = new NodeList
+        {
+            ToolBtn("−", () => SetZoom(zoom - 0.15)),
+            new Span { Class = "w-10 text-center font-mono text-secondary", Children = [new UIText(zoomText)] },
+            ToolBtn("+", () => SetZoom(zoom + 0.15)),
+            fitWidthBtn,
+            fitPageBtn,
+            ToolBtn("Rotate", RotateClockwise),
+        };
+        if (AllowManualBoxAnnotation)
+        {
+            bool drawActive = interactionMode == PdfInteractionMode.DrawBox;
+            var drawBtn = ToolBtn(
+                ArcLocalization.Text(this, "arc.PdfViewer.DrawBox", "Draw Box"),
+                () => SetInteractionMode(drawActive ? PdfInteractionMode.SelectText : PdfInteractionMode.DrawBox),
+                active: drawActive);
+            drawBtn.Attributes["data-slot"] = "arc-pdf-draw-box";
+            drawBtn.Attributes["aria-pressed"] = drawActive ? "true" : "false";
+            rightTools.Add(drawBtn);
+
+            if (IsManualAnnotation(selectedBoxId))
+            {
+                string idToRemove = selectedBoxId!;
+                var delBtn = ToolBtn(
+                    ArcLocalization.Text(this, "arc.PdfViewer.DeleteBox", "Delete Box"),
+                    () => RemoveBoxAnnotation(idToRemove));
+                delBtn.Attributes["data-slot"] = "arc-pdf-delete-box";
+                rightTools.Add(delBtn);
+            }
+        }
+        rightTools.Add(ToolBtn(searchOpen ? "Close Find" : "Find", () => _searchOpen.Value = !searchOpen));
 
         var bar = new Div
         {
@@ -534,16 +734,7 @@ public sealed partial class PdfViewer : Component
                 new Div
                 {
                     Class = "flex items-center gap-1",
-                    Children =
-                    [
-                        ToolBtn("−", () => SetZoom(zoom - 0.15)),
-                        new Span { Class = "w-10 text-center font-mono text-secondary", Children = [new UIText(zoomText)] },
-                        ToolBtn("+", () => SetZoom(zoom + 0.15)),
-                        fitWidthBtn,
-                        fitPageBtn,
-                        ToolBtn("Rotate", RotateClockwise),
-                        ToolBtn(searchOpen ? "Close Find" : "Find", () => _searchOpen.Value = !searchOpen),
-                    ],
+                    Children = rightTools,
                 },
             ],
         };
@@ -698,6 +889,10 @@ public sealed partial class PdfViewer : Component
         _stagePageH = pageH;
         _stageSx = sx;
         _stageSy = sy;
+        _stagePageRawSize = pageSize;
+        _stagePageIndex = pageIdx;
+        _stageSelectedBoxId = SelectedAnnotationId ?? _selectedBoxId.Value;
+        CollectPageBoxes(pageIdx, _stagePageBoxes);
         _ = ArcThemeManager.Tokens;
         _paintVersion++;
 
@@ -708,11 +903,19 @@ public sealed partial class PdfViewer : Component
             Height = stageH,
             PaintVersion = _paintVersion,
             Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", stageW, stageH),
-            Class = "block select-none",
+            Class = _interactionMode.Peek() == PdfInteractionMode.DrawBox ? "block select-none cursor-crosshair" : "block select-none",
             OnPointerDown = e => HandleCanvasPointerDown(e, stageW, stageH, pageW, pageH, sx, sy),
             OnPointerMove = e => HandleCanvasPointerMove(e, stageW, stageH, pageW, pageH, sx, sy),
-            OnPointerUp = _ => _selecting = false,
-            OnPointerCancel = _ => _selecting = false,
+            OnPointerUp = e => HandleCanvasPointerUp(e, stageW, stageH, pageW, pageH, sx, sy),
+            OnPointerCancel = _ =>
+            {
+                _selecting = false;
+                if (_drawingBox)
+                {
+                    _drawingBox = false;
+                    InvalidateCanvasSurface();
+                }
+            },
         };
         canvas.Attributes["data-slot"] = "arc-pdf-canvas";
 
@@ -757,6 +960,10 @@ public sealed partial class PdfViewer : Component
                 }
             }
 
+            var pageBoxes = new List<PdfBoxAnnotation>();
+            CollectPageBoxes(idx, pageBoxes);
+            string? selectedId = SelectedAnnotationId ?? _selectedBoxId.Value;
+
             var surface = new DrawingSurface(ctx =>
             {
                 var dc = ctx.DrawingContext;
@@ -781,12 +988,13 @@ public sealed partial class PdfViewer : Component
                         }
                     }
                 }
+                PaintBoxAnnotations(ctx, rect.Left, rect.Top, sx, sy, pageBoxes, selectedId);
             })
             {
                 Key = "pdf-cont-page-" + idx.ToString(CultureInfo.InvariantCulture),
                 Width = pageW,
                 Height = pageH,
-                PaintVersion = (pageBmp is not null ? 1 : 0) + rotation + (int)Math.Round(zoom * 100) + (idx == activePageIdx ? 1000 : 0),
+                PaintVersion = (pageBmp is not null ? 1 : 0) + rotation + (int)Math.Round(zoom * 100) + (idx == activePageIdx ? 1000 : 0) + pageBoxes.Count * 17,
                 AlwaysRepaint = false,
                 Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", pageW, pageH),
                 Class = "block select-none",
@@ -835,9 +1043,38 @@ public sealed partial class PdfViewer : Component
         return new Point((lx - px) / sx, (ly - py) / sy);
     }
 
+    private Point ClampToPage(Point pt)
+        => new(
+            Math.Clamp(pt.X, 0f, MathF.Max(1f, _stagePageRawSize.Width)),
+            Math.Clamp(pt.Y, 0f, MathF.Max(1f, _stagePageRawSize.Height)));
+
+    private PdfBoxAnnotation? HitTestBox(Point pagePt)
+    {
+        for (int i = _stagePageBoxes.Count - 1; i >= 0; i--)
+        {
+            var b = _stagePageBoxes[i].Bounds;
+            if (pagePt.X >= b.Left && pagePt.X <= b.Right && pagePt.Y >= b.Top && pagePt.Y <= b.Bottom)
+            {
+                return _stagePageBoxes[i];
+            }
+        }
+        return null;
+    }
+
     private void HandleCanvasPointerDown(PointerEvent e, float stageW, float stageH, float pageW, float pageH, float sx, float sy)
     {
         var pt = ToPagePoint(e, stageW, stageH, pageW, pageH, sx, sy);
+
+        if (_interactionMode.Peek() == PdfInteractionMode.DrawBox)
+        {
+            var clamped = ClampToPage(pt);
+            _boxDrawStart = clamped;
+            _boxDrawCurrent = clamped;
+            _drawingBox = true;
+            InvalidateCanvasSurface();
+            return;
+        }
+
         foreach (var link in _currentLinks)
         {
             if (pt.X >= link.Bounds.Left && pt.X <= link.Bounds.Right && pt.Y >= link.Bounds.Top && pt.Y <= link.Bounds.Bottom)
@@ -845,6 +1082,11 @@ public sealed partial class PdfViewer : Component
                 ActivateLink(link);
                 return;
             }
+        }
+
+        if (HitTestBox(pt) is { } hitBox)
+        {
+            SelectAnnotation(hitBox.Id);
         }
 
         if (_currentPageText is not null)
@@ -862,6 +1104,17 @@ public sealed partial class PdfViewer : Component
 
     private void HandleCanvasPointerMove(PointerEvent e, float stageW, float stageH, float pageW, float pageH, float sx, float sy)
     {
+        if (_drawingBox)
+        {
+            var next = ClampToPage(ToPagePoint(e, stageW, stageH, pageW, pageH, sx, sy));
+            if (MathF.Abs(next.X - _boxDrawCurrent.X) > 0.25f || MathF.Abs(next.Y - _boxDrawCurrent.Y) > 0.25f)
+            {
+                _boxDrawCurrent = next;
+                InvalidateCanvasSurface();
+            }
+            return;
+        }
+
         if (!_selecting || _currentPageText is null) return;
         var pt = ToPagePoint(e, stageW, stageH, pageW, pageH, sx, sy);
         int nextCaret = _currentPageText.CaretAt(pt);
@@ -869,6 +1122,48 @@ public sealed partial class PdfViewer : Component
         _selCaret = nextCaret;
         OnSelectionChanged?.Invoke(SelectedText);
         InvalidateCanvasSurface();
+    }
+
+    private void HandleCanvasPointerUp(PointerEvent e, float stageW, float stageH, float pageW, float pageH, float sx, float sy)
+    {
+        _selecting = false;
+        if (!_drawingBox) return;
+        _drawingBox = false;
+        var end = ClampToPage(ToPagePoint(e, stageW, stageH, pageW, pageH, sx, sy));
+        _boxDrawCurrent = end;
+
+        float left = MathF.Min(_boxDrawStart.X, end.X);
+        float top = MathF.Min(_boxDrawStart.Y, end.Y);
+        float width = MathF.Abs(end.X - _boxDrawStart.X);
+        float height = MathF.Abs(end.Y - _boxDrawStart.Y);
+
+        if (width >= 3f && height >= 3f)
+        {
+            var box = new PdfBoxAnnotation(
+                $"box-{++_nextBoxId}",
+                _stagePageIndex,
+                new Rect(left, top, width, height),
+                StrokeColor: DefaultBoxStrokeColor,
+                FillColor: DefaultBoxFillColor);
+            _manualBoxes.Add(box);
+            _stagePageBoxes.Add(box);
+            if (SelectedAnnotationId is null)
+            {
+                _selectedBoxId.Value = box.Id;
+            }
+            _stageSelectedBoxId = box.Id;
+            OnBoxAnnotationAdded?.Invoke(box);
+            OnBoxAnnotationSelected?.Invoke(box);
+            _revision.Value = _revision.Peek() + 1;
+        }
+        else if (HitTestBox(end) is { } hit)
+        {
+            SelectAnnotation(hit.Id);
+        }
+        else
+        {
+            InvalidateCanvasSurface();
+        }
     }
 
     private void InvalidateCanvasSurface()
@@ -933,6 +1228,88 @@ public sealed partial class PdfViewer : Component
             var link = links[i];
             var lr = new Rect(px + link.Bounds.Left * sx, py + link.Bounds.Top * sy, link.Bounds.Width * sx, link.Bounds.Height * sy);
             dc.DrawLine(new Point(lr.Left, lr.Bottom), new Point(lr.Right, lr.Bottom), linkStroke, new Stroke(1.2f));
+        }
+
+        // OCR & manual box annotations
+        PaintBoxAnnotations(ctx, px, py, sx, sy, _stagePageBoxes, _stageSelectedBoxId);
+
+        // Live manual drag rubber-band preview (zero DOM rebuilds)
+        if (_drawingBox)
+        {
+            float left = MathF.Min(_boxDrawStart.X, _boxDrawCurrent.X);
+            float top = MathF.Min(_boxDrawStart.Y, _boxDrawCurrent.Y);
+            float w = MathF.Abs(_boxDrawCurrent.X - _boxDrawStart.X);
+            float h = MathF.Abs(_boxDrawCurrent.Y - _boxDrawStart.Y);
+            if (w > 0.5f && h > 0.5f)
+            {
+                var accent = DefaultBoxStrokeColor ?? ArcThemeManager.PeekTokens().Accent;
+                var fill = DefaultBoxFillColor ?? new Color(accent.R, accent.G, accent.B, 0.18f);
+                var previewRect = new Rect(px + left * sx, py + top * sy, w * sx, h * sy);
+                dc.FillRect(previewRect, fill);
+                dc.StrokeRect(previewRect, accent, new Stroke(1.75f));
+            }
+        }
+    }
+
+    private void PaintBoxAnnotations(
+        DrawingSurfacePaintContext ctx,
+        float originX,
+        float originY,
+        float sx,
+        float sy,
+        IReadOnlyList<PdfBoxAnnotation> boxes,
+        string? selectedId)
+    {
+        if (boxes.Count == 0) return;
+        var dc = ctx.DrawingContext;
+        var tokens = ArcThemeManager.PeekTokens();
+        var defaultStroke = DefaultBoxStrokeColor ?? tokens.Accent;
+
+        for (int i = 0; i < boxes.Count; i++)
+        {
+            var box = boxes[i];
+            bool isSelected = !string.IsNullOrEmpty(selectedId) && string.Equals(box.Id, selectedId, StringComparison.Ordinal);
+            var strokeColor = box.StrokeColor ?? defaultStroke;
+            var fillColor = box.FillColor ?? DefaultBoxFillColor ?? new Color(strokeColor.R, strokeColor.G, strokeColor.B, isSelected ? 0.22f : 0.12f);
+            float strokeWidth = MathF.Max(0.75f, box.StrokeWidth) + (isSelected ? 1.0f : 0f);
+
+            var r = new Rect(
+                originX + box.Bounds.Left * sx,
+                originY + box.Bounds.Top * sy,
+                MathF.Max(1f, box.Bounds.Width * sx),
+                MathF.Max(1f, box.Bounds.Height * sy));
+
+            dc.FillRect(r, fillColor);
+            dc.StrokeRect(r, strokeColor, new Stroke(strokeWidth));
+
+            if (isSelected)
+            {
+                var halo = new Rect(r.Left - 2f, r.Top - 2f, r.Width + 4f, r.Height + 4f);
+                dc.StrokeRect(halo, new Color(strokeColor.R, strokeColor.G, strokeColor.B, 0.45f), new Stroke(1f));
+            }
+
+            if (!string.IsNullOrEmpty(box.Label) && ctx.TextEngine is { } textEngine)
+            {
+                var style = new TextStyle
+                {
+                    FontSize = 10f,
+                    FontWeight = FontWeight.Medium,
+                    Color = Color.White,
+                };
+                var para = new ParagraphStyle
+                {
+                    TextStyle = style,
+                    MaxLines = 1,
+                    WhiteSpace = WhiteSpace.NoWrap,
+                };
+                var layout = textEngine.CreateLayout(box.Label, para, MathF.Max(48f, r.Width + 60f));
+                float badgeW = layout.Width + 8f;
+                float badgeH = MathF.Max(14f, layout.Height + 4f);
+                float badgeY = r.Top >= originY + badgeH + 2f ? r.Top - badgeH - 1f : r.Top + 1f;
+                var badgeRect = new Rect(r.Left, badgeY, badgeW, badgeH);
+                dc.FillRect(badgeRect, strokeColor);
+                layout.Paint(dc, new Point(badgeRect.Left + 4f, badgeRect.Top + 2f), new Paint(Color.White));
+            }
         }
     }
 

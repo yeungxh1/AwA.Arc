@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using AwA.Arc.Motion;
 using AwAUI;
+using AwAUI.Css;
+using AwAUI.Css.Values;
 using AwAUI.Graphics;
 using AwAUI.Svg;
 
@@ -178,5 +181,118 @@ internal static class ToolCallTokens
 
         double u = 1.0 - t;
         return 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t;
+    }
+
+    internal static bool TryParseCssPx(string? raw, float rootFontSize, out float px)
+    {
+        px = 0f;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        ReadOnlySpan<char> span = raw.AsSpan().Trim();
+        float scale = 1f;
+        if (span.EndsWith("px", StringComparison.OrdinalIgnoreCase))
+        {
+            span = span[..^2].TrimEnd();
+        }
+        else if (span.EndsWith("rem", StringComparison.OrdinalIgnoreCase))
+        {
+            span = span[..^3].TrimEnd();
+            scale = rootFontSize > 0f ? rootFontSize : 16f;
+        }
+        else if (span.EndsWith("em", StringComparison.OrdinalIgnoreCase))
+        {
+            span = span[..^2].TrimEnd();
+            scale = rootFontSize > 0f ? rootFontSize : 16f;
+        }
+        if (float.TryParse(span, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed) && float.IsFinite(parsed) && parsed > 0f)
+        {
+            px = parsed * scale;
+            return true;
+        }
+        return false;
+    }
+
+    internal static float ResolveCssPx(ComputedStyle? style, string customProp, float fallback)
+    {
+        if (style is null) return fallback;
+        string? raw = style.GetCustomPropertyText(customProp);
+        if (TryParseCssPx(raw, style.FontSize > 0f ? style.FontSize : 16f, out float px))
+        {
+            return px;
+        }
+        return fallback;
+    }
+
+    internal static (float FontSize, float LineHeight) ResolveFontMetrics(
+        ComputedStyle? style,
+        string sizeProp,
+        string lineHeightProp,
+        float defaultSize,
+        float defaultLineHeight)
+    {
+        if (style is null)
+        {
+            return (defaultSize, defaultLineHeight);
+        }
+
+        float fontSize = defaultSize;
+        bool customSize = TryParseCssPx(style.GetCustomPropertyText(sizeProp), 16f, out float customFontPx);
+        if (customSize)
+        {
+            fontSize = customFontPx;
+        }
+        else if (style.FontSize > 0.5f && float.IsFinite(style.FontSize))
+        {
+            fontSize = style.FontSize;
+        }
+
+        float lineHeight = defaultLineHeight;
+        if (TryParseCssPx(style.GetCustomPropertyText(lineHeightProp), fontSize, out float customLhPx))
+        {
+            lineHeight = customLhPx;
+        }
+        else if (!customSize && style.LineHeight.Kind != LineHeightKind.Normal)
+        {
+            float resolved = style.LineHeight.Resolve(fontSize, defaultLineHeight / MathF.Max(1f, defaultSize));
+            if (resolved > 0.5f && float.IsFinite(resolved))
+            {
+                lineHeight = resolved;
+            }
+        }
+        else if (MathF.Abs(fontSize - defaultSize) > 0.05f)
+        {
+            lineHeight = MathF.Round(defaultLineHeight * (fontSize / MathF.Max(1f, defaultSize)) * 10f) / 10f;
+        }
+
+        return (fontSize, lineHeight);
+    }
+
+    internal static float ResolveIconSize(ComputedStyle? style, string primaryProp, string? secondaryProp, float fallback)
+    {
+        if (style is null) return fallback;
+        if (TryParseCssPx(style.GetCustomPropertyText(primaryProp), 16f, out float px1))
+        {
+            return px1;
+        }
+        if (secondaryProp is not null && TryParseCssPx(style.GetCustomPropertyText(secondaryProp), 16f, out float px2))
+        {
+            return px2;
+        }
+        if (style.Width.Kind == SizeKind.LengthPercentage)
+        {
+            var lp = style.Width.Value;
+            if (lp.IsFixed && lp.Length > 0.5f && float.IsFinite(lp.Length))
+            {
+                return lp.Length;
+            }
+        }
+        if (style.Height.Kind == SizeKind.LengthPercentage)
+        {
+            var lp = style.Height.Value;
+            if (lp.IsFixed && lp.Length > 0.5f && float.IsFinite(lp.Length))
+            {
+                return lp.Length;
+            }
+        }
+        return fallback;
     }
 }

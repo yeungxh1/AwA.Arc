@@ -27,7 +27,12 @@ public sealed partial class LocalizationCatalogTests
         "AwA.Arc.Reporting",
         "AwA.Arc.Planning",
         "AwA.Arc.Pdf",
+        "AwA.Arc.Mobile",
+        "AwA.Arc.Audio",
+        "AwA.Arc.Video",
     ];
+
+    private static readonly string[] ShippedCultures = ["en.json", "zh-Hans.json", "ru.json"];
 
     // Pre-existing intentional empty prefix in AwA.Arc.Special.Surfaces (WalletStackTypes.cs:79):
     // English formats "1 of 5" with no leading text while zh-Hans uses "第 " ("第 1 张，共 5 张").
@@ -96,15 +101,16 @@ public sealed partial class LocalizationCatalogTests
     }
 
     [Fact]
-    public void AllExpectedPackages_HaveEnAndZhHansCatalogs()
+    public void AllExpectedPackages_HaveEnZhHansAndRuCatalogs()
     {
         string srcDir = Path.Combine(RepoRoot, "src");
         foreach (string packageName in RequiredNewPackages)
         {
-            string enPath = Path.Combine(srcDir, packageName, "Localization", "en.json");
-            string zhPath = Path.Combine(srcDir, packageName, "Localization", "zh-Hans.json");
-            Assert.True(File.Exists(enPath), $"Missing {enPath}");
-            Assert.True(File.Exists(zhPath), $"Missing {zhPath}");
+            foreach (string fileName in ShippedCultures)
+            {
+                string path = Path.Combine(srcDir, packageName, "Localization", fileName);
+                Assert.True(File.Exists(path), $"Missing {path}");
+            }
         }
     }
 
@@ -118,7 +124,7 @@ public sealed partial class LocalizationCatalogTests
         {
             string pkgName = Path.GetFileName(pkgDir);
             string locDir = Path.Combine(pkgDir, "Localization");
-            foreach (string fileName in new[] { "en.json", "zh-Hans.json" })
+            foreach (string fileName in ShippedCultures)
             {
                 string path = Path.Combine(locDir, fileName);
                 Assert.True(File.Exists(path), $"Missing catalog file {path}.");
@@ -140,7 +146,7 @@ public sealed partial class LocalizationCatalogTests
     }
 
     [Fact]
-    public void AllCatalogs_HaveExactKeyAndPlaceholderParity_BetweenEnAndZhHans()
+    public void AllCatalogs_HaveExactKeyAndPlaceholderParity_BetweenEnZhHansAndRu()
     {
         var packageDirs = GetLocalizationPackageDirectories();
         Assert.NotEmpty(packageDirs);
@@ -149,23 +155,27 @@ public sealed partial class LocalizationCatalogTests
         {
             string pkgName = Path.GetFileName(pkgDir);
             string enPath = Path.Combine(pkgDir, "Localization", "en.json");
-            string zhPath = Path.Combine(pkgDir, "Localization", "zh-Hans.json");
-
             Dictionary<string, string> en = ParseFlatCatalog(enPath);
-            Dictionary<string, string> zh = ParseFlatCatalog(zhPath);
 
-            var missingInZh = en.Keys.Except(zh.Keys, StringComparer.Ordinal).OrderBy(static k => k, StringComparer.Ordinal).ToArray();
-            var extraInZh = zh.Keys.Except(en.Keys, StringComparer.Ordinal).OrderBy(static k => k, StringComparer.Ordinal).ToArray();
-            Assert.True(missingInZh.Length == 0, $"{pkgName}/zh-Hans.json missing keys: {string.Join(", ", missingInZh)}");
-            Assert.True(extraInZh.Length == 0, $"{pkgName}/zh-Hans.json has extra keys: {string.Join(", ", extraInZh)}");
-
-            foreach (string key in en.Keys)
+            foreach (string targetFile in new[] { "zh-Hans.json", "ru.json" })
             {
-                string[] enPlaceholders = ExtractPlaceholders(en[key]);
-                string[] zhPlaceholders = ExtractPlaceholders(zh[key]);
-                Assert.True(
-                    enPlaceholders.SequenceEqual(zhPlaceholders, StringComparer.Ordinal),
-                    $"Placeholder mismatch in {pkgName} for '{key}': en=[{string.Join(",", enPlaceholders)}] zh-Hans=[{string.Join(",", zhPlaceholders)}]");
+                string targetPath = Path.Combine(pkgDir, "Localization", targetFile);
+                Assert.True(File.Exists(targetPath), $"Missing {targetPath}");
+                Dictionary<string, string> target = ParseFlatCatalog(targetPath);
+
+                var missing = en.Keys.Except(target.Keys, StringComparer.Ordinal).OrderBy(static k => k, StringComparer.Ordinal).ToArray();
+                var extra = target.Keys.Except(en.Keys, StringComparer.Ordinal).OrderBy(static k => k, StringComparer.Ordinal).ToArray();
+                Assert.True(missing.Length == 0, $"{pkgName}/{targetFile} missing keys: {string.Join(", ", missing)}");
+                Assert.True(extra.Length == 0, $"{pkgName}/{targetFile} has extra keys: {string.Join(", ", extra)}");
+
+                foreach (string key in en.Keys)
+                {
+                    string[] enPlaceholders = ExtractPlaceholders(en[key]);
+                    string[] targetPlaceholders = ExtractPlaceholders(target[key]);
+                    Assert.True(
+                        enPlaceholders.SequenceEqual(targetPlaceholders, StringComparer.Ordinal),
+                        $"Placeholder mismatch in {pkgName}/{targetFile} for '{key}': en=[{string.Join(",", enPlaceholders)}] {targetFile}=[{string.Join(",", targetPlaceholders)}]");
+                }
             }
         }
     }
@@ -219,6 +229,14 @@ public sealed partial class LocalizationCatalogTests
         manager.SetArcCulture("zh-CN");
         Assert.Equal("请选择记录...", ArcLocalization.Text(manager, "arc.Lookup.Placeholder", "fallback"));
         Assert.Equal("筛选 (3)", ArcLocalization.Text(manager, "arc.DataGrid.FilterCount", "fallback", 3));
+
+        // ru and ru-RU resolve Russian translations directly and through parent fallback
+        manager.SetArcCulture("ru");
+        string ruSave = ArcLocalization.Text(manager, "arc.Common.Save", "Save");
+        Assert.NotEqual("Save", ruSave);
+        Assert.False(string.IsNullOrWhiteSpace(ruSave));
+        manager.SetArcCulture("ru-RU");
+        Assert.Equal(ruSave, ArcLocalization.Text(manager, "arc.Common.Save", "Save"));
 
         // Unknown culture falls back to en
         manager.SetArcCulture("zz-ZZ");

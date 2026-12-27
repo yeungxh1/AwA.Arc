@@ -159,4 +159,87 @@ public sealed class PdfTests
 
         Assert.Equal(buildsBeforeDrag, viewer.BuildCount);
     }
+
+    [Fact]
+    public void Issue50_PdfViewer_RendersOcrBoxAnnotations_AndSupportsManualBoxDrawingAndDeletion()
+    {
+        using var doc = new SimulatedPdfDocument(pageCount: 2);
+        var ocrBox = PdfBoxAnnotation.FromEdges(
+            id: "ocr-1",
+            pageIndex: 0,
+            x1: 220f,
+            y1: 180f,
+            x2: 40f,
+            y2: 80f,
+            label: "TITLE 0.98",
+            strokeColor: new Color(0.92f, 0.22f, 0.18f, 1f));
+        Assert.Equal(40f, ocrBox.Bounds.Left, 0.01f);
+        Assert.Equal(80f, ocrBox.Bounds.Top, 0.01f);
+        Assert.Equal(180f, ocrBox.Bounds.Width, 0.01f);
+        Assert.Equal(100f, ocrBox.Bounds.Height, 0.01f);
+
+        PdfBoxAnnotation? added = null;
+        PdfBoxAnnotation? selected = null;
+        PdfBoxAnnotation? removed = null;
+
+        var viewer = new PdfViewer
+        {
+            Document = doc,
+            Width = 860f,
+            Height = 600f,
+            BoxAnnotations = [ocrBox],
+            AllowManualBoxAnnotation = true,
+            OnBoxAnnotationAdded = b => added = b,
+            OnBoxAnnotationSelected = b => selected = b,
+            OnBoxAnnotationRemoved = b => removed = b,
+        };
+
+        using var host = new MediaProtocolHost(960f, 700f);
+        host.Mount(viewer);
+
+        // Render with OCR box present and verify draw-box button exists
+        var drawBtn = host.FindBySlot("arc-pdf-draw-box");
+        Assert.NotNull(drawBtn);
+        Assert.Equal("false", drawBtn!.GetAttribute("aria-pressed"));
+        using var bmpSingle = host.RenderBitmap(Color.Black);
+        Assert.True(MediaProtocolHost.CountNonColorPixels(bmpSingle, Color.Black) > 100000);
+
+        // Switch to DrawBox mode via toolbar button and draw a manual rectangle with zero rebuilds during move
+        host.Click(drawBtn);
+        Assert.Equal(PdfInteractionMode.DrawBox, viewer.CurrentInteractionMode);
+        Assert.Equal("true", host.FindBySlot("arc-pdf-draw-box")!.GetAttribute("aria-pressed"));
+
+        var canvas = host.FindBySlot("arc-pdf-canvas")!;
+        var rect = canvas.GetBoundingClientRect();
+        int buildsBeforeDraw = viewer.BuildCount;
+        var p0 = new Point(rect.Left + rect.Width * 0.35f, rect.Top + rect.Height * 0.35f);
+        var pMid = new Point(rect.Left + rect.Width * 0.45f, rect.Top + rect.Height * 0.45f);
+        var p1 = new Point(rect.Left + rect.Width * 0.58f, rect.Top + rect.Height * 0.55f);
+
+        host.PointerDown(p0);
+        host.PointerMove(pMid);
+        Assert.Equal(buildsBeforeDraw, viewer.BuildCount);
+        host.PointerUp(p1);
+
+        Assert.NotNull(added);
+        Assert.Equal(0, added!.PageIndex);
+        Assert.True(added.Bounds.Width > 10f && added.Bounds.Height > 10f);
+        Assert.Equal(added.Id, selected?.Id);
+        Assert.Single(viewer.ManualBoxAnnotations);
+        Assert.Equal(2, viewer.AllBoxAnnotations.Count);
+
+        // Delete button appears for selected manual box and removes it on click
+        var deleteBtn = host.FindBySlot("arc-pdf-delete-box");
+        Assert.NotNull(deleteBtn);
+        host.Click(deleteBtn!);
+        Assert.Equal(added.Id, removed?.Id);
+        Assert.Empty(viewer.ManualBoxAnnotations);
+        Assert.Single(viewer.AllBoxAnnotations);
+
+        // Continuous layout also renders OCR boxes cleanly without errors
+        viewer.SetLayoutMode(PdfLayoutMode.Continuous);
+        host.Frame();
+        using var bmpCont = host.RenderBitmap(Color.Black);
+        Assert.True(MediaProtocolHost.CountNonColorPixels(bmpCont, Color.Black) > 100000);
+    }
 }

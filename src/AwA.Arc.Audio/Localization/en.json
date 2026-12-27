@@ -1,0 +1,9 @@
+{
+  "arc.AudioPlayer.DefaultTitle": "Audio Track",
+  "arc.AudioPlayer.Loop": "Loop",
+  "arc.AudioPlayer.Muted": "Muted",
+  "arc.AudioPlayer.NextTrack": "Next track",
+  "arc.AudioPlayer.Pause": "Pause",
+  "arc.AudioPlayer.Play": "Play",
+  "arc.AudioPlayer.PreviousTrack": "Previous track"
+}

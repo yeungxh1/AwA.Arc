@@ -100,14 +100,14 @@ jobs:
       - name: Shallow clone AwAUI for Browser/WebGL source links
         run: |
           rm -rf ../AwAUI
-          git clone --depth 1 --branch v0.3.23 https://github.com/AwAUI/AwAUI.git ../AwAUI
+          git clone --depth 1 --branch v0.3.25 https://github.com/AwAUI/AwAUI.git ../AwAUI
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
 
-      # NetWasm.Sdk/0.18.0-preview.1 restores its own toolchain (Node, LLD, Binaryen, wasm-tools module) via NuGet;
+      # NetWasm.Sdk/0.18.1 restores its own toolchain (Node, LLD, Binaryen, wasm-tools module) via NuGet;
       # the .NET wasm-tools workload is not required.
       # Build the Blocks bundle with -p:NetWasmOptimization=O0 to keep CI runtime bounded while still
       # validating net10.0-netwasm compilation, interop generation, and JS module bundling.

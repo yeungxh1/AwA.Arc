@@ -191,7 +191,9 @@ public sealed partial class Sheet : Component
             };
             grabber.Attributes["type"] = "button";
             grabber.Attributes["data-slot"] = "arc-mobile-sheet-grabber";
-            grabber.Attributes["aria-label"] = hasDetents ? "Resize or dismiss sheet" : "Dismiss sheet";
+            grabber.Attributes["aria-label"] = hasDetents
+                ? ArcLocalization.Text(this, "arc.Mobile.Sheet.ResizeOrDismiss", "Resize or dismiss sheet")
+                : ArcLocalization.Text(this, "arc.Mobile.Sheet.Dismiss", "Dismiss sheet");
             MobileParts.TouchTarget(grabber);
             panelChildren.Add(grabber);
         }

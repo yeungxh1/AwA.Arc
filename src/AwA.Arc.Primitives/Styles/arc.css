@@ -32,6 +32,10 @@
   --color-control-thumb-on: var(--arc-control-thumb-on);
   --color-control-fill: var(--arc-control-fill);
   --color-focus-ring: var(--arc-focus-ring);
+  --color-scrollbar-track: var(--arc-scrollbar-track);
+  --color-scrollbar-thumb: var(--arc-scrollbar-thumb);
+  --color-scrollbar-thumb-hover: var(--arc-scrollbar-thumb-hover);
+  --color-scrollbar-thumb-active: var(--arc-scrollbar-thumb-active);
 
   /* Status & chart series */
   --color-success: var(--arc-success);
@@ -1379,4 +1383,40 @@ button[data-slot=arc-money-currency-option][data-active=true] {
 [dir="rtl"] div[data-slot=arc-hover-card-content] {
   &[data-side=left] { --arc-popup-x: -5px; }
   &[data-side=right] { --arc-popup-x: 5px; }
+}
+
+/* Themeable Arc Scrollbar (--arc-scrollbar-*) */
+div[data-slot=arc-scrollbar] {
+  background-color: var(--arc-scrollbar-track);
+}
+
+div[data-slot=arc-scrollbar][data-orientation=vertical] {
+  width: var(--arc-scrollbar-size, 10px);
+}
+
+div[data-slot=arc-scrollbar][data-orientation=horizontal] {
+  height: var(--arc-scrollbar-size, 10px);
+}
+
+div[data-slot=arc-scrollbar][data-size=touch][data-orientation=vertical] {
+  width: 18px;
+}
+
+div[data-slot=arc-scrollbar][data-size=touch][data-orientation=horizontal] {
+  height: 18px;
+}
+
+div[data-slot=arc-scrollbar-thumb] {
+  background-color: var(--arc-scrollbar-thumb);
+  border-radius: var(--arc-scrollbar-radius, 9999px);
+}
+
+div[data-slot=arc-scrollbar]:hover div[data-slot=arc-scrollbar-thumb],
+div[data-slot=arc-scrollbar-thumb]:hover {
+  background-color: var(--arc-scrollbar-thumb-hover);
+}
+
+div[data-slot=arc-scrollbar][data-dragging=true] div[data-slot=arc-scrollbar-thumb],
+div[data-slot=arc-scrollbar-thumb]:active {
+  background-color: var(--arc-scrollbar-thumb-active);
 }

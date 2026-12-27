@@ -48,8 +48,18 @@ public sealed partial class Picker : Component
         var options = Options ?? Array.Empty<PickerOption>();
         string currentValue = _value.Sync(Value, DefaultValue ?? "", ValueChanged);
 
+        string placeholder = string.Equals(Placeholder, "Select…", StringComparison.Ordinal)
+            ? ArcLocalization.Text(this, "arc.Mobile.Picker.Placeholder", "Select…")
+            : Placeholder;
+        string cancelLabel = string.Equals(CancelLabel, "Cancel", StringComparison.Ordinal)
+            ? ArcLocalization.Text(this, "arc.Mobile.Picker.Cancel", "Cancel")
+            : CancelLabel;
+        string doneLabel = string.Equals(DoneLabel, "Done", StringComparison.Ordinal)
+            ? ArcLocalization.Text(this, "arc.Mobile.Picker.Done", "Done")
+            : DoneLabel;
+
         int currentIndex = -1;
-        string displayText = Placeholder;
+        string displayText = placeholder;
         for (int i = 0; i < options.Count; i++)
         {
             if (string.Equals(options[i].Value, currentValue, StringComparison.Ordinal))
@@ -129,7 +139,7 @@ public sealed partial class Picker : Component
                 [
                     new Button
                     {
-                        Label = CancelLabel,
+                        Label = cancelLabel,
                         Variant = ButtonVariant.Plain,
                         OnClick = _ => _open.Value = false,
                     },
@@ -139,7 +149,7 @@ public sealed partial class Picker : Component
                     },
                     new Button
                     {
-                        Label = DoneLabel,
+                        Label = doneLabel,
                         Variant = ButtonVariant.Plain,
                         OnClick = _ =>
                         {

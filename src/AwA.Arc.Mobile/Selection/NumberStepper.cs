@@ -56,7 +56,7 @@ public sealed partial class NumberStepper : Component
             },
         };
         minusBtn.Attributes["type"] = "button";
-        minusBtn.Attributes["aria-label"] = "Decrease";
+        minusBtn.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.Mobile.NumberStepper.Decrease", "Decrease");
         minusBtn.Attributes["data-slot"] = "arc-mobile-number-stepper-decrement";
         MobileParts.TouchTarget(minusBtn);
 
@@ -85,7 +85,7 @@ public sealed partial class NumberStepper : Component
             },
         };
         plusBtn.Attributes["type"] = "button";
-        plusBtn.Attributes["aria-label"] = "Increase";
+        plusBtn.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.Mobile.NumberStepper.Increase", "Increase");
         plusBtn.Attributes["data-slot"] = "arc-mobile-number-stepper-increment";
         MobileParts.TouchTarget(plusBtn);
 

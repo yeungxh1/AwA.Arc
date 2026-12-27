@@ -217,7 +217,12 @@ public sealed class DockDragSession
     }
 
     /// <summary>Commits the active drag into <paramref name="workspace"/> and ends the session.</summary>
-    public bool Commit(DockWorkspace workspace)
+    /// <param name="workspace">Target dock workspace.</param>
+    /// <param name="nativeScreenOrigin">
+    /// Optional screen-space origin of the dock stage when tearing off into a native OS window.
+    /// When provided, floating drop coordinates are converted to screen coordinates without clamping to the main window.
+    /// </param>
+    public bool Commit(DockWorkspace workspace, Point? nativeScreenOrigin = null)
     {
         ArgumentNullException.ThrowIfNull(workspace);
         if (!IsActive)
@@ -237,8 +242,12 @@ public sealed class DockDragSession
 
             if (zone == DockDropZone.Float)
             {
-                double x = Math.Max(16, pos.X - 120);
-                double y = Math.Max(16, pos.Y - 20);
+                double x = nativeScreenOrigin is { } origin
+                    ? origin.X + pos.X - 120
+                    : Math.Max(16, pos.X - 120);
+                double y = nativeScreenOrigin is { } originY
+                    ? originY.Y + pos.Y - 20
+                    : Math.Max(16, pos.Y - 20);
                 if (IsGroupDrag && draggedGroup is not null)
                 {
                     committed = workspace.FloatGroup(draggedGroup, x, y) is not null;

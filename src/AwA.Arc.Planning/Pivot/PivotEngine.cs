@@ -149,6 +149,7 @@ public static class PivotEngine
         {
             var vf = values[i];
             if (vf.MinValue is null && vf.MaxValue is null) continue;
+            if (vf.Aggregate == PivotAggregate.Custom && vf.NumericGetter is null && vf.Getter is null) continue;
             double? num = vf.ReadNumericValue(row);
             if (num is null) return false;
             if (vf.MinValue is { } min && num.Value < min) return false;
@@ -325,6 +326,12 @@ public static class PivotEngine
 
     public static double? AggregateRows(IReadOnlyList<object> rows, PivotField measure)
     {
+        if (measure.Aggregate == PivotAggregate.Custom)
+        {
+            if (measure.CustomAggregate is not { } custom) return null;
+            double? customVal = custom(rows);
+            return customVal is { } d && double.IsFinite(d) ? d : null;
+        }
         if (rows.Count == 0) return measure.Aggregate == PivotAggregate.Count ? 0 : null;
         if (measure.Aggregate == PivotAggregate.Count) return rows.Count;
         if (measure.Aggregate == PivotAggregate.DistinctCount)

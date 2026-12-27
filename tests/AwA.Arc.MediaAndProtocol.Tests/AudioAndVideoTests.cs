@@ -184,6 +184,45 @@ public sealed class AudioAndVideoTests
     }
 
     [Fact]
+    public void Issue75_IsSimulated_ReportsSimulatedVsRealBackends()
+    {
+        var prevAudio = ArcAudio.Backend;
+        var prevVideo = ArcVideo.Backend;
+        try
+        {
+            ArcAudio.Backend = SimulatedAudioBackend.Instance;
+            ArcVideo.Backend = SimulatedVideoBackend.Instance;
+
+            Assert.True(ArcAudio.IsSimulated);
+            Assert.True(ArcVideo.IsSimulated);
+
+            var audio = new AudioPlayer();
+            var video = new VideoPlayer();
+            Assert.True(audio.IsSimulated);
+            Assert.True(video.IsSimulated);
+
+            if (OperatingSystem.IsMacOS())
+            {
+                if (MacAvAudioBackend.TryCreate() is { } macAudio)
+                {
+                    ArcAudio.Backend = macAudio;
+                    Assert.False(ArcAudio.IsSimulated);
+                }
+                if (MacAvVideoBackend.TryCreate() is { } macVideo)
+                {
+                    ArcVideo.Backend = macVideo;
+                    Assert.False(ArcVideo.IsSimulated);
+                }
+            }
+        }
+        finally
+        {
+            ArcAudio.Backend = prevAudio;
+            ArcVideo.Backend = prevVideo;
+        }
+    }
+
+    [Fact]
     public async Task MacAvAudioBackend_LoadsRealWavAndReportsDuration()
     {
         if (!OperatingSystem.IsMacOS()) return;

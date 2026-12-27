@@ -66,6 +66,9 @@ public sealed partial class AudioPlayer : Component
 
     public IAudioPlayer ActivePlayer => Player ?? (_ownedPlayer ??= ArcAudio.CreatePlayer());
 
+    /// <summary>True when playback is running on a simulated (silent) backend rather than an audible native backend.</summary>
+    public bool IsSimulated => Player is null ? ArcAudio.IsSimulated : Player is SimulatedAudioPlayer;
+
     protected override void OnUnmount()
     {
         Unsubscribe();
@@ -268,6 +271,7 @@ public sealed partial class AudioPlayer : Component
             };
             prevBtn.Attributes["type"] = "button";
             prevBtn.Attributes["data-slot"] = "arc-audio-prev";
+            prevBtn.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.AudioPlayer.PreviousTrack", "Previous track");
             transportChildren.Add(prevBtn);
         }
 
@@ -283,7 +287,9 @@ public sealed partial class AudioPlayer : Component
         };
         playBtn.Attributes["type"] = "button";
         playBtn.Attributes["data-slot"] = "arc-audio-play";
-        playBtn.Attributes["aria-label"] = playing ? "Pause" : "Play";
+        playBtn.Attributes["aria-label"] = playing
+            ? ArcLocalization.Text(this, "arc.AudioPlayer.Pause", "Pause")
+            : ArcLocalization.Text(this, "arc.AudioPlayer.Play", "Play");
         transportChildren.Add(playBtn);
 
         if (OnNext is not null)
@@ -296,6 +302,7 @@ public sealed partial class AudioPlayer : Component
             };
             nextBtn.Attributes["type"] = "button";
             nextBtn.Attributes["data-slot"] = "arc-audio-next";
+            nextBtn.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.AudioPlayer.NextTrack", "Next track");
             transportChildren.Add(nextBtn);
         }
 
@@ -309,7 +316,7 @@ public sealed partial class AudioPlayer : Component
                 player.IsMuted = !player.IsMuted;
                 _revision.Value = _revision.Peek() + 1;
             },
-            Children = [new UIText(player.IsMuted ? "Muted" : $"{Math.Round(player.Volume * 100)}%")],
+            Children = [new UIText(player.IsMuted ? ArcLocalization.Text(this, "arc.AudioPlayer.Muted", "Muted") : $"{Math.Round(player.Volume * 100)}%")],
         };
         muteBtn.Attributes["type"] = "button";
         muteBtn.Attributes["data-slot"] = "arc-audio-mute";
@@ -324,7 +331,7 @@ public sealed partial class AudioPlayer : Component
                 player.IsLooping = !player.IsLooping;
                 _revision.Value = _revision.Peek() + 1;
             },
-            Children = [new UIText("Loop")],
+            Children = [new UIText(ArcLocalization.Text(this, "arc.AudioPlayer.Loop", "Loop"))],
         };
         loopBtn.Attributes["type"] = "button";
         loopBtn.Attributes["data-slot"] = "arc-audio-loop";
@@ -432,7 +439,7 @@ public sealed partial class AudioPlayer : Component
             Class = "flex flex-col min-w-0",
             Children =
             [
-                new Span { Class = "text-sm font-medium text-foreground truncate", Children = [new UIText(Title ?? "Audio Track")] },
+                new Span { Class = "text-sm font-medium text-foreground truncate", Children = [new UIText(Title ?? ArcLocalization.Text(this, "arc.AudioPlayer.DefaultTitle", "Audio Track"))] },
                 new Span { Class = "text-xs text-secondary truncate", Children = [new UIText(Subtitle ?? player.State.ToString())] },
             ],
         });

@@ -95,13 +95,13 @@
   }
 
   [data-slot="arc-reasoning-block-mark"] {
-    width: var(--arc-reasoning-mark-size, 18px);
-    height: var(--arc-reasoning-mark-size, 18px);
+    width: var(--arc-reasoning-mark-size, var(--arc-reasoning-icon-size, 18px));
+    height: var(--arc-reasoning-mark-size, var(--arc-reasoning-icon-size, 18px));
   }
 
   [data-slot="arc-reasoning-block-chevron"] {
-    width: var(--arc-reasoning-chevron-size, 16px);
-    height: var(--arc-reasoning-chevron-size, 16px);
+    width: var(--arc-reasoning-chevron-size, var(--arc-reasoning-icon-size, 16px));
+    height: var(--arc-reasoning-chevron-size, var(--arc-reasoning-icon-size, 16px));
   }
 
   [data-slot="arc-reasoning-block-head"] {

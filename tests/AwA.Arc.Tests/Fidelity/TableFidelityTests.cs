@@ -546,6 +546,159 @@ public sealed partial class TableFidelityTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Issue57_ClassicScrollbarAxisLock_FillHeight_AndColumnMinWidthSync()
+    {
+        using var host = new ArcTestHost(width: 720f, height: 360f);
+        var wideCols = new[]
+        {
+            new TableColumn("Name", "name", Width: "320px", Resizable: true),
+            new TableColumn("Amount", "amount", Width: "320px", Resizable: true),
+            new TableColumn("Role", "role", Width: "240px", Resizable: true),
+        };
+
+        host.Mount(new Div
+        {
+            Style = "width: 600px; height: 300px;",
+            Class = "flex flex-col",
+            Children =
+            [
+                new Table
+                {
+                    Columns = wideCols,
+                    Rows = s_rows,
+                    FillHeight = true,
+                    Class = "flex-1 min-h-0",
+                },
+            ],
+        });
+
+        var scroller = host.FindBySlot("arc-table-scroller")!;
+        var body = host.FindBySlot("arc-table-body")!;
+        var innerWrapper = scroller.Children[0];
+
+        // Orthogonal axes explicitly locked to prevent duplicate Classic scrollbars
+        string scrollerClass = scroller.GetAttribute("class") ?? "";
+        string bodyClass = body.GetAttribute("class") ?? "";
+        string innerClass = innerWrapper.GetAttribute("class") ?? "";
+        Assert.Contains("overflow-x-auto", scrollerClass, StringComparison.Ordinal);
+        Assert.Contains("overflow-y-hidden", scrollerClass, StringComparison.Ordinal);
+        Assert.Contains("overflow-x-hidden", bodyClass, StringComparison.Ordinal);
+        Assert.Contains("overflow-y-auto", bodyClass, StringComparison.Ordinal);
+
+        // FillHeight flex chain
+        Assert.Contains("flex-1", scrollerClass, StringComparison.Ordinal);
+        Assert.Contains("min-h-0", scrollerClass, StringComparison.Ordinal);
+        Assert.Contains("flex-1", innerClass, StringComparison.Ordinal);
+        Assert.Contains("min-h-0", innerClass, StringComparison.Ordinal);
+        Assert.Contains("flex-1", bodyClass, StringComparison.Ordinal);
+        Assert.Contains("min-h-0", bodyClass, StringComparison.Ordinal);
+        Assert.DoesNotContain("height:", body.GetAttribute("style") ?? "", StringComparison.Ordinal);
+
+        // Inner wrapper min-width synced to explicit column widths + vertical scrollbar gutter (320+320+240+12 = 892px)
+        string innerStyle = innerWrapper.GetAttribute("style") ?? "";
+        Assert.Contains("min-width: 892px;", innerStyle, StringComparison.Ordinal);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Issue58_TranslucentSortedTint_DoubleClickActivation_AndExternalSort()
+    {
+        var palette = TableTokens.ResolvePalette(ArcThemeManager.Tokens);
+        string overlayCss = TableTokens.SortedCellOverlayCss(palette);
+        // Must be #rrggbbaa (9 chars) with low alpha rather than opaque 7-char #rrggbb
+        Assert.Equal(9, overlayCss.Length);
+        Assert.StartsWith("#", overlayCss, StringComparison.Ordinal);
+
+        // Custom Comparer can implement NULLS FIRST
+        static int NullsFirst(string a, string b)
+        {
+            bool ea = string.IsNullOrEmpty(a);
+            bool eb = string.IsNullOrEmpty(b);
+            if (ea != eb) return ea ? -1 : 1;
+            return StringComparer.Ordinal.Compare(a, b);
+        }
+        Assert.True(TableValues.CompareForSort("", "Alpha", 0, 1, descending: false, customComparer: NullsFirst) < 0);
+
+        using var host = new ArcTestHost(width: 720f, height: 480f);
+        string? activatedId = null;
+        int activatedSourceIdx = -1;
+        int buttonClicks = 0;
+
+        var rows = new TableRow[]
+        {
+            new("r-empty", new Dictionary<string, string>(StringComparer.Ordinal) { ["name"] = "", ["score"] = "0" }),
+            new("r-zebra", new Dictionary<string, string>(StringComparer.Ordinal) { ["name"] = "Zebra", ["score"] = "10" },
+                CellNodes: new Dictionary<string, Node>(StringComparer.Ordinal)
+                {
+                    ["score"] = new AwAUI.UI.Button
+                    {
+                        Class = "px-2 py-1",
+                        OnClick = _ => buttonClicks++,
+                        Children = [new AwAUI.UI.Text("Action")],
+                    },
+                }),
+            new("r-alpha", new Dictionary<string, string>(StringComparer.Ordinal) { ["name"] = "Alpha", ["score"] = "20" }),
+        };
+
+        host.Mount(new Div
+        {
+            Class = "p-4 w-[680px]",
+            Children =
+            [
+                new Table
+                {
+                    Columns =
+                    [
+                        new TableColumn("Name", "name"),
+                        new TableColumn("Score", "score", IsNumeric: true),
+                    ],
+                    Rows = rows,
+                    Selectable = true,
+                    SortKey = "name",
+                    SortDirection = TableSortDirection.Ascending,
+                    ExternalSort = true,
+                    OnRowActivated = (row, idx) =>
+                    {
+                        activatedId = row.Id;
+                        activatedSourceIdx = idx;
+                    },
+                },
+            ],
+        });
+
+        // ExternalSort keeps caller order (empty row remains first) while still marking sorted header & cells
+        var renderedRows = host.FindAllBySlot("arc-table-row");
+        Assert.Equal(["r-empty", "r-zebra", "r-alpha"], renderedRows.Select(r => r.GetAttribute("data-row-id") ?? "").ToArray());
+
+        var sortedCell = renderedRows[0].Children.First(e => e.GetAttribute("data-sorted") == "true");
+        Assert.Contains(overlayCss, sortedCell.GetAttribute("style") ?? "", StringComparison.Ordinal);
+
+        // Double-clicking a row checkbox does NOT trigger OnRowActivated
+        var firstCheckbox = host.FindAllBySlot("arc-table-checkbox").First();
+        var chkCenter = firstCheckbox.GetBoundingClientRect().Center;
+        host.ClickAt(chkCenter);
+        host.ClickAt(chkCenter);
+        Assert.Null(activatedId);
+
+        // Double-clicking an interactive button inside CellNodes does NOT trigger OnRowActivated
+        var actionBtn = host.FindAll(e => e.Tag == "button" && e.TextContent == "Action").First();
+        var btnCenter = actionBtn.GetBoundingClientRect().Center;
+        host.ClickAt(btnCenter);
+        host.ClickAt(btnCenter);
+        Assert.True(buttonClicks >= 1);
+        Assert.Null(activatedId);
+
+        // Double-clicking a non-interactive cell on the third row activates it
+        var thirdRowNameCell = renderedRows[2].Children.First(c => c.GetAttribute("data-col-key") == "name");
+        var cellCenter = thirdRowNameCell.GetBoundingClientRect().Center;
+        host.ClickAt(cellCenter);
+        host.ClickAt(cellCenter);
+        Assert.Equal("r-alpha", activatedId);
+        Assert.Equal(2, activatedSourceIdx);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
     public void Table_NarrowContainer_PreservesReadableColumnWidthsWithoutCollapsing()
     {
         var entry = GalleryCatalog.AllComponents.Single(c => c.Slug == "table");

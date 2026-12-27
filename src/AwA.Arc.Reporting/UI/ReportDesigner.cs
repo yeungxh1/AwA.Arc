@@ -59,6 +59,8 @@ public sealed partial class ReportDesigner : Component
     public ReportDefinition? Report { get; set; }
     public PrintTemplateDefinition? Template { get; set; }
     public ReportDataSource? DataSource { get; set; }
+    /// <summary>Optional custom element renderer registry forwarded to preview rendering.</summary>
+    public ReportCustomElementRegistry? CustomElementRegistry { get; set; }
     public double GridSizeMm { get; set; } = 2.0;
     public bool SnapToGrid { get; set; } = true;
     public Action<ReportDefinition>? OnReportChanged { get; set; }
@@ -450,6 +452,31 @@ public sealed partial class ReportDesigner : Component
                 new ReportTableColumn { Header = "Amount", Expression = "[Amount]", WidthMm = 50, Align = ReportHorizontalAlign.Right, Format = "N2" },
             ],
         },
+        ReportElementKind.Chart => new ReportElement
+        {
+            Kind = kind,
+            Name = "Chart",
+            XMm = x,
+            YMm = y,
+            WidthMm = 90,
+            HeightMm = 48,
+            ChartKind = ReportChartKind.Bar,
+            ChartTitle = "Summary Chart",
+            ChartLabelExpression = "[Name]",
+            ChartValueExpression = "[Amount]",
+            ChartSeriesColor = "#2563EB",
+        },
+        ReportElementKind.Custom => new ReportElement
+        {
+            Kind = kind,
+            Name = "Custom",
+            XMm = x,
+            YMm = y,
+            WidthMm = 48,
+            HeightMm = 20,
+            CustomTypeKey = "approval-stamp",
+            Text = "APPROVED",
+        },
         _ => new ReportElement { Kind = ReportElementKind.Text, Name = "Text", XMm = x, YMm = y, WidthMm = 42, HeightMm = 7, Text = "Label text" },
     };
 
@@ -482,6 +509,7 @@ public sealed partial class ReportDesigner : Component
                 Report = _workingTemplate is null ? def : null,
                 Template = _workingTemplate,
                 DataSource = DataSource,
+                CustomElementRegistry = CustomElementRegistry,
                 ShowCalibrationCrosshairs = _workingTemplate is not null,
                 Class = "flex-1 border-0 rounded-none",
             };
@@ -594,6 +622,7 @@ public sealed partial class ReportDesigner : Component
         {
             ReportElementKind.Text, ReportElementKind.Field, ReportElementKind.Image, ReportElementKind.Line,
             ReportElementKind.Rect, ReportElementKind.CheckBox, ReportElementKind.Barcode, ReportElementKind.Table,
+            ReportElementKind.Chart, ReportElementKind.Custom,
         };
         var toolButtons = new NodeList(toolKinds.Length);
         foreach (ReportElementKind kind in toolKinds)
@@ -815,6 +844,8 @@ public sealed partial class ReportDesigner : Component
             ReportElementKind.Barcode => $"{el.BarcodeType}: {el.Text ?? el.Expression}",
             ReportElementKind.CheckBox => $"[{(el.Checked ? "x" : " ")}] {el.Text}",
             ReportElementKind.Table => $"Table ({el.TableColumns.Count} cols)",
+            ReportElementKind.Chart => $"{el.ChartKind} Chart: {el.ChartTitle ?? el.Name}",
+            ReportElementKind.Custom => $"Custom: {el.CustomTypeKey ?? el.Name}",
             ReportElementKind.Image => el.Text ?? "Image",
             ReportElementKind.Line => string.Empty,
             ReportElementKind.Rect => el.Name,
@@ -1012,9 +1043,41 @@ public sealed partial class ReportDesigner : Component
                 CheckedChanged = v => { PushUndo(); el.RepeatHeaderOnNewPage = v; NotifyChanged(); },
             });
         }
+        if (el.Kind == ReportElementKind.Chart)
+        {
+            kids.Add(new Div
+            {
+                Class = "flex flex-wrap gap-1",
+                Children =
+                [
+                    ChartKindBtn(el, ReportChartKind.Bar, "Bar"),
+                    ChartKindBtn(el, ReportChartKind.Line, "Line"),
+                    ChartKindBtn(el, ReportChartKind.Pie, "Pie"),
+                ],
+            });
+            kids.Add(LabeledInput("Chart Title", el.ChartTitle ?? string.Empty, v => { PushUndo(); el.ChartTitle = v; NotifyChanged(); }));
+            kids.Add(LabeledInput("Data Key", el.ChartDataKey ?? string.Empty, v => { PushUndo(); el.ChartDataKey = string.IsNullOrWhiteSpace(v) ? null : v; NotifyChanged(); }));
+            kids.Add(LabeledInput("Label Expr", el.ChartLabelExpression ?? string.Empty, v => { PushUndo(); el.ChartLabelExpression = v; NotifyChanged(); }));
+            kids.Add(LabeledInput("Value Expr", el.ChartValueExpression ?? string.Empty, v => { PushUndo(); el.ChartValueExpression = v; NotifyChanged(); }));
+            kids.Add(LabeledInput("Series Color", el.ChartSeriesColor ?? "#2563EB", v => { PushUndo(); el.ChartSeriesColor = v; NotifyChanged(); }));
+        }
+        if (el.Kind == ReportElementKind.Custom)
+        {
+            kids.Add(LabeledInput("Custom Type Key", el.CustomTypeKey ?? string.Empty, v => { PushUndo(); el.CustomTypeKey = v; NotifyChanged(); }));
+            kids.Add(LabeledInput("Text", el.Text ?? string.Empty, v => { PushUndo(); el.Text = v; NotifyChanged(); }));
+            kids.Add(LabeledInput("Expression", el.Expression ?? string.Empty, v => { PushUndo(); el.Expression = v; NotifyChanged(); }));
+        }
         _ = band;
         return new Div { Class = "flex flex-col gap-2", Children = kids };
     }
+
+    private UIButton ChartKindBtn(ReportElement el, ReportChartKind kind, string label)
+        => ToggleBtn(label, $"Set chart kind {kind}", el.ChartKind == kind, () =>
+        {
+            PushUndo();
+            el.ChartKind = kind;
+            NotifyChanged();
+        }, $"arc-designer-chart-{label.ToLowerInvariant()}");
 
     private UIButton BarcodeTypeBtn(ReportElement el, ReportBarcodeType type, string label)
         => ToggleBtn(label, $"Set barcode type {type}", el.BarcodeType == type, () =>

@@ -29,6 +29,7 @@ public sealed partial class ReportViewer : Component
     private ReportDefinition? _cachedReportDef;
     private PrintTemplateDefinition? _cachedTemplate;
     private ReportDataSource? _cachedDataSource;
+    private ReportCustomElementRegistry? _cachedRegistry;
     private ReportPageSettings? _overridePageSettings;
     private double? _overrideOffsetX;
     private double? _overrideOffsetY;
@@ -38,6 +39,8 @@ public sealed partial class ReportViewer : Component
     public PrintTemplateDefinition? Template { get; set; }
     public ReportDataSource? DataSource { get; set; }
     public RenderedReport? RenderedReport { get; set; }
+    /// <summary>Optional custom element renderer registry forwarded to <see cref="ReportEngine.Render"/>.</summary>
+    public ReportCustomElementRegistry? CustomElementRegistry { get; set; }
     public bool Loading { get; set; }
     public string? ErrorMessage { get; set; }
     public bool ShowToolbar { get; set; } = true;
@@ -249,12 +252,17 @@ public sealed partial class ReportViewer : Component
         if (_cachedRendered is not null
             && ReferenceEquals(_cachedReportDef, Report)
             && ReferenceEquals(_cachedTemplate, Template)
-            && ReferenceEquals(_cachedDataSource, DataSource))
+            && ReferenceEquals(_cachedDataSource, DataSource)
+            && ReferenceEquals(_cachedRegistry, CustomElementRegistry))
         {
             return _cachedRendered;
         }
 
         ReportDataSource ds = DataSource ?? ReportDataSource.Empty();
+        var options = new ReportRenderOptions
+        {
+            CustomElementRegistry = CustomElementRegistry,
+        };
         RenderedReport rendered;
         if (Template is not null)
         {
@@ -262,18 +270,19 @@ public sealed partial class ReportViewer : Component
             if (_overridePageSettings is not null) tpl.PageSettings = _overridePageSettings.Clone();
             if (_overrideOffsetX.HasValue) tpl.OffsetXMm = _overrideOffsetX.Value;
             if (_overrideOffsetY.HasValue) tpl.OffsetYMm = _overrideOffsetY.Value;
-            rendered = ReportEngine.Render(tpl, ds, calibrationPreview: true);
+            rendered = ReportEngine.Render(tpl, ds, calibrationPreview: true, options: options);
         }
         else
         {
             ReportDefinition def = Report!.Clone();
             if (_overridePageSettings is not null) def.PageSettings = _overridePageSettings.Clone();
-            rendered = ReportEngine.Render(def, ds);
+            rendered = ReportEngine.Render(def, ds, options: options);
         }
 
         _cachedReportDef = Report;
         _cachedTemplate = Template;
         _cachedDataSource = DataSource;
+        _cachedRegistry = CustomElementRegistry;
         _cachedRendered = rendered;
         return rendered;
     }

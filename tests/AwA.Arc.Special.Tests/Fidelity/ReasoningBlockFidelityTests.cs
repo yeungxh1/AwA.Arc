@@ -628,4 +628,27 @@ public sealed partial class ReasoningBlockFidelityTests
             Assert.Empty(dark.Host.Diagnostics);
         }
     }
+
+    [Fact]
+    public void Issue69_ReasoningBlock_HonorsExternalCssFontAndIconSizing()
+    {
+        using var pair = MountBlock(ArcMotionLevel.Off, ArcAppearance.Light, setup: b =>
+        {
+            b.Status = ReasoningStatus.Done;
+            b.Elapsed = TimeSpan.FromSeconds(4);
+            b.Reasoning = "**Check**\n\nInspecting compact reasoning typography.";
+            b.IsExpanded = true;
+            b.Rest = new AttributeDictionary
+            {
+                ["style"] = "--arc-reasoning-label-size: 12px; --arc-reasoning-label-line-height: 16px; --arc-reasoning-step-size: 12px; --arc-reasoning-icon-size: 14px;",
+            };
+        });
+
+        var (host, block) = pair;
+        var labelEl = host.FindBySlot("arc-reasoning-block-label")!;
+        Assert.Equal(12f, block.LabelEngine.FontSize, 0.1f);
+        Assert.Equal(16f, labelEl.GetBoundingClientRect().Height, 1.0f);
+        Assert.Equal(12f, block.StepsEngine.FontSize, 0.1f);
+        Assert.Empty(host.Diagnostics);
+    }
 }

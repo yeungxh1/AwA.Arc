@@ -145,7 +145,14 @@ public static class WaffleChartMath
 
     /// <summary>Straight sRGB interpolation matching official TKCode.Arc <c>ChartsBMath.Lerp</c>.</summary>
     public static Color LerpSrgb(Color a, Color b, double t)
-        => Color.Lerp(a, b, (float)Clamp(t, 0.0, 1.0));
+    {
+        float u = (float)Clamp(t, 0.0, 1.0);
+        return new Color(
+            a.R + (b.R - a.R) * u,
+            a.G + (b.G - a.G) * u,
+            a.B + (b.B - a.B) * u,
+            a.A + (b.A - a.A) * u);
+    }
 
     /// <summary>Arc's default grouped number format (<c>#,0.#</c>, en-US).</summary>
     public static string Grouped(double value)

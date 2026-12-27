@@ -21,6 +21,12 @@ public sealed class ReportXlsxExportOptions
 /// Zero-dependency ECMA-376 OOXML <c>.xlsx</c> exporter using <see cref="ZipArchive"/>.
 /// Supports typed numeric/boolean/date/string cells, outlined group header rows, column widths,
 /// frozen header row, and OOXML <c>pageSetup</c> / <c>pageMargins</c> matching <see cref="ReportPageSettings"/>.
+/// <para>
+/// <see cref="Export(ReportDefinition, ReportDataSource, ReportXlsxExportOptions?, CultureInfo?)"/> uses a tabular
+/// data-row fallback (exporting dataset columns directly), whereas <see cref="Export(RenderedReport, ReportXlsxExportOptions?)"/>
+/// exports all rendered <see cref="RenderedText"/> primitives by visual row, capturing vector
+/// <see cref="ReportElementKind.Chart"/> titles/labels/values and <see cref="ReportElementKind.Custom"/> text outputs.
+/// </para>
 /// </summary>
 public static class ReportXlsxExporter
 {

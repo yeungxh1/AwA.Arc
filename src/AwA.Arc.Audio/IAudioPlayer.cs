@@ -92,6 +92,7 @@ public interface IAudioBackend
 public static class ArcAudio
 {
     private static IAudioBackend s_backend = SimulatedAudioBackend.Instance;
+    private static int s_simulatedWarned;
 
     /// <summary>The backend new players come from; defaults to <see cref="SimulatedAudioBackend"/>.</summary>
     public static IAudioBackend Backend
@@ -109,6 +110,9 @@ public static class ArcAudio
         }
     }
 
+    /// <summary>True when the active <see cref="Backend"/> is silent / simulated (no real audio output).</summary>
+    public static bool IsSimulated => !s_backend.IsAudible;
+
     /// <summary>
     /// Raised on the setting thread when <see cref="Backend"/> changes, e.g. when a browser backend finishes loading after a
     /// player was created. A player made earlier keeps its backend; consumers that should follow create a new one.
@@ -116,7 +120,16 @@ public static class ArcAudio
     public static event EventHandler? BackendChanged;
 
     /// <summary>Creates a player from <see cref="Backend"/>.</summary>
-    public static IAudioPlayer CreatePlayer() => s_backend.CreatePlayer();
+    public static IAudioPlayer CreatePlayer()
+    {
+        if (!s_backend.IsAudible && Interlocked.Exchange(ref s_simulatedWarned, 1) == 0)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                "[AwA.Arc.Audio] Falling back to SimulatedAudioBackend (silent). Native audio backend is currently bundled for macOS only; " +
+                "call ArcAudio.UseNativeBackend() on macOS or assign a custom ArcAudio.Backend (e.g. bridged to AwAUI.Media) on Windows/Linux.");
+        }
+        return s_backend.CreatePlayer();
+    }
 
     /// <summary>
     /// Installs the best native audible audio backend available on the current OS (e.g. AVFoundation on macOS).
@@ -128,6 +141,11 @@ public static class ArcAudio
         {
             Backend = mac;
             return true;
+        }
+        if (!s_backend.IsAudible && Interlocked.Exchange(ref s_simulatedWarned, 1) == 0)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                "[AwA.Arc.Audio] No native audio backend available on this OS; continuing with SimulatedAudioBackend (silent).");
         }
         return s_backend.IsAudible;
     }

@@ -59,25 +59,22 @@ public sealed partial class TimePicker : Component
     private Dictionary<string, ArcListHighlight> _columnHighlights => field ??= new(StringComparer.Ordinal);
     private int _buildCount;
     private TimeOnly? _selectedTime;
-    private bool _selectedTimeAssigned;
+    private bool _selectedTimeExplicit;
 
     internal int BuildCount => _buildCount;
 
-    /// <summary>Controlled selected time. Explicitly assigning <c>null</c> keeps controlled mode and clears display.</summary>
+    /// <summary>Controlled selected time. Leave unset for uncontrolled mode; assign <c>null</c> explicitly to stay controlled with no selection.</summary>
     public TimeOnly? SelectedTime
     {
         get => _selectedTime;
         set
         {
+            _selectedTimeExplicit = true;
             _selectedTime = value;
-            _selectedTimeAssigned = true;
         }
     }
 
-    /// <summary>Optional explicit override for controlled mode.</summary>
-    public bool? IsControlled { get; set; }
-
-    /// <summary>Initial selected time when uncontrolled (default <c>null</c>, displaying <see cref="Placeholder"/>).</summary>
+    /// <summary>Initial selected time when uncontrolled (defaults to <c>null</c> so empty inputs display <see cref="Placeholder"/>).</summary>
     public TimeOnly? DefaultTime { get; set; }
 
     /// <summary>Callback invoked when the selected time changes.</summary>
@@ -112,30 +109,30 @@ public sealed partial class TimePicker : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
-    protected override bool PropsEqual(Component other) =>
-        other is TimePicker o
-        && _selectedTime == o._selectedTime
-        && _selectedTimeAssigned == o._selectedTimeAssigned
-        && IsControlled == o.IsControlled
-        && DefaultTime == o.DefaultTime
-        && Equals(SelectedTimeChanged, o.SelectedTimeChanged)
-        && MinuteStep == o.MinuteStep
-        && SecondStep == o.SecondStep
-        && Precision == o.Precision
-        && DropDownLayout == o.DropDownLayout
-        && ClockFormat == o.ClockFormat
-        && string.Equals(Placeholder, o.Placeholder, StringComparison.Ordinal)
-        && Size == o.Size
-        && Disabled == o.Disabled
-        && string.Equals(Class, o.Class, StringComparison.Ordinal)
-        && Equals(Rest, o.Rest);
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not TimePicker o) return false;
+        return _selectedTimeExplicit == o._selectedTimeExplicit
+            && _selectedTime == o._selectedTime
+            && DefaultTime == o.DefaultTime
+            && Equals(SelectedTimeChanged, o.SelectedTimeChanged)
+            && MinuteStep == o.MinuteStep
+            && SecondStep == o.SecondStep
+            && Precision == o.Precision
+            && DropDownLayout == o.DropDownLayout
+            && ClockFormat == o.ClockFormat
+            && string.Equals(Placeholder, o.Placeholder, StringComparison.Ordinal)
+            && Size == o.Size
+            && Disabled == o.Disabled
+            && string.Equals(Class, o.Class, StringComparison.Ordinal)
+            && Equals(Rest, o.Rest);
+    }
 
     protected override void AdoptProps(Component other)
     {
         var o = (TimePicker)other;
+        _selectedTimeExplicit = o._selectedTimeExplicit;
         _selectedTime = o._selectedTime;
-        _selectedTimeAssigned = o._selectedTimeAssigned;
-        IsControlled = o.IsControlled;
         DefaultTime = o.DefaultTime;
         SelectedTimeChanged = o.SelectedTimeChanged;
         MinuteStep = o.MinuteStep;
@@ -153,9 +150,9 @@ public sealed partial class TimePicker : Component
     protected override Node Build()
     {
         _buildCount++;
-        bool controlled = IsControlled ?? (_selectedTimeAssigned || _selectedTime.HasValue || _selected.IsControlled);
+        bool isControlled = _selectedTimeExplicit || _selectedTime.HasValue;
         var selected = _selected.Sync(
-            controlled,
+            isControlled,
             _selectedTime,
             DefaultTime,
             next =>

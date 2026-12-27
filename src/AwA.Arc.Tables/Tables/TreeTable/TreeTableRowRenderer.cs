@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
+using UIInput = AwAUI.UI.Input;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc;
@@ -36,7 +37,16 @@ internal static class TreeTableRowRenderer
         Action<KeyEvent, int> onRowKeyDown,
         Ref<Element>? rowRef = null,
         bool isExiting = false,
-        Action<string, Ref<Element>>? onRegisterGuideRef = null)
+        Action<string, Ref<Element>>? onRegisterGuideRef = null,
+        bool tableEditable = false,
+        Func<TreeTableRow, string, string>? resolveCellValue = null,
+        (string RowId, string ColumnKey)? editingCell = null,
+        string? editDraft = null,
+        string? editError = null,
+        Action<string, string>? onBeginEdit = null,
+        Action<string>? onSetDraft = null,
+        Func<bool>? onCommitEdit = null,
+        Action? onCancelEdit = null)
     {
         var row = line.Row;
         int depth = line.Depth;
@@ -112,10 +122,91 @@ internal static class TreeTableRowRenderer
             {
                 cellText = aggregated!;
             }
+            else if (resolveCellValue is not null)
+            {
+                cellText = resolveCellValue(row, col.Key);
+            }
             else
             {
                 row.Cells.TryGetValue(col.Key, out string? rawText);
                 cellText = rawText ?? "";
+            }
+
+            bool isCellEditable = !isExiting && !readOnly && !row.Disabled && !isAggregated && (tableEditable || col.Editable);
+            bool isEditingThisCell = !isExiting && editingCell is { } ec
+                && string.Equals(ec.RowId, row.Id, StringComparison.Ordinal)
+                && string.Equals(ec.ColumnKey, col.Key, StringComparison.Ordinal);
+
+            string capturedRowId = row.Id;
+            string capturedColKey = col.Key;
+
+            Node BuildCellBody(bool isTreeCol)
+            {
+                if (isEditingThisCell && onSetDraft is not null && onCommitEdit is not null && onCancelEdit is not null)
+                {
+                    var editCtx = new TreeTableCellEditContext(
+                        row,
+                        col,
+                        cellText,
+                        editDraft ?? cellText,
+                        editError,
+                        onSetDraft,
+                        onCommitEdit,
+                        onCancelEdit);
+
+                    Node editorNode = col.CellEditorTemplate is not null
+                        ? col.CellEditorTemplate(editCtx)
+                        : BuildDefaultEditor(editCtx);
+
+                    var editWrapChildren = new NodeList(2) { editorNode };
+                    if (!string.IsNullOrEmpty(editError))
+                    {
+                        var errBadge = new Span(editError)
+                        {
+                            Class = "shrink-0 rounded bg-danger-subtle px-1.5 py-0.5 text-[11px] font-medium text-danger whitespace-nowrap",
+                        };
+                        errBadge.Attributes["data-slot"] = "arc-tree-table-cell-error";
+                        errBadge.Attributes["role"] = "alert";
+                        editWrapChildren.Add(errBadge);
+                    }
+
+                    var editWrap = new Div
+                    {
+                        Class = "flex min-w-0 flex-1 items-center gap-1.5",
+                        OnClick = e => e.StopPropagation(),
+                        OnDoubleClick = e => e.StopPropagation(),
+                        OnKeyDown = e => e.StopPropagation(),
+                        Children = editWrapChildren,
+                    };
+                    editWrap.Attributes["data-slot"] = "arc-tree-table-cell-editor-host";
+                    return editWrap;
+                }
+
+                if (col.CellTemplate is not null)
+                {
+                    var cellCtx = new TreeTableCellContext(
+                        row,
+                        col,
+                        cellText,
+                        depth,
+                        hasChildren,
+                        isExpanded,
+                        isSelected,
+                        isAggregated,
+                        isCellEditable,
+                        () =>
+                        {
+                            if (isCellEditable) onBeginEdit?.Invoke(capturedRowId, capturedColKey);
+                        });
+                    return col.CellTemplate(cellCtx);
+                }
+
+                return new UIText(cellText)
+                {
+                    Class = isTreeCol
+                        ? ArcParts.Cn("min-w-0 truncate text-sm", hasChildren ? "font-medium text-foreground" : "text-foreground")
+                        : "truncate",
+                };
             }
 
             string alignClass = col.AlignRight ? "justify-end text-right tabular-nums" : "justify-start text-left";
@@ -126,7 +217,7 @@ internal static class TreeTableRowRenderer
 
             if (c == 0)
             {
-                // Tree column: vertical indent guides + indented chevron + icon + label + badge
+                // Tree column: vertical indent guides + indented chevron + icon + label/template/editor + badge
                 int guideCount = showGuides ? Math.Min(depth, line.AncestorIds.Length) : 0;
                 var treeCellChildren = new NodeList(guideCount + 4);
 
@@ -203,12 +294,9 @@ internal static class TreeTableRowRenderer
                     treeCellChildren.Add(ArcParts.Glyph(row.Icon, "size-4 shrink-0 text-secondary pointer-events-none"));
                 }
 
-                treeCellChildren.Add(new UIText(cellText)
-                {
-                    Class = ArcParts.Cn("min-w-0 truncate text-sm", hasChildren ? "font-medium text-foreground" : "text-foreground"),
-                });
+                treeCellChildren.Add(BuildCellBody(isTreeCol: true));
 
-                if (!string.IsNullOrEmpty(row.Badge))
+                if (!isEditingThisCell && !string.IsNullOrEmpty(row.Badge))
                 {
                     treeCellChildren.Add(new Span(row.Badge)
                     {
@@ -229,9 +317,19 @@ internal static class TreeTableRowRenderer
                 {
                     Class = ArcParts.Cn("relative flex items-center gap-1.5 min-w-0", flexClass),
                     Style = treeCellStyle,
+                    OnDoubleClick = isCellEditable && !isEditingThisCell && onBeginEdit is not null
+                        ? e =>
+                        {
+                            e.StopPropagation();
+                            onBeginEdit(capturedRowId, capturedColKey);
+                        }
+                        : null,
                     Children = treeCellChildren,
                 };
                 treeCell.Attributes["role"] = "gridcell";
+                treeCell.Attributes["data-col-key"] = col.Key;
+                if (isCellEditable) treeCell.Attributes["data-editable"] = "true";
+                if (isEditingThisCell) treeCell.Attributes["data-editing"] = "true";
                 if (isAggregated)
                 {
                     treeCell.Attributes["data-aggregated"] = "true";
@@ -252,9 +350,19 @@ internal static class TreeTableRowRenderer
                         "padding-left: {0:0}px; padding-right: {0:0}px;{1}",
                         palette.CellInlinePadding,
                         widthStyle is null ? "" : " " + widthStyle),
-                    Children = [new UIText(cellText) { Class = "truncate" }],
+                    OnDoubleClick = isCellEditable && !isEditingThisCell && onBeginEdit is not null
+                        ? e =>
+                        {
+                            e.StopPropagation();
+                            onBeginEdit(capturedRowId, capturedColKey);
+                        }
+                        : null,
+                    Children = [BuildCellBody(isTreeCol: false)],
                 };
                 valueCell.Attributes["role"] = "gridcell";
+                valueCell.Attributes["data-col-key"] = col.Key;
+                if (isCellEditable) valueCell.Attributes["data-editable"] = "true";
+                if (isEditingThisCell) valueCell.Attributes["data-editing"] = "true";
                 if (isAggregated)
                 {
                     valueCell.Attributes["data-aggregated"] = "true";
@@ -427,5 +535,41 @@ internal static class TreeTableRowRenderer
             rowNode.Attributes["aria-busy"] = "true";
         }
         return rowNode;
+    }
+
+    private static UIInput BuildDefaultEditor(TreeTableCellEditContext ctx)
+    {
+        var input = new UIInput
+        {
+            Value = ctx.DraftValue,
+            Class = ArcParts.Cn(
+                "h-7 min-w-0 flex-1 rounded-control border bg-surface px-2 text-xs text-foreground outline-none focus:ring-2",
+                string.IsNullOrEmpty(ctx.Error)
+                    ? "border-accent focus:ring-focus-ring"
+                    : "border-danger focus:ring-danger/40"),
+            OnInput = e => ctx.SetDraft(e.Value),
+            OnKeyDown = e =>
+            {
+                if (e.Key == "Enter")
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    ctx.Commit();
+                }
+                else if (e.Key == "Escape")
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    ctx.Cancel();
+                }
+            },
+        };
+        input.Attributes["data-slot"] = "arc-tree-table-cell-editor";
+        input.Attributes["aria-label"] = "Edit " + ctx.Column.Header;
+        if (!string.IsNullOrEmpty(ctx.Error))
+        {
+            input.Attributes["aria-invalid"] = "true";
+        }
+        return input;
     }
 }

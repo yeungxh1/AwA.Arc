@@ -369,4 +369,65 @@ public sealed class WorkflowTests
             PointerButtons.Left, PointerButtons.None, KeyModifiers.Shift, t));
         host.Frame();
     }
+
+    [Fact]
+    public void Issue42_WorkflowCanvas_CustomEdgeRendererAndLabelRenderer_DrawMarkersAndBadgesWithoutBreakingSelectionOrSerialization()
+    {
+        using var host = new ProductivityHost(1000, 640);
+        var graph = CreateSamplePipeline();
+        int wirePassCalls = 0;
+        int markerPassCalls = 0;
+        var seenEdgeIds = new HashSet<string>(StringComparer.Ordinal);
+
+        var canvas = new WorkflowCanvas
+        {
+            Graph = graph,
+            EdgeStyle = WorkflowEdgeStyle.Bezier,
+            EdgeRenderer = ctx =>
+            {
+                seenEdgeIds.Add(ctx.Edge.Id);
+                if (ctx.IsWirePass)
+                {
+                    wirePassCalls++;
+                    return false; // keep built-in wire
+                }
+                if (ctx.IsMarkerPass && ctx.DrawingContext is { } dc)
+                {
+                    markerPassCalls++;
+                    // Draw a custom crow's-foot / circle end cap instead of default arrowhead
+                    dc.FillCircle(ctx.End, 4.5f * ctx.Scale, ctx.Color);
+                    return true; // replace default arrowhead
+                }
+                return false;
+            },
+            EdgeLabelRenderer = ctx => new Span
+            {
+                Class = "rounded bg-surface-raised border border-border px-1.5 py-0.5 text-[10px]",
+                Children = [new Text($"1:N ({ctx.Edge.Id})")],
+            },
+            Class = "w-full h-full",
+        };
+
+        host.Mount(new Div { Style = "width: 1000px; height: 640px; position: relative;", Children = [canvas] });
+        using var bmp = host.RenderBitmap(Color.White);
+        Assert.True(ProductivityHost.CountNonColorPixels(bmp, Color.White) > 1000);
+
+        Assert.True(wirePassCalls >= graph.Edges.Count);
+        Assert.True(markerPassCalls >= graph.Edges.Count);
+        Assert.Equal(graph.Edges.Count, seenEdgeIds.Count);
+
+        // Custom edge label overlays exist for every edge (including edges without a default Label)
+        var labels = host.FindAllBySlot("arc-workflow-edge-label");
+        Assert.Equal(graph.Edges.Count, labels.Count);
+        Assert.All(labels, l => Assert.Contains("1:N (", l.TextContent, StringComparison.Ordinal));
+
+        // Selection and JSON serialization remain intact
+        var firstEdge = graph.Edges[0];
+        graph.SelectEdge(firstEdge.Id);
+        host.Frame();
+        Assert.True(firstEdge.IsSelected);
+        string json = graph.ExportJson();
+        var restored = WorkflowGraph.ImportJson(json);
+        Assert.Equal(graph.Edges.Count, restored.Edges.Count);
+    }
 }

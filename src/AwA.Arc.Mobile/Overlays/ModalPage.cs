@@ -132,7 +132,7 @@ public sealed partial class ModalPage : Component
                 },
             };
             grabber.Attributes["type"] = "button";
-            grabber.Attributes["aria-label"] = "Dismiss modal page";
+            grabber.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.Mobile.ModalPage.Dismiss", "Dismiss modal page");
             grabber.Attributes["data-slot"] = "arc-mobile-modal-page-grabber";
             MobileParts.TouchTarget(grabber);
             surfaceChildren.Add(grabber);
@@ -152,7 +152,7 @@ public sealed partial class ModalPage : Component
             var closeBtn = new IconButton
             {
                 Icon = ArcIcons.X,
-                AriaLabel = "Close",
+                AriaLabel = ArcLocalization.Text(this, "arc.Mobile.ModalPage.Close", "Close"),
                 Variant = IconButtonVariant.Plain,
                 OnClick = _ => _open.Set(false),
             };

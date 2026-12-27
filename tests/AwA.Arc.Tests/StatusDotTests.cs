@@ -179,6 +179,43 @@ public sealed partial class StatusDotTests
         Assert.DoesNotContain(host.Diagnostics, d => d.Code == "AW1005");
     }
 
+    [Fact]
+    public void Issue75_StatusDotLocalizesDefaultLabels_AndLateStyleRegistrarRunsImmediately()
+    {
+        // 1. StatusDot localizes preset labels under zh-Hans while preserving explicit Label override
+        using (var manager = ArcLocalization.CreateManager(ArcLocalization.GetCulture("zh-Hans")).AddArcLocalization(typeof(StatusDot).Assembly))
+        using (var host = new ArcTestHost(400, 160))
+        {
+            host.Mount(new AwAUI.Localization.LocalizationProvider
+            {
+                Manager = manager,
+                Child = new Div
+                {
+                    Class = "flex gap-4 p-4",
+                    Children =
+                    [
+                        new StatusDot { Status = "online", MotionLevelOverride = ArcMotionLevel.Off },
+                        new StatusDot { Status = "busy", MotionLevelOverride = ArcMotionLevel.Off },
+                        new StatusDot { Status = "offline", Label = "Custom", MotionLevelOverride = ArcMotionLevel.Off },
+                    ],
+                },
+            });
+
+            var labels = host.FindAllBySlot("arc-status-dot-label-text");
+            Assert.Equal(3, labels.Count);
+            Assert.Equal("在线", labels[0].TextContent);
+            Assert.Equal("忙碌", labels[1].TextContent);
+            Assert.Equal("Custom", labels[2].TextContent);
+        }
+
+        // 2. Late-registered sub-package style registrar runs immediately after RegisterStyles()
+        ArcThemeManager.RegisterStyles();
+        int lateCalls = 0;
+        Action lateRegistrar = () => lateCalls++;
+        ArcThemeManager.AddStyleRegistrar(lateRegistrar);
+        Assert.Equal(1, lateCalls);
+    }
+
     private sealed partial class TestStatusHost(
         State<string> statusState,
         Action<StatusDot> onCreated,

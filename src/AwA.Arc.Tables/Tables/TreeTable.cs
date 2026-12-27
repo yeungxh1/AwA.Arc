@@ -29,7 +29,11 @@ public sealed record TreeTableColumn(
     string? Width = null,
     TreeTableAggregateKind Aggregate = TreeTableAggregateKind.None,
     string? AggregateFormat = null,
-    Func<IReadOnlyList<TreeTableRow>, string>? AggregateReducer = null);
+    Func<IReadOnlyList<TreeTableRow>, string>? AggregateReducer = null,
+    bool Editable = false,
+    Func<TreeTableCellContext, Node>? CellTemplate = null,
+    Func<TreeTableCellEditContext, Node>? CellEditorTemplate = null,
+    Func<TreeTableRow, string, string?>? Validator = null);
 
 /// <summary>Hierarchical row item for <see cref="TreeTable"/>.</summary>
 public sealed record TreeTableRow(
@@ -76,6 +80,14 @@ public sealed partial class TreeTable : Component
     private readonly State<string> _uncontrolledFilter = new("");
     private readonly State<string?> _focusedId = new((string?)null);
     private readonly State<double> _scrollTop = new(0.0);
+    private readonly State<(string RowId, string ColumnKey)?> _editingCell = new(((string, string)?)null);
+    private readonly State<string> _editDraft = new("");
+    private readonly State<string?> _editError = new((string?)null);
+    private readonly State<int> _editVersion = new(0);
+    private readonly Dictionary<(string RowId, string ColumnKey), (string SourceValue, string CurrentValue)> _cellOverrides = new();
+    private readonly List<(string RowId, string ColumnKey, string OldValue, string NewValue)> _undoStack = new();
+    private readonly List<(string RowId, string ColumnKey, string OldValue, string NewValue)> _redoStack = new();
+    private string? _pendingFocusRestoreRowId;
 
     private string? _hoveredId;
     private readonly Dictionary<string, (Ref<Element> RowRef, bool IsSelected, bool IsOddStripe)> _rowHoverMeta = new(StringComparer.Ordinal);
@@ -111,8 +123,35 @@ public sealed partial class TreeTable : Component
     /// <summary>Enables row selection checkboxes.</summary>
     public bool Selectable { get; set; }
 
-    /// <summary>Control-level read-only mode (distinct from per-row <see cref="TreeTableRow.Disabled"/>). Disables check toggles while keeping expand/collapse and keyboard navigation active.</summary>
+    /// <summary>Control-level read-only mode (distinct from per-row <see cref="TreeTableRow.Disabled"/>). Disables check toggles and cell edits while keeping expand/collapse and keyboard navigation active.</summary>
     public bool ReadOnly { get; set; }
+
+    /// <summary>Enables inline cell editing across all non-aggregated columns (or leave false and mark individual <see cref="TreeTableColumn.Editable"/> columns).</summary>
+    public bool Editable { get; set; }
+
+    /// <summary>Invoked when a cell edit is committed, undone, or redone.</summary>
+    public Action<TreeTableCellEditEventArgs>? OnCellCommit { get; set; }
+
+    /// <summary>Invoked before committing a cell edit; set <see cref="TreeTableCellValidatingEventArgs.ErrorMessage"/> to reject.</summary>
+    public Action<TreeTableCellValidatingEventArgs>? OnCellValidating { get; set; }
+
+    /// <summary>True while a cell editor is open.</summary>
+    public bool IsEditing => _editingCell.Peek() is not null;
+
+    /// <summary>Currently active editing cell coordinates, or null when idle.</summary>
+    public (string RowId, string ColumnKey)? EditingCell => _editingCell.Peek();
+
+    /// <summary>Current draft value for the active cell editor.</summary>
+    public string EditingDraft => _editDraft.Peek();
+
+    /// <summary>Current validation error for the active cell editor, or null when valid.</summary>
+    public string? EditingError => _editError.Peek();
+
+    /// <summary>True when at least one committed cell edit can be undone.</summary>
+    public bool CanUndo => _undoStack.Count > 0;
+
+    /// <summary>True when at least one undone cell edit can be redone.</summary>
+    public bool CanRedo => _redoStack.Count > 0;
 
     /// <summary>Async callback invoked when expanding a row whose <see cref="TreeTableRow.HasChildren"/> is true and children are not yet loaded.</summary>
     public Func<TreeTableRow, CancellationToken, Task<IReadOnlyList<TreeTableRow>>>? LoadChildrenAsync { get; set; }
@@ -582,6 +621,11 @@ public sealed partial class TreeTable : Component
                 bool isOddStripe = Striped && (line.VisibleIndex & 1) == 1;
                 _rowHoverMeta[line.Row.Id] = (rowRef, isSelected, isOddStripe);
 
+                var editingCell = _editingCell.Value;
+                string editDraft = _editDraft.Value;
+                string? editError = _editError.Value;
+                _ = _editVersion.Value;
+
                 var rowNode = TreeTableRowRenderer.BuildRow(
                     line: line,
                     columns: columns,
@@ -602,7 +646,16 @@ public sealed partial class TreeTable : Component
                     onRowClick: clickedRow => HandleRowClick(clickedRow, selectedSet),
                     onRowKeyDown: (e, idx) => HandleRowKeyDown(e, idx, selectedSet),
                     rowRef: rowRef,
-                    onRegisterGuideRef: registerGuideRef);
+                    onRegisterGuideRef: registerGuideRef,
+                    tableEditable: Editable,
+                    resolveCellValue: ResolveCellValue,
+                    editingCell: editingCell,
+                    editDraft: editDraft,
+                    editError: editError,
+                    onBeginEdit: (rId, cKey) => BeginEdit(rId, cKey),
+                    onSetDraft: SetEditDraft,
+                    onCommitEdit: CommitEdit,
+                    onCancelEdit: CancelEdit);
                 bodyNodes.Add(window.IsVirtualized ? rowNode : _accordion.WrapIfAnimating(line.Row.Id, rowNode));
 
                 if (line.Expanded && (loadState == TreeNodeLoadState.Loading || loadState == TreeNodeLoadState.Error))
@@ -662,6 +715,16 @@ public sealed partial class TreeTable : Component
         }
 
         _flipAnimator.EndBuild(Root, _rowsHostRef.Current, motionLevel);
+
+        if (_pendingFocusRestoreRowId is { } restoreRowId)
+        {
+            _pendingFocusRestoreRowId = null;
+            if (_rowHoverMeta.TryGetValue(restoreRowId, out var restoreMeta))
+            {
+                var targetRef = restoreMeta.RowRef;
+                Root?.RequestAfterLayout(() => targetRef.Current?.Focus());
+            }
+        }
 
         var rowsContainer = new Div
         {
@@ -1314,7 +1377,212 @@ public sealed partial class TreeTable : Component
                 e.PreventDefault();
                 ToggleSelectAll(selectedSet);
                 break;
+
+            case "F2" when !ReadOnly && !item.Row.Disabled:
+                if (TryBeginFirstEditableColumn(item.Row))
+                {
+                    e.PreventDefault();
+                }
+                break;
+
+            case "z" or "Z" when !ReadOnly && ArcPlatformShortcuts.HasPrimaryModifier(e):
+                if ((e.Modifiers & AwAUI.Platform.KeyModifiers.Shift) != 0)
+                {
+                    if (Redo()) e.PreventDefault();
+                }
+                else
+                {
+                    if (Undo()) e.PreventDefault();
+                }
+                break;
+
+            case "y" or "Y" when !ReadOnly && ArcPlatformShortcuts.HasPrimaryModifier(e):
+                if (Redo()) e.PreventDefault();
+                break;
         }
+    }
+
+    /// <summary>Starts editing the specified cell if it is editable and not aggregated.</summary>
+    public bool BeginEdit(string rowId, string columnKey)
+    {
+        if (ReadOnly || string.IsNullOrEmpty(rowId) || string.IsNullOrEmpty(columnKey)) return false;
+        var row = FindRowAnywhere(rowId);
+        var col = FindColumnByKey(columnKey);
+        if (row is null || col is null || row.Disabled) return false;
+        if (!Editable && !col.Editable) return false;
+        if (_aggregateLookup(rowId, columnKey) is not null) return false;
+
+        string current = ResolveCellValue(row, columnKey);
+        _focusedId.Value = rowId;
+        _editDraft.Value = current;
+        _editError.Value = null;
+        _editingCell.Value = (rowId, columnKey);
+        return true;
+    }
+
+    /// <summary>Updates the active cell editor draft value and clears any previous validation error.</summary>
+    public void SetEditDraft(string value)
+    {
+        if (_editingCell.Peek() is null) return;
+        _editDraft.Value = value ?? "";
+        if (_editError.Peek() is not null)
+        {
+            _editError.Value = null;
+        }
+    }
+
+    /// <summary>Validates and commits the active cell edit, recording an Undo entry and restoring row focus.</summary>
+    public bool CommitEdit()
+    {
+        if (_editingCell.Peek() is not { } target) return false;
+        var row = FindRowAnywhere(target.RowId);
+        var col = FindColumnByKey(target.ColumnKey);
+        if (row is null || col is null)
+        {
+            CancelEdit();
+            return false;
+        }
+
+        string oldValue = ResolveCellValue(row, target.ColumnKey);
+        string newValue = _editDraft.Peek() ?? "";
+
+        if (col.Validator is { } colValidator)
+        {
+            string? err = colValidator(row, newValue);
+            if (!string.IsNullOrEmpty(err))
+            {
+                _editError.Value = err;
+                return false;
+            }
+        }
+
+        if (OnCellValidating is { } validating)
+        {
+            var args = new TreeTableCellValidatingEventArgs(row, col, oldValue, newValue);
+            validating(args);
+            if (!string.IsNullOrEmpty(args.ErrorMessage))
+            {
+                _editError.Value = args.ErrorMessage;
+                return false;
+            }
+        }
+
+        _editingCell.Value = null;
+        _editError.Value = null;
+        _pendingFocusRestoreRowId = target.RowId;
+        _focusedId.Value = target.RowId;
+
+        if (!string.Equals(oldValue, newValue, StringComparison.Ordinal))
+        {
+            string sourceVal = row.Cells.TryGetValue(target.ColumnKey, out var raw) ? (raw ?? "") : "";
+            _cellOverrides[(target.RowId, target.ColumnKey)] = (sourceVal, newValue);
+            _undoStack.Add((target.RowId, target.ColumnKey, oldValue, newValue));
+            _redoStack.Clear();
+            _editVersion.Value = _editVersion.Peek() + 1;
+            OnCellCommit?.Invoke(new TreeTableCellEditEventArgs(row, col, oldValue, newValue));
+        }
+
+        return true;
+    }
+
+    /// <summary>Cancels the active cell edit without modifying data and restores focus to the row.</summary>
+    public void CancelEdit()
+    {
+        if (_editingCell.Peek() is not { } target) return;
+        _editingCell.Value = null;
+        _editError.Value = null;
+        _pendingFocusRestoreRowId = target.RowId;
+        _focusedId.Value = target.RowId;
+    }
+
+    /// <summary>Undoes the most recently committed cell edit.</summary>
+    public bool Undo()
+    {
+        if (ReadOnly || _undoStack.Count == 0) return false;
+        int last = _undoStack.Count - 1;
+        var entry = _undoStack[last];
+        _undoStack.RemoveAt(last);
+        _redoStack.Add(entry);
+
+        var row = FindRowAnywhere(entry.RowId);
+        var col = FindColumnByKey(entry.ColumnKey);
+        if (row is not null)
+        {
+            string sourceVal = row.Cells.TryGetValue(entry.ColumnKey, out var raw) ? (raw ?? "") : "";
+            _cellOverrides[(entry.RowId, entry.ColumnKey)] = (sourceVal, entry.OldValue);
+            _editVersion.Value = _editVersion.Peek() + 1;
+            if (col is not null)
+            {
+                OnCellCommit?.Invoke(new TreeTableCellEditEventArgs(row, col, entry.NewValue, entry.OldValue));
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Redoes the most recently undone cell edit.</summary>
+    public bool Redo()
+    {
+        if (ReadOnly || _redoStack.Count == 0) return false;
+        int last = _redoStack.Count - 1;
+        var entry = _redoStack[last];
+        _redoStack.RemoveAt(last);
+        _undoStack.Add(entry);
+
+        var row = FindRowAnywhere(entry.RowId);
+        var col = FindColumnByKey(entry.ColumnKey);
+        if (row is not null)
+        {
+            string sourceVal = row.Cells.TryGetValue(entry.ColumnKey, out var raw) ? (raw ?? "") : "";
+            _cellOverrides[(entry.RowId, entry.ColumnKey)] = (sourceVal, entry.NewValue);
+            _editVersion.Value = _editVersion.Peek() + 1;
+            if (col is not null)
+            {
+                OnCellCommit?.Invoke(new TreeTableCellEditEventArgs(row, col, entry.OldValue, entry.NewValue));
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Resolves the effective cell text for (<paramref name="row"/>, <paramref name="columnKey"/>), honoring in-place edits until external row data changes.</summary>
+    public string ResolveCellValue(TreeTableRow row, string columnKey)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        string source = row.Cells.TryGetValue(columnKey, out var raw) ? (raw ?? "") : "";
+        if (_cellOverrides.TryGetValue((row.Id, columnKey), out var over))
+        {
+            if (string.Equals(over.SourceValue, source, StringComparison.Ordinal))
+            {
+                return over.CurrentValue;
+            }
+            _cellOverrides.Remove((row.Id, columnKey));
+        }
+        return source;
+    }
+
+    private TreeTableColumn? FindColumnByKey(string columnKey)
+    {
+        var cols = Columns;
+        if (cols is null) return null;
+        for (int i = 0; i < cols.Count; i++)
+        {
+            if (string.Equals(cols[i].Key, columnKey, StringComparison.Ordinal)) return cols[i];
+        }
+        return null;
+    }
+
+    private bool TryBeginFirstEditableColumn(TreeTableRow row)
+    {
+        var cols = Columns;
+        if (cols is null) return false;
+        for (int i = 0; i < cols.Count; i++)
+        {
+            var col = cols[i];
+            if ((Editable || col.Editable) && _aggregateLookup(row.Id, col.Key) is null)
+            {
+                return BeginEdit(row.Id, col.Key);
+            }
+        }
+        return false;
     }
 
     private void ExpandSiblings(TreeTableLine line)

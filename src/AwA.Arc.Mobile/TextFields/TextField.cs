@@ -85,7 +85,7 @@ public sealed partial class TextField : Component
                 },
             };
             clearBtn.Attributes["type"] = "button";
-            clearBtn.Attributes["aria-label"] = "Clear text";
+            clearBtn.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.Mobile.TextField.Clear", "Clear text");
             clearBtn.Attributes["data-slot"] = "arc-mobile-text-field-clear";
             MobileParts.TouchTarget(clearBtn);
             rowChildren.Add(clearBtn);

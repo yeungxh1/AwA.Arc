@@ -547,6 +547,92 @@ public sealed partial class DonutChartFidelityTests
         }
     }
 
+    [Fact]
+    public void Issue71_FloatColorChannels_KeepFullAlphaInLerpAndDimmedSlices()
+    {
+        var a = Color.FromRgb(186, 37, 125);
+        var b = Color.FromRgb(0, 100, 50);
+
+        var start = DonutChartMath.LerpColor(a, b, 0.0);
+        var mid = DonutChartMath.LerpColor(a, b, 0.5);
+        var end = DonutChartMath.LerpColor(a, b, 1.0);
+
+        Assert.InRange(start.A, 0.99f, 1.0f);
+        Assert.InRange(mid.A, 0.99f, 1.0f);
+        Assert.InRange(end.A, 0.99f, 1.0f);
+        Assert.InRange(mid.R, (a.R + b.R) * 0.5f - 0.01f, (a.R + b.R) * 0.5f + 0.01f);
+        Assert.InRange(mid.G, (a.G + b.G) * 0.5f - 0.01f, (a.G + b.G) * 0.5f + 0.01f);
+        Assert.InRange(mid.B, (a.B + b.B) * 0.5f - 0.01f, (a.B + b.B) * 0.5f + 0.01f);
+
+        using var host = new ArcTestHost(width: 560f, height: 240f);
+        var chart = new DonutChart
+        {
+            Data =
+            [
+                new ChartDatum("Failed", 7, a),
+                new ChartDatum("Succeeded", 7, b),
+                new ChartDatum("Cancelled", 1, Color.FromRgb(124, 146, 165)),
+            ],
+            ShowLegend = true,
+            ShowTooltip = true,
+            Diameter = 152,
+            AnimateOnMount = false,
+        };
+        host.Mount(new Div { Class = "p-4 w-[520px]", Children = [chart] });
+        for (int f = 0; f < 30; f++) host.AdvanceClock(16);
+
+        var legendEl = host.FindBySlot("arc-donut-legend")!;
+        var legendRect = legendEl.GetBoundingClientRect();
+        using var bmpAtRest = host.RenderBitmap(Color.White);
+
+        // Count strongly visible (non-ghost) pixels inside the legend box
+        int visibleLegendPixels = 0;
+        int minX = Math.Clamp((int)legendRect.X, 0, bmpAtRest.Width - 1);
+        int maxX = Math.Clamp((int)legendRect.Right, 0, bmpAtRest.Width);
+        int minY = Math.Clamp((int)legendRect.Y, 0, bmpAtRest.Height - 1);
+        int maxY = Math.Clamp((int)legendRect.Bottom, 0, bmpAtRest.Height);
+        for (int y = minY; y < maxY; y++)
+        {
+            var row = bmpAtRest.GetRow(y);
+            for (int x = minX; x < maxX; x++)
+            {
+                int i = x * 4;
+                if (row[i] < 235 || row[i + 1] < 235 || row[i + 2] < 235)
+                {
+                    visibleLegendPixels++;
+                }
+            }
+        }
+        Assert.True(visibleLegendPixels > 120, $"Expected visible legend swatch dots and text, got only {visibleLegendPixels} non-white pixels.");
+
+        // Select the first slice and verify sibling slices dim (45% opacity) rather than vanishing
+        chart.ActiveKey = "Failed";
+        host.Frame();
+        for (int f = 0; f < 30; f++) host.AdvanceClock(16);
+        using var bmpSelected = host.RenderBitmap(Color.White);
+        var ringRect = host.FindBySlot("arc-donut-ring")!.GetBoundingClientRect();
+        int dimmedGreenPixels = 0;
+        int rMinX = Math.Clamp((int)ringRect.X, 0, bmpSelected.Width - 1);
+        int rMaxX = Math.Clamp((int)ringRect.Right, 0, bmpSelected.Width);
+        int rMinY = Math.Clamp((int)ringRect.Y, 0, bmpSelected.Height - 1);
+        int rMaxY = Math.Clamp((int)ringRect.Bottom, 0, bmpSelected.Height);
+        for (int y = rMinY; y < rMaxY; y++)
+        {
+            var row = bmpSelected.GetRow(y);
+            for (int x = rMinX; x < rMaxX; x++)
+            {
+                int i = x * 4;
+                // Succeeded is green (0, 100, 50); at ~45% over white, G > R + 15
+                if (row[i + 1] > row[i] + 15 && row[i] < 220)
+                {
+                    dimmedGreenPixels++;
+                }
+            }
+        }
+        Assert.True(dimmedGreenPixels > 100, $"Expected dimmed sibling green slice to remain visible, got {dimmedGreenPixels} pixels.");
+        Assert.Empty(host.Diagnostics);
+    }
+
     private sealed partial class TestShell : Component
     {
         private readonly Func<Node> _render;

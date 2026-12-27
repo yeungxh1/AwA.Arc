@@ -27,6 +27,7 @@ public sealed partial class DockLayout : Component
     private readonly Dictionary<string, Ref<Element>> _groupRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IDockFloatingWindowHandle> _nativeFloatHandles = new(StringComparer.Ordinal);
     private IDockFloatingWindowHost? _activeNativeHost;
+    private AwAUIDockFloatingWindowHost? _defaultNativeHost;
     private readonly DockDragSession _dragSession = new();
 
     private DockWorkspace? _subscribedWorkspace;
@@ -42,9 +43,10 @@ public sealed partial class DockLayout : Component
     public DockFloatingMode FloatingMode { get; set; } = DockFloatingMode.Overlay;
 
     /// <summary>
-    /// Optional platform host used to lift <see cref="DockFloatingMode.Window"/> panes into native OS windows.
-    /// When <c>null</c> or <see cref="IDockFloatingWindowHost.SupportsNativeWindows"/> is <c>false</c>,
-    /// <see cref="DockLayout"/> falls back to the built-in in-viewport overlay cards.
+    /// Optional platform host used to lift <see cref="DockFloatingMode.Window"/> (and <see cref="DockFloatingMode.Auto"/>)
+    /// panes into native OS windows. When <c>null</c> and a multi-window AwAUI <see cref="WindowManager"/> is active,
+    /// <see cref="DockLayout"/> automatically creates an <see cref="AwAUIDockFloatingWindowHost"/>.
+    /// Falls back to built-in in-viewport overlay cards when native windows are unavailable.
     /// </summary>
     public IDockFloatingWindowHost? FloatingWindowHost { get; set; }
 
@@ -108,6 +110,8 @@ public sealed partial class DockLayout : Component
         UnsubscribeWorkspace();
         ReleaseDragCapture();
         CloseAllNativeFloats();
+        _defaultNativeHost?.Dispose();
+        _defaultNativeHost = null;
         _dragSession.Cancel();
         _groupRefs.Clear();
     }
@@ -142,8 +146,8 @@ public sealed partial class DockLayout : Component
             });
         }
 
-        // 3. Floating windows / cards (ordered by ZOrder; native OS host when available for Window mode)
-        var nativeHost = FloatingWindowHost is { SupportsNativeWindows: true } h ? h : null;
+        // 3. Floating windows / cards (ordered by ZOrder; native OS host when available for Window/Auto mode)
+        var nativeHost = ResolveNativeFloatingHost();
         var sortedFloats = (FloatingMode != DockFloatingMode.Disabled && workspace.Floats.Count > 0)
             ? workspace.Floats.OrderBy(f => f.ZOrder).ToList()
             : null;
@@ -160,7 +164,7 @@ public sealed partial class DockLayout : Component
             for (int i = 0; i < sortedFloats.Count; i++)
             {
                 var fl = sortedFloats[i];
-                var effectiveMode = FloatingMode == DockFloatingMode.Auto ? fl.Mode : FloatingMode;
+                var effectiveMode = ResolveEffectiveFloatingMode(fl, nativeHost);
                 if (effectiveMode == DockFloatingMode.Window && nativeHost is not null)
                 {
                     continue;
@@ -313,7 +317,7 @@ public sealed partial class DockLayout : Component
         root.Attributes["data-locked"] = IsLocked ? "true" : "false";
         root.Attributes["data-maximized"] = workspace.IsMaximized ? "true" : "false";
         root.Attributes["data-dragging"] = dragOverlayActive ? "true" : "false";
-        root.Attributes["data-floating-host"] = (FloatingMode == DockFloatingMode.Window && nativeHost is not null) ? "native" : "overlay";
+        root.Attributes["data-floating-host"] = (FloatingMode is DockFloatingMode.Window or DockFloatingMode.Auto && nativeHost is not null) ? "native" : "overlay";
 
         return ArcDockParts.Style(
             root,
@@ -511,7 +515,7 @@ public sealed partial class DockLayout : Component
         ReleaseDragCapture();
         _cachedWsRect = Rect.Empty;
         _cachedGroupBounds = null;
-        _dragSession.Commit(workspace);
+        _dragSession.Commit(workspace, ResolveNativeDropScreenOrigin());
         if (_dragOverlayActive.Peek())
         {
             _dragOverlayActive.Value = false;
@@ -551,11 +555,61 @@ public sealed partial class DockLayout : Component
         ReleaseDragCapture();
         _cachedWsRect = Rect.Empty;
         _cachedGroupBounds = null;
-        _dragSession.Commit(workspace);
+        _dragSession.Commit(workspace, ResolveNativeDropScreenOrigin());
         if (_dragOverlayActive.Peek())
         {
             _dragOverlayActive.Value = false;
         }
+    }
+
+    private IDockFloatingWindowHost? ResolveNativeFloatingHost()
+    {
+        if (FloatingMode is DockFloatingMode.Disabled or DockFloatingMode.Overlay)
+        {
+            return null;
+        }
+        if (FloatingWindowHost is not null)
+        {
+            return FloatingWindowHost.SupportsNativeWindows ? FloatingWindowHost : null;
+        }
+        var wm = WindowManager ?? Application.Current?.WindowManager;
+        if (wm is { SupportsMultipleWindows: true })
+        {
+            _defaultNativeHost ??= new AwAUIDockFloatingWindowHost(
+                () => WindowManager ?? Application.Current?.WindowManager,
+                () => HostWindow);
+            return _defaultNativeHost.SupportsNativeWindows ? _defaultNativeHost : null;
+        }
+        return null;
+    }
+
+    private DockFloatingMode ResolveEffectiveFloatingMode(DockFloat fl, IDockFloatingWindowHost? nativeHost)
+    {
+        if (FloatingMode == DockFloatingMode.Disabled) return DockFloatingMode.Disabled;
+        if (FloatingMode == DockFloatingMode.Overlay) return DockFloatingMode.Overlay;
+        if (FloatingMode == DockFloatingMode.Window) return DockFloatingMode.Window;
+
+        // DockFloatingMode.Auto: respect explicit per-float overrides; otherwise lift to native window when supported.
+        return fl.Mode switch
+        {
+            DockFloatingMode.Overlay => DockFloatingMode.Overlay,
+            DockFloatingMode.Window => DockFloatingMode.Window,
+            DockFloatingMode.Disabled => DockFloatingMode.Disabled,
+            _ => nativeHost is not null ? DockFloatingMode.Window : DockFloatingMode.Overlay,
+        };
+    }
+
+    private Point? ResolveNativeDropScreenOrigin()
+    {
+        if (ResolveNativeFloatingHost() is null)
+        {
+            return null;
+        }
+        var winPos = HostWindow?.Position ?? default;
+        var stageRect = _stageRef.Current is { IsAttached: true } s ? s.BoundingRect : Rect.Empty;
+        float sx = stageRect.IsFinite ? stageRect.X : 0f;
+        float sy = stageRect.IsFinite ? stageRect.Y : 0f;
+        return new Point(winPos.X + sx, winPos.Y + sy);
     }
 
     private void CancelActiveDrag()
@@ -802,7 +856,7 @@ public sealed partial class DockLayout : Component
         for (int i = 0; i < sortedFloats.Count; i++)
         {
             var fl = sortedFloats[i];
-            var effectiveMode = FloatingMode == DockFloatingMode.Auto ? fl.Mode : FloatingMode;
+            var effectiveMode = ResolveEffectiveFloatingMode(fl, nativeHost);
             if (effectiveMode != DockFloatingMode.Window)
             {
                 continue;

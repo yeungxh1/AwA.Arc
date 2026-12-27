@@ -20,6 +20,7 @@ public sealed class TerminalRowCache
 
     private readonly Dictionary<ulong, CachedRow> _entries = new();
     private readonly int _maxEntries;
+    private TerminalPalette? _ownerPalette;
 
     public TerminalRowCache(int maxEntries = 256)
     {
@@ -33,6 +34,7 @@ public sealed class TerminalRowCache
     public void Clear()
     {
         _entries.Clear();
+        _ownerPalette = null;
     }
 
     public CachedRow GetOrBuild(
@@ -41,6 +43,12 @@ public sealed class TerminalRowCache
         bool boldIsBright,
         double minimumContrastRatio)
     {
+        if (!ReferenceEquals(_ownerPalette, palette))
+        {
+            _entries.Clear();
+            _ownerPalette = palette;
+        }
+
         ulong key = row.ContentHash ^ (boldIsBright ? 0x9E3779B97F4A7C15UL : 0UL) ^ (ulong)(minimumContrastRatio * 1000.0);
         if (_entries.TryGetValue(row.RowId, out var cached) && cached.ContentHash == key)
         {

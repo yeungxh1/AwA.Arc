@@ -101,7 +101,7 @@ public sealed partial class DateWheelPicker : Component
             Children = [yearWheel, monthWheel, dayWheel],
         };
         root.Attributes["role"] = "group";
-        root.Attributes["aria-label"] = "Date picker";
+        root.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.Mobile.DateWheelPicker.Label", "Date picker");
         root.Attributes["data-value"] = current.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         if (Disabled) root.Attributes["data-disabled"] = "true";
 

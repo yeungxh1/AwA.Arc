@@ -15,6 +15,16 @@ public enum ReportElementKind
     CheckBox = 5,
     Barcode = 6,
     Table = 7,
+    Chart = 8,
+    Custom = 9,
+}
+
+/// <summary>Supported built-in chart visualizations for <see cref="ReportElementKind.Chart"/>.</summary>
+public enum ReportChartKind
+{
+    Bar = 0,
+    Line = 1,
+    Pie = 2,
 }
 
 /// <summary>Column definition for a dynamic <see cref="ReportElementKind.Table"/> element.</summary>
@@ -41,7 +51,7 @@ public sealed class ReportTableColumn
 
 /// <summary>
 /// Declarative element placed inside a <see cref="ReportBand"/>. Uses a flat AOT-friendly DTO structure
-/// covering Text, Field, Image, Line, Rect, CheckBox, Barcode, and Table elements without polymorphic reflection.
+/// covering Text, Field, Image, Line, Rect, CheckBox, Barcode, Table, Chart, and Custom elements without polymorphic reflection.
 /// </summary>
 public sealed class ReportElement
 {
@@ -108,6 +118,18 @@ public sealed class ReportElement
     public string? TableZebraBackgroundColor { get; set; } = "#F8FAFC";
     public List<ReportTableColumn> TableColumns { get; set; } = new();
 
+    // Chart properties
+    public ReportChartKind ChartKind { get; set; } = ReportChartKind.Bar;
+    public string? ChartTitle { get; set; }
+    public string? ChartDataKey { get; set; }
+    public string? ChartLabelExpression { get; set; }
+    public string? ChartValueExpression { get; set; }
+    public string? ChartSeriesColor { get; set; }
+
+    // Custom element properties (dispatched via ReportCustomElementRegistry)
+    public string? CustomTypeKey { get; set; }
+    public Dictionary<string, string>? CustomProperties { get; set; }
+
     public ReportElement Clone() => new()
     {
         Id = Id,
@@ -154,5 +176,15 @@ public sealed class ReportElement
         TableHeaderBackgroundColor = TableHeaderBackgroundColor,
         TableZebraBackgroundColor = TableZebraBackgroundColor,
         TableColumns = TableColumns.Select(static c => c.Clone()).ToList(),
+        ChartKind = ChartKind,
+        ChartTitle = ChartTitle,
+        ChartDataKey = ChartDataKey,
+        ChartLabelExpression = ChartLabelExpression,
+        ChartValueExpression = ChartValueExpression,
+        ChartSeriesColor = ChartSeriesColor,
+        CustomTypeKey = CustomTypeKey,
+        CustomProperties = CustomProperties is not null
+            ? new Dictionary<string, string>(CustomProperties, StringComparer.OrdinalIgnoreCase)
+            : null,
     };
 }

@@ -22,7 +22,7 @@ public sealed class DockFloat
     private double _height = DefaultHeight;
     private int _zOrder;
     private bool _isMaximized;
-    private DockFloatingMode _mode = DockFloatingMode.Overlay;
+    private DockFloatingMode _mode = DockFloatingMode.Auto;
 
     public DockFloat()
         : this(null, 80, 60, DefaultWidth, DefaultHeight, null)

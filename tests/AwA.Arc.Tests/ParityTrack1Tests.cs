@@ -9,7 +9,7 @@ using Xunit;
 namespace AwA.Arc.Tests;
 
 [Collection("ArcTheme")]
-public sealed class ParityTrack1Tests
+public sealed partial class ParityTrack1Tests
 {
     [Flags]
     private enum TestPermissions
@@ -393,6 +393,90 @@ public sealed class ParityTrack1Tests
 
         using var bmp = host.RenderBitmap();
         Assert.True(ArcTestHost.CountNonColorPixels(bmp, Color.White) > 600);
+    }
+
+    [Fact]
+    public void Issue59_DatePickerAndTimePicker_ControlledNullValue_DisplaysPlaceholderWithoutFallingBack()
+    {
+        // 1. Default TimePicker has null DefaultTime and shows its placeholder instead of 9:00 AM
+        using (var host = new ArcTestHost(width: 480f, height: 320f))
+        {
+            host.Mount(new Div
+            {
+                Class = "p-4",
+                Children = [new TimePicker { Placeholder = "Choose time" }],
+            });
+            var trigger = host.FindBySlot("arc-time-picker-trigger")!;
+            Assert.Contains("Choose time", trigger.TextContent, StringComparison.Ordinal);
+            Assert.DoesNotContain("9:00", trigger.TextContent, StringComparison.Ordinal);
+        }
+
+        // 2. Controlled DatePicker & TimePicker transitioning from a value to null stay controlled and show Placeholder
+        using (var host = new ArcTestHost(width: 640f, height: 420f))
+        {
+            var dateState = new State<DateOnly?>(new DateOnly(2026, 5, 10));
+            var timeState = new State<TimeOnly?>(new TimeOnly(14, 30));
+            DateOnly? callbackDate = null;
+            TimeOnly? callbackTime = null;
+
+            host.Mount(new ControlledPickersShell(
+                dateState,
+                timeState,
+                d => callbackDate = d,
+                t => callbackTime = t));
+
+            var dateTrigger = host.FindBySlot("arc-date-picker-trigger")!;
+            var timeTrigger = host.FindBySlot("arc-time-picker-trigger")!;
+            Assert.Contains("2026-05-10", dateTrigger.TextContent, StringComparison.Ordinal);
+            Assert.Contains("2:30 PM", timeTrigger.TextContent, StringComparison.Ordinal);
+
+            // Switch both controlled bindings to null (e.g. switching to a record with unset fields)
+            dateState.Value = null;
+            timeState.Value = null;
+            host.Frame();
+
+            dateTrigger = host.FindBySlot("arc-date-picker-trigger")!;
+            timeTrigger = host.FindBySlot("arc-time-picker-trigger")!;
+            Assert.Contains("Pick a date", dateTrigger.TextContent, StringComparison.Ordinal);
+            Assert.DoesNotContain("2026-05-10", dateTrigger.TextContent, StringComparison.Ordinal);
+            Assert.Contains("Select a time", timeTrigger.TextContent, StringComparison.Ordinal);
+            Assert.DoesNotContain("2:30 PM", timeTrigger.TextContent, StringComparison.Ordinal);
+            Assert.DoesNotContain("9:00", timeTrigger.TextContent, StringComparison.Ordinal);
+
+            // Clicking an option while parent holds null still invokes callback without flipping to uncontrolled
+            host.Click(timeTrigger);
+            var listOpts = host.FindAllBySlot("arc-time-picker-option");
+            Assert.NotEmpty(listOpts);
+            host.Click(listOpts[4]);
+            Assert.NotNull(callbackTime);
+            Assert.Contains("Select a time", host.FindBySlot("arc-time-picker-trigger")!.TextContent, StringComparison.Ordinal);
+            Assert.Null(callbackDate);
+        }
+    }
+
+    private sealed partial class ControlledPickersShell(
+        State<DateOnly?> dateState,
+        State<TimeOnly?> timeState,
+        Action<DateOnly> onDate,
+        Action<TimeOnly> onTime) : Component
+    {
+        protected override Node Build() => new Div
+        {
+            Class = "flex gap-4 p-4",
+            Children =
+            [
+                new DatePicker
+                {
+                    SelectedDate = dateState.Value,
+                    SelectedDateChanged = onDate,
+                },
+                new TimePicker
+                {
+                    SelectedTime = timeState.Value,
+                    SelectedTimeChanged = onTime,
+                },
+            ],
+        };
     }
 
     // ------------------------------------------------------------------

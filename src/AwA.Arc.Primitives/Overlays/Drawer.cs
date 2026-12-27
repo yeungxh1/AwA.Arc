@@ -88,11 +88,8 @@ public sealed partial class DrawerContent : Component
     public int ZOrder { get; set; }
     public string? Class { get; set; }
     public NodeList? Children { get; set; }
-    /// <summary>
-    /// Optional lazy body factory invoked only while the drawer is open (and during its exit animation),
-    /// avoiding eager subtree construction while closed.
-    /// </summary>
-    public Func<Node?>? RenderBody { get; set; }
+    /// <summary>Lazy body factory invoked only while the drawer portal is mounted (avoids eager construction when closed).</summary>
+    public Func<Node>? RenderBody { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     public Action<FocusScopeAutoFocusEvent>? OnOpenAutoFocus { get; set; }
@@ -125,7 +122,7 @@ public sealed partial class DrawerContent : Component
         var children = new NodeList(Children);
         if (RenderBody is not null)
         {
-            children.Add(new LazyOverlayBody { RenderBody = RenderBody });
+            children.Add(new LazyOverlayBody { Render = RenderBody });
         }
         if (ShowCloseButton)
         {

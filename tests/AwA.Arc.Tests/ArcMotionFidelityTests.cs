@@ -367,6 +367,103 @@ public sealed class ArcMotionFidelityTests
     }
 
     [Fact]
+    public void Issue60_LazyDialogAndDrawerRenderBody_AndCopyButtonIconOnlyAndLocalization()
+    {
+        // 1. DialogContent.RenderBody & DrawerContent.RenderBody are NOT invoked while closed
+        int dialogBodyBuilds = 0;
+        int drawerBodyBuilds = 0;
+        using (var host = new ArcTestHost(width: 720f, height: 480f))
+        {
+            host.Mount(new Div
+            {
+                Class = "flex gap-4 p-6",
+                Children =
+                [
+                    new Dialog
+                    {
+                        Children =
+                        [
+                            new DialogTrigger { Children = [new AwAUI.UI.Text("Open Dialog")] },
+                            new DialogContent
+                            {
+                                RenderBody = () =>
+                                {
+                                    dialogBodyBuilds++;
+                                    return new AwAUI.UI.Text("Lazy dialog body");
+                                },
+                            },
+                        ],
+                    },
+                    new Drawer
+                    {
+                        Children =
+                        [
+                            new DrawerTrigger { Children = [new AwAUI.UI.Text("Open Drawer")] },
+                            new DrawerContent
+                            {
+                                RenderBody = () =>
+                                {
+                                    drawerBodyBuilds++;
+                                    return new AwAUI.UI.Text("Lazy drawer body");
+                                },
+                            },
+                        ],
+                    },
+                ],
+            });
+
+            Assert.Equal(0, dialogBodyBuilds);
+            Assert.Equal(0, drawerBodyBuilds);
+
+            host.Click(host.FindBySlot("arc-dialog-trigger")!);
+            Assert.True(dialogBodyBuilds >= 1);
+            Assert.Contains("Lazy dialog body", host.FindBySlot("arc-dialog-content")!.TextContent, StringComparison.Ordinal);
+            host.Click(host.FindBySlot("arc-dialog-close")!);
+            host.AdvanceClock(400);
+
+            host.Click(host.FindBySlot("arc-drawer-trigger")!);
+            Assert.True(drawerBodyBuilds >= 1);
+            Assert.Contains("Lazy drawer body", host.FindBySlot("arc-drawer-content")!.TextContent, StringComparison.Ordinal);
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // 2. CopyButton explicit IconOnly=true suppresses label slot even when CopiedLabel is set, and localizes defaults
+        using (var manager = ArcLocalization.CreateManager(ArcLocalization.GetCulture("zh-Hans")).AddArcLocalization(typeof(CopyButton).Assembly))
+        using (var host = new ArcTestHost(width: 480f, height: 240f))
+        {
+            host.Mount(new AwAUI.Localization.LocalizationProvider
+            {
+                Manager = manager,
+                Child = new Div
+                {
+                    Class = "flex gap-4 p-6",
+                    Children =
+                    [
+                        new CopyButton { Text = "secret", IconOnly = true, CopiedLabel = "Copied!" },
+                        new CopyButton { Text = "secret", IconOnly = false },
+                    ],
+                },
+            });
+
+            var buttons = host.FindAllBySlot("arc-button");
+            Assert.Equal(2, buttons.Count);
+            // First button is explicitly IconOnly -> no arc-copy-label inside it
+            var labels = host.FindAllBySlot("arc-copy-label");
+            Assert.Single(labels);
+            Assert.True(buttons[1].IsInclusiveAncestorOf(labels[0]));
+
+            // Second button localizes default "Copy" -> "复制" and after click -> "已复制"
+            Assert.Equal("复制", buttons[1].GetAttribute("aria-label"));
+            Assert.Contains("复制", buttons[1].TextContent, StringComparison.Ordinal);
+
+            host.Click(buttons[1]);
+            Assert.Equal("已复制", buttons[1].GetAttribute("aria-label"));
+            Assert.Contains("已复制", buttons[1].TextContent, StringComparison.Ordinal);
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
+    [Fact]
     public void SplitButton_WholePillPressScale_And_ChevronDoesNotScale()
     {
         using var host = new ArcTestHost(width: 600f, height: 300f);

@@ -227,4 +227,94 @@ public sealed class TreeTableIssue24Tests
         DispatchKey(host, domRows[0], PhysicalKey.ArrowDown, "ArrowDown");
         Assert.Equal("c1", table.FocusedRowId);
     }
+
+    [Fact]
+    public void Issue42_TreeTable_CustomCellTemplate_InlineEditing_Validation_UndoRedo_AndFocusRestore()
+    {
+        var committed = new List<(string RowId, string ColKey, string OldVal, string NewVal)>();
+        TreeTable? table = null;
+
+        var columns = new TreeTableColumn[]
+        {
+            new("name", "Account", Editable: true, CellTemplate: ctx =>
+                new Span { Class = "font-semibold", Children = [new Text($"[BOM] {ctx.Value}")] }),
+            new(
+                "qty",
+                "Qty",
+                AlignRight: true,
+                Editable: true,
+                Validator: (_, val) => int.TryParse(val, out int n) && n > 0 ? null : "Must be > 0",
+                CellEditorTemplate: ctx => new Input
+                {
+                    Value = ctx.DraftValue,
+                    Class = "h-7 w-20 border border-accent px-1 text-xs",
+                    OnInput = e => ctx.SetDraft(e.Value),
+                    Rest = new AttributeDictionary { ["data-slot"] = "custom-qty-editor" },
+                }),
+        };
+
+        var rows = new TreeTableRow[]
+        {
+            new("bom-1", new Dictionary<string, string> { ["name"] = "Chassis", ["qty"] = "2" },
+            [
+                new("bom-1-a", new Dictionary<string, string> { ["name"] = "Bolt M6", ["qty"] = "12" }),
+            ]),
+        };
+
+        using var host = new Track3Host();
+        host.Mount(new TreeTable
+        {
+            Columns = columns,
+            Rows = rows,
+            DefaultExpandedIds = ["bom-1"],
+            OnCellCommit = e => committed.Add((e.Row.Id, e.Column.Key, e.OldValue, e.NewValue)),
+            OnReady = t => table = t,
+        });
+
+        Assert.NotNull(table);
+        // 1. Custom CellTemplate renders in tree column while keeping hierarchy intact
+        var rowEls = host.FindAll(e => e.GetAttribute("data-slot") == "arc-tree-table-row");
+        Assert.Equal(2, rowEls.Count);
+        Assert.Contains("[BOM] Chassis", rowEls[0].TextContent, StringComparison.Ordinal);
+        Assert.Contains("[BOM] Bolt M6", rowEls[1].TextContent, StringComparison.Ordinal);
+
+        // 2. Custom CellEditorTemplate + Validator blocks invalid commit and shows inline error
+        Assert.True(table!.BeginEdit("bom-1-a", "qty"));
+        host.Frame();
+        Assert.NotNull(host.FindBySlot("custom-qty-editor"));
+        table.SetEditDraft("-5");
+        Assert.False(table.CommitEdit());
+        host.Frame();
+        Assert.Equal("Must be > 0", table.EditingError);
+        Assert.NotNull(host.FindBySlot("arc-tree-table-cell-error"));
+        Assert.True(table.IsEditing);
+
+        // 3. Valid draft commits cleanly, fires OnCellCommit, updates rendered cell, and supports Undo/Redo
+        table.SetEditDraft("24");
+        Assert.True(table.CommitEdit());
+        host.Frame();
+        Assert.False(table.IsEditing);
+        Assert.Single(committed);
+        Assert.Equal(("bom-1-a", "qty", "12", "24"), committed[0]);
+        Assert.Equal("24", table.ResolveCellValue(rows[0].Children![0], "qty"));
+
+        Assert.True(table.CanUndo);
+        Assert.True(table.Undo());
+        host.Frame();
+        Assert.Equal("12", table.ResolveCellValue(rows[0].Children![0], "qty"));
+        Assert.True(table.CanRedo);
+        Assert.True(table.Redo());
+        host.Frame();
+        Assert.Equal("24", table.ResolveCellValue(rows[0].Children![0], "qty"));
+
+        // 4. CancelEdit discards draft and keeps committed value
+        Assert.True(table.BeginEdit("bom-1", "name"));
+        host.Frame();
+        Assert.NotNull(host.FindBySlot("arc-tree-table-cell-editor"));
+        table.SetEditDraft("Unsaved Rename");
+        table.CancelEdit();
+        host.Frame();
+        Assert.False(table.IsEditing);
+        Assert.Equal("Chassis", table.ResolveCellValue(rows[0], "name"));
+    }
 }

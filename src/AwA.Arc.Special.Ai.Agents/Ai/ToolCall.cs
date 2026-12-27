@@ -125,6 +125,7 @@ public sealed partial class ToolCall : Component
     private Func<ToolCallItem, Node?>? _outputTemplate;
     private ArcMotionLevel? _motionLevelOverride;
     private bool _showLiveDuration;
+    private bool _showRetry = true;
     private bool _managedActions;
 
     // Runtime state
@@ -171,11 +172,15 @@ public sealed partial class ToolCall : Component
         _paintBackdrop = PaintBackdropSurface;
         _measureTitle = ctx =>
         {
-            _titleEngine.ApplyStyle(ctx.Style, "--arc-tool-call-title-size", "--arc-tool-call-title-line-height", ToolCallTokens.TitleFontSize, ToolCallTokens.TitleLineHeight);
+            ApplyTitleStyle(ctx.Style);
             return _titleEngine.Measure(ctx.TextEngine, ctx.AvailableWidth);
         };
         _paintTitle = PaintTitleSurface;
-        _measureMeta = ctx => _metaEngine.Measure(ctx.TextEngine, ctx.Style);
+        _measureMeta = ctx =>
+        {
+            ApplyMetaStyle(ctx.Style);
+            return _metaEngine.Measure(ctx.TextEngine);
+        };
         _paintMeta = PaintMetaSurface;
         _paintStatus = PaintStatusSurface;
         _paintChevron = PaintChevronSurface;
@@ -196,8 +201,8 @@ public sealed partial class ToolCall : Component
         && ReferenceEquals(_labels, o._labels)
         && _outputTemplate == o._outputTemplate
         && _showLiveDuration == o._showLiveDuration
+        && _showRetry == o._showRetry
         && _managedActions == o._managedActions
-        && ShowRetry == o.ShowRetry
         && _motionLevelOverride == o._motionLevelOverride
         && OnApprove == o.OnApprove
         && OnDeny == o.OnDeny
@@ -223,8 +228,8 @@ public sealed partial class ToolCall : Component
         if (!ReferenceEquals(_labels, o._labels)) Labels = o._labels!;
         OutputTemplate = o._outputTemplate;
         ShowLiveDuration = o._showLiveDuration;
+        ShowRetry = o._showRetry;
         ManagedActions = o._managedActions;
-        ShowRetry = o.ShowRetry;
         MotionLevelOverride = o._motionLevelOverride;
         OnApprove = o.OnApprove;
         OnDeny = o.OnDeny;
@@ -368,6 +373,18 @@ public sealed partial class ToolCall : Component
         }
     }
 
+    /// <summary>When true (default), renders the Retry button on failed tool calls.</summary>
+    public bool ShowRetry
+    {
+        get => _showRetry;
+        set
+        {
+            if (_showRetry == value) return;
+            _showRetry = value;
+            if (IsMounted) Invalidate();
+        }
+    }
+
     /// <summary>
     /// When true, clicking Allow, Deny, or Retry only invokes callbacks without auto-transitioning internal status.
     /// Defaults to false for backward compatibility with standalone self-simulating cards.
@@ -377,13 +394,6 @@ public sealed partial class ToolCall : Component
         get => _managedActions;
         set => _managedActions = value;
     }
-
-    /// <summary>
-    /// Controls whether the inline <c>Retry</c> button is shown on <see cref="ToolCallStatus.Error"/>.
-    /// When <c>null</c> (default), standalone <see cref="ToolCall"/> shows Retry, while managed rows inside
-    /// <see cref="ToolCallGroup"/> only show Retry when a retry handler or simulation is present.
-    /// </summary>
-    public bool? ShowRetry { get; set; }
 
     /// <summary>Optional per-instance motion override (defaults to <see cref="ArcThemeManager.MotionLevel"/>).</summary>
     public ArcMotionLevel? MotionLevelOverride
@@ -637,7 +647,7 @@ public sealed partial class ToolCall : Component
             Ref = _titleSurfaceRef,
             Measure = _measureTitle,
             ClipToBounds = false,
-            Class = "block min-w-0 flex-1 select-none pointer-events-none",
+            Class = "block min-w-0 flex-1 text-[14px] leading-[20px] select-none pointer-events-none",
         };
         titleSurface.Attributes["data-slot"] = "arc-tool-call-title";
 
@@ -646,7 +656,7 @@ public sealed partial class ToolCall : Component
             Ref = _metaSurfaceRef,
             Measure = _measureMeta,
             ClipToBounds = false,
-            Class = "block shrink-0 select-none pointer-events-none",
+            Class = "block shrink-0 text-[12px] leading-[16.8px] select-none pointer-events-none",
         };
         metaSurface.Attributes["data-slot"] = "arc-tool-call-meta";
 
@@ -655,7 +665,7 @@ public sealed partial class ToolCall : Component
             Ref = _statusSurfaceRef,
             Measure = static ctx =>
             {
-                float sz = SpecialAiCssMetrics.ResolveIconSize(ctx.Style, "--arc-tool-call-icon-size", ToolCallTokens.HeadCell);
+                float sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-tool-call-icon-size", null, ToolCallTokens.HeadCell);
                 return new Size(sz, sz);
             },
             ClipToBounds = false,
@@ -670,7 +680,7 @@ public sealed partial class ToolCall : Component
             Ref = _chevronSurfaceRef,
             Measure = static ctx =>
             {
-                float sz = SpecialAiCssMetrics.ResolveIconSize(ctx.Style, "--arc-tool-call-chevron-size", ToolCallTokens.HeadCell, "--arc-tool-call-icon-size");
+                float sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-tool-call-chevron-size", "--arc-tool-call-icon-size", ToolCallTokens.HeadCell);
                 return new Size(sz, sz);
             },
             ClipToBounds = false,
@@ -680,8 +690,8 @@ public sealed partial class ToolCall : Component
         chevronSurface.Attributes["data-slot"] = "arc-tool-call-chevron";
 
         // Inline action buttons (Retry / Deny + Allow) rendered only for Error / Approval
-        bool showRetryAction = ShowRetry ?? (!_managedActions || OnRetry is not null);
-        Node? actionsNode = !empty && ToolCallFormat.ShowsActions(status) && (status != ToolCallStatus.Error || showRetryAction)
+        bool showActions = !empty && (status == ToolCallStatus.Approval || (status == ToolCallStatus.Error && _showRetry));
+        Node? actionsNode = showActions
             ? BuildActionsNode(item, status, labels)
             : null;
 
@@ -1705,20 +1715,51 @@ public sealed partial class ToolCall : Component
     private void PaintBackdropSurface(DrawingSurfacePaintContext ctx)
         => _backdropEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
 
+    private void ApplyTitleStyle(AwAUI.Css.ComputedStyle? style)
+    {
+        var (fs, lh) = ToolCallTokens.ResolveFontMetrics(
+            style,
+            "--arc-tool-call-title-size",
+            "--arc-tool-call-title-line-height",
+            ToolCallTokens.TitleFontSize,
+            ToolCallTokens.TitleLineHeight);
+        _titleEngine.FontSize = fs;
+        _titleEngine.LineHeight = lh;
+    }
+
+    private void ApplyMetaStyle(AwAUI.Css.ComputedStyle? style)
+    {
+        var (fs, lh) = ToolCallTokens.ResolveFontMetrics(
+            style,
+            "--arc-tool-call-meta-size",
+            "--arc-tool-call-meta-line-height",
+            ToolCallTokens.MetaFontSize,
+            ToolCallTokens.MetaLineHeight);
+        _metaEngine.FontSize = fs;
+        _metaEngine.LineHeight = lh;
+    }
+
     private void PaintTitleSurface(DrawingSurfacePaintContext ctx)
     {
-        _titleEngine.ApplyStyle(ctx.Style, "--arc-tool-call-title-size", "--arc-tool-call-title-line-height", ToolCallTokens.TitleFontSize, ToolCallTokens.TitleLineHeight);
+        ApplyTitleStyle(ctx.Style);
         _titleEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens().TextMuted, EffectiveMotionLevel);
     }
 
     private void PaintMetaSurface(DrawingSurfacePaintContext ctx)
-        => _metaEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), ctx.Style);
+    {
+        ApplyMetaStyle(ctx.Style);
+        _metaEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+    }
 
     private void PaintStatusSurface(DrawingSurfacePaintContext ctx)
         => _statusEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel, _icons);
 
     private void PaintChevronSurface(DrawingSurfacePaintContext ctx)
-        => _chevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons);
+    {
+        float sz = MathF.Min(ctx.ContentBox.Width, ctx.ContentBox.Height);
+        if (sz <= 0.5f) sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-tool-call-chevron-size", "--arc-tool-call-icon-size", 16f);
+        _chevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons, sz);
+    }
 
     private void PaintFoldChevronSurface(DrawingSurfacePaintContext ctx)
         => _foldChevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons, 14f);

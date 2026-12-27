@@ -450,14 +450,6 @@ internal sealed class ToolCallTextEngine
     public bool Tabular { get; set; }
     public bool AlignRight { get; set; }
 
-    public void ApplyStyle(ComputedStyle? style, string sizeVar, string lineHeightVar, float defaultSize, float defaultLineHeight)
-    {
-        float fs = SpecialAiCssMetrics.ResolveFontSize(style, sizeVar, defaultSize);
-        float lh = SpecialAiCssMetrics.ResolveLineHeight(style, lineHeightVar, fs, defaultSize, defaultLineHeight);
-        if (MathF.Abs(FontSize - fs) > 0.05f) FontSize = fs;
-        if (MathF.Abs(LineHeight - lh) > 0.05f) LineHeight = lh;
-    }
-
     /// <summary>Exact TKCode.Arc band center: <c>t * width + (2t - 1) * 2.2 * em</c>.</summary>
     public static double BandCenter(double t, double width, double em)
         => t * width + (2.0 * t - 1.0) * ToolCallTokens.ShimmerBandEm * em;
@@ -1128,7 +1120,12 @@ internal sealed class ToolCallMetaEngine
     private TextEngine? _engine;
     private string? _cachedText;
     private TextLayout? _layout;
+    private float _cachedFontSize = -1f;
+    private float _cachedLineHeight = -1f;
     private float _lastMeasuredWidth = -1f;
+
+    public float FontSize { get; set; } = ToolCallTokens.MetaFontSize;
+    public float LineHeight { get; set; } = ToolCallTokens.MetaLineHeight;
 
     public string? DisplayedText => _liveRunning ? _formattedLive : _text;
 
@@ -1226,37 +1223,23 @@ internal sealed class ToolCallMetaEngine
         return dirty;
     }
 
-    private float _fontSize = ToolCallTokens.MetaFontSize;
-    private float _lineHeight = ToolCallTokens.MetaLineHeight;
-    private float _cachedFontSize;
-    private float _cachedLineHeight;
-
-    public void ApplyStyle(ComputedStyle? style)
+    public Size Measure(TextEngine engine)
     {
-        float fs = SpecialAiCssMetrics.ResolveFontSize(style, "--arc-tool-call-meta-size", ToolCallTokens.MetaFontSize);
-        float lh = SpecialAiCssMetrics.ResolveLineHeight(style, "--arc-tool-call-meta-line-height", fs, ToolCallTokens.MetaFontSize, ToolCallTokens.MetaLineHeight);
-        if (MathF.Abs(_fontSize - fs) > 0.05f) _fontSize = fs;
-        if (MathF.Abs(_lineHeight - lh) > 0.05f) _lineHeight = lh;
-    }
-
-    public Size Measure(TextEngine engine, ComputedStyle? style = null)
-    {
-        if (style is not null) ApplyStyle(style);
         string? text = DisplayedText;
+        float lh = LineHeight > 0f ? LineHeight : FontSize * 1.4f;
         if (string.IsNullOrEmpty(text))
         {
             _lastMeasuredWidth = 0f;
-            return new Size(0f, _lineHeight);
+            return new Size(0f, lh);
         }
         var layout = EnsureLayout(engine, text);
         float w = MathF.Ceiling(layout.Width);
         _lastMeasuredWidth = w;
-        return new Size(w, _lineHeight);
+        return new Size(w, lh);
     }
 
-    public void Paint(DrawingContext dc, TextEngine engine, Size bounds, ArcDesignTokens tokens, ComputedStyle? style = null)
+    public void Paint(DrawingContext dc, TextEngine engine, Size bounds, ArcDesignTokens tokens)
     {
-        if (style is not null) ApplyStyle(style);
         string? text = DisplayedText;
         if (string.IsNullOrEmpty(text) || _opacity <= 0.002)
         {
@@ -1274,18 +1257,18 @@ internal sealed class ToolCallMetaEngine
         if (_layout is not null
             && ReferenceEquals(_engine, engine)
             && string.Equals(_cachedText, text, StringComparison.Ordinal)
-            && MathF.Abs(_cachedFontSize - _fontSize) <= 0.05f
-            && MathF.Abs(_cachedLineHeight - _lineHeight) <= 0.05f)
+            && MathF.Abs(_cachedFontSize - FontSize) < 0.05f
+            && MathF.Abs(_cachedLineHeight - LineHeight) < 0.05f)
         {
             return _layout;
         }
         var style = new TextStyle
         {
             FontFamilies = ToolCallTokens.UiFonts,
-            FontSize = _fontSize,
+            FontSize = FontSize,
             FontWeight = FontWeight.Normal,
             Color = Color.Black,
-            LineHeight = new LineHeight(new PixelLineHeight(_lineHeight)),
+            LineHeight = new LineHeight(new PixelLineHeight(LineHeight > 0f ? LineHeight : FontSize * 1.4f)),
             Features = s_tabular,
         };
         var para = new ParagraphStyle
@@ -1297,8 +1280,8 @@ internal sealed class ToolCallMetaEngine
         _layout = engine.CreateLayout(text, para, float.PositiveInfinity);
         _engine = engine;
         _cachedText = text;
-        _cachedFontSize = _fontSize;
-        _cachedLineHeight = _lineHeight;
+        _cachedFontSize = FontSize;
+        _cachedLineHeight = LineHeight;
         return _layout;
     }
 }

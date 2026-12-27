@@ -35,11 +35,17 @@ public sealed partial class Searchbar : Component
         var inputRef = Ref ?? _fallbackRef;
         string current = _value.Sync(Value, DefaultValue, ValueChanged);
         bool showClear = Clearable && !string.IsNullOrEmpty(current) && !Disabled;
+        string placeholder = string.Equals(Placeholder, "Search", StringComparison.Ordinal)
+            ? ArcLocalization.Text(this, "arc.Mobile.Searchbar.Placeholder", "Search")
+            : Placeholder;
+        string cancelLabel = string.Equals(CancelLabel, "Cancel", StringComparison.Ordinal)
+            ? ArcLocalization.Text(this, "arc.Mobile.Searchbar.Cancel", "Cancel")
+            : CancelLabel;
 
         var input = new UIInput
         {
             Value = current,
-            Placeholder = Placeholder,
+            Placeholder = placeholder,
             InputType = "search",
             Disabled = Disabled,
             Ref = inputRef,
@@ -60,7 +66,7 @@ public sealed partial class Searchbar : Component
             },
         };
         input.Attributes["data-slot"] = "arc-mobile-searchbar-input";
-        input.Attributes["aria-label"] = Placeholder;
+        input.Attributes["aria-label"] = placeholder;
         MobileParts.TouchTarget(input);
 
         var pillChildren = new NodeList
@@ -84,7 +90,7 @@ public sealed partial class Searchbar : Component
                 },
             };
             clearBtn.Attributes["type"] = "button";
-            clearBtn.Attributes["aria-label"] = "Clear search";
+            clearBtn.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.Mobile.Searchbar.Clear", "Clear search");
             clearBtn.Attributes["data-slot"] = "arc-mobile-searchbar-clear";
             MobileParts.TouchTarget(clearBtn);
             pillChildren.Add(clearBtn);
@@ -109,7 +115,7 @@ public sealed partial class Searchbar : Component
             {
                 Disabled = Disabled,
                 Class = "arc-mobile-press inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-pill border-0 bg-transparent px-2 text-[15px] font-medium text-accent outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-45",
-                Children = [new UIText(CancelLabel)],
+                Children = [new UIText(cancelLabel)],
                 OnClick = _ =>
                 {
                     Haptics.Trigger(HapticKind.Light);

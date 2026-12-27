@@ -1,0 +1,9 @@
+{
+  "arc.AudioPlayer.DefaultTitle": "Аудиодорожка",
+  "arc.AudioPlayer.Loop": "Повтор",
+  "arc.AudioPlayer.Muted": "Без звука",
+  "arc.AudioPlayer.NextTrack": "Следующий трек",
+  "arc.AudioPlayer.Pause": "Пауза",
+  "arc.AudioPlayer.Play": "Воспроизвести",
+  "arc.AudioPlayer.PreviousTrack": "Предыдущий трек"
+}

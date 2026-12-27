@@ -20,6 +20,7 @@ public static class ArcThemeManager
     private static readonly List<WeakReference<Element>> s_attached = new();
     private static readonly object s_gate = new();
     private static readonly List<Action> s_styleRegistrars = new();
+    private static bool s_stylesRegistered;
 
     /// <summary>Current reactive theme state. Reading inside a component <c>Build()</c> subscribes to theme changes.</summary>
     public static ArcThemeState Current => s_state.Value;
@@ -51,16 +52,22 @@ public static class ArcThemeManager
     /// <summary>Called by AwA.Arc packages to hook up generated Tailwind stylesheet registration.</summary>
     public static void SetStyleRegistrar(Action registrar) => AddStyleRegistrar(registrar);
 
-    /// <summary>Adds an idempotent Tailwind stylesheet registrar invoked by <see cref="RegisterStyles"/>.</summary>
+    /// <summary>Adds an idempotent Tailwind stylesheet registrar invoked by <see cref="RegisterStyles"/> (or immediately if styles were already registered).</summary>
     public static void AddStyleRegistrar(Action registrar)
     {
         ArgumentNullException.ThrowIfNull(registrar);
+        bool invokeNow = false;
         lock (s_gate)
         {
             if (!s_styleRegistrars.Contains(registrar))
             {
                 s_styleRegistrars.Add(registrar);
+                invokeNow = s_stylesRegistered;
             }
+        }
+        if (invokeNow)
+        {
+            registrar();
         }
     }
 
@@ -71,6 +78,7 @@ public static class ArcThemeManager
         Action[] snapshot;
         lock (s_gate)
         {
+            s_stylesRegistered = true;
             if (s_styleRegistrars.Count == 0) return;
             snapshot = s_styleRegistrars.ToArray();
         }

@@ -64,7 +64,7 @@ public sealed partial class PinInput : Component
             input.Attributes["data-slot"] = "arc-mobile-pin-cell";
             input.Attributes["data-filled"] = filled ? "true" : "false";
             input.Attributes["inputmode"] = "numeric";
-            input.Attributes["aria-label"] = "Digit " + (i + 1).ToString(CultureInfo.InvariantCulture) + " of " + length.ToString(CultureInfo.InvariantCulture);
+            input.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.Mobile.PinInput.DigitOf", "Digit {0} of {1}", i + 1, length);
             if (invalid) input.Attributes["aria-invalid"] = "true";
             MobileParts.TouchTarget(input);
             cells.Add(input);
@@ -72,7 +72,7 @@ public sealed partial class PinInput : Component
 
         var root = new Div { Children = cells };
         root.Attributes["role"] = "group";
-        root.Attributes["aria-label"] = "PIN code";
+        root.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.Mobile.PinInput.Label", "PIN code");
         root.Attributes["data-length"] = length.ToString(CultureInfo.InvariantCulture);
         root.Attributes["data-complete"] = current.Length == length ? "true" : "false";
         if (invalid) root.Attributes["data-invalid"] = "true";

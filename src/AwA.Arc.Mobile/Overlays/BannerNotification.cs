@@ -166,7 +166,7 @@ public sealed partial class BannerNotification : Component
                 OnClick = _ => Dismiss(),
             };
             closeBtn.Attributes["type"] = "button";
-            closeBtn.Attributes["aria-label"] = "Dismiss notification";
+            closeBtn.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.Mobile.Banner.Dismiss", "Dismiss notification");
             closeBtn.Attributes["data-slot"] = "arc-mobile-banner-dismiss";
             MobileParts.TouchTarget(closeBtn);
             rowChildren.Add(closeBtn);

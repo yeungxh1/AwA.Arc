@@ -94,6 +94,7 @@ public sealed partial class PivotGrid : Component
             PivotAggregate.Count => PivotAggregate.Min,
             PivotAggregate.Min => PivotAggregate.Max,
             PivotAggregate.Max => PivotAggregate.DistinctCount,
+            PivotAggregate.DistinctCount => _fields[idx].CustomAggregate is not null ? PivotAggregate.Custom : PivotAggregate.Sum,
             _ => PivotAggregate.Sum,
         };
         _fields[idx] = _fields[idx] with { Aggregate = next };

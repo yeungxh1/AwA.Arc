@@ -12,6 +12,12 @@ public sealed class ReportRenderOptions
     public DateTimeOffset? PrintDate { get; init; }
     public int MaxPages { get; init; } = 500;
     public int MaxSubreportDepth { get; init; } = 8;
+
+    /// <summary>
+    /// Optional registry resolving <see cref="ReportElementKind.Custom"/> renderers.
+    /// Falls back to <see cref="ReportCustomElementRegistry.Shared"/> when not registered here.
+    /// </summary>
+    public ReportCustomElementRegistry? CustomElementRegistry { get; init; }
 }
 
 /// <summary>
@@ -722,10 +728,299 @@ public static class ReportEngine
                         maxConsumed = Math.Max(maxConsumed, endY - originYMm);
                         break;
                     }
+                    case ReportElementKind.Chart:
+                    {
+                        RenderChartElement(band.Kind, el, ex, ey, currentRow, groupRows, defaultScope);
+                        break;
+                    }
+                    case ReportElementKind.Custom:
+                    {
+                        RenderCustomElement(band.Kind, el, ex, ey, ctx);
+                        break;
+                    }
                 }
             }
 
             return maxConsumed;
+        }
+
+        private static readonly string[] s_chartPalette =
+        [
+            "#2563EB", "#0EA5E9", "#10B981", "#F59E0B",
+            "#EF4444", "#8B5CF6", "#EC4899", "#14B8A6",
+        ];
+
+        private void RenderChartElement(
+            ReportBandKind bandKind,
+            ReportElement el,
+            double xMm,
+            double yMm,
+            IReportRow? currentRow,
+            IReadOnlyList<IReportRow> groupRows,
+            string defaultScope)
+        {
+            double w = Math.Max(12.0, el.WidthMm);
+            double h = Math.Max(12.0, el.HeightMm);
+            string bg = el.BackgroundColor ?? "#FFFFFF";
+            string border = el.BorderColor ?? "#CBD5E1";
+            double borderW = el.BorderWidthMm > 0 ? el.BorderWidthMm : 0.25;
+
+            CurrentPage.Primitives.Add(new RenderedRect(
+                bandKind, el.Id, xMm, yMm, w, h, bg, border, borderW, el.CornerRadiusMm));
+
+            double innerPad = Math.Max(2.0, el.PaddingMm);
+            double plotTop = yMm + innerPad;
+
+            if (!string.IsNullOrWhiteSpace(el.ChartTitle))
+            {
+                double titleH = 5.5;
+                CurrentPage.Primitives.Add(new RenderedText(
+                    bandKind, el.Id, xMm + innerPad, plotTop, w - innerPad * 2.0, titleH,
+                    el.ChartTitle, el.FontFamily, Math.Max(7.5, el.FontSizePt), bold: true,
+                    foregroundColor: el.ForegroundColor, align: ReportHorizontalAlign.Left,
+                    verticalAlign: ReportVerticalAlign.Middle, paddingMm: 0.4, wordWrap: false));
+                plotTop += titleH + 1.0;
+            }
+
+            IReadOnlyList<IReportRow> rows = !string.IsNullOrWhiteSpace(el.ChartDataKey)
+                ? _dataSource.ResolveSubDataset(el.ChartDataKey, currentRow).Rows
+                : (groupRows.Count > 0 ? groupRows : _dataSource.Rows);
+
+            string labelExpr = !string.IsNullOrWhiteSpace(el.ChartLabelExpression) ? el.ChartLabelExpression : "[Name]";
+            string valueExpr = !string.IsNullOrWhiteSpace(el.ChartValueExpression) ? el.ChartValueExpression : "[Amount]";
+
+            var points = new List<(string Label, double Value)>(rows.Count);
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var rowCtx = new ReportExpressionContext
+                {
+                    CurrentRow = rows[i],
+                    GroupRows = rows,
+                    ReportRows = _dataSource.Rows,
+                    PageRows = CurrentPage.RowsOnPage,
+                    Parameters = Parameters,
+                    PageNumber = CurrentPage.PageNumber,
+                    TotalPages = 1,
+                    RowNumber = i + 1,
+                    GroupRowNumber = i + 1,
+                    PrintDate = PrintDate,
+                    DefaultAggregateScope = defaultScope,
+                    Culture = _options.Culture,
+                };
+                string lbl = ReportExpressionEvaluator.EvaluateFormatted(labelExpr, rowCtx, null, Warnings);
+                object? rawVal = ReportExpressionEvaluator.Evaluate(valueExpr, rowCtx, Warnings);
+                double num = ToChartDouble(rawVal);
+                if (double.IsFinite(num))
+                {
+                    points.Add((string.IsNullOrWhiteSpace(lbl) ? $"#{i + 1}" : lbl, num));
+                }
+            }
+
+            double plotLeft = xMm + innerPad + 1.5;
+            double plotRight = xMm + w - innerPad - 1.5;
+            double plotBottom = yMm + h - innerPad;
+            double plotW = Math.Max(6.0, plotRight - plotLeft);
+            double plotH = Math.Max(6.0, plotBottom - plotTop);
+
+            if (points.Count == 0)
+            {
+                CurrentPage.Primitives.Add(new RenderedText(
+                    bandKind, el.Id, plotLeft, plotTop, plotW, plotH,
+                    "No chart data", el.FontFamily, 8.0, foregroundColor: "#64748B",
+                    align: ReportHorizontalAlign.Center, verticalAlign: ReportVerticalAlign.Middle));
+                return;
+            }
+
+            string primaryColor = !string.IsNullOrWhiteSpace(el.ChartSeriesColor) ? el.ChartSeriesColor : s_chartPalette[0];
+
+            switch (el.ChartKind)
+            {
+                case ReportChartKind.Line:
+                {
+                    double labelBandH = 4.5;
+                    double valueHeadH = 3.5;
+                    double chartTop = plotTop + valueHeadH;
+                    double chartBottom = Math.Max(chartTop + 4.0, plotBottom - labelBandH);
+                    double chartH = chartBottom - chartTop;
+
+                    double minVal = points.Min(static p => p.Value);
+                    double maxVal = points.Max(static p => p.Value);
+                    double minBound = Math.Min(0.0, minVal);
+                    double range = Math.Max(1e-6, maxVal - minBound);
+
+                    // Axes
+                    CurrentPage.Primitives.Add(new RenderedLine(bandKind, el.Id, plotLeft, chartBottom, plotRight, chartBottom, "#94A3B8", 0.25));
+                    CurrentPage.Primitives.Add(new RenderedLine(bandKind, el.Id, plotLeft, chartTop, plotLeft, chartBottom, "#94A3B8", 0.25));
+
+                    double stepX = points.Count > 1 ? plotW / (points.Count - 1) : 0.0;
+                    double prevX = 0.0;
+                    double prevY = 0.0;
+                    double slotW = Math.Max(6.0, plotW / points.Count);
+
+                    for (int i = 0; i < points.Count; i++)
+                    {
+                        double px = points.Count > 1 ? plotLeft + i * stepX : plotLeft + plotW * 0.5;
+                        double ratio = (points[i].Value - minBound) / range;
+                        double py = chartBottom - ratio * chartH;
+
+                        if (i > 0)
+                        {
+                            CurrentPage.Primitives.Add(new RenderedLine(bandKind, el.Id, prevX, prevY, px, py, primaryColor, 0.55));
+                        }
+                        CurrentPage.Primitives.Add(new RenderedRect(bandKind, el.Id, px - 0.9, py - 0.9, 1.8, 1.8, primaryColor, "#FFFFFF", 0.2));
+
+                        double lblX = Math.Clamp(px - slotW * 0.5, plotLeft, Math.Max(plotLeft, plotRight - slotW));
+                        CurrentPage.Primitives.Add(new RenderedText(
+                            bandKind, el.Id, lblX, Math.Max(plotTop, py - 4.0), slotW, 3.5,
+                            points[i].Value.ToString(el.Format ?? "0.##", _options.Culture),
+                            el.FontFamily, 6.5, foregroundColor: "#334155",
+                            align: ReportHorizontalAlign.Center, verticalAlign: ReportVerticalAlign.Middle,
+                            paddingMm: 0.1, wordWrap: false));
+                        CurrentPage.Primitives.Add(new RenderedText(
+                            bandKind, el.Id, lblX, chartBottom + 0.4, slotW, labelBandH - 0.4,
+                            points[i].Label, el.FontFamily, 6.5, foregroundColor: "#475569",
+                            align: ReportHorizontalAlign.Center, verticalAlign: ReportVerticalAlign.Middle,
+                            paddingMm: 0.1, wordWrap: false));
+
+                        prevX = px;
+                        prevY = py;
+                    }
+                    break;
+                }
+                case ReportChartKind.Pie:
+                {
+                    double total = points.Sum(static p => Math.Max(0.0, p.Value));
+                    if (total <= 0.0) total = 1.0;
+
+                    double barH = Math.Min(8.0, Math.Max(4.5, plotH * 0.28));
+                    double curX = plotLeft;
+                    for (int i = 0; i < points.Count; i++)
+                    {
+                        double share = Math.Max(0.0, points[i].Value) / total;
+                        double segW = i == points.Count - 1 ? Math.Max(0.5, (plotLeft + plotW) - curX) : Math.Max(0.5, plotW * share);
+                        string color = i == 0 && !string.IsNullOrWhiteSpace(el.ChartSeriesColor)
+                            ? el.ChartSeriesColor
+                            : s_chartPalette[i % s_chartPalette.Length];
+                        CurrentPage.Primitives.Add(new RenderedRect(bandKind, el.Id, curX, plotTop, segW, barH, color, "#FFFFFF", 0.2));
+                        curX += segW;
+                    }
+
+                    double legendTop = plotTop + barH + 2.0;
+                    double rowH = 4.2;
+                    int maxRows = Math.Max(1, (int)Math.Floor((plotBottom - legendTop) / rowH));
+                    int count = Math.Min(points.Count, maxRows);
+                    for (int i = 0; i < count; i++)
+                    {
+                        double ry = legendTop + i * rowH;
+                        double pct = (Math.Max(0.0, points[i].Value) / total) * 100.0;
+                        string color = i == 0 && !string.IsNullOrWhiteSpace(el.ChartSeriesColor)
+                            ? el.ChartSeriesColor
+                            : s_chartPalette[i % s_chartPalette.Length];
+                        CurrentPage.Primitives.Add(new RenderedRect(bandKind, el.Id, plotLeft, ry + 0.8, 2.6, 2.6, color, null, 0.0, 0.4));
+                        string line = $"{points[i].Label}: {points[i].Value.ToString(el.Format ?? "0.##", _options.Culture)} ({pct.ToString("0.0", _options.Culture)}%)";
+                        CurrentPage.Primitives.Add(new RenderedText(
+                            bandKind, el.Id, plotLeft + 3.6, ry, Math.Max(4.0, plotW - 3.6), rowH,
+                            line, el.FontFamily, 7.0, foregroundColor: el.ForegroundColor,
+                            align: ReportHorizontalAlign.Left, verticalAlign: ReportVerticalAlign.Middle,
+                            paddingMm: 0.2, wordWrap: false));
+                    }
+                    break;
+                }
+                default: // ReportChartKind.Bar
+                {
+                    double labelBandH = 4.5;
+                    double valueHeadH = 3.8;
+                    double chartTop = plotTop + valueHeadH;
+                    double chartBottom = Math.Max(chartTop + 4.0, plotBottom - labelBandH);
+                    double chartH = chartBottom - chartTop;
+
+                    double maxVal = Math.Max(1e-6, points.Max(static p => Math.Max(0.0, p.Value)));
+
+                    // Axes
+                    CurrentPage.Primitives.Add(new RenderedLine(bandKind, el.Id, plotLeft, chartBottom, plotRight, chartBottom, "#94A3B8", 0.25));
+                    CurrentPage.Primitives.Add(new RenderedLine(bandKind, el.Id, plotLeft, chartTop, plotLeft, chartBottom, "#94A3B8", 0.25));
+
+                    double slotW = plotW / points.Count;
+                    double barW = Math.Max(1.5, Math.Min(18.0, slotW * 0.62));
+                    for (int i = 0; i < points.Count; i++)
+                    {
+                        double ratio = Math.Clamp(Math.Max(0.0, points[i].Value) / maxVal, 0.0, 1.0);
+                        double bh = Math.Max(0.6, ratio * chartH);
+                        double bx = plotLeft + i * slotW + (slotW - barW) * 0.5;
+                        double by = chartBottom - bh;
+                        string barColor = !string.IsNullOrWhiteSpace(el.ChartSeriesColor)
+                            ? el.ChartSeriesColor
+                            : s_chartPalette[i % s_chartPalette.Length];
+
+                        CurrentPage.Primitives.Add(new RenderedRect(bandKind, el.Id, bx, by, barW, bh, barColor, null, 0.0, 0.4));
+                        CurrentPage.Primitives.Add(new RenderedText(
+                            bandKind, el.Id, plotLeft + i * slotW, Math.Max(plotTop, by - 3.8), slotW, 3.6,
+                            points[i].Value.ToString(el.Format ?? "0.##", _options.Culture),
+                            el.FontFamily, 6.5, foregroundColor: "#334155",
+                            align: ReportHorizontalAlign.Center, verticalAlign: ReportVerticalAlign.Middle,
+                            paddingMm: 0.1, wordWrap: false));
+                        CurrentPage.Primitives.Add(new RenderedText(
+                            bandKind, el.Id, plotLeft + i * slotW, chartBottom + 0.4, slotW, labelBandH - 0.4,
+                            points[i].Label, el.FontFamily, 6.5, foregroundColor: "#475569",
+                            align: ReportHorizontalAlign.Center, verticalAlign: ReportVerticalAlign.Middle,
+                            paddingMm: 0.1, wordWrap: false));
+                    }
+                    break;
+                }
+            }
+        }
+
+        private void RenderCustomElement(
+            ReportBandKind bandKind,
+            ReportElement el,
+            double xMm,
+            double yMm,
+            ReportExpressionContext exprCtx)
+        {
+            string? key = el.CustomTypeKey;
+            IReportCustomElementRenderer? renderer = _options.CustomElementRegistry?.TryResolve(key)
+                                                     ?? ReportCustomElementRegistry.Shared.TryResolve(key);
+            if (renderer is not null)
+            {
+                var customCtx = new ReportCustomElementRenderContext(
+                    el, bandKind, xMm, yMm, el.WidthMm, el.HeightMm,
+                    exprCtx, _dataSource, CurrentPage.Primitives, Warnings);
+                renderer.Render(customCtx);
+                return;
+            }
+
+            string displayKey = string.IsNullOrWhiteSpace(key) ? el.Name : key;
+            Warnings.Add($"Custom report element '{el.Name}' references unregistered type key '{displayKey}'.");
+            CurrentPage.Primitives.Add(new RenderedRect(
+                bandKind, el.Id, xMm, yMm, el.WidthMm, el.HeightMm,
+                el.BackgroundColor ?? "#F8FAFC", el.BorderColor ?? "#94A3B8",
+                el.BorderWidthMm > 0 ? el.BorderWidthMm : 0.3, el.CornerRadiusMm));
+            CurrentPage.Primitives.Add(new RenderedText(
+                bandKind, el.Id, xMm, yMm, el.WidthMm, el.HeightMm,
+                $"[Custom: {displayKey}]", el.FontFamily, Math.Max(7.0, el.FontSizePt - 1.0),
+                italic: true, foregroundColor: "#64748B",
+                align: ReportHorizontalAlign.Center, verticalAlign: ReportVerticalAlign.Middle));
+        }
+
+        private static double ToChartDouble(object? value) => value switch
+        {
+            null => double.NaN,
+            double d => d,
+            float f => f,
+            decimal dec => (double)dec,
+            int i => i,
+            long l => l,
+            short s => s,
+            byte b => b,
+            string str when double.TryParse(str, NumberStyles.Any, CultureInfo.InvariantCulture, out double p) => p,
+            IConvertible c => TryConvertDouble(c),
+            _ => double.NaN,
+        };
+
+        private static double TryConvertDouble(IConvertible c)
+        {
+            try { return c.ToDouble(CultureInfo.InvariantCulture); }
+            catch { return double.NaN; }
         }
 
         private double RenderTableElement(

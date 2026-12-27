@@ -431,4 +431,75 @@ public sealed partial class StarterPromptsFidelityTests
         Assert.True(cancelled);
         Assert.False(captured!.HasActiveLoop);
     }
+
+    [Fact]
+    public void Issue67_AppBadge_PreservesAccentSubtleAlpha_SoIconStaysVisible()
+    {
+        var tokens = ArcThemeManager.PeekTokens();
+        Assert.True(tokens.AccentSubtle.A < 0.5f, $"Expected translucent AccentSubtle, got A={tokens.AccentSubtle.A:F3}");
+
+        var scaledFull = ArcSpecialAiParts.ScaleAlpha(tokens.AccentSubtle, 1.0f);
+        Assert.InRange(scaledFull.A, tokens.AccentSubtle.A - 0.002f, tokens.AccentSubtle.A + 0.002f);
+
+        var scaledHalf = ArcSpecialAiParts.ScaleAlpha(tokens.AccentSubtle, 0.5f);
+        Assert.InRange(scaledHalf.A, tokens.AccentSubtle.A * 0.5f - 0.002f, tokens.AccentSubtle.A * 0.5f + 0.002f);
+
+        using var pair = MountStarterPrompts(
+            level: ArcMotionLevel.Off,
+            appearance: ArcAppearance.Light,
+            setup: c =>
+            {
+                c.Greeting = "Ask AI Studio";
+                c.Categories = [new StarterPromptCategory("build", "Build", ArcIcons.Sparkles)];
+                c.Prompts =
+                [
+                    new StarterPrompt(
+                        "guided",
+                        "build",
+                        "Guided build",
+                        "Build a workflow step by step.",
+                        "Interactive step-by-step workflow authoring",
+                        App: new StarterPromptApp("Builder", ArcIcons.Sparkles)),
+                ];
+                c.VisibleCount = 1;
+                c.ShowsComposer = false;
+            });
+
+        var (host, _) = pair;
+        var cardEl = host.FindAllBySlot("arc-starter-prompts-card").First();
+        var cardRect = cardEl.GetBoundingClientRect();
+        using var bmp = host.RenderBitmap(Color.White);
+
+        // Inspect the 26x26 app badge region (3px inset + 16px padX / 14px padY)
+        int bx = Math.Clamp((int)(cardRect.X + 19), 0, bmp.Width - 1);
+        int by = Math.Clamp((int)(cardRect.Y + 17), 0, bmp.Height - 1);
+        int bw = Math.Min(26, bmp.Width - bx);
+        int bh = Math.Min(26, bmp.Height - by);
+
+        int subtleTintedPixels = 0;
+        int saturatedAccentPixels = 0;
+        for (int y = by; y < by + bh; y++)
+        {
+            var row = bmp.GetRow(y);
+            for (int x = bx; x < bx + bw; x++)
+            {
+                int i = x * 4;
+                int lum = (row[i] + row[i + 1] + row[i + 2]) / 3;
+                // Over white surface: AccentSubtle (~13-21% alpha) stays light (lum > 185),
+                // whereas the foreground Accent glyph drawn inside it is much darker / more saturated.
+                if (lum > 185 && (row[i] < 252 || row[i + 1] < 252 || row[i + 2] < 252))
+                {
+                    subtleTintedPixels++;
+                }
+                else if (lum <= 185)
+                {
+                    saturatedAccentPixels++;
+                }
+            }
+        }
+
+        Assert.True(subtleTintedPixels > 100, $"Expected translucent AccentSubtle badge background pixels, got {subtleTintedPixels} (solid saturated={saturatedAccentPixels}).");
+        Assert.True(saturatedAccentPixels > 15, $"Expected visible Accent icon pixels inside the badge, got {saturatedAccentPixels}.");
+        Assert.Empty(host.Diagnostics);
+    }
 }

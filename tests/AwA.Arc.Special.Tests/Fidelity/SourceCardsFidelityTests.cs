@@ -757,4 +757,33 @@ public sealed partial class SourceCardsFidelityTests
         }
         Assert.True(diff > 1000, $"Expected Light/Dark OKLCH themes to differ significantly, got {diff} differing pixels.");
     }
+
+    [Fact]
+    public void Issue70_PreviewGlideBetweenCards_RendersCleanlyWithPaintOverflow()
+    {
+        using var pair = MountCards(appearance: ArcAppearance.Light, motion: ArcMotionLevel.Full, setup: c =>
+        {
+            c.Sources = Seven();
+            c.Duration = TimeSpan.FromMilliseconds(2100);
+        });
+
+        for (int f = 0; f < 25; f++) pair.Host.AdvanceClock(16);
+        int buildsBefore = pair.Cards.BuildCount;
+
+        // Hover card 1 to open floating preview
+        pair.Host.MoveTo(pair.Cards.CardElementOf(1)!);
+        for (int f = 0; f < 25; f++) pair.Host.AdvanceClock(16);
+        Assert.True(pair.Cards.IsPreviewOpen);
+        Assert.Equal(1, pair.Cards.PreviewedNumber);
+        using var bmpCard1 = pair.Host.RenderBitmap(Color.White);
+
+        // Glide to card 2 and settle
+        pair.Host.MoveTo(pair.Cards.CardElementOf(2)!);
+        for (int f = 0; f < 25; f++) pair.Host.AdvanceClock(16);
+        Assert.Equal(2, pair.Cards.PreviewedNumber);
+        using var bmpCard2 = pair.Host.RenderBitmap(Color.White);
+
+        Assert.Equal(buildsBefore, pair.Cards.BuildCount);
+        Assert.Empty(pair.Host.Diagnostics);
+    }
 }

@@ -1,0 +1,9 @@
+{
+  "arc.AudioPlayer.DefaultTitle": "音频轨",
+  "arc.AudioPlayer.Loop": "循环",
+  "arc.AudioPlayer.Muted": "已静音",
+  "arc.AudioPlayer.NextTrack": "下一曲",
+  "arc.AudioPlayer.Pause": "暂停",
+  "arc.AudioPlayer.Play": "播放",
+  "arc.AudioPlayer.PreviousTrack": "上一曲"
+}

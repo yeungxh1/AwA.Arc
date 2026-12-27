@@ -202,7 +202,7 @@ public sealed partial class SideDrawer : Component
             }
             else
             {
-                panel.Attributes["aria-label"] = "Navigation drawer";
+                panel.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.Mobile.SideDrawer.Label", "Navigation drawer");
             }
 
             var scrim = new Div

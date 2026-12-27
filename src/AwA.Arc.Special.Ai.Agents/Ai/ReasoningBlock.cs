@@ -157,18 +157,26 @@ public sealed partial class ReasoningBlock : Component
         _paintMark = PaintMarkSurface;
         _measureLabel = ctx =>
         {
-            _labelEngine.ApplyStyle(ctx.Style, "--arc-reasoning-label-size", "--arc-reasoning-label-line-height", ReasoningBlockTokens.LabelFontSize, ReasoningBlockTokens.LabelLineHeight);
+            ApplyLabelStyle(ctx.Style);
             return _labelEngine.Measure(ctx.TextEngine, ctx.AvailableWidth);
         };
         _paintLabel = PaintLabelSurface;
-        _measureTime = ctx => _timeEngine.Measure(ctx.TextEngine, ctx.Style);
+        _measureTime = ctx =>
+        {
+            ApplyTimeStyle(ctx.Style);
+            return _timeEngine.Measure(ctx.TextEngine);
+        };
         _paintTime = PaintTimeSurface;
         _paintChevron = PaintChevronSurface;
-        _measurePreview = ctx => _previewEngine.Measure(ctx.AvailableWidth, ctx.Style);
+        _measurePreview = ctx =>
+        {
+            ApplyPreviewStyle(ctx.Style);
+            return _previewEngine.Measure(ctx.AvailableWidth);
+        };
         _paintPreview = PaintPreviewSurface;
         _measureSteps = ctx =>
         {
-            _stepsEngine.ApplyStyle(ctx.Style);
+            ApplyStepsStyle(ctx.Style);
             return _stepsEngine.Measure(ctx.TextEngine, ctx.AvailableWidth, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
         };
         _paintSteps = PaintStepsSurface;
@@ -862,7 +870,7 @@ public sealed partial class ReasoningBlock : Component
             Ref = _markSurfaceRef,
             Measure = static ctx =>
             {
-                float sz = SpecialAiCssMetrics.ResolveIconSize(ctx.Style, "--arc-reasoning-mark-size", ReasoningBlockTokens.MarkSize);
+                float sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-reasoning-mark-size", "--arc-reasoning-icon-size", ReasoningBlockTokens.MarkSize);
                 return new Size(sz, sz);
             },
             ClipToBounds = false,
@@ -876,7 +884,7 @@ public sealed partial class ReasoningBlock : Component
             Ref = _labelSurfaceRef,
             Measure = _measureLabel,
             ClipToBounds = false,
-            Class = "block shrink-0 select-none pointer-events-none",
+            Class = "block shrink-0 text-[14px] leading-[20px] select-none pointer-events-none",
         };
         labelSurface.Attributes["data-slot"] = "arc-reasoning-block-label";
 
@@ -885,7 +893,7 @@ public sealed partial class ReasoningBlock : Component
             Ref = _timeSurfaceRef,
             Measure = _measureTime,
             ClipToBounds = false,
-            Class = "block shrink-0 select-none pointer-events-none",
+            Class = "block shrink-0 text-[14px] leading-[20px] select-none pointer-events-none",
             Style = DisplayedTime.Length > 0 ? "display:block;" : "display:none;",
         };
         timeSurface.Attributes["data-slot"] = "arc-reasoning-block-time";
@@ -959,7 +967,7 @@ public sealed partial class ReasoningBlock : Component
             Ref = _chevronSurfaceRef,
             Measure = static ctx =>
             {
-                float sz = SpecialAiCssMetrics.ResolveIconSize(ctx.Style, "--arc-reasoning-chevron-size", ReasoningBlockTokens.ChevronSize);
+                float sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-reasoning-chevron-size", "--arc-reasoning-icon-size", ReasoningBlockTokens.ChevronSize);
                 return new Size(sz, sz);
             },
             ClipToBounds = false,
@@ -1001,7 +1009,7 @@ public sealed partial class ReasoningBlock : Component
             ClipToBounds = true,
             Role = Role.Image,
             AriaLabel = _previewEngine.Text,
-            Class = "block w-full select-none pointer-events-none",
+            Class = "block w-full text-[13px] leading-[20px] select-none pointer-events-none",
         };
         previewSurface.Attributes["data-slot"] = "arc-reasoning-block-preview-text";
 
@@ -1038,7 +1046,7 @@ public sealed partial class ReasoningBlock : Component
             ClipToBounds = false,
             Role = Role.Image,
             AriaLabel = ReasoningBlockText.PlainText(steps),
-            Class = "block w-full select-none",
+            Class = "block w-full text-[13px] leading-[20px] select-none",
         };
         stepsSurface.Attributes["data-slot"] = "arc-reasoning-block-steps";
         stepsSurface.Attributes["data-step-count"] = steps.Count.ToString(CultureInfo.InvariantCulture);
@@ -1609,24 +1617,82 @@ public sealed partial class ReasoningBlock : Component
     private void PaintMarkSurface(DrawingSurfacePaintContext ctx)
         => _markEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _markColor, _icons);
 
+    private void ApplyLabelStyle(AwAUI.Css.ComputedStyle? style)
+    {
+        var (fs, lh) = ToolCallTokens.ResolveFontMetrics(
+            style,
+            "--arc-reasoning-label-size",
+            "--arc-reasoning-label-line-height",
+            ReasoningBlockTokens.LabelFontSize,
+            ReasoningBlockTokens.LabelLineHeight);
+        _labelEngine.FontSize = fs;
+        _labelEngine.LineHeight = lh;
+    }
+
+    private void ApplyTimeStyle(AwAUI.Css.ComputedStyle? style)
+    {
+        var (fs, lh) = ToolCallTokens.ResolveFontMetrics(
+            style,
+            "--arc-reasoning-label-size",
+            "--arc-reasoning-label-line-height",
+            ReasoningBlockTokens.LabelFontSize,
+            ReasoningBlockTokens.LabelLineHeight);
+        _timeEngine.FontSize = fs;
+        _timeEngine.LineHeight = lh;
+    }
+
+    private void ApplyPreviewStyle(AwAUI.Css.ComputedStyle? style)
+    {
+        var (fs, lh) = ToolCallTokens.ResolveFontMetrics(
+            style,
+            "--arc-reasoning-preview-size",
+            "--arc-reasoning-preview-line-height",
+            ReasoningBlockTokens.PreviewFontSize,
+            ReasoningBlockTokens.PreviewLineHeight);
+        _previewEngine.FontSize = fs;
+        _previewEngine.LineHeight = lh;
+    }
+
+    private void ApplyStepsStyle(AwAUI.Css.ComputedStyle? style)
+    {
+        var (fs, lh) = ToolCallTokens.ResolveFontMetrics(
+            style,
+            "--arc-reasoning-step-size",
+            "--arc-reasoning-step-line-height",
+            ReasoningBlockTokens.StepFontSize,
+            ReasoningBlockTokens.StepTextLineHeight);
+        _stepsEngine.FontSize = fs;
+        _stepsEngine.LineHeight = lh;
+    }
+
     private void PaintLabelSurface(DrawingSurfacePaintContext ctx)
     {
-        _labelEngine.ApplyStyle(ctx.Style, "--arc-reasoning-label-size", "--arc-reasoning-label-line-height", ReasoningBlockTokens.LabelFontSize, ReasoningBlockTokens.LabelLineHeight);
+        ApplyLabelStyle(ctx.Style);
         _labelEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens().TextMuted, EffectiveMotionLevel);
     }
 
     private void PaintTimeSurface(DrawingSurfacePaintContext ctx)
-        => _timeEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), ctx.Style);
+    {
+        ApplyTimeStyle(ctx.Style);
+        _timeEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+    }
 
     private void PaintChevronSurface(DrawingSurfacePaintContext ctx)
-        => _chevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons);
+    {
+        float sz = MathF.Min(ctx.ContentBox.Width, ctx.ContentBox.Height);
+        if (sz <= 0.5f) sz = ToolCallTokens.ResolveIconSize(ctx.Style, "--arc-reasoning-chevron-size", "--arc-reasoning-icon-size", ReasoningBlockTokens.ChevronSize);
+        _chevronEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons, sz);
+    }
 
     private void PaintPreviewSurface(DrawingSurfacePaintContext ctx)
-        => _previewEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel, ctx.Style);
+    {
+        ApplyPreviewStyle(ctx.Style);
+        _previewEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+    }
 
     private void PaintStepsSurface(DrawingSurfacePaintContext ctx)
     {
-        _stepsEngine.ApplyStyle(ctx.Style);
+        ApplyStepsStyle(ctx.Style);
         _stepsEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _variant, EffectiveMotionLevel);
     }
 

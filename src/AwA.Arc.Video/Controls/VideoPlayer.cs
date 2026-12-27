@@ -67,6 +67,8 @@ public sealed partial class VideoPlayer : Component
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     public IVideoPlayer ActivePlayer => Player ?? (_ownedPlayer ??= ArcVideo.CreatePlayer());
+    /// <summary>True when playback is running on a simulated backend rather than a real native video decoder.</summary>
+    public bool IsSimulated => !ActivePlayer.Backend.IsReal;
     public VideoPlaybackState State => ActivePlayer.State;
 
     public VideoTextTrack? ActiveCaptionTrack

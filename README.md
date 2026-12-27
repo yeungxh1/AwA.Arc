@@ -64,6 +64,11 @@ public sealed class WelcomeView : Component
 
 Additional packages register their Tailwind stylesheets in `Initialize()` via their companion registrar (`ArcProControls.Register()`, `ArcAdvancedChartsControls.Register()`, `ArcSpecialControls.Register()`, `ArcSpecialAiControls.Register()`, `ArcBlocksControls.Register()`, `ArcMobileControls.Register()`, `ArcDockControls.Register()`, `ArcRibbonControls.Register()`, `ArcWorkflowControls.Register()`, `ArcRichTextEditorControls.Register()`, `ArcDataGridControls.Register()`, `ArcHighlighting.Enable()`, etc.).
 
+> **Common Quickstart Notes**
+> - **Dark theme CSS selector**: Arc applies `[data-arc-theme="dark"]` on the attached root element (not `.arc-dark` or `[data-theme="dark"]`).
+> - **Numeric steppers**: Use `NumberField` (in `AwA.Arc.Primitives`) for desktop forms; `NumberStepper` is the touch-first control in `AwA.Arc.Mobile`.
+> - **Audio / Video native backends**: `AwA.Arc.Audio` and `AwA.Arc.Video` currently ship native AVFoundation backends on macOS and fall back to simulated backends on Windows/Linux (inspect `AudioPlayer.IsSimulated` / `VideoPlayer.IsSimulated`, or plug in a custom `ArcAudio.Backend` / `ArcVideo.Backend` such as `AwAUI.Media`).
+
 ## Theme Switching
 
 Attach `ArcTheme` to a `UIRoot` (or scoped `Element`) and update appearance, accent, density, corner style, pixel theme, or motion level live at runtime:
@@ -96,7 +101,7 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 
 ## Runtime Localization
 
-Arc integrates with `AwAUI.Localization`: each Arc package embeds its own `en` and `zh-Hans` catalog. Register the packages your app uses on the manager, wrap the root in `LocalizationProvider`, and switch culture through the manager:
+Arc integrates with `AwAUI.Localization`: UI component packages with built-in user-facing text (30 packages, including `Primitives`, `Mobile`, `Audio`, `Video`, `Tables`, `DataGrid`, `Extras`, `Charts`, `Dock`, `Pdf`, `Pro`, `Special.*`, etc.) embed `en`, `zh-Hans`, and `ru` catalogs (`AwA.Arc.Localization.{culture}.json`). Pure-engine, font, theme-token, and metapackage assemblies carry no catalog payload. Register the packages your app uses on the manager, wrap the root in `LocalizationProvider`, and switch culture through the manager:
 
 ```csharp
 using AwA.Arc;
@@ -119,7 +124,7 @@ root.Mount(new LocalizationProvider
 i18n.SetArcCulture("en"); // reactive: components that read labels rebuild
 ```
 
-- Package catalogs are embedded per assembly (`AwA.Arc.Localization.{culture}.json` in each package) and are not all loaded into `AwA.Arc.Core`; register only the packages you use (`typeof(Component).Assembly`), so unused packages add no catalog payload or source-registration cost. Registration must happen before components enter `Build()`.
+- Package catalogs are embedded per assembly (`AwA.Arc.Localization.{culture}.json` in each localized UI package: `en`, `zh-Hans`, and `ru`) and are not all loaded into `AwA.Arc.Core`; register only the packages you use (`typeof(Component).Assembly`), so unused packages add no catalog payload or source-registration cost. Registration must happen before components enter `Build()`.
 - Catalog keys follow `arc.<Component>.<Property>`. English defaults stay in component code as the final fallback.
 - `Labels` remains an optional override (`null` by default) and never exposes the shared runtime cache. Components resolve defaults internally from the active manager through a cached `EffectiveLabels`; assign a custom `XxxLabels` to override or `null` to restore automatic localization. Use `XxxLabels.FromLocalization(manager)` when an independent copy is needed: mutable label tables return a fresh instance, while immutable `{ get; init; }` tables may return a cached shared instance.
 - Catalog sources registered after package catalogs take precedence and can override translations.
@@ -134,7 +139,7 @@ All 61 library packages under `src/` share one version and target `net10.0;net11
 
 | Package | Contents |
 |---|---|
-| `AwAUI.Arc.Core` | OKLCH / OKLab color math & 10-step palette generator, 8 accent presets, `ArcDesignTokens`, reactive `ArcThemeManager` / `ArcTheme`, physics spring engine (`Springs`, `MotionValue`), gesture physics (`RubberBand`, `MomentumProjector`), text/number primitives (`ArcFormatting`, `WordDiff`, `WordPacer`), `ArcMarkdownRenderer` bridge, and 222 built-in Lucide SVG icons (`ArcIcons`). |
+| `AwAUI.Arc.Core` | OKLCH / OKLab color math & 10-step palette generator, 8 accent presets, `ArcDesignTokens`, reactive `ArcThemeManager` / `ArcTheme`, physics spring engine (`Springs`, `MotionValue`), gesture physics (`RubberBand`, `MomentumProjector`), text/number primitives (`ArcFormatting`, `WordDiff`, `WordPacer`), `ArcMarkdownRenderer` bridge, and 223 built-in Lucide SVG icons (`ArcIcons`). |
 | `AwAUI.Arc.Fonts` | Embedded SIL OFL 1.1 open-source typography (`Geist`, `Geist Mono`) with AwAUI font collection registration helpers (`ArcFontCollections`). |
 | `AwAUI.Arc.Fonts.Pixel` | Optional embedded pixel fonts (`Silkscreen`, `VT323`, SIL OFL 1.1) for the Arc Pixel theme (`ArcPixelFonts`, `UseArcPixelFonts()`). |
 | `AwAUI.Arc.Themes.Corners` | Global corner style overrides (`ArcCornerStyle.Default`, `Half`, `Square`, `Scale(factor)`) and fluent `ArcThemeBuilder` extensions (`HalfCorners()`, `SquareCorners()`, `Corners(...)`). |

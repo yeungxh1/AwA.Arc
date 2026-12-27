@@ -15,6 +15,7 @@ public enum PivotAggregate
     Min,
     Max,
     DistinctCount,
+    Custom,
 }
 
 /// <summary>Zone where a <see cref="PivotField"/> is placed.</summary>
@@ -50,7 +51,8 @@ public sealed record PivotField(
     PivotSortDirection SortDirection = PivotSortDirection.None,
     IReadOnlySet<string>? IncludedMembers = null,
     double? MinValue = null,
-    double? MaxValue = null)
+    double? MaxValue = null,
+    Func<IReadOnlyList<object>, double?>? CustomAggregate = null)
 {
     /// <summary>Creates a dimension field bound to a strongly-typed row getter (zero reflection).</summary>
     public static PivotField Dimension<TRow>(
@@ -72,6 +74,43 @@ public sealed record PivotField(
         double? minValue = null,
         double? maxValue = null)
         => new(key, label, PivotZone.Values, aggregate, numberFormat, r => r is TRow t ? getter(t) : null, r => r is TRow t ? getter(t) : null, PivotSortDirection.None, null, minValue, maxValue);
+
+    /// <summary>
+    /// Creates a measure field whose value is computed from the matched cell's raw row collection
+    /// (for ratios like gross margin, budget execution rate, or weighted averages across body, subtotal,
+    /// grand total, and Top N calculations; zero reflection).
+    /// </summary>
+    public static PivotField CustomMeasure<TRow>(
+        string key,
+        string label,
+        Func<IReadOnlyList<TRow>, double?> aggregator,
+        string? numberFormat = "N2",
+        double? minValue = null,
+        double? maxValue = null)
+    {
+        ArgumentNullException.ThrowIfNull(aggregator);
+        return new(
+            key,
+            label,
+            PivotZone.Values,
+            PivotAggregate.Custom,
+            numberFormat,
+            null,
+            null,
+            PivotSortDirection.None,
+            null,
+            minValue,
+            maxValue,
+            rows =>
+            {
+                var typed = new List<TRow>(rows.Count);
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    if (rows[i] is TRow item) typed.Add(item);
+                }
+                return aggregator(typed);
+            });
+    }
 
     /// <summary>Reads a dimension label from a typed object or dictionary row.</summary>
     public string ReadDimensionValue(object row)

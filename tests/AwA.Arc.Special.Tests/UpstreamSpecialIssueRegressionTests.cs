@@ -96,6 +96,8 @@ public sealed partial class UpstreamSpecialIssueRegressionTests
         host.Pipeline.AddStyleSheet("""
             [data-slot="arc-tool-call"] {
                 font-size: 12px;
+                --arc-tool-call-title-size: 12px;
+                --arc-tool-call-title-line-height: 16px;
                 --arc-tool-call-icon-size: 12px;
                 --arc-tool-call-chevron-size: 12px;
             }
@@ -191,11 +193,13 @@ public sealed partial class UpstreamSpecialIssueRegressionTests
         // 3 search tools sharing ArcIcons.Search + 1 FileText tool -> only 2 discs (not 4!)
         Assert.Equal(2, stackGroup!.MarkStackEngine.Keys.Count);
 
-        // Single mode renders single 16x16 mark; None mode omits stack surface completely
+        // Single mode renders single 16x16 mark; None mode keeps the stack surface mounted but hidden
         var stacks = host.FindAllBySlot("arc-tool-call-group-stack");
-        Assert.Equal(3, stacks.Count); // stackGroup, singleGroup, retryableGroup (noneGroup omits it!)
+        Assert.Equal(4, stacks.Count); // stackGroup, singleGroup, noneGroup (hidden), retryableGroup
         Assert.Equal("single", stacks[1].GetAttribute("data-mark-mode"));
         Assert.Equal(16f, stacks[1].BoundingRect.Width, 0.5f);
+        Assert.Equal("none", stacks[2].GetAttribute("data-mark-mode"));
+        Assert.Contains("hidden", stacks[2].GetAttribute("class") ?? "", StringComparison.Ordinal);
         Assert.NotNull(singleGroup);
         Assert.NotNull(noneGroup);
         Assert.NotNull(retryableGroup);

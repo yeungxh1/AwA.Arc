@@ -1,0 +1,19 @@
+{
+  "arc.QuickAccessToolBar.AddToQat": "Добавить на панель быстрого доступа",
+  "arc.QuickAccessToolBar.AriaLabel": "Панель быстрого доступа",
+  "arc.QuickAccessToolBar.Customize": "Настройка панели быстрого доступа",
+  "arc.QuickAccessToolBar.RemoveFromQat": "Убрать с панели быстрого доступа",
+  "arc.Ribbon.AriaLabel": "Лента",
+  "arc.Ribbon.Collapse": "Свернуть ленту",
+  "arc.Ribbon.Expand": "Развернуть ленту",
+  "arc.Ribbon.File": "Файл",
+  "arc.Ribbon.KeyTipsHint": "Нажмите Alt, чтобы показать подсказки клавиш",
+  "arc.Ribbon.MoreTabs": "Ещё вкладки",
+  "arc.Ribbon.TabsAriaLabel": "Вкладки ленты",
+  "arc.RibbonGroup.CommandsAriaLabel": "Команды группы",
+  "arc.RibbonGroup.MoreOptions": "Дополнительные параметры",
+  "arc.RibbonGroup.OptionsAriaLabel": "Параметры «{0}»",
+  "arc.RibbonGroup.SettingsTooltip": "Настройки «{0}»",
+  "arc.RibbonSplitButton.MoreOptions": "Дополнительные параметры",
+  "arc.RibbonSplitButton.OptionsAriaLabel": "Параметры «{0}»"
+}

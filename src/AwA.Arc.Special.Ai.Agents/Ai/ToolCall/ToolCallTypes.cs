@@ -28,6 +28,19 @@ public enum ToolCallStatus
     Denied,
 }
 
+/// <summary>Controls how tool marks appear in a <see cref="ToolCallGroup"/> header.</summary>
+public enum ToolCallGroupHeaderMarkMode
+{
+    /// <summary>Default overlapping stack of up to 4 distinct tool marks.</summary>
+    Stack,
+
+    /// <summary>Single clean icon (<see cref="ToolCallGroup.HeaderMark"/> or <see cref="ArcIcons.Wrench"/>) without stacked discs.</summary>
+    Single,
+
+    /// <summary>Hides the header mark completely.</summary>
+    None,
+}
+
 /// <summary>How a <see cref="ToolCallTextEngine"/> trades one text for the next.</summary>
 public enum ToolCallTextSwap
 {

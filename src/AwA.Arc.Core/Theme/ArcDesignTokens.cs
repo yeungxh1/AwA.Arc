@@ -47,6 +47,14 @@ public sealed record ArcDesignTokens
     public Color ControlThumbOn { get; init; }
     public Color ControlFill { get; init; }
 
+    // Scrollbar
+    public Color ScrollbarTrack { get; init; }
+    public Color ScrollbarThumb { get; init; }
+    public Color ScrollbarThumbHover { get; init; }
+    public Color ScrollbarThumbActive { get; init; }
+    public double ScrollbarSize { get; init; }
+    public double ScrollbarRadius { get; init; }
+
     // Status & chart series
     public Color Success { get; init; }
     public Color Warning { get; init; }
@@ -145,6 +153,12 @@ public sealed record ArcDesignTokens
             ControlThumb = n.ControlThumb,
             ControlThumbOn = accent.ControlThumbOn,
             ControlFill = accent.ControlFill,
+            ScrollbarTrack = Color.Transparent,
+            ScrollbarThumb = Oklch.WithAlpha(n.Foreground, isDark ? 0.24 : 0.20),
+            ScrollbarThumbHover = Oklch.WithAlpha(n.Foreground, isDark ? 0.42 : 0.36),
+            ScrollbarThumbActive = Oklch.WithAlpha(accent.Accent, isDark ? 0.78 : 0.72),
+            ScrollbarSize = compact ? 8 : 10,
+            ScrollbarRadius = radiusPill,
             Success = n.Success,
             Warning = n.Warning,
             Danger = n.Danger,
@@ -259,6 +273,10 @@ public sealed record ArcDesignTokens
             ControlThumb = controlThumb,
             ControlThumbOn = controlThumbOn,
             ControlFill = controlOn,
+            ScrollbarTrack = surfaceMuted,
+            ScrollbarThumb = borderSubtle,
+            ScrollbarThumbHover = foreground,
+            ScrollbarThumbActive = accentStrong,
             Success = success,
             Warning = warning,
             Danger = danger,
@@ -336,6 +354,12 @@ public sealed record ArcDesignTokens
             new("--arc-control-thumb", Hex(ControlThumb)),
             new("--arc-control-thumb-on", Hex(ControlThumbOn)),
             new("--arc-control-fill", Hex(ControlFill)),
+            new("--arc-scrollbar-track", Hex(ScrollbarTrack)),
+            new("--arc-scrollbar-thumb", Hex(ScrollbarThumb)),
+            new("--arc-scrollbar-thumb-hover", Hex(ScrollbarThumbHover)),
+            new("--arc-scrollbar-thumb-active", Hex(ScrollbarThumbActive)),
+            new("--arc-scrollbar-size", Px(ScrollbarSize)),
+            new("--arc-scrollbar-radius", Px(ScrollbarRadius)),
             new("--arc-success", Hex(Success)),
             new("--arc-warning", Hex(Warning)),
             new("--arc-danger", Hex(Danger)),

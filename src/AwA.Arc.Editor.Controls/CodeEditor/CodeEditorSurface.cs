@@ -849,7 +849,7 @@ internal sealed class CodeEditorSurface : IDisposable
             ScrollBeyondLastLine = true,
             ScrollBeyondLastColumn = 4,
             SmoothScrolling = _editor.SmoothScrolling,
-            Scrollbar = new ViewLayoutOptions.ScrollbarOptions(ScrollbarVisibility.Auto, ScrollBarSizePx, false),
+            Scrollbar = new ViewLayoutOptions.ScrollbarOptions(AwA.Arc.Editor.ScrollbarVisibility.Auto, ScrollBarSizePx, false),
             WrappingInfo = new ViewLayoutOptions.WrappingInfoOptions(_editor.WordWrap),
             FontInfo = new ViewLayoutOptions.FontInfoOptions(_metrics.CharWidth),
             Minimap = new ViewLayoutOptions.MinimapOptions(_editor.ShowMinimap, "right"),

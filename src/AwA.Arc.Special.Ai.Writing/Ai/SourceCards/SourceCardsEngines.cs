@@ -1598,16 +1598,11 @@ internal sealed class SourceCardsPreviewEngine
         return dirty;
     }
 
-    internal const float ShadowPadLeft = 40f;
-    internal const float ShadowPadRight = 40f;
-    internal const float ShadowPadTop = 36f;
-    internal const float ShadowPadBottom = 52f;
-
     public Size Measure(TextEngine engine)
     {
-        if (Source is null) return new Size(Width + ShadowPadLeft + ShadowPadRight, 0f);
+        if (Source is null) return new Size(Width, 0f);
         EnsureLayouts(engine);
-        return new Size(Width + ShadowPadLeft + ShadowPadRight, MeasuredHeight + ShadowPadTop + ShadowPadBottom);
+        return new Size(Width, MeasuredHeight);
     }
 
     public void Paint(
@@ -1635,7 +1630,6 @@ internal sealed class SourceCardsPreviewEngine
         if (pushed) dc.PushLayer(new LayerOptions(p));
 
         dc.Save();
-        dc.Translate(ShadowPadLeft, ShadowPadTop);
         float cx = Width * 0.5f;
         float cy = MeasuredHeight * 0.5f;
         if (MathF.Abs(enterY) > 0.01f) dc.Translate(0f, enterY);

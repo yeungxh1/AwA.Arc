@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using AwAUI.Controls.Primitives;
+using AwAUI.Layout;
 using AwAUI.UI;
 
 namespace AwA.Arc;
@@ -14,11 +16,14 @@ public enum ScrollOrientation
 
 /// <summary>
 /// Styled overflow scroll container backed by a stable <see cref="ScrollController"/>
-/// with optional zero-rebuild progressive scroll edge fade masks.
+/// with themeable Arc overlay <see cref="Scrollbar"/> tracks (<c>--arc-scrollbar-*</c> tokens)
+/// and optional zero-rebuild progressive scroll edge fade masks.
 /// </summary>
 public sealed partial class ScrollArea : Component
 {
-    private ScrollController _controller => field ??= new();
+    private ScrollController _controller => field ??= new() { ScrollbarWidth = ScrollbarWidth.None };
+    private Ref<Element> _viewportRef => field ??= new();
+    private ArcScrollAreaScope _scope => field ??= new();
     private Ref<Element> _topFadeRef => field ??= new();
     private Ref<Element> _bottomFadeRef => field ??= new();
     private Ref<Element> _leftFadeRef => field ??= new();
@@ -34,6 +39,18 @@ public sealed partial class ScrollArea : Component
     public string? MaxHeight { get; set; }
     public ScrollOrientation Orientation { get; set; } = ScrollOrientation.Vertical;
     public ScrollController? ScrollController { get; set; }
+
+    /// <summary>Visibility mode for the themed Arc overlay scrollbars (default <see cref="ScrollbarVisibility.Auto"/>).</summary>
+    public ScrollbarVisibility Scrollbars { get; set; } = ScrollbarVisibility.Auto;
+
+    /// <summary>Thumb/track sizing preset (<see cref="ScrollbarSize.Default"/> or <see cref="ScrollbarSize.Touch"/>).</summary>
+    public ScrollbarSize ScrollbarSize { get; set; } = ScrollbarSize.Default;
+
+    /// <summary>Hide delay in milliseconds for <see cref="ScrollbarVisibility.Hover"/> and <see cref="ScrollbarVisibility.Scroll"/> modes (default 600).</summary>
+    public int ScrollHideDelay { get; set; } = 600;
+
+    /// <summary>Optional explicit text direction for RTL scrollbar placement and horizontal dragging.</summary>
+    public Direction? Dir { get; set; }
 
     /// <summary>Shows subtle progressive gradient masks on scrollable edges when overflow exists (default true, zero rebuilds on scroll).</summary>
     public bool ShowFadeMask { get; set; } = true;
@@ -55,8 +72,82 @@ public sealed partial class ScrollArea : Component
         var controller = ScrollController ?? _controller;
         int fadePx = Math.Clamp(FadeSizePx, 8, 64);
         bool showFade = ShowFadeMask;
-        bool hasVertical = Orientation is ScrollOrientation.Vertical or ScrollOrientation.Both;
-        bool hasHorizontal = Orientation is ScrollOrientation.Horizontal or ScrollOrientation.Both;
+
+        var viewportChildren = new NodeList();
+        var explicitBars = new NodeList();
+        var explicitCorners = new NodeList();
+        var effectiveOrientation = Orientation;
+        bool hasVerticalBar = false;
+        bool hasHorizontalBar = false;
+
+        if (Children is not null)
+        {
+            foreach (var child in Children)
+            {
+                if (child is Scrollbar bar)
+                {
+                    explicitBars.Add(bar);
+                    if (bar.Orientation == ScrollOrientation.Horizontal)
+                    {
+                        hasHorizontalBar = true;
+                        if (effectiveOrientation == ScrollOrientation.Vertical)
+                            effectiveOrientation = ScrollOrientation.Both;
+                    }
+                    else if (bar.Orientation == ScrollOrientation.Vertical)
+                    {
+                        hasVerticalBar = true;
+                        if (effectiveOrientation == ScrollOrientation.Horizontal)
+                            effectiveOrientation = ScrollOrientation.Both;
+                    }
+                    else
+                    {
+                        hasVerticalBar = true;
+                        hasHorizontalBar = true;
+                        effectiveOrientation = ScrollOrientation.Both;
+                    }
+                }
+                else if (child is ScrollAreaCorner corner)
+                {
+                    explicitCorners.Add(corner);
+                }
+                else
+                {
+                    viewportChildren.Add(child);
+                }
+            }
+        }
+
+        bool renderCustomBars = Scrollbars != ScrollbarVisibility.Hidden;
+        if (renderCustomBars && (explicitBars.Count == 0 || effectiveOrientation == ScrollOrientation.Both))
+        {
+            if (effectiveOrientation != ScrollOrientation.Horizontal && !hasVerticalBar)
+            {
+                explicitBars.Add(new Scrollbar { Key = "__arc-scrollbar-v", Orientation = ScrollOrientation.Vertical });
+                hasVerticalBar = true;
+            }
+            if (effectiveOrientation != ScrollOrientation.Vertical && !hasHorizontalBar)
+            {
+                explicitBars.Add(new Scrollbar { Key = "__arc-scrollbar-h", Orientation = ScrollOrientation.Horizontal });
+                hasHorizontalBar = true;
+            }
+        }
+        if (renderCustomBars && hasVerticalBar && hasHorizontalBar && explicitCorners.Count == 0)
+        {
+            explicitCorners.Add(new ScrollAreaCorner { Key = "__arc-scroll-area-corner" });
+        }
+
+        bool hasVertical = effectiveOrientation is ScrollOrientation.Vertical or ScrollOrientation.Both;
+        bool hasHorizontal = effectiveOrientation is ScrollOrientation.Horizontal or ScrollOrientation.Both;
+
+        _scope.Controller = controller;
+        _scope.Viewport = _viewportRef;
+        _scope.Visibility = Scrollbars;
+        _scope.Size = ScrollbarSize;
+        _scope.Dir = Dir;
+        _scope.ScrollHideDelay = ScrollHideDelay;
+        _scope.HasBothTracks = hasVerticalBar && hasHorizontalBar;
+        _scope.VerticalEnabled = hasVertical;
+        _scope.HorizontalEnabled = hasHorizontal;
 
         UseEffect(() =>
         {
@@ -99,9 +190,9 @@ public sealed partial class ScrollArea : Component
             {
                 controller.Scrolled -= onScrolled;
             };
-        }, controller, showFade, Orientation, fadePx);
+        }, controller, showFade, effectiveOrientation, fadePx);
 
-        string overflowClass = Orientation switch
+        string overflowClass = effectiveOrientation switch
         {
             ScrollOrientation.Horizontal => "overflow-x-auto overflow-y-hidden",
             ScrollOrientation.Both => "overflow-auto",
@@ -110,13 +201,15 @@ public sealed partial class ScrollArea : Component
 
         var viewport = new Div
         {
+            Ref = _viewportRef,
             ScrollController = controller,
             TabIndex = 0,
             Class = ArcParts.Cn(
                 "box-border size-full min-h-0 min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
+                renderCustomBars ? "scrollbar-none" : null,
                 overflowClass,
                 ViewportClass),
-            Children = Children ?? new NodeList(),
+            Children = viewportChildren,
         };
         viewport.Attributes["data-slot"] = "arc-scroll-area-viewport";
 
@@ -125,7 +218,7 @@ public sealed partial class ScrollArea : Component
             viewport.Style = "max-height: " + MaxHeight;
         }
 
-        var rootChildren = new NodeList(5) { viewport };
+        var rootChildren = new NodeList(8) { viewport };
         if (showFade)
         {
             if (hasVertical)
@@ -183,12 +276,25 @@ public sealed partial class ScrollArea : Component
             }
         }
 
+        if (renderCustomBars)
+        {
+            foreach (var bar in explicitBars) rootChildren.Add(bar);
+            foreach (var corner in explicitCorners) rootChildren.Add(corner);
+        }
+
         var root = ArcParts.Style(
             new Div { Children = rootChildren },
             "arc-scroll-area",
             "relative overflow-hidden",
             Class,
             Rest);
+        root.Attributes["data-scrollbars"] = Scrollbars.ToString().ToLowerInvariant();
+        if (Dir is { } d)
+        {
+            root.Attributes["dir"] = d == Direction.Rtl ? "rtl" : "ltr";
+        }
+        root.OnPointerEnter = EventComposition.Chain(root.OnPointerEnter, _ => _scope.SetHovered(true));
+        root.OnPointerLeave = EventComposition.Chain(root.OnPointerLeave, _ => _scope.SetHovered(false));
 
         if (!string.IsNullOrWhiteSpace(MaxHeight))
         {
@@ -198,7 +304,7 @@ public sealed partial class ScrollArea : Component
                 : existing + "; max-height: " + MaxHeight;
         }
 
-        return root;
+        return Provide(_scope, root);
     }
 
     private static void ApplyFadeOpacity(Element? el, ref float cached, float next)

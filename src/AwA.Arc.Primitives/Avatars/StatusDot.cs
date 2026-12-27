@@ -4,6 +4,7 @@ using System.Numerics;
 using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Localization;
 using AwAUI.UI;
 using UIText = AwAUI.UI.Text;
 
@@ -164,7 +165,7 @@ public sealed partial class StatusDot : Component
         var motion = MotionLevelOverride ?? ArcThemeManager.MotionLevel;
         _motionLevel = motion;
 
-        var resolved = ResolvePreset(Status, Label, Tone, Shape, Pulse);
+        var resolved = ResolvePreset(Status, Label, Tone, Shape, Pulse, ArcLocalization.ResolveManager(this));
         float dotPx = Size switch
         {
             StatusDotSize.Sm => 8f,
@@ -295,41 +296,47 @@ public sealed partial class StatusDot : Component
         string? labelOverride,
         StatusDotTone? toneOverride,
         StatusDotShape? shapeOverride,
-        bool? pulseOverride)
+        bool? pulseOverride,
+        LocalizationManager? localization = null)
     {
         ReadOnlySpan<char> raw = string.IsNullOrWhiteSpace(status) ? "online".AsSpan() : status.AsSpan().Trim();
 
         string defaultLabel;
+        string? locKey = null;
         StatusDotTone defaultTone;
         StatusDotShape defaultShape;
         bool defaultPulse;
 
         if (raw.Equals("online", StringComparison.OrdinalIgnoreCase))
         {
-            (defaultLabel, defaultTone, defaultShape, defaultPulse) = ("Online", StatusDotTone.Success, StatusDotShape.Dot, true);
+            (locKey, defaultLabel, defaultTone, defaultShape, defaultPulse) = ("arc.StatusDot.Online", "Online", StatusDotTone.Success, StatusDotShape.Dot, true);
         }
         else if (raw.Equals("busy", StringComparison.OrdinalIgnoreCase))
         {
-            (defaultLabel, defaultTone, defaultShape, defaultPulse) = ("Busy", StatusDotTone.Danger, StatusDotShape.Bar, false);
+            (locKey, defaultLabel, defaultTone, defaultShape, defaultPulse) = ("arc.StatusDot.Busy", "Busy", StatusDotTone.Danger, StatusDotShape.Bar, false);
         }
         else if (raw.Equals("away", StringComparison.OrdinalIgnoreCase))
         {
-            (defaultLabel, defaultTone, defaultShape, defaultPulse) = ("Away", StatusDotTone.Warning, StatusDotShape.Moon, false);
+            (locKey, defaultLabel, defaultTone, defaultShape, defaultPulse) = ("arc.StatusDot.Away", "Away", StatusDotTone.Warning, StatusDotShape.Moon, false);
         }
         else if (raw.Equals("degraded", StringComparison.OrdinalIgnoreCase))
         {
-            (defaultLabel, defaultTone, defaultShape, defaultPulse) = ("Degraded", StatusDotTone.Warning, StatusDotShape.Diamond, false);
+            (locKey, defaultLabel, defaultTone, defaultShape, defaultPulse) = ("arc.StatusDot.Degraded", "Degraded", StatusDotTone.Warning, StatusDotShape.Diamond, false);
         }
         else if (raw.Equals("offline", StringComparison.OrdinalIgnoreCase))
         {
-            (defaultLabel, defaultTone, defaultShape, defaultPulse) = ("Offline", StatusDotTone.Neutral, StatusDotShape.Ring, false);
+            (locKey, defaultLabel, defaultTone, defaultShape, defaultPulse) = ("arc.StatusDot.Offline", "Offline", StatusDotTone.Neutral, StatusDotShape.Ring, false);
         }
         else
         {
             (defaultLabel, defaultTone, defaultShape, defaultPulse) = (CapitalizeFirst(raw), StatusDotTone.Neutral, StatusDotShape.Dot, false);
         }
 
-        string label = !string.IsNullOrEmpty(labelOverride) ? labelOverride : defaultLabel;
+        string label = !string.IsNullOrEmpty(labelOverride)
+            ? labelOverride
+            : (locKey is not null && localization is not null
+                ? ArcLocalization.Text(localization, locKey, defaultLabel)
+                : defaultLabel);
         return new ResolvedStatus(
             label,
             toneOverride ?? defaultTone,

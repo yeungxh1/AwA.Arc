@@ -541,6 +541,79 @@ public sealed partial class ToolCallFidelityTests
         }
     }
 
+    [Fact]
+    public void Issue69_CssCustomSizing_HeaderMarkModesAndDedup_AndShowRetry()
+    {
+        // 1. ToolCall honors external CSS custom properties for font size and icon size
+        using (var pair = MountDisposable(ArcMotionLevel.Off, ArcAppearance.Light, setup: tc =>
+        {
+            tc.Item = new ToolCallItem("css-1", "Search", "Read config.json", ToolCallStatus.Success, [], DurationMs: 120);
+            tc.Rest = new AttributeDictionary
+            {
+                ["style"] = "--arc-tool-call-title-size: 12px; --arc-tool-call-title-line-height: 16px; --arc-tool-call-icon-size: 12px;",
+            };
+        }))
+        {
+            var (host, call) = pair;
+            var titleEl = host.FindBySlot("arc-tool-call-title")!;
+            Assert.Equal(12f, call.TitleTextEngine.FontSize, 0.1f);
+            Assert.Equal(16f, titleEl.GetBoundingClientRect().Height, 1.0f);
+            Assert.Empty(host.Diagnostics);
+        }
+
+        // 2. ToolCallGroup deduplicates identical ToolMarks across different ToolNames, supports Single/None HeaderMarkMode, and hides Retry when OnRetry is null
+        var duplicateIconItems = new ToolCallItem[]
+        {
+            new("d-1", "studio_search_catalog", "Searched catalog", ToolCallStatus.Success, [], DurationMs: 100) { ToolMark = ArcIcons.Search },
+            new("d-2", "studio_search_components", "Searched components", ToolCallStatus.Success, [], DurationMs: 120) { ToolMark = ArcIcons.Search },
+            new("d-3", "studio_search_samples", "Searched samples", ToolCallStatus.Error, [], Message: "Timeout") { ToolMark = ArcIcons.Search },
+            new("d-4", "studio_read_file", "Read file", ToolCallStatus.Success, [], DurationMs: 80) { ToolMark = ArcIcons.FileText },
+        };
+
+        using (var host = new SpecialTestHost(width: 640f, height: 520f))
+        {
+            ToolCallGroup? group = null;
+            host.Mount(new Div
+            {
+                Class = "p-4 w-[580px]",
+                Children =
+                [
+                    new ToolCallGroup
+                    {
+                        Items = duplicateIconItems,
+                        IsExpanded = true,
+                        MotionLevelOverride = ArcMotionLevel.Off,
+                        OnReady = g => group = g,
+                    },
+                ],
+            });
+
+            Assert.NotNull(group);
+            // 3 search tools share ArcIcons.Search -> deduplicated to 1 disc + 1 FileText disc = 2 discs total!
+            Assert.Equal(2, group!.MarkStackEngine.Count);
+            // No OnRetry and no Simulation -> dead Retry button is omitted on historical failed row
+            Assert.Null(host.FindBySlot("arc-tool-call-retry"));
+
+            // Switch to Single header mark mode & None mode
+            group.HeaderMarkMode = ToolCallGroupHeaderMarkMode.Single;
+            group.HeaderMark = ArcIcons.Wrench;
+            host.Frame();
+            var stackEl = host.FindBySlot("arc-tool-call-group-stack")!;
+            Assert.Equal(16f, stackEl.GetBoundingClientRect().Width, 1.0f);
+
+            group.HeaderMarkMode = ToolCallGroupHeaderMarkMode.None;
+            host.Frame();
+            Assert.Contains("hidden", host.FindBySlot("arc-tool-call-group-stack")!.GetAttribute("class") ?? "", StringComparison.Ordinal);
+
+            // Setting OnRetry shows the Retry button on the failed row
+            group.OnRetry = _ => { };
+            group.ShowRetry = true;
+            host.Frame();
+            Assert.NotNull(host.FindBySlot("arc-tool-call-retry"));
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
     private sealed class DisposablePair(SpecialTestHost host, ToolCall call) : IDisposable
     {
         public void Deconstruct(out SpecialTestHost hostOut, out ToolCall callOut)

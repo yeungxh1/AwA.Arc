@@ -632,8 +632,8 @@ internal sealed class StarterPromptsCardEngine
             float gx = markRect.X + (markSize - gs) * 0.5f;
             float gy = markRect.Y + (markSize - gs) * 0.5f;
             Color glyphCol = hasApp
-                ? ArcSpecialAiParts.WithAlpha(tokens.Accent, alpha)
-                : ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, alpha);
+                ? ArcSpecialAiParts.ScaleAlpha(tokens.Accent, alpha)
+                : ArcSpecialAiParts.ScaleAlpha(tokens.TextSecondary, alpha);
             icons.Draw(dc, markDoc, new Rect(gx, gy, gs, gs), glyphCol);
         }
         else if (hasApp && !string.IsNullOrEmpty(app!.Name) && textEngine is not null)
@@ -649,7 +649,7 @@ internal sealed class StarterPromptsCardEngine
                 new Point(
                     markRect.X + (markSize - _letterLayout.Width) * 0.5f,
                     markRect.Y + (markSize - _letterLayout.Height) * 0.5f),
-                new Paint(ArcSpecialAiParts.WithAlpha(tokens.Accent, alpha)));
+                new Paint(ArcSpecialAiParts.ScaleAlpha(tokens.Accent, alpha)));
         }
 
         // Top-right hover arrow (ArrowUpRight) glides in (-4px -> 0px) and fades in (0 -> 1)
@@ -665,7 +665,7 @@ internal sealed class StarterPromptsCardEngine
                 dc,
                 ArcIcons.ArrowUpRight,
                 new Rect(ax, ay, arrowSize, arrowSize),
-                ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, hoverT * alpha));
+                ArcSpecialAiParts.ScaleAlpha(tokens.TextSecondary, hoverT * alpha));
         }
 
         // App name beside mark
@@ -680,7 +680,7 @@ internal sealed class StarterPromptsCardEngine
                 _cachedAppRoom = appRoom;
             }
             _appLayout.Paint(dc, new Point(appX, markRect.Y + (markSize - _appLayout.Height) * 0.5f),
-                new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha)));
+                new Paint(ArcSpecialAiParts.ScaleAlpha(tokens.TextMuted, alpha)));
         }
 
         if (textEngine is null) return;
@@ -694,7 +694,7 @@ internal sealed class StarterPromptsCardEngine
             _cachedTitle = titleText;
             _cachedTitleW = innerW;
         }
-        _titleLayout.Paint(dc, new Point(innerX, titleY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha)));
+        _titleLayout.Paint(dc, new Point(innerX, titleY), new Paint(ArcSpecialAiParts.ScaleAlpha(tokens.Foreground, alpha)));
 
         // 3. Description (13/18 muted, single-line ellipsis)
         string desc = !string.IsNullOrEmpty(prompt.Description) ? prompt.Description! : prompt.Prompt;
@@ -707,7 +707,7 @@ internal sealed class StarterPromptsCardEngine
                 _cachedDesc = desc;
                 _cachedDescW = innerW;
             }
-            _descLayout.Paint(dc, new Point(innerX, descY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha)));
+            _descLayout.Paint(dc, new Point(innerX, descY), new Paint(ArcSpecialAiParts.ScaleAlpha(tokens.TextMuted, alpha)));
         }
     }
 
@@ -716,7 +716,7 @@ internal sealed class StarterPromptsCardEngine
         float breath = level == ArcMotionLevel.Full
             ? 0.75f + 0.25f * MathF.Cos((float)(_skeletonPhase * Math.PI * 2.0))
             : 0.85f;
-        Color bar = ArcSpecialAiParts.WithAlpha(tokens.SurfaceMuted, breath);
+        Color bar = ArcSpecialAiParts.ScaleAlpha(tokens.SurfaceMuted, breath);
 
         float markSize = StarterPromptsToken.MarkSize;
         dc.FillRoundRect(new RoundRect(new Rect(x, y, markSize, markSize), StarterPromptsToken.MarkCornerRadius), bar);

@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Description>Official Arc Pro interactive components (EmojiPicker, AvatarUpload, MegaMenuMorph, ShareAccess, PresenceStack, SplitBar) for AwAUI.</Description>
+    <Description>Official Arc Pro interactive components (EmojiPicker, AvatarUpload, MegaMenuMorph, ShareAccess, PresenceStack, SplitBar, FormDesigner, FormSchemaRenderer) for AwAUI.</Description>
     <RootNamespace>AwA.Arc.Pro</RootNamespace>
     <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
     <AwAUITailwindRegister>false</AwAUITailwindRegister>

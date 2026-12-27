@@ -85,6 +85,19 @@ public sealed partial class InfiniteScroll : Component
         };
         itemsContainer.Attributes["data-slot"] = "arc-mobile-infinite-scroll-content";
 
+        string loadingText = string.Equals(LoadingText, "Loading more…", StringComparison.Ordinal)
+            ? ArcLocalization.Text(this, "arc.Mobile.InfiniteScroll.Loading", "Loading more…")
+            : LoadingText;
+        string endText = string.Equals(EndText, "No more items", StringComparison.Ordinal)
+            ? ArcLocalization.Text(this, "arc.Mobile.InfiniteScroll.End", "No more items")
+            : EndText;
+        string loadMoreText = string.Equals(LoadMoreText, "Load more", StringComparison.Ordinal)
+            ? ArcLocalization.Text(this, "arc.Mobile.InfiniteScroll.LoadMore", "Load more")
+            : LoadMoreText;
+        string errorText = string.Equals(ErrorText, "Failed to load. Tap to retry.", StringComparison.Ordinal)
+            ? ArcLocalization.Text(this, "arc.Mobile.InfiniteScroll.Error", "Failed to load. Tap to retry.")
+            : ErrorText;
+
         Node footer;
         if (loading)
         {
@@ -94,7 +107,7 @@ public sealed partial class InfiniteScroll : Component
                 Children =
                 [
                     new ArcSpinner { Class = "size-4 shrink-0 text-accent pointer-events-none" },
-                    new UIText(LoadingText),
+                    new UIText(loadingText),
                 ],
             };
             loadingRow.Attributes["data-slot"] = "arc-mobile-infinite-scroll-footer";
@@ -111,7 +124,7 @@ public sealed partial class InfiniteScroll : Component
                 Children =
                 [
                     MobileParts.Glyph(ArcIcons.RefreshCw, "size-4 shrink-0 pointer-events-none"),
-                    new UIText(ErrorText),
+                    new UIText(errorText),
                 ],
                 OnClick = e =>
                 {
@@ -129,7 +142,7 @@ public sealed partial class InfiniteScroll : Component
             {
                 Disabled = Disabled,
                 Class = "arc-mobile-press flex w-full min-h-[44px] items-center justify-center gap-2 border-0 bg-transparent px-4 py-3 text-sm font-medium text-accent cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-45",
-                Children = [new UIText(LoadMoreText)],
+                Children = [new UIText(loadMoreText)],
                 OnClick = e =>
                 {
                     if (!Disabled) TryLoadMore();
@@ -145,7 +158,7 @@ public sealed partial class InfiniteScroll : Component
             var endRow = new Div
             {
                 Class = "flex min-h-[44px] items-center justify-center px-4 py-3 text-xs text-muted",
-                Children = [new UIText(EndText)],
+                Children = [new UIText(endText)],
             };
             endRow.Attributes["data-slot"] = "arc-mobile-infinite-scroll-footer";
             footer = endRow;

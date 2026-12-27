@@ -512,6 +512,27 @@ public sealed partial class WaffleChartFidelityTests
         }
     }
 
+    [Fact]
+    public void Issue71_FloatColorChannels_KeepExpectedAlphaInWithAlphaAndLerpSrgb()
+    {
+        var baseColor = Color.FromRgb(186, 37, 125);
+        var dimmed = WaffleChartMath.WithAlpha(baseColor, 0.45);
+        Assert.InRange(dimmed.A, 0.44f, 0.46f);
+        Assert.InRange(dimmed.R, baseColor.R - 0.01f, baseColor.R + 0.01f);
+
+        var halfAlpha = new Color(0.5f, 0.25f, 0.75f, 0.5f);
+        var scaled = WaffleChartMath.WithAlpha(halfAlpha, 0.5);
+        Assert.InRange(scaled.A, 0.24f, 0.26f);
+
+        var a = Color.FromRgb(200, 40, 100);
+        var b = Color.FromRgb(20, 140, 200);
+        var mid = WaffleChartMath.LerpSrgb(a, b, 0.5);
+        Assert.InRange(mid.A, 0.99f, 1.0f);
+        Assert.InRange(mid.R, 110f / 255f - 0.01f, 110f / 255f + 0.01f);
+        Assert.InRange(mid.G, 90f / 255f - 0.01f, 90f / 255f + 0.01f);
+        Assert.InRange(mid.B, 150f / 255f - 0.01f, 150f / 255f + 0.01f);
+    }
+
     private static WaffleCellSnapshot FindBySlot(WaffleChart chart, int slot)
     {
         for (int id = 0; id < chart.CellCount; id++)

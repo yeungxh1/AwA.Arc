@@ -204,4 +204,125 @@ public sealed class Issue24DockTests
         Assert.NotNull(host.FindBySlot("arc-dock-floating-card"));
         Assert.Empty(unsupportedHost.Handles);
     }
+
+    private sealed class TestMultiWindowManager : WindowManager
+    {
+        private readonly List<Window> _windows = new();
+
+        public override bool SupportsMultipleWindows => true;
+        public override Window? MainWindow => null;
+        public override Window? ActiveWindow => null;
+        public override IReadOnlyList<Window> Windows => _windows;
+        public List<(Window Window, Window? Owner)> Shown { get; } = new();
+
+        public override Window? Find(string key)
+            => _windows.FirstOrDefault(w => !w.IsClosed && string.Equals(w.Key, key, StringComparison.Ordinal));
+
+        public override Window OpenOrActivate(string key, Func<Window> factory, Window? owner = null)
+        {
+            if (Find(key) is { } existing) return existing;
+            var w = factory();
+            w.Key = key;
+            Show(w, owner);
+            return w;
+        }
+
+        public override void Show(Window window, Window? owner = null)
+        {
+            Shown.Add((window, owner));
+            if (!_windows.Contains(window)) _windows.Add(window);
+            RaiseWindowOpened(window);
+        }
+
+        public override Task ShowDialogAsync(Window window, Window? owner = null, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+
+        public override Task<TResult?> ShowDialogAsync<TResult>(Window window, Window? owner = null, CancellationToken cancellationToken = default) where TResult : default
+            => Task.FromResult<TResult?>(default);
+    }
+
+    [Fact]
+    public void Issue54_AwAUIDockFloatingWindowHost_AutoDiscovery_DragTearOff_ThemeSync_AndRedock()
+    {
+        var ws = new DockWorkspace();
+        var main = new DockPane("main", "Editor", () => new UIText("Editor body"));
+        var inspector = new DockPane("inspector", "Inspector", () => new UIText("Inspector body"));
+        var terminal = new DockPane("terminal", "Terminal", () => new UIText("Terminal body"));
+        var group = new DockGroup(DockGroupKind.Tool, main, inspector, terminal);
+        ws.Root = group;
+
+        var wm = new TestMultiWindowManager();
+        var nativeHost = new AwAUIDockFloatingWindowHost(wm);
+        Assert.True(nativeHost.SupportsNativeWindows);
+
+        using var host = new ProductivityHost(1000, 700);
+        var layout = new DockLayout
+        {
+            Workspace = ws,
+            FloatingMode = DockFloatingMode.Auto,
+            FloatingWindowHost = nativeHost,
+        };
+        host.Mount(new Div { Style = "width: 1000px; height: 700px;", Children = [layout] });
+
+        Assert.Equal("native", host.FindBySlot("arc-dock-layout")!.GetAttribute("data-floating-host"));
+
+        // 1. Drag a tab outside workspace bounds -> commits DockDropZone.Float and lifts into a real AwAUI Window
+        layout.DragSession.StartPaneDrag(inspector, group, new Point(100, 20));
+        layout.DragSession.UpdatePointer(
+            new Point(1120, 140),
+            new Rect(0, 0, 1000, 700),
+            [(group, new Rect(0, 0, 1000, 700))]);
+        Assert.Equal(DockDropZone.Float, layout.DragSession.ComputedDropZone);
+        Assert.True(layout.DragSession.Commit(ws, nativeScreenOrigin: new Point(200, 100)));
+        host.Frame();
+
+        Assert.Single(ws.Floats);
+        var fl = ws.Floats[0];
+        Assert.Null(host.FindBySlot("arc-dock-floating-card"));
+        Assert.True(nativeHost.TryGetWindow(fl.Id, out var nativeWin));
+        Assert.NotNull(nativeWin);
+        Assert.Equal("Inspector", nativeWin!.Title);
+        Assert.Equal(1200f, nativeWin.Position.X, 1f);
+        Assert.Equal(220f, nativeWin.Position.Y, 1f);
+        Assert.Equal(AwAUI.Platform.WindowTheme.Light, nativeWin.Theme);
+
+        // 2. Global Arc theme switch propagates to the independent OS window
+        ArcThemeManager.Apply(t => t.Dark());
+        Assert.Equal(AwAUI.Platform.WindowTheme.Dark, nativeWin.Theme);
+        ArcThemeManager.Apply(ArcThemeState.Default);
+        Assert.Equal(AwAUI.Platform.WindowTheme.Light, nativeWin.Theme);
+
+        // 3. Mount the native window's chrome content and click Redock -> redocks pane and closes OS window
+        Assert.NotNull(nativeWin.Content);
+        using (var floatHost = new ProductivityHost(460, 340))
+        {
+            floatHost.Mount(nativeWin.Content!);
+            Assert.NotNull(floatHost.FindBySlot("arc-dock-native-window"));
+            var redockBtn = floatHost.FindBySlot("arc-dock-native-redock");
+            Assert.NotNull(redockBtn);
+            floatHost.Click(redockBtn!);
+        }
+        host.Frame();
+
+        Assert.Empty(ws.Floats);
+        Assert.Equal(DockPaneState.Docked, inspector.State);
+        Assert.True(nativeWin.IsClosed);
+
+        // 4. Per-float explicit Overlay override stays in-viewport even when DockLayout.FloatingMode == Auto
+        var overlayFloat = ws.FloatPane("terminal", 60, 60, 320, 220)!;
+        overlayFloat.Mode = DockFloatingMode.Overlay;
+        host.Frame();
+        Assert.NotNull(host.FindBySlot("arc-dock-floating-card"));
+        Assert.False(nativeHost.TryGetWindow(overlayFloat.Id, out _));
+
+        // 5. Closing an open native OS window via the OS close button closes its detached pane cleanly
+        var windowFloat = ws.FloatPane("inspector", 150, 120, 360, 240)!;
+        host.Frame();
+        Assert.True(nativeHost.TryGetWindow(windowFloat.Id, out var win2));
+        win2!.Close();
+        host.Frame();
+        Assert.Null(ws.FindPane("inspector"));
+
+        nativeHost.Dispose();
+    }
 }

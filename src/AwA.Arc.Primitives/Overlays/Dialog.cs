@@ -79,11 +79,8 @@ public sealed partial class DialogContent : Component
     public int ZOrder { get; set; }
     public string? Class { get; set; }
     public NodeList? Children { get; set; }
-    /// <summary>
-    /// Optional lazy body factory invoked only while the dialog is open (and during its exit animation),
-    /// avoiding eager subtree construction while closed.
-    /// </summary>
-    public Func<Node?>? RenderBody { get; set; }
+    /// <summary>Lazy body factory invoked only while the dialog portal is mounted (avoids eager construction when closed).</summary>
+    public Func<Node>? RenderBody { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
     public Action<FocusScopeAutoFocusEvent>? OnOpenAutoFocus { get; set; }
@@ -115,7 +112,7 @@ public sealed partial class DialogContent : Component
         var children = new NodeList(Children);
         if (RenderBody is not null)
         {
-            children.Add(new LazyOverlayBody { RenderBody = RenderBody });
+            children.Add(new LazyOverlayBody { Render = RenderBody });
         }
         if (ShowCloseButton)
         {
@@ -215,9 +212,11 @@ public sealed partial class DialogFooter : Component
 
 internal sealed partial class LazyOverlayBody : Component
 {
-    public Func<Node?>? RenderBody { get; set; }
+    public Func<Node>? Render { get; set; }
 
+    // Always rebuild: RenderBody may be a method group or a `this`-only lambda whose delegate compares equal
+    // across parent rebuilds, which would otherwise freeze the lazily rendered body while open.
     protected override bool PropsEqual(Component other) => false;
 
-    protected override Node Build() => RenderBody?.Invoke() ?? new Fragment();
+    protected override Node Build() => Render?.Invoke() ?? new Fragment();
 }

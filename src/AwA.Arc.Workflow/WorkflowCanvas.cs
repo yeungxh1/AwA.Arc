@@ -121,6 +121,21 @@ public sealed partial class WorkflowCanvas : Component
     /// <summary>Optional custom content renderer injected inside each <see cref="WorkflowNodeCard"/>.</summary>
     public Func<WorkflowNode, Node?>? NodeContentRenderer { get; set; }
 
+    /// <summary>
+    /// Optional custom edge wire/marker renderer invoked during canvas painting (once on the wire pass
+    /// behind nodes and once on the marker pass above nodes). Return <c>true</c> to replace the default
+    /// rendering for that pass, or <c>false</c> to draw custom decorations (e.g. crow's-foot, cardinality
+    /// ticks, diamonds) alongside the built-in wire/arrowhead.
+    /// </summary>
+    public Func<WorkflowEdgeRenderContext, bool>? EdgeRenderer { get; set; }
+
+    /// <summary>
+    /// Optional custom edge midpoint overlay/label renderer positioned in screen coordinates.
+    /// Return a <see cref="Node"/> to render a custom badge/label for an edge, or <c>null</c> to fall back
+    /// to the default <see cref="WorkflowEdge.Label"/> pill.
+    /// </summary>
+    public Func<WorkflowEdgeRenderContext, Node?>? EdgeLabelRenderer { get; set; }
+
     /// <summary>Clipboard instance used by copy/paste/duplicate shortcuts (defaults to <see cref="WorkflowClipboard.Shared"/>).</summary>
     public WorkflowClipboard? Clipboard { get; set; }
 
@@ -515,7 +530,7 @@ public sealed partial class WorkflowCanvas : Component
         for (int i = 0; i < graph.Edges.Count; i++)
         {
             var edge = graph.Edges[i];
-            if (string.IsNullOrWhiteSpace(edge.Label)) continue;
+            if (EdgeLabelRenderer is null && string.IsNullOrWhiteSpace(edge.Label)) continue;
             if (!_edgeLabelRefs.TryGetValue(edge.Id, out var r) || r.Current is not { IsAttached: true } el) continue;
             if (!graph.TryGetNode(edge.SourceNodeId, out var src) || !graph.TryGetNode(edge.TargetNodeId, out var tgt)) continue;
 
@@ -764,7 +779,8 @@ public sealed partial class WorkflowCanvas : Component
             _marqueeScreen,
             _edgePathBuilder,
             drawWires: true,
-            drawArrowsAndOverlays: false);
+            drawArrowsAndOverlays: false,
+            edgeRenderer: EdgeRenderer);
 
         _paintArrowsDelegate ??= ctx => DrawEdgesAndOverlays(
             ctx.DrawingContext,
@@ -780,7 +796,8 @@ public sealed partial class WorkflowCanvas : Component
             _marqueeScreen,
             _edgePathBuilder,
             drawWires: false,
-            drawArrowsAndOverlays: true);
+            drawArrowsAndOverlays: true,
+            edgeRenderer: EdgeRenderer);
 
         // Layer 1: Background Grid DrawingSurface (retained, zero-rebuild repaint on pan/zoom)
         var gridLayer = new DrawingSurface(_paintGridDelegate)
@@ -853,10 +870,15 @@ public sealed partial class WorkflowCanvas : Component
         if (graph is not null)
         {
             var pb = new PathBuilder();
+            float scale = (float)Math.Clamp(zoom, 0.25, 3.0);
+            float baseWidth = Math.Clamp(1.6f * scale, 1.1f, 3.5f);
+            float activeWidth = Math.Clamp(2.2f * scale, 1.5f, 4.5f);
+            var customLabelRenderer = EdgeLabelRenderer;
+
             for (int i = 0; i < graph.Edges.Count; i++)
             {
                 var edge = graph.Edges[i];
-                if (string.IsNullOrWhiteSpace(edge.Label)) continue;
+                if (customLabelRenderer is null && string.IsNullOrWhiteSpace(edge.Label)) continue;
                 if (!graph.TryGetNode(edge.SourceNodeId, out var src) || !graph.TryGetNode(edge.TargetNodeId, out var tgt))
                 {
                     continue;
@@ -866,9 +888,57 @@ public sealed partial class WorkflowCanvas : Component
                 var startSide = src.GetPortSide(edge.SourcePortId, WorkflowPortDirection.Output, layoutDir);
                 var endSide = tgt.GetPortSide(edge.TargetPortId, WorkflowPortDirection.Input, layoutDir);
                 var style = edge.Style ?? defaultEdgeStyle;
-                WorkflowEdgeGeometry.BuildPath(pb, startScreen, startSide, endScreen, endSide, style, (float)zoom, out var mid, out _);
+                var edgePath = WorkflowEdgeGeometry.BuildPath(pb, startScreen, startSide, endScreen, endSide, style, scale, out var mid, out var endDir);
 
-                labelChildren.Add(new Div
+                Node? customLabel = null;
+                if (customLabelRenderer is not null)
+                {
+                    var effectiveState = ResolveEdgeState(edge, src, tgt);
+                    bool isRunning = effectiveState == WorkflowNodeState.Running || edge.IsAnimated;
+                    bool isSkipped = effectiveState == WorkflowNodeState.Skipped;
+                    Color wireColor = ResolveEdgeColor(edge, effectiveState, tokens);
+                    customLabel = customLabelRenderer(new WorkflowEdgeRenderContext
+                    {
+                        Edge = edge,
+                        SourceNode = src,
+                        TargetNode = tgt,
+                        Start = startScreen,
+                        End = endScreen,
+                        Midpoint = mid,
+                        StartSide = startSide,
+                        EndSide = endSide,
+                        EndTangent = endDir,
+                        EdgeStyle = style,
+                        EffectiveState = effectiveState,
+                        Color = wireColor,
+                        StrokeWidth = (edge.IsSelected || isRunning) ? activeWidth : baseWidth,
+                        Scale = scale,
+                        IsSelected = edge.IsSelected,
+                        IsRunning = isRunning,
+                        IsSkipped = isSkipped,
+                        Path = edgePath,
+                    });
+                }
+
+                if (customLabel is not null)
+                {
+                    var customWrap = new Div
+                    {
+                        Key = "edge-lbl-" + edge.Id,
+                        Ref = GetEdgeLabelRef(edge.Id),
+                        Class = "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2",
+                        Style = string.Format(CultureInfo.InvariantCulture, "left: {0:0.##}px; top: {1:0.##}px;", mid.X, mid.Y),
+                        Children = [customLabel],
+                    };
+                    customWrap.Attributes["data-slot"] = "arc-workflow-edge-label";
+                    customWrap.Attributes["data-edge-id"] = edge.Id;
+                    labelChildren.Add(customWrap);
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(edge.Label)) continue;
+
+                var labelDiv = new Div
                 {
                     Key = "edge-lbl-" + edge.Id,
                     Ref = GetEdgeLabelRef(edge.Id),
@@ -879,7 +949,10 @@ public sealed partial class WorkflowCanvas : Component
                             : "border-border bg-surface-raised/95 text-secondary"),
                     Style = string.Format(CultureInfo.InvariantCulture, "left: {0:0.##}px; top: {1:0.##}px;", mid.X, mid.Y),
                     Children = [new UIText(edge.Label)],
-                });
+                };
+                labelDiv.Attributes["data-slot"] = "arc-workflow-edge-label";
+                labelDiv.Attributes["data-edge-id"] = edge.Id;
+                labelChildren.Add(labelDiv);
             }
         }
 
@@ -1068,7 +1141,8 @@ public sealed partial class WorkflowCanvas : Component
         Rect? marqueeScreen,
         PathBuilder pb,
         bool drawWires,
-        bool drawArrowsAndOverlays)
+        bool drawArrowsAndOverlays,
+        Func<WorkflowEdgeRenderContext, bool>? edgeRenderer = null)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0) return;
 
@@ -1105,25 +1179,44 @@ public sealed partial class WorkflowCanvas : Component
                 var endSide = tgt.GetPortSide(edge.TargetPortId, WorkflowPortDirection.Input, layoutDir);
                 var style = edge.Style ?? defaultStyle;
 
-                var path = WorkflowEdgeGeometry.BuildPath(pb, startPt, startSide, endPt, endSide, style, scale, out _, out var endDir);
+                var path = WorkflowEdgeGeometry.BuildPath(pb, startPt, startSide, endPt, endSide, style, scale, out var midPt, out var endDir);
 
                 var effectiveState = ResolveEdgeState(edge, src, tgt);
                 bool isRunning = effectiveState == WorkflowNodeState.Running || edge.IsAnimated;
                 bool isSkipped = effectiveState == WorkflowNodeState.Skipped;
+                Color wireColor = ResolveEdgeColor(edge, effectiveState, tokens);
 
-                Color wireColor = edge.IsSelected
-                    ? tokens.Accent
-                    : effectiveState switch
+                bool handledByCustom = false;
+                if (edgeRenderer is not null)
+                {
+                    handledByCustom = edgeRenderer(new WorkflowEdgeRenderContext
                     {
-                        WorkflowNodeState.Running => tokens.Accent,
-                        WorkflowNodeState.Succeeded => tokens.Success,
-                        WorkflowNodeState.Failed => tokens.Danger,
-                        WorkflowNodeState.Warning => tokens.Warning,
-                        WorkflowNodeState.Skipped => WorkflowParts.WithAlpha(tokens.TextMuted, 0.55f),
-                        _ => tokens.BorderStrong,
-                    };
+                        Edge = edge,
+                        SourceNode = src,
+                        TargetNode = tgt,
+                        Start = startPt,
+                        End = endPt,
+                        Midpoint = midPt,
+                        StartSide = startSide,
+                        EndSide = endSide,
+                        EndTangent = endDir,
+                        EdgeStyle = style,
+                        EffectiveState = effectiveState,
+                        Color = wireColor,
+                        StrokeWidth = (edge.IsSelected || isRunning) ? activeWidth : baseWidth,
+                        Scale = scale,
+                        IsSelected = edge.IsSelected,
+                        IsRunning = isRunning,
+                        IsSkipped = isSkipped,
+                        Path = path,
+                        DrawingContext = dc,
+                        PathBuilder = pb,
+                        IsWirePass = drawWires,
+                        IsMarkerPass = drawArrowsAndOverlays,
+                    });
+                }
 
-                if (drawWires)
+                if (!handledByCustom && drawWires)
                 {
                     if (edge.IsSelected)
                     {
@@ -1145,7 +1238,7 @@ public sealed partial class WorkflowCanvas : Component
                     }
                 }
 
-                if (drawArrowsAndOverlays)
+                if (!handledByCustom && drawArrowsAndOverlays)
                 {
                     // Directional arrowhead at target port
                     var arrowPath = WorkflowEdgeGeometry.BuildArrowhead(pb, endPt, endDir.Dx, endDir.Dy, arrowLen, arrowHalfW);
@@ -1187,6 +1280,19 @@ public sealed partial class WorkflowCanvas : Component
             dc.StrokeRect(rect, WorkflowParts.WithAlpha(tokens.Accent, 0.78f), new Stroke(1.25f));
         }
     }
+
+    private static Color ResolveEdgeColor(WorkflowEdge edge, WorkflowNodeState effectiveState, ArcDesignTokens tokens)
+        => edge.IsSelected
+            ? tokens.Accent
+            : effectiveState switch
+            {
+                WorkflowNodeState.Running => tokens.Accent,
+                WorkflowNodeState.Succeeded => tokens.Success,
+                WorkflowNodeState.Failed => tokens.Danger,
+                WorkflowNodeState.Warning => tokens.Warning,
+                WorkflowNodeState.Skipped => WorkflowParts.WithAlpha(tokens.TextMuted, 0.55f),
+                _ => tokens.BorderStrong,
+            };
 
     private static WorkflowNodeState ResolveEdgeState(WorkflowEdge edge, WorkflowNode src, WorkflowNode tgt)
     {

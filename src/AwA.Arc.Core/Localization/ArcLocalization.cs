@@ -13,7 +13,7 @@ namespace AwA.Arc;
 /// <summary>
 /// Bridge between AwA.Arc components and the <see cref="AwAUI.Localization"/> runtime.
 /// <para>
-/// Each Arc package embeds its own <c>en</c> and <c>zh-Hans</c> catalog (<c>AwA.Arc.Localization.{culture}.json</c>).
+/// Localized Arc UI packages embed their own <c>en</c>, <c>zh-Hans</c>, and <c>ru</c> catalogs (<c>AwA.Arc.Localization.{culture}.json</c>).
 /// Register the packages a host uses with <see cref="AddArcLocalization(LocalizationManager, Assembly[])"/> so unused
 /// package catalogs are never loaded or embedded in a single core payload.
 /// </para>

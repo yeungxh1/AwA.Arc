@@ -217,7 +217,7 @@ public sealed partial class CarouselPager : Component
                 dotBtn.Attributes["type"] = "button";
                 dotBtn.Attributes["data-slot"] = "arc-mobile-carousel-dot";
                 dotBtn.Attributes["data-active"] = active ? "true" : "false";
-                dotBtn.Attributes["aria-label"] = "Go to page " + (i + 1).ToString(CultureInfo.InvariantCulture);
+                dotBtn.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.Mobile.Carousel.GoToPage", "Go to page {0}", i + 1);
                 dotBtn.Attributes["aria-current"] = active ? "true" : null;
                 MobileParts.TouchTarget(dotBtn);
                 dots.Add(dotBtn);

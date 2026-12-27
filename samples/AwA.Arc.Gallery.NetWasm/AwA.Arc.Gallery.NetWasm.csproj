@@ -1,4 +1,4 @@
-<Project Sdk="NetWasm.Sdk/0.18.0-preview.1">
+<Project Sdk="NetWasm.Sdk/0.18.1">
   <!--
     AwA.Arc.Gallery 的 NetWasm 浏览器宿主头：
     - 使用 NetWasm.Sdk（net10.0-netwasm）将全部托管 CIL 静态闭世界编译为单文件独立 WASM，不含 Mono 运行时。

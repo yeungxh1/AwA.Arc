@@ -27,13 +27,16 @@ public sealed partial class Navbar : Component
         var leadingChildren = new NodeList();
         if (ShowBackButton)
         {
+            string backLabel = string.Equals(BackLabel, "Back", StringComparison.Ordinal)
+                ? ArcLocalization.Text(this, "arc.Mobile.Navbar.Back", "Back")
+                : BackLabel;
             var backContent = new NodeList
             {
                 MobileParts.Glyph(ArcIcons.ChevronLeft, "size-5 shrink-0 pointer-events-none"),
             };
-            if (!string.IsNullOrEmpty(BackLabel))
+            if (!string.IsNullOrEmpty(backLabel))
             {
-                backContent.Add(new UIText(BackLabel) { Class = "text-[15px] font-medium" });
+                backContent.Add(new UIText(backLabel) { Class = "text-[15px] font-medium" });
             }
 
             var backBtn = new UIButton
@@ -47,7 +50,7 @@ public sealed partial class Navbar : Component
                 },
             };
             backBtn.Attributes["type"] = "button";
-            backBtn.Attributes["aria-label"] = string.IsNullOrEmpty(BackLabel) ? "Back" : BackLabel;
+            backBtn.Attributes["aria-label"] = string.IsNullOrEmpty(backLabel) ? ArcLocalization.Text(this, "arc.Mobile.Navbar.Back", "Back") : backLabel;
             backBtn.Attributes["data-slot"] = "arc-mobile-navbar-back";
             MobileParts.TouchTarget(backBtn);
             leadingChildren.Add(backBtn);

@@ -114,6 +114,7 @@ public interface IVideoBackend
 public static class ArcVideo
 {
     private static IVideoBackend s_backend = SimulatedVideoBackend.Instance;
+    private static int s_simulatedWarned;
 
     public static IVideoBackend Backend
     {
@@ -127,9 +128,21 @@ public static class ArcVideo
         }
     }
 
+    /// <summary>True when the active <see cref="Backend"/> is simulated rather than a real video decoder.</summary>
+    public static bool IsSimulated => !s_backend.IsReal;
+
     public static event EventHandler? BackendChanged;
 
-    public static IVideoPlayer CreatePlayer() => s_backend.CreatePlayer();
+    public static IVideoPlayer CreatePlayer()
+    {
+        if (!s_backend.IsReal && Interlocked.Exchange(ref s_simulatedWarned, 1) == 0)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                "[AwA.Arc.Video] Falling back to SimulatedVideoBackend (synthetic frames, no audio/video decode). Native video backend is currently bundled for macOS only; " +
+                "call ArcVideo.UseNativeBackend() on macOS or assign a custom ArcVideo.Backend (e.g. bridged to AwAUI.Media) on Windows/Linux.");
+        }
+        return s_backend.CreatePlayer();
+    }
 
     /// <summary>
     /// Installs the best native hardware-decoded video backend available on the current OS (e.g. AVFoundation on macOS).
@@ -141,6 +154,11 @@ public static class ArcVideo
         {
             Backend = mac;
             return true;
+        }
+        if (!s_backend.IsReal && Interlocked.Exchange(ref s_simulatedWarned, 1) == 0)
+        {
+            System.Diagnostics.Debug.WriteLine(
+                "[AwA.Arc.Video] No native video backend available on this OS; continuing with SimulatedVideoBackend.");
         }
         return s_backend.IsReal;
     }

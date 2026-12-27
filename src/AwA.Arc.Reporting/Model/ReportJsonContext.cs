@@ -33,6 +33,7 @@ namespace AwA.Arc.Reporting;
 [JsonSerializable(typeof(ReportLineOrientation))]
 [JsonSerializable(typeof(ReportBarcodeType))]
 [JsonSerializable(typeof(ReportElementKind))]
+[JsonSerializable(typeof(ReportChartKind))]
 [JsonSerializable(typeof(ReportBandKind))]
 [JsonSerializable(typeof(CrossTabAggregate))]
 public sealed partial class ReportJsonContext : JsonSerializerContext;

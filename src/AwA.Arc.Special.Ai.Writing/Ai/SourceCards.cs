@@ -1024,13 +1024,12 @@ public sealed partial class SourceCards : Component
         gridClip.Attributes["data-slot"] = "arc-source-cards-grid-box";
 
         // 4. Retained Hover/Focus Preview Overlay (always mounted; 0 DOM rebuilds on open/switch/close!)
-        // Reserve explicit shadow & enter-lift padding inside ContentBox with ClipToBounds = true
-        // so PartialRaster dirty tracking covers 100% of drop shadows during GlideX/GlideY spring motion.
         var previewSurface = new DrawingSurface(_paintPreview)
         {
             Ref = _previewSurfaceRef,
             Measure = _measurePreview,
-            ClipToBounds = true,
+            ClipToBounds = false,
+            PaintOverflow = new Thickness(40.0, 36.0, 40.0, 48.0),
             Class = "block pointer-events-none",
         };
         previewSurface.Attributes["aria-hidden"] = "true";
@@ -1169,7 +1168,7 @@ public sealed partial class SourceCards : Component
             Ref = surfRef,
             Measure = static ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 180f, SourceCardsTokens.CardHeight),
             ClipToBounds = false,
-            PaintOverflow = new AwAUI.Platform.Thickness(6),
+            PaintOverflow = new Thickness(6.0, 8.0, 6.0, 8.0),
             Class = "block h-[78px] w-full pointer-events-none",
         };
         surface.Attributes["aria-hidden"] = "true";
@@ -1221,7 +1220,6 @@ public sealed partial class SourceCards : Component
             Ref = surfRef,
             Measure = static ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 180f, SourceCardsTokens.CardHeight),
             ClipToBounds = false,
-            PaintOverflow = new AwAUI.Platform.Thickness(6),
             Class = "block h-[78px] w-full pointer-events-none",
         };
         surface.Attributes["aria-hidden"] = "true";
@@ -1248,7 +1246,7 @@ public sealed partial class SourceCards : Component
             Ref = _stackSurfaceRef,
             Measure = static ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 180f, SourceCardsTokens.CardHeight),
             ClipToBounds = false,
-            PaintOverflow = new AwAUI.Platform.Thickness(6),
+            PaintOverflow = new Thickness(6.0, 8.0, 6.0, 8.0),
             Class = "block h-[78px] w-full pointer-events-none",
         };
         surface.Attributes["aria-hidden"] = "true";
@@ -1849,26 +1847,20 @@ public sealed partial class SourceCards : Component
     {
         if (_previewWrapRef.Current is not { } wrapEl) return;
         bool visible = _previewEngine.IsVisible;
-        double left = _previewEngine.GlideX.Value - SourceCardsPreviewEngine.ShadowPadLeft;
-        double top = _previewEngine.GlideY.Value - SourceCardsPreviewEngine.ShadowPadTop;
-        float width = _previewEngine.Width + SourceCardsPreviewEngine.ShadowPadLeft + SourceCardsPreviewEngine.ShadowPadRight;
         wrapEl.SetAttributeOverride("data-open", IsPreviewOpen ? "true" : "false");
         wrapEl.SetAttributeOverride("data-placement", _previewEngine.Placement.ToString());
         wrapEl.SetAttributeOverride("aria-hidden", IsPreviewOpen ? "false" : "true");
         wrapEl.SetStyleOverride("visibility", visible ? "visible" : "hidden");
-        wrapEl.SetStyleOverride("left", FormattableString.Invariant($"{left:0.##}px"));
-        wrapEl.SetStyleOverride("top", FormattableString.Invariant($"{top:0.##}px"));
-        wrapEl.SetStyleOverride("width", FormattableString.Invariant($"{width:0.##}px"));
+        wrapEl.SetStyleOverride("left", FormattableString.Invariant($"{_previewEngine.GlideX.Value:0.##}px"));
+        wrapEl.SetStyleOverride("top", FormattableString.Invariant($"{_previewEngine.GlideY.Value:0.##}px"));
+        wrapEl.SetStyleOverride("width", FormattableString.Invariant($"{_previewEngine.Width:0.##}px"));
     }
 
     private string BuildPreviewWrapStyle()
     {
         string vis = _previewEngine.IsVisible ? "visible" : "hidden";
-        double left = _previewEngine.GlideX.Value - SourceCardsPreviewEngine.ShadowPadLeft;
-        double top = _previewEngine.GlideY.Value - SourceCardsPreviewEngine.ShadowPadTop;
-        float width = _previewEngine.Width + SourceCardsPreviewEngine.ShadowPadLeft + SourceCardsPreviewEngine.ShadowPadRight;
         return FormattableString.Invariant(
-            $"visibility:{vis};left:{left:0.##}px;top:{top:0.##}px;width:{width:0.##}px;");
+            $"visibility:{vis};left:{_previewEngine.GlideX.Value:0.##}px;top:{_previewEngine.GlideY.Value:0.##}px;width:{_previewEngine.Width:0.##}px;");
     }
 
     private void UpdateContainerWidth(float width)

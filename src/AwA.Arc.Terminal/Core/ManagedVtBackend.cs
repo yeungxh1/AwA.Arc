@@ -98,6 +98,18 @@ public sealed class ManagedVtBackend : ITerminalBackend
                 }
             }
 
+            if (Styles.Count >= ushort.MaxValue)
+            {
+                CompactLiveStyles();
+                if (style.Equals(_lastStyle)) return _lastStyleIndex;
+                if (_styleLookup is not null && _styleLookup.TryGetValue(style, out int afterCompact))
+                {
+                    _lastStyle = style;
+                    _lastStyleIndex = afterCompact;
+                    return afterCompact;
+                }
+            }
+
             int idx = Styles.Count;
             Styles.Add(style);
             if (_styleLookup is not null)
@@ -116,23 +128,224 @@ public sealed class ManagedVtBackend : ITerminalBackend
             return idx;
         }
 
+        private void CompactLiveStyles()
+        {
+            var compacted = new List<ResolvedStyle>(Math.Min(Styles.Count, Cells.Length + 1)) { ResolvedStyle.Default };
+            var lookup = new Dictionary<ResolvedStyle, int>(Math.Min(Styles.Count, Cells.Length + 1))
+            {
+                [ResolvedStyle.Default] = 0,
+            };
+
+            for (int c = 0; c < Cells.Length; c++)
+            {
+                ulong cell = Cells[c];
+                int oldIdx = TCell.StyleIndex(cell);
+                var st = (uint)oldIdx < (uint)Styles.Count ? Styles[oldIdx] : ResolvedStyle.Default;
+                if (!lookup.TryGetValue(st, out int newIdx))
+                {
+                    newIdx = compacted.Count;
+                    compacted.Add(st);
+                    lookup[st] = newIdx;
+                }
+                if (newIdx != oldIdx)
+                {
+                    Cells[c] = (cell & ~(0xFFFFUL << 24)) | ((ulong)(ushort)newIdx << 24);
+                }
+            }
+
+            Styles.Clear();
+            Styles.AddRange(compacted);
+            _styleLookup = Styles.Count > LinearStyleThreshold ? lookup : null;
+            _lastStyle = ResolvedStyle.Default;
+            _lastStyleIndex = 0;
+        }
+
         public void Touch()
         {
             Version++;
             CachedSnapshot = null;
         }
 
-        public void ClearRange(int startCol, int endCol, in ResolvedStyle eraseStyle)
+        private static ResolvedStyle NormalizeEraseStyle(in ResolvedStyle eraseStyle)
+            => ResolvedStyle.Default with { Background = eraseStyle.Background };
+
+        private void ClearSingleCell(int col)
         {
-            int styleIdx = InternStyle(eraseStyle);
-            ulong blank = TCell.Pack(0, CellWidth.Narrow, false, styleIdx, SemanticContent.Output, eraseStyle.HyperlinkId > 0);
+            Cells[col] = 0;
+            Graphemes?.Remove(col);
+        }
+
+        public void PrepareOverwrite(int col)
+        {
+            if ((uint)col >= (uint)Cells.Length) return;
+            var width = TCell.Width(Cells[col]);
+            if (width == CellWidth.SpacerTail && col > 0)
+            {
+                ClearSingleCell(col - 1);
+            }
+            else if (width == CellWidth.Wide && col + 1 < Cells.Length)
+            {
+                ClearSingleCell(col + 1);
+            }
+        }
+
+        public void ClearRange(int startCol, int endCol, in ResolvedStyle eraseStyle, bool clearWrapFlags = true)
+        {
             int s = Math.Clamp(startCol, 0, Cells.Length);
             int e = Math.Clamp(endCol, 0, Cells.Length);
+            if (s >= e) return;
+
+            var bceStyle = NormalizeEraseStyle(eraseStyle);
+            bool fullRow = s == 0 && e == Cells.Length;
+            if (fullRow)
+            {
+                Styles.Clear();
+                Styles.Add(ResolvedStyle.Default);
+                _styleLookup = null;
+                _lastStyle = ResolvedStyle.Default;
+                _lastStyleIndex = 0;
+                Graphemes = null;
+                Flags &= ~RowFlags.HasHyperlink;
+                if (clearWrapFlags)
+                {
+                    Flags &= ~(RowFlags.SoftWrapped | RowFlags.WrapContinuation);
+                }
+            }
+            else
+            {
+                if (s > 0 && TCell.Width(Cells[s]) == CellWidth.SpacerTail)
+                {
+                    ClearSingleCell(s - 1);
+                }
+                if (e < Cells.Length && TCell.Width(Cells[e - 1]) == CellWidth.Wide)
+                {
+                    ClearSingleCell(e);
+                }
+                if (clearWrapFlags)
+                {
+                    if (e == Cells.Length) Flags &= ~RowFlags.SoftWrapped;
+                    if (s == 0) Flags &= ~RowFlags.WrapContinuation;
+                }
+            }
+
+            int styleIdx = InternStyle(bceStyle);
+            ulong blank = TCell.Pack(0, CellWidth.Narrow, false, styleIdx, SemanticContent.Output, hyperlink: false);
             for (int c = s; c < e; c++)
             {
                 Cells[c] = blank;
                 Graphemes?.Remove(c);
             }
+            Touch();
+        }
+
+        public void InsertChars(int col, int count, in ResolvedStyle eraseStyle)
+        {
+            int len = Cells.Length;
+            if (col < 0 || col >= len || count <= 0) return;
+
+            if (TCell.Width(Cells[col]) == CellWidth.SpacerTail)
+            {
+                if (col > 0) ClearSingleCell(col - 1);
+                ClearSingleCell(col);
+            }
+
+            int shift = Math.Min(count, len - col);
+            int moveCount = len - col - shift;
+            if (moveCount > 0)
+            {
+                Array.Copy(Cells, col, Cells, col + shift, moveCount);
+                if (TCell.Width(Cells[len - 1]) == CellWidth.Wide)
+                {
+                    ClearSingleCell(len - 1);
+                }
+            }
+
+            if (Graphemes is { Count: > 0 })
+            {
+                var updated = new Dictionary<int, List<int>>(Graphemes.Count);
+                foreach (var kv in Graphemes)
+                {
+                    if (kv.Key < col)
+                    {
+                        updated[kv.Key] = kv.Value;
+                    }
+                    else
+                    {
+                        int dst = kv.Key + shift;
+                        if (dst < len && TCell.HasGrapheme(Cells[dst]))
+                        {
+                            updated[dst] = kv.Value;
+                        }
+                    }
+                }
+                Graphemes = updated.Count > 0 ? updated : null;
+            }
+
+            var bceStyle = NormalizeEraseStyle(eraseStyle);
+            int styleIdx = InternStyle(bceStyle);
+            ulong blank = TCell.Pack(0, CellWidth.Narrow, false, styleIdx, SemanticContent.Output, hyperlink: false);
+            for (int c = col; c < col + shift; c++)
+            {
+                Cells[c] = blank;
+            }
+
+            Flags &= ~RowFlags.SoftWrapped;
+            Touch();
+        }
+
+        public void DeleteChars(int col, int count, in ResolvedStyle eraseStyle)
+        {
+            int len = Cells.Length;
+            if (col < 0 || col >= len || count <= 0) return;
+
+            if (TCell.Width(Cells[col]) == CellWidth.SpacerTail && col > 0)
+            {
+                ClearSingleCell(col - 1);
+            }
+
+            int del = Math.Min(count, len - col);
+            int tailStart = col + del;
+            if (tailStart < len && TCell.Width(Cells[tailStart]) == CellWidth.SpacerTail)
+            {
+                ClearSingleCell(tailStart);
+            }
+
+            int moveCount = len - tailStart;
+            if (moveCount > 0)
+            {
+                Array.Copy(Cells, tailStart, Cells, col, moveCount);
+            }
+
+            if (Graphemes is { Count: > 0 })
+            {
+                var updated = new Dictionary<int, List<int>>(Graphemes.Count);
+                foreach (var kv in Graphemes)
+                {
+                    if (kv.Key < col)
+                    {
+                        updated[kv.Key] = kv.Value;
+                    }
+                    else if (kv.Key >= tailStart)
+                    {
+                        int dst = kv.Key - del;
+                        if (TCell.HasGrapheme(Cells[dst]))
+                        {
+                            updated[dst] = kv.Value;
+                        }
+                    }
+                }
+                Graphemes = updated.Count > 0 ? updated : null;
+            }
+
+            var bceStyle = NormalizeEraseStyle(eraseStyle);
+            int styleIdx = InternStyle(bceStyle);
+            ulong blank = TCell.Pack(0, CellWidth.Narrow, false, styleIdx, SemanticContent.Output, hyperlink: false);
+            for (int c = len - del; c < len; c++)
+            {
+                Cells[c] = blank;
+            }
+
+            Flags &= ~RowFlags.SoftWrapped;
             Touch();
         }
 
@@ -142,6 +355,23 @@ public sealed class ManagedVtBackend : ITerminalBackend
             var next = new ulong[newCols];
             int copy = Math.Min(Cells.Length, newCols);
             Array.Copy(Cells, next, copy);
+            if (newCols < Cells.Length && newCols > 0 && TCell.Width(next[newCols - 1]) == CellWidth.Wide)
+            {
+                next[newCols - 1] = 0;
+                Graphemes?.Remove(newCols - 1);
+            }
+            if (Graphemes is { Count: > 0 } && newCols < Cells.Length)
+            {
+                List<int>? toRemove = null;
+                foreach (int col in Graphemes.Keys)
+                {
+                    if (col >= newCols) (toRemove ??= new List<int>()).Add(col);
+                }
+                if (toRemove is not null)
+                {
+                    foreach (int col in toRemove) Graphemes.Remove(col);
+                }
+            }
             Cells = next;
             Touch();
         }
@@ -159,7 +389,7 @@ public sealed class ManagedVtBackend : ITerminalBackend
                 foreach (var kv in Graphemes) gCopy[kv.Key] = kv.Value.ToArray();
             }
 
-            ulong hash = ComputeHash(cellsCopy, stylesCopy, Flags);
+            ulong hash = ComputeHash(cellsCopy, stylesCopy, gCopy, Flags);
             CachedSnapshot = new RowSnapshot
             {
                 RowId = RowId,
@@ -173,7 +403,7 @@ public sealed class ManagedVtBackend : ITerminalBackend
             return CachedSnapshot;
         }
 
-        private static ulong ComputeHash(ulong[] cells, ResolvedStyle[] styles, RowFlags flags)
+        private static ulong ComputeHash(ulong[] cells, ResolvedStyle[] styles, Dictionary<int, int[]>? graphemes, RowFlags flags)
         {
             ulong h = 14695981039346656037UL ^ (ulong)flags;
             for (int i = 0; i < cells.Length; i++)
@@ -188,6 +418,20 @@ public sealed class ManagedVtBackend : ITerminalBackend
                 h *= 1099511628211UL;
                 h ^= ((ulong)st.Flags) | ((ulong)st.Underline << 8) | ((ulong)st.HyperlinkId << 16);
                 h *= 1099511628211UL;
+            }
+            if (graphemes is { Count: > 0 })
+            {
+                for (int c = 0; c < cells.Length; c++)
+                {
+                    if (!TCell.HasGrapheme(cells[c]) || !graphemes.TryGetValue(c, out var extra)) continue;
+                    h ^= (uint)c;
+                    h *= 1099511628211UL;
+                    for (int j = 0; j < extra.Length; j++)
+                    {
+                        h ^= (uint)extra[j];
+                        h *= 1099511628211UL;
+                    }
+                }
             }
             return h;
         }
@@ -311,6 +555,7 @@ public sealed class ManagedVtBackend : ITerminalBackend
     private FrameSnapshot? _heldSnapshot;
     private bool _win32InputMode;
     private int _modifyOtherKeysLevel;
+    private int _lastPrintedCodepoint;
     private bool _disposed;
 
     // Selection in absolute row space (0 = oldest scrollback row)
@@ -536,6 +781,7 @@ public sealed class ManagedVtBackend : ITerminalBackend
         _heldSnapshot = null;
         _win32InputMode = false;
         _modifyOtherKeysLevel = 0;
+        _lastPrintedCodepoint = 0;
         LastCommandExitCode = null;
         _state = ParserState.Ground;
         _csiLen = 0;
@@ -1132,22 +1378,27 @@ public sealed class ManagedVtBackend : ITerminalBackend
         switch (cp)
         {
             case 0x07: // BEL
+                _lastPrintedCodepoint = 0;
                 Bell?.Invoke(this, EventArgs.Empty);
                 return;
             case 0x08: // BS
+                _lastPrintedCodepoint = 0;
                 _current.WrapPending = false;
                 if (_current.CursorCol > 0) _current.CursorCol--;
                 return;
             case 0x09: // HT
+                _lastPrintedCodepoint = 0;
                 _current.WrapPending = false;
                 _current.CursorCol = Math.Min(_columns - 1, ((_current.CursorCol / 8) + 1) * 8);
                 return;
             case 0x0A: // LF
             case 0x0B: // VT
             case 0x0C: // FF
+                _lastPrintedCodepoint = 0;
                 LineFeed();
                 return;
             case 0x0D: // CR
+                _lastPrintedCodepoint = 0;
                 _current.CursorCol = 0;
                 _current.WrapPending = false;
                 return;
@@ -1157,12 +1408,21 @@ public sealed class ManagedVtBackend : ITerminalBackend
                 return;
         }
 
-        if (cp < 0x20 || cp == 0x7F) return;
+        if (cp < 0x20 || cp == 0x7F)
+        {
+            _lastPrintedCodepoint = 0;
+            return;
+        }
         PutChar(cp);
     }
 
     private void HandleEscape(int cp)
     {
+        if (cp != '[')
+        {
+            _lastPrintedCodepoint = 0;
+        }
+
         switch (cp)
         {
             case '[':
@@ -1326,6 +1586,7 @@ public sealed class ManagedVtBackend : ITerminalBackend
         }
 
         var row = _current.Active[_current.CursorRow];
+        row.PrepareOverwrite(_current.CursorCol);
         int styleIdx = row.InternStyle(_style);
         bool hasLink = _style.HyperlinkId > 0;
         if (hasLink) row.Flags |= RowFlags.HasHyperlink;
@@ -1339,6 +1600,7 @@ public sealed class ManagedVtBackend : ITerminalBackend
             hasLink);
         row.Graphemes?.Remove(_current.CursorCol);
         row.Touch();
+        _lastPrintedCodepoint = ch;
 
         if (_current.CursorCol + 1 >= _columns)
         {
@@ -1359,10 +1621,21 @@ public sealed class ManagedVtBackend : ITerminalBackend
             return;
         }
 
-        if (TerminalUnicode.IsCombining(cp))
+        if (TerminalUnicode.IsZeroWidth(cp))
         {
-            int targetCol = Math.Max(0, _current.CursorCol - 1);
+            int targetCol = _current.WrapPending ? _columns - 1 : _current.CursorCol - 1;
+            if (targetCol < 0) return;
+
             var r = _current.Active[_current.CursorRow];
+            if (TCell.Width(r.Cells[targetCol]) == CellWidth.SpacerTail && targetCol > 0)
+            {
+                targetCol--;
+            }
+
+            ulong existing = r.Cells[targetCol];
+            uint baseCp = TCell.Codepoint(existing);
+            if (baseCp == 0) return;
+
             r.Graphemes ??= new Dictionary<int, List<int>>();
             if (!r.Graphemes.TryGetValue(targetCol, out var list))
             {
@@ -1370,14 +1643,41 @@ public sealed class ManagedVtBackend : ITerminalBackend
                 r.Graphemes[targetCol] = list;
             }
             list.Add(cp);
-            ulong existing = r.Cells[targetCol];
+
+            var width = TCell.Width(existing);
+            int existingStyleIdx = TCell.StyleIndex(existing);
+            var existingSemantic = TCell.Semantic(existing);
+            bool existingHasLink = TCell.Hyperlink(existing);
+
+            // VS16 promotes a narrow BMP emoji base to wide when room remains on the row.
+            if (cp == 0xFE0F && width == CellWidth.Narrow && baseCp >= 0x2300 && targetCol + 1 < _columns)
+            {
+                r.PrepareOverwrite(targetCol + 1);
+                width = CellWidth.Wide;
+                r.Cells[targetCol + 1] = TCell.Pack(0, CellWidth.SpacerTail, false, existingStyleIdx, existingSemantic, existingHasLink);
+                r.Graphemes.Remove(targetCol + 1);
+
+                if (_current.CursorCol == targetCol + 1)
+                {
+                    if (targetCol + 2 >= _columns)
+                    {
+                        _current.CursorCol = _columns - 1;
+                        _current.WrapPending = _autoWrap;
+                    }
+                    else
+                    {
+                        _current.CursorCol = targetCol + 2;
+                    }
+                }
+            }
+
             r.Cells[targetCol] = TCell.Pack(
-                TCell.Codepoint(existing),
-                TCell.Width(existing),
+                baseCp,
+                width,
                 grapheme: true,
-                TCell.StyleIndex(existing),
-                TCell.Semantic(existing),
-                TCell.Hyperlink(existing));
+                existingStyleIdx,
+                existingSemantic,
+                existingHasLink);
             r.Touch();
             return;
         }
@@ -1389,8 +1689,15 @@ public sealed class ManagedVtBackend : ITerminalBackend
         {
             if (_autoWrap)
             {
-                _current.Active[_current.CursorRow].Flags |= RowFlags.SoftWrapped;
-                _current.Active[_current.CursorRow].Touch();
+                var curRow = _current.Active[_current.CursorRow];
+                if (wide && !_current.WrapPending && _current.CursorCol == _columns - 1)
+                {
+                    curRow.PrepareOverwrite(_columns - 1);
+                    curRow.Cells[_columns - 1] = 0;
+                    curRow.Graphemes?.Remove(_columns - 1);
+                }
+                curRow.Flags |= RowFlags.SoftWrapped;
+                curRow.Touch();
                 _current.CursorCol = 0;
                 LineFeed();
                 _current.Active[_current.CursorRow].Flags |= RowFlags.WrapContinuation;
@@ -1403,6 +1710,12 @@ public sealed class ManagedVtBackend : ITerminalBackend
         }
 
         var row = _current.Active[_current.CursorRow];
+        row.PrepareOverwrite(_current.CursorCol);
+        if (wide && _current.CursorCol + 1 < _columns)
+        {
+            row.PrepareOverwrite(_current.CursorCol + 1);
+        }
+
         int styleIdx = row.InternStyle(_style);
         bool hasLink = _style.HyperlinkId > 0;
         if (hasLink) row.Flags |= RowFlags.HasHyperlink;
@@ -1422,6 +1735,7 @@ public sealed class ManagedVtBackend : ITerminalBackend
             row.Graphemes?.Remove(_current.CursorCol + 1);
         }
         row.Touch();
+        _lastPrintedCodepoint = cp;
 
         if (_current.CursorCol + cellSpan >= _columns)
         {
@@ -1462,6 +1776,7 @@ public sealed class ManagedVtBackend : ITerminalBackend
 
     private void ScrollUpRegion(int top, int bottom, int count)
     {
+        if (top > bottom) return;
         count = Math.Clamp(count, 1, bottom - top + 1);
         for (int i = 0; i < count; i++)
         {
@@ -1478,6 +1793,7 @@ public sealed class ManagedVtBackend : ITerminalBackend
 
     private void ScrollDownRegion(int top, int bottom, int count)
     {
+        if (top > bottom) return;
         count = Math.Clamp(count, 1, bottom - top + 1);
         for (int i = 0; i < count; i++)
         {
@@ -1510,6 +1826,11 @@ public sealed class ManagedVtBackend : ITerminalBackend
         {
             ApplySgr(clean);
             return;
+        }
+
+        if (!(final == 'b' && prefix == '\0' && intermediate == '\0'))
+        {
+            _lastPrintedCodepoint = 0;
         }
 
         Span<int> pBuf = stackalloc int[16];
@@ -1586,17 +1907,107 @@ public sealed class ManagedVtBackend : ITerminalBackend
             return;
         }
 
-        _current.WrapPending = false;
+        if (final != 'b')
+        {
+            _current.WrapPending = false;
+        }
+
         switch (final)
         {
-            case 'A': _current.CursorRow = Math.Max(_current.ScrollTop, _current.CursorRow - GetParam(p, 0)); break;
-            case 'B': _current.CursorRow = Math.Min(_current.ScrollBottom, _current.CursorRow + GetParam(p, 0)); break;
-            case 'C': _current.CursorCol = Math.Min(_columns - 1, _current.CursorCol + GetParam(p, 0)); break;
-            case 'D': _current.CursorCol = Math.Max(0, _current.CursorCol - GetParam(p, 0)); break;
-            case 'E': _current.CursorRow = Math.Min(_current.ScrollBottom, _current.CursorRow + GetParam(p, 0)); _current.CursorCol = 0; break;
-            case 'F': _current.CursorRow = Math.Max(_current.ScrollTop, _current.CursorRow - GetParam(p, 0)); _current.CursorCol = 0; break;
-            case 'G': _current.CursorCol = Math.Clamp(GetParam(p, 0) - 1, 0, _columns - 1); break;
-            case 'd': _current.CursorRow = Math.Clamp(GetParam(p, 0) - 1, 0, _rows - 1); break;
+            case '@': // ICH - Insert Blank Characters
+                _current.Active[_current.CursorRow].InsertChars(_current.CursorCol, GetParam(p, 0), _style);
+                break;
+            case 'A':
+            {
+                int minRow = _current.CursorRow >= _current.ScrollTop && _current.CursorRow <= _current.ScrollBottom
+                    ? _current.ScrollTop
+                    : 0;
+                _current.CursorRow = Math.Max(minRow, _current.CursorRow - GetParam(p, 0));
+                break;
+            }
+            case 'B':
+            case 'e': // VPR - Line Position Relative
+            {
+                int maxRow = _current.CursorRow >= _current.ScrollTop && _current.CursorRow <= _current.ScrollBottom
+                    ? _current.ScrollBottom
+                    : _rows - 1;
+                _current.CursorRow = Math.Min(maxRow, _current.CursorRow + GetParam(p, 0));
+                break;
+            }
+            case 'C':
+            case 'a': // HPR - Character Position Relative
+                _current.CursorCol = Math.Min(_columns - 1, _current.CursorCol + GetParam(p, 0));
+                break;
+            case 'D':
+                _current.CursorCol = Math.Max(0, _current.CursorCol - GetParam(p, 0));
+                break;
+            case 'E':
+            {
+                int maxRow = _current.CursorRow >= _current.ScrollTop && _current.CursorRow <= _current.ScrollBottom
+                    ? _current.ScrollBottom
+                    : _rows - 1;
+                _current.CursorRow = Math.Min(maxRow, _current.CursorRow + GetParam(p, 0));
+                _current.CursorCol = 0;
+                break;
+            }
+            case 'F':
+            {
+                int minRow = _current.CursorRow >= _current.ScrollTop && _current.CursorRow <= _current.ScrollBottom
+                    ? _current.ScrollTop
+                    : 0;
+                _current.CursorRow = Math.Max(minRow, _current.CursorRow - GetParam(p, 0));
+                _current.CursorCol = 0;
+                break;
+            }
+            case 'G':
+            case '`': // HPA - Character Position Absolute
+                _current.CursorCol = Math.Clamp(GetParam(p, 0) - 1, 0, _columns - 1);
+                break;
+            case 'I': // CHT - Cursor Forward Tabulation
+            {
+                int count = GetParam(p, 0);
+                int col = _current.CursorCol;
+                for (int i = 0; i < count && col < _columns - 1; i++)
+                {
+                    col = Math.Min(_columns - 1, ((col / 8) + 1) * 8);
+                }
+                _current.CursorCol = col;
+                break;
+            }
+            case 'P': // DCH - Delete Characters
+                _current.Active[_current.CursorRow].DeleteChars(_current.CursorCol, GetParam(p, 0), _style);
+                break;
+            case 'Z': // CBT - Cursor Backward Tabulation
+            {
+                int count = GetParam(p, 0);
+                int col = _current.CursorCol;
+                for (int i = 0; i < count && col > 0; i++)
+                {
+                    col = Math.Max(0, ((col - 1) / 8) * 8);
+                }
+                _current.CursorCol = col;
+                break;
+            }
+            case 'b': // REP - Repeat Preceding Graphic Character
+            {
+                if (_lastPrintedCodepoint != 0)
+                {
+                    int cp = _lastPrintedCodepoint;
+                    int count = Math.Min(GetParam(p, 0), Math.Max(65535, _columns * _rows));
+                    if (cp is >= ' ' and <= '~')
+                    {
+                        for (int i = 0; i < count; i++) PutAsciiChar((char)cp);
+                    }
+                    else
+                    {
+                        for (int i = 0; i < count; i++) PutChar(cp);
+                    }
+                }
+                break;
+            }
+            case 'd':
+                _current.CursorRow = Math.Clamp(GetParam(p, 0) - 1, 0, _rows - 1);
+                break;
             case 'H':
             case 'f':
             {
@@ -1636,13 +2047,19 @@ public sealed class ManagedVtBackend : ITerminalBackend
                 break;
             }
             case 'X':
-                _current.Active[_current.CursorRow].ClearRange(_current.CursorCol, _current.CursorCol + GetParam(p, 0), _style);
+                _current.Active[_current.CursorRow].ClearRange(_current.CursorCol, _current.CursorCol + GetParam(p, 0), _style, clearWrapFlags: false);
                 break;
             case 'L':
-                ScrollDownRegion(_current.CursorRow, _current.ScrollBottom, GetParam(p, 0));
+                if (_current.CursorRow >= _current.ScrollTop && _current.CursorRow <= _current.ScrollBottom)
+                {
+                    ScrollDownRegion(_current.CursorRow, _current.ScrollBottom, GetParam(p, 0));
+                }
                 break;
             case 'M':
-                ScrollUpRegion(_current.CursorRow, _current.ScrollBottom, GetParam(p, 0));
+                if (_current.CursorRow >= _current.ScrollTop && _current.CursorRow <= _current.ScrollBottom)
+                {
+                    ScrollUpRegion(_current.CursorRow, _current.ScrollBottom, GetParam(p, 0));
+                }
                 break;
             case 'S':
                 ScrollUpRegion(_current.ScrollTop, _current.ScrollBottom, GetParam(p, 0));

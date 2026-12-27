@@ -229,6 +229,42 @@ public sealed class SidebarMotionTests
         Assert.Null(host.FindButtonByText("Installation"));
     }
 
+    [Fact]
+    public void Issue66_CollapsedSidebar_OpensSubmenuPopoverOnClick_AndSupportsCustomHeaderFooter()
+    {
+        string? selected = null;
+        using var host = Mount(new Sidebar
+        {
+            Header = new Span { Class = "text-xs font-semibold", Children = [new AwAUI.UI.Text("Custom Brand")] },
+            Footer = new Span { Class = "text-xs text-muted", Children = [new AwAUI.UI.Text("Custom Footer Slot")] },
+            ItemSelected = id => selected = id,
+        });
+
+        Assert.Contains("Custom Brand", host.FindBySlot("arc-sidebar-header")!.TextContent, StringComparison.Ordinal);
+        Assert.Contains("Custom Footer Slot", host.FindBySlot("arc-sidebar-footer")!.TextContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("Maya Lin", host.FindBySlot("arc-sidebar-footer")!.TextContent, StringComparison.Ordinal);
+
+        // Collapse sidebar to icon rail
+        PressBracket(host);
+        Settle(host);
+        Assert.Equal("collapsed", host.FindBySlot("arc-block-sidebar")!.GetAttribute("data-state"));
+        Assert.Null(host.FindBySlot("arc-sidebar-submenu-popover"));
+
+        // Clicking Projects while collapsed opens the submenu popover beside the rail
+        host.Click(host.FindButtonByText("Projects")!);
+        Settle(host);
+        var popover = host.FindBySlot("arc-sidebar-submenu-popover");
+        Assert.NotNull(popover);
+        Assert.Contains("Edge API", popover!.TextContent, StringComparison.Ordinal);
+
+        // Clicking a child item selects it and closes the popover
+        var edgeBtn = host.FindAll(e => e.Tag == "button" && popover.IsInclusiveAncestorOf(e) && e.TextContent.Contains("Edge API", StringComparison.Ordinal)).Single();
+        host.Click(edgeBtn);
+        Settle(host);
+        Assert.Equal("proj-api", selected);
+        Assert.Null(host.FindBySlot("arc-sidebar-submenu-popover"));
+    }
+
     private static BlocksAndMobileHost Mount(Node node)
     {
         var host = new BlocksAndMobileHost(width: 700f, height: 800f);

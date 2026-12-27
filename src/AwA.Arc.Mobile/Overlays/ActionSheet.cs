@@ -174,10 +174,13 @@ public sealed partial class ActionSheet : Component
 
         if (!string.IsNullOrEmpty(CancelLabel))
         {
+            string cancelLabel = string.Equals(CancelLabel, "Cancel", StringComparison.Ordinal)
+                ? ArcLocalization.Text(this, "arc.Mobile.ActionSheet.Cancel", "Cancel")
+                : CancelLabel;
             var cancelBtn = new UIButton
             {
                 Class = "arc-mobile-press flex w-full min-h-[52px] items-center justify-center rounded-[18px] border border-border bg-surface-raised px-4 py-3 text-[16px] font-semibold text-foreground shadow-floating outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring",
-                Children = [new UIText(CancelLabel)],
+                Children = [new UIText(cancelLabel)],
                 OnClick = _ =>
                 {
                     Haptics.Trigger(HapticKind.Light);

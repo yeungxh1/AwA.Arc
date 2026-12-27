@@ -101,4 +101,62 @@ public sealed class PivotGridTests
             return Task.FromResult(res);
         }
     }
+
+    private sealed record MarginFact(string Region, string Category, double Revenue, double Cost);
+
+    [Fact]
+    public void Issue42_PivotGrid_CustomAggregate_ComputesWeightedRatiosAcrossBodySubtotalsGrandTotalTopNAndDrillDown()
+    {
+        var facts = new object[]
+        {
+            // North / Hardware: Rev 1000, Cost 600 -> 40% margin
+            new MarginFact("North", "Hardware", 1000, 600),
+            // North / Software: Rev 200, Cost 20 -> 90% margin
+            // Combined North subtotal: Rev 1200, Cost 620 -> (1200-620)/1200 = 48.333% (NOT average of 40% and 90% = 65%!)
+            new MarginFact("North", "Software", 200, 20),
+            // South / Hardware: Rev 500, Cost 400 -> 20% margin
+            new MarginFact("South", "Hardware", 500, 400),
+            // East / Hardware: Rev 300, Cost 90 -> 70% margin
+            new MarginFact("East", "Hardware", 300, 90),
+        };
+
+        var fields = new PivotField[]
+        {
+            PivotField.Dimension<MarginFact>("region", "Region", f => f.Region, PivotZone.Rows),
+            PivotField.Dimension<MarginFact>("cat", "Category", f => f.Category, PivotZone.Rows),
+            PivotField.CustomMeasure<MarginFact>(
+                "margin",
+                "Gross Margin",
+                rows =>
+                {
+                    double rev = rows.Sum(r => r.Revenue);
+                    if (rev <= 0) return null;
+                    double cost = rows.Sum(r => r.Cost);
+                    return (rev - cost) / rev;
+                },
+                numberFormat: "P1"),
+        };
+
+        var result = PivotEngine.Compute(facts, fields);
+
+        // Verify subtotal uses ratio of sums (580 / 1200 = 0.4833...), not unweighted average (0.65)
+        int northSubtotalIdx = result.Rows.ToList().FindIndex(r => r.PathKey == "North");
+        Assert.True(northSubtotalIdx >= 0);
+        Assert.Equal(580.0 / 1200.0, result.Values[northSubtotalIdx, 0]!.Value, 4);
+
+        // Verify grand total uses ratio of all sums: Rev=2000, Cost=1110 -> 890/2000 = 0.445
+        int grandTotalIdx = result.Rows.ToList().FindIndex(r => r.IsGrandTotal);
+        Assert.Equal(890.0 / 2000.0, result.Values[grandTotalIdx, 0]!.Value, 4);
+
+        // Verify Top N ranking respects CustomAggregate (Top 2 regions by margin: East 70%, North 48.3%, excluding South 20%)
+        var top2 = PivotEngine.Compute(facts, fields, topN: new PivotTopNFilter("region", "margin", Count: 2));
+        var regionLabels = top2.Rows.Where(r => r.Depth == 0 && !r.IsGrandTotal).Select(r => r.Label).ToList();
+        Assert.Contains("East", regionLabels);
+        Assert.Contains("North", regionLabels);
+        Assert.DoesNotContain("South", regionLabels);
+
+        // Verify DrillDown still returns exact underlying fact rows
+        var drillRows = PivotEngine.DrillDown(facts, fields, ["North"], []);
+        Assert.Equal(2, drillRows.Count);
+    }
 }

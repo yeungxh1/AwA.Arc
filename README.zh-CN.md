@@ -64,6 +64,11 @@ public sealed class WelcomeView : Component
 
 引入其他扩展包时，在 `Initialize()` 中一并调用对应注册入口即可（如 `ArcProControls.Register()`、`ArcAdvancedChartsControls.Register()`、`ArcSpecialControls.Register()`、`ArcSpecialAiControls.Register()`、`ArcBlocksControls.Register()`、`ArcMobileControls.Register()`、`ArcDockControls.Register()`、`ArcRibbonControls.Register()`、`ArcWorkflowControls.Register()`、`ArcRichTextEditorControls.Register()`、`ArcDataGridControls.Register()`、`ArcHighlighting.Enable()` 等）。
 
+> **快速上手注意事项**
+> - **深色主题根选择器**：Arc 在绑定的根节点上使用 `[data-arc-theme="dark"]`（而非 `.arc-dark` 或 `[data-theme="dark"]`）。
+> - **数值步进控件**：桌面端表单请使用 `AwA.Arc.Primitives` 中的 `NumberField`；`NumberStepper` 为 `AwA.Arc.Mobile` 触控专用控件。
+> - **音视频原生后端平台说明**：`AwA.Arc.Audio` 与 `AwA.Arc.Video` 目前内置 macOS 原生 AVFoundation 后端，在 Windows / Linux 默认回落至模拟后端（可通过 `AudioPlayer.IsSimulated` / `VideoPlayer.IsSimulated` 判断，或通过 `ArcAudio.Backend` / `ArcVideo.Backend` 注入自定义/跨平台 `AwAUI.Media` 后端）。
+
 ## 运行时主题切换
 
 将 `ArcTheme` 绑定到 `UIRoot`（或局部 `Element`）后，可在运行时实时切换明暗外观、强调色预设或自定义种子色、布局密度、圆角风格、像素风主题与动效档位：
@@ -96,7 +101,7 @@ ArcTheme.Apply(t => t.ClearPixel().Light().Accent(ArcAccentPreset.Neutral));
 
 ## 运行时本地化
 
-Arc 已接入 `AwAUI.Localization`：每个 Arc 包各自内嵌本包的 `en` 与 `zh-Hans` 目录。按需在管理器上注册应用用到的包，再用 `LocalizationProvider` 包裹根节点并通过管理器切换文化：
+Arc 已接入 `AwAUI.Localization`：包含面向用户文案的 UI 组件包（共 30 个包，涵盖 `Primitives`、`Mobile`、`Audio`、`Video`、`Tables`、`DataGrid`、`Extras`、`Charts`、`Dock`、`Pdf`、`Pro`、`Special.*` 等）各自内嵌 `en`、`zh-Hans` 与 `ru` 目录（`AwA.Arc.Localization.{culture}.json`）；纯数学引擎、字体、主题令牌与元包不携带多余词典体积。按需在管理器上注册应用用到的包，再用 `LocalizationProvider` 包裹根节点并通过管理器切换文化：
 
 ```csharp
 using AwA.Arc;
@@ -119,7 +124,7 @@ root.Mount(new LocalizationProvider
 i18n.SetArcCulture("en"); // 响应式：读取标签的组件自动重建
 ```
 
-- 目录按包分别嵌入各自程序集（每包 `AwA.Arc.Localization.{culture}.json`），不再全部堆入 `AwA.Arc.Core`；按需注册用到的包（`typeof(Component).Assembly`），未使用的包不增加目录体积或注册开销。注册需在组件进入 `Build()` 前完成。
+- 目录按包分别嵌入各自程序集（各本地化 UI 包内含 `AwA.Arc.Localization.{culture}.json`，内置 `en`、`zh-Hans`、`ru`），不再全部堆入 `AwA.Arc.Core`；按需注册用到的包（`typeof(Component).Assembly`），未使用的包不增加目录体积或注册开销。注册需在组件进入 `Build()` 前完成。
 - 键名格式为 `arc.<Component>.<Property>`，英文默认文案仍保留在组件代码中作为最终回退。
 - `Labels` 仍为可选覆盖属性（默认 `null`），不会暴露共享的运行时缓存对象。组件内部通过缓存的 `EffectiveLabels` 从当前管理器解析默认标签；赋自定义 `XxxLabels` 即覆盖，赋 `null` 恢复自动本地化。需要独立副本时可使用 `XxxLabels.FromLocalization(manager)`：可变标签表返回新实例，仅 `{ get; init; }` 的不可变标签表可能返回共享缓存实例。
 - 之后注册的自定义目录源会覆盖包内目录译文。
@@ -134,7 +139,7 @@ i18n.SetArcCulture("en"); // 响应式：读取标签的组件自动重建
 
 | 包名 | 说明 |
 |---|---|
-| `AwAUI.Arc.Core` | OKLCH / OKLab 色彩空间与 10 级调色板生成、8 套强调色预设、`ArcDesignTokens`、响应式 `ArcThemeManager` / `ArcTheme`、物理弹簧引擎（`Springs`、`MotionValue`）、手势物理（`RubberBand`、`MomentumProjector`）、文本/数字基元（`ArcFormatting`、`WordDiff`、`WordPacer`）、`ArcMarkdownRenderer` 桥接，以及 222 枚内置 Lucide SVG 图标（`ArcIcons`）。 |
+| `AwAUI.Arc.Core` | OKLCH / OKLab 色彩空间与 10 级调色板生成、8 套强调色预设、`ArcDesignTokens`、响应式 `ArcThemeManager` / `ArcTheme`、物理弹簧引擎（`Springs`、`MotionValue`）、手势物理（`RubberBand`、`MomentumProjector`）、文本/数字基元（`ArcFormatting`、`WordDiff`、`WordPacer`）、`ArcMarkdownRenderer` 桥接，以及 223 枚内置 Lucide SVG 图标（`ArcIcons`）。 |
 | `AwAUI.Arc.Fonts` | 内嵌 SIL OFL 1.1 开源字体包（`Geist`、`Geist Mono`）及 AwAUI 字体集合注册扩展（`ArcFontCollections`）。 |
 | `AwAUI.Arc.Fonts.Pixel` | 可选像素字体包（`Silkscreen`、`VT323`，SIL OFL 1.1），专供像素风主题使用（`ArcPixelFonts`、`UseArcPixelFonts()`）。 |
 | `AwAUI.Arc.Themes.Corners` | 全局圆角风格主题包（`ArcCornerStyle.Default` / `Half` / `Square` / `Scale(factor)`）及流式扩展（`HalfCorners()`、`SquareCorners()`、`Corners(...)`）。 |

@@ -574,6 +574,286 @@ public sealed class TerminalTests
         Assert.Null(ime.Client);
     }
 
+    [Fact]
+    public void ManagedVtBackend_WideCharacterIntegrity_OverwriteEraseAndRightEdgeWrap()
+    {
+        using var vt = new ManagedVtBackend(columns: 6, rows: 4);
+
+        // Overwriting SpacerTail clears its Wide head
+        vt.Feed("中文");
+        vt.Feed("\x1b[1;2HX");
+        var row0 = vt.CaptureFrame().Rows[0];
+        Assert.Equal(0u, TCell.Codepoint(row0.Cells[0]));
+        Assert.Equal(CellWidth.Narrow, TCell.Width(row0.Cells[0]));
+        Assert.Equal((uint)'X', TCell.Codepoint(row0.Cells[1]));
+        Assert.Equal(CellWidth.Wide, TCell.Width(row0.Cells[2]));
+        Assert.Equal(CellWidth.SpacerTail, TCell.Width(row0.Cells[3]));
+
+        // Overwriting Wide head clears its SpacerTail
+        vt.Feed("\x1b[1;3HY");
+        row0 = vt.CaptureFrame().Rows[0];
+        Assert.Equal((uint)'Y', TCell.Codepoint(row0.Cells[2]));
+        Assert.Equal(CellWidth.Narrow, TCell.Width(row0.Cells[2]));
+        Assert.Equal(0u, TCell.Codepoint(row0.Cells[3]));
+        Assert.Equal(CellWidth.Narrow, TCell.Width(row0.Cells[3]));
+
+        // Overwriting across two wide chars cleans both split ends
+        vt.Feed("\x1b[2;1H中文");
+        vt.Feed("\x1b[2;2H汉");
+        var row1 = vt.CaptureFrame().Rows[1];
+        Assert.Equal(0u, TCell.Codepoint(row1.Cells[0]));
+        Assert.Equal(CellWidth.Narrow, TCell.Width(row1.Cells[0]));
+        Assert.Equal((uint)'汉', TCell.Codepoint(row1.Cells[1]));
+        Assert.Equal(CellWidth.Wide, TCell.Width(row1.Cells[1]));
+        Assert.Equal(CellWidth.SpacerTail, TCell.Width(row1.Cells[2]));
+        Assert.Equal(0u, TCell.Codepoint(row1.Cells[3]));
+        Assert.Equal(CellWidth.Narrow, TCell.Width(row1.Cells[3]));
+
+        // CSI 0K starting at SpacerTail cleans its Wide head; CSI 1K ending at Wide head cleans its SpacerTail
+        vt.Feed("\x1b[3;1H中文\x1b[3;2H\x1b[0K");
+        var row2 = vt.CaptureFrame().Rows[2];
+        Assert.Equal(0u, TCell.Codepoint(row2.Cells[0]));
+        Assert.Equal(CellWidth.Narrow, TCell.Width(row2.Cells[0]));
+
+        vt.Feed("\x1b[3;1H中文\x1b[3;3H\x1b[1K");
+        row2 = vt.CaptureFrame().Rows[2];
+        Assert.Equal(0u, TCell.Codepoint(row2.Cells[3]));
+        Assert.Equal(CellWidth.Narrow, TCell.Width(row2.Cells[3]));
+
+        // Right-edge wide wrap clears stale last column before wrapping when WrapPending is false
+        using var vtWrap = new ManagedVtBackend(columns: 5, rows: 4);
+        vtWrap.Feed("ABCDE");
+        vtWrap.Feed("\x1b[1;5H中");
+        var wrapFrame = vtWrap.CaptureFrame();
+        Assert.Equal("ABCD", wrapFrame.Rows[0].GetPlainText());
+        Assert.Equal(0u, TCell.Codepoint(wrapFrame.Rows[0].Cells[4]));
+        Assert.True((wrapFrame.Rows[0].Flags & RowFlags.SoftWrapped) != 0);
+        Assert.Equal("中", wrapFrame.Rows[1].GetPlainText());
+        Assert.True((wrapFrame.Rows[1].Flags & RowFlags.WrapContinuation) != 0);
+
+        // When WrapPending is true, last column 'E' is preserved and '中' wraps to next row
+        using var vtPending = new ManagedVtBackend(columns: 5, rows: 4);
+        vtPending.Feed("ABCDE中");
+        var pendingFrame = vtPending.CaptureFrame();
+        Assert.Equal("ABCDE", pendingFrame.Rows[0].GetPlainText());
+        Assert.Equal("中", pendingFrame.Rows[1].GetPlainText());
+    }
+
+    [Fact]
+    public void ManagedVtBackend_ClearRange_IsolatesHyperlinkStyle_ClearsWrapFlags_AndCompactsStyles()
+    {
+        using var vt = new ManagedVtBackend(columns: 8, rows: 4);
+        // Wrap row 0 onto row 1 while an active hyperlink and full SGR style are set
+        vt.Feed("\x1b]8;;https://example.com\x1b\\\x1b[1;4;31;44m12345678AB");
+        var before = vt.CaptureFrame();
+        Assert.True((before.Rows[0].Flags & RowFlags.SoftWrapped) != 0);
+        Assert.True((before.Rows[0].Flags & RowFlags.HasHyperlink) != 0);
+        Assert.True((before.Rows[1].Flags & RowFlags.WrapContinuation) != 0);
+
+        // Clear to EOL on row 0 from col 4 while hyperlink + bold + underline + fg + bg are active
+        vt.Feed("\x1b[1;5H\x1b[0K");
+        var afterEol = vt.CaptureFrame();
+        Assert.Equal(RowFlags.None, afterEol.Rows[0].Flags & RowFlags.SoftWrapped);
+        ulong clearedCell = afterEol.Rows[0].Cells[4];
+        Assert.False(TCell.Hyperlink(clearedCell));
+        var clearedStyle = afterEol.Rows[0].Styles[TCell.StyleIndex(clearedCell)];
+        Assert.Equal(0, clearedStyle.HyperlinkId);
+        Assert.Equal(UnderlineStyle.None, clearedStyle.Underline);
+        Assert.Equal(StyleFlags.None, clearedStyle.Flags);
+        Assert.Equal(TerminalColor.Default, clearedStyle.Foreground);
+        Assert.Equal(TerminalColor.Palette(4), clearedStyle.Background); // BCE preserves background only
+
+        // Add many unique styles to row 0, then full-row clear (CSI 2K) compacts Styles and clears HasHyperlink
+        for (int i = 0; i < 20; i++)
+        {
+            vt.Feed($"\x1b[1;1H\x1b[38;2;{i * 10};10;20mX");
+        }
+        vt.Feed("\x1b[1;1H\x1b[2K");
+        var afterFull = vt.CaptureFrame();
+        Assert.Equal(RowFlags.None, afterFull.Rows[0].Flags & (RowFlags.HasHyperlink | RowFlags.SoftWrapped | RowFlags.WrapContinuation));
+        Assert.True(afterFull.Rows[0].Styles.Length <= 2);
+
+        // Full-screen clear (CSI 2J) clears WrapContinuation on row 1
+        vt.Feed("\x1b[2J");
+        var afterClearAll = vt.CaptureFrame();
+        Assert.Equal(RowFlags.None, afterClearAll.Rows[1].Flags & RowFlags.WrapContinuation);
+    }
+
+    [Fact]
+    public void ManagedVtBackend_SupportsIchDchRepHpaHprVprChtAndCbt()
+    {
+        using var vt = new ManagedVtBackend(columns: 20, rows: 6);
+
+        // ICH (CSI @): insert blanks shifting right and cleaning split wide pairs
+        vt.Feed("A中B汉");
+        vt.Feed("\x1b[1;3H\x1b[1@"); // cursor on SpacerTail of '中'
+        var ichRow = vt.CaptureFrame().Rows[0];
+        Assert.Equal((uint)'A', TCell.Codepoint(ichRow.Cells[0]));
+        Assert.Equal(0u, TCell.Codepoint(ichRow.Cells[1])); // '中' head cleared
+        Assert.Equal(0u, TCell.Codepoint(ichRow.Cells[2])); // inserted blank
+        Assert.Equal(0u, TCell.Codepoint(ichRow.Cells[3])); // cleared tail shifted right
+        Assert.Equal((uint)'B', TCell.Codepoint(ichRow.Cells[4]));
+        Assert.Equal((uint)'汉', TCell.Codepoint(ichRow.Cells[5]));
+        Assert.Equal(CellWidth.SpacerTail, TCell.Width(ichRow.Cells[6]));
+
+        // ICH pushing wide head onto right edge clears orphaned wide head
+        using var vtIchEdge = new ManagedVtBackend(columns: 4, rows: 2);
+        vtIchEdge.Feed("A中B");
+        vtIchEdge.Feed("\x1b[1;1H\x1b[2@");
+        var edgeRow = vtIchEdge.CaptureFrame().Rows[0];
+        Assert.Equal((uint)'A', TCell.Codepoint(edgeRow.Cells[2]));
+        Assert.Equal(0u, TCell.Codepoint(edgeRow.Cells[3]));
+        Assert.Equal(CellWidth.Narrow, TCell.Width(edgeRow.Cells[3]));
+
+        // DCH (CSI P): delete chars shifting left and cleaning split wide pairs
+        vt.Feed("\x1b[2;1HA中文B\x1b[2;2H\x1b[1P"); // delete 1 at '中' head -> clears its tail at col 2
+        var dchRow = vt.CaptureFrame().Rows[1];
+        Assert.Equal((uint)'A', TCell.Codepoint(dchRow.Cells[0]));
+        Assert.Equal(0u, TCell.Codepoint(dchRow.Cells[1]));
+        Assert.Equal((uint)'文', TCell.Codepoint(dchRow.Cells[2]));
+        Assert.Equal(CellWidth.SpacerTail, TCell.Width(dchRow.Cells[3]));
+        Assert.Equal((uint)'B', TCell.Codepoint(dchRow.Cells[4]));
+
+        // REP (CSI b): repeats preceding graphic char and resets on non-graphic
+        vt.Feed("\x1b[3;1H*\x1b[4b");
+        Assert.Equal("*****", vt.CaptureFrame().Rows[2].GetPlainText());
+        vt.Feed("\r\n\x1b[3b"); // LF reset _lastPrintedCodepoint -> no-op
+        Assert.Equal(string.Empty, vt.CaptureFrame().Rows[3].GetPlainText());
+
+        // HPA (`), HPR (a), VPR (e), CHT (I), CBT (Z)
+        vt.Feed("\x1b[1;1H");
+        vt.Feed("\x1b[5`"); // HPA -> col 4
+        Assert.Equal(4, vt.CaptureFrame().Cursor.Column);
+        vt.Feed("\x1b[3a"); // HPR -> col 7
+        Assert.Equal(7, vt.CaptureFrame().Cursor.Column);
+        vt.Feed("\x1b[2e"); // VPR -> row 2
+        Assert.Equal(2, vt.CaptureFrame().Cursor.Row);
+        vt.Feed("\x1b[1;1H\x1b[2I"); // CHT 2 from col 0 -> col 16
+        Assert.Equal(16, vt.CaptureFrame().Cursor.Column);
+        vt.Feed("\x1b[1Z"); // CBT 1 from col 16 -> col 8
+        Assert.Equal(8, vt.CaptureFrame().Cursor.Column);
+    }
+
+    [Fact]
+    public void ManagedVtBackend_ScrollRegionBoundsSafety_ForInsertDeleteAndCursorVerticalMove()
+    {
+        using var vt = new ManagedVtBackend(columns: 20, rows: 10);
+        for (int r = 0; r < 10; r++)
+        {
+            vt.Feed($"\x1b[{r + 1};1Hrow-{r}");
+        }
+
+        // Scroll region rows 3..6 (0-based 2..5)
+        vt.Feed("\x1b[3;6r");
+
+        // CSI L and CSI M outside scroll region (above and below) must be no-ops and never throw
+        vt.Feed("\x1b[1;1H\x1b[2L\x1b[2M");
+        vt.Feed("\x1b[9;1H\x1b[2L\x1b[2M");
+        var frame = vt.CaptureFrame();
+        for (int r = 0; r < 10; r++)
+        {
+            Assert.Equal($"row-{r}", frame.Rows[r].GetPlainText());
+        }
+
+        // CSI A / B outside scroll region clamp to [0, rows - 1], not [ScrollTop, ScrollBottom]
+        vt.Feed("\x1b[9;1H\x1b[2A"); // row 8 -> row 6
+        Assert.Equal(6, vt.CaptureFrame().Cursor.Row);
+        vt.Feed("\x1b[10B"); // row 6 -> row 9 (not clamped back to ScrollBottom=5)
+        Assert.Equal(9, vt.CaptureFrame().Cursor.Row);
+        vt.Feed("\x1b[1;1H\x1b[1B"); // row 0 -> row 1
+        Assert.Equal(1, vt.CaptureFrame().Cursor.Row);
+
+        // CSI A / B inside scroll region clamp to [ScrollTop, ScrollBottom]
+        vt.Feed("\x1b[4;1H\x1b[10A"); // inside [2,5] -> clamps to 2
+        Assert.Equal(2, vt.CaptureFrame().Cursor.Row);
+        vt.Feed("\x1b[10B"); // inside [2,5] -> clamps to 5
+        Assert.Equal(5, vt.CaptureFrame().Cursor.Row);
+    }
+
+    [Fact]
+    public void ManagedVtBackend_BmpEmojis_ZeroWidthFormatChars_CombiningMarksAndHashInvalidation()
+    {
+        using var vt = new ManagedVtBackend(columns: 20, rows: 4);
+
+        // Common BMP Emoji_Presentation=Yes glyphs occupy 2 cells
+        vt.Feed("✅⚡✨❌⭐");
+        var row0 = vt.CaptureFrame().Rows[0];
+        Assert.Equal(10, vt.CaptureFrame().Cursor.Column);
+        for (int i = 0; i < 5; i++)
+        {
+            Assert.Equal(CellWidth.Wide, TCell.Width(row0.Cells[i * 2]));
+            Assert.Equal(CellWidth.SpacerTail, TCell.Width(row0.Cells[i * 2 + 1]));
+        }
+
+        // Zero-width format characters (ZWSP, ZWNJ, ZWJ, WJ, BOM) never advance cursor column
+        vt.Feed("\x1b[2;1H\u200BA\u200BB\u200DC\u2060D\uFEFFE");
+        var frame1 = vt.CaptureFrame();
+        Assert.Equal(5, frame1.Cursor.Column);
+        Assert.Equal((uint)'A', TCell.Codepoint(frame1.Rows[1].Cells[0]));
+        Assert.Equal((uint)'B', TCell.Codepoint(frame1.Rows[1].Cells[1]));
+        Assert.Equal((uint)'C', TCell.Codepoint(frame1.Rows[1].Cells[2]));
+        Assert.Equal((uint)'D', TCell.Codepoint(frame1.Rows[1].Cells[3]));
+        Assert.Equal((uint)'E', TCell.Codepoint(frame1.Rows[1].Cells[4]));
+
+        // Combining mark after wide char attaches to Wide head (not SpacerTail) and invalidates ContentHash
+        vt.Feed("\x1b[3;1H中");
+        ulong hashBeforeCombining = vt.CaptureFrame().Rows[2].ContentHash;
+        vt.Feed("\u0301");
+        var row2 = vt.CaptureFrame().Rows[2];
+        Assert.NotEqual(hashBeforeCombining, row2.ContentHash);
+        Assert.True(TCell.HasGrapheme(row2.Cells[0]));
+        Assert.False(TCell.HasGrapheme(row2.Cells[1]));
+        Assert.Equal("中\u0301", row2.TextAt(0));
+
+        // Additional combining mark on an already-grapheme cell still changes ContentHash
+        ulong hashOneMark = row2.ContentHash;
+        vt.Feed("\u0308");
+        var row2TwoMarks = vt.CaptureFrame().Rows[2];
+        Assert.NotEqual(hashOneMark, row2TwoMarks.ContentHash);
+        Assert.Equal("中\u0301\u0308", row2TwoMarks.TextAt(0));
+
+        // VS16 (U+FE0F) promotes narrow BMP emoji base (>= U+2300) to Wide + SpacerTail
+        vt.Feed("\x1b[4;1H\u2699\uFE0F!");
+        var frameVs = vt.CaptureFrame();
+        var row3 = frameVs.Rows[3];
+        Assert.Equal(CellWidth.Wide, TCell.Width(row3.Cells[0]));
+        Assert.Equal(CellWidth.SpacerTail, TCell.Width(row3.Cells[1]));
+        Assert.Equal((uint)'!', TCell.Codepoint(row3.Cells[2]));
+        Assert.Equal(3, frameVs.Cursor.Column);
+
+        // Combining mark at right edge with WrapPending attaches to the last column
+        using var vtEdge = new ManagedVtBackend(columns: 4, rows: 2);
+        vtEdge.Feed("ABCD\u0301");
+        var edgeRow = vtEdge.CaptureFrame().Rows[0];
+        Assert.False(TCell.HasGrapheme(edgeRow.Cells[2]));
+        Assert.True(TCell.HasGrapheme(edgeRow.Cells[3]));
+        Assert.Equal("D\u0301", edgeRow.TextAt(3));
+    }
+
+    [Fact]
+    public void TerminalRowCache_InvalidatesEntriesWhenPaletteChanges()
+    {
+        using var vt = new ManagedVtBackend(columns: 20, rows: 2);
+        vt.Feed("Hello");
+        var row = vt.CaptureFrame().Rows[0];
+
+        var cache = new TerminalRowCache();
+        var dark1 = cache.GetOrBuild(row, TerminalPalette.DefaultDark, boldIsBright: false, minimumContrastRatio: 1.0);
+        Assert.Equal(1, cache.Misses);
+        Assert.Equal(0, cache.Hits);
+        Assert.Equal(TerminalPalette.DefaultDark.Foreground, dark1.Runs[0].Foreground);
+
+        var dark2 = cache.GetOrBuild(row, TerminalPalette.DefaultDark, boldIsBright: false, minimumContrastRatio: 1.0);
+        Assert.Same(dark1, dark2);
+        Assert.Equal(1, cache.Hits);
+
+        // Switching palette invalidates cache and rebuilds runs with new palette colors
+        var light = cache.GetOrBuild(row, TerminalPalette.DefaultLight, boldIsBright: false, minimumContrastRatio: 1.0);
+        Assert.Equal(2, cache.Misses);
+        Assert.Equal(TerminalPalette.DefaultLight.Foreground, light.Runs[0].Foreground);
+        Assert.Equal(TerminalPalette.DefaultLight.Background, light.Runs[0].Background);
+    }
+
     private sealed class RecordingTextInputMethod : TextInputMethod
     {
         public int ShowCount { get; private set; }

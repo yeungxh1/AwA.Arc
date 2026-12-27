@@ -126,11 +126,21 @@ public sealed partial class PullToRefresh : Component
         double progress = Math.Clamp(pull / threshold, 0, 1);
         double arrowAngle = progress * 180.0;
 
+        string refreshingText = string.Equals(RefreshingText, "Refreshing…", StringComparison.Ordinal)
+            ? ArcLocalization.Text(this, "arc.Mobile.PullToRefresh.Refreshing", "Refreshing…")
+            : RefreshingText;
+        string readyText = string.Equals(ReadyText, "Release to refresh", StringComparison.Ordinal)
+            ? ArcLocalization.Text(this, "arc.Mobile.PullToRefresh.Ready", "Release to refresh")
+            : ReadyText;
+        string pullingText = string.Equals(PullingText, "Pull to refresh", StringComparison.Ordinal)
+            ? ArcLocalization.Text(this, "arc.Mobile.PullToRefresh.Pulling", "Pull to refresh")
+            : PullingText;
+
         var indicatorChildren = new NodeList();
         if (refreshing)
         {
             indicatorChildren.Add(new ArcSpinner { Class = "size-4 shrink-0 text-accent pointer-events-none" });
-            indicatorChildren.Add(new UIText(RefreshingText) { Class = "text-xs font-medium text-secondary" });
+            indicatorChildren.Add(new UIText(refreshingText) { Class = "text-xs font-medium text-secondary" });
         }
         else if (state != PullToRefreshState.Idle)
         {
@@ -142,7 +152,7 @@ public sealed partial class PullToRefresh : Component
                 Children = [MobileParts.Glyph(ArcIcons.ArrowDown, "size-4 shrink-0 pointer-events-none")],
             };
             indicatorChildren.Add(arrowWrap);
-            indicatorChildren.Add(new UIText(state == PullToRefreshState.Ready ? ReadyText : PullingText)
+            indicatorChildren.Add(new UIText(state == PullToRefreshState.Ready ? readyText : pullingText)
             {
                 Class = "text-xs font-medium text-secondary",
             });
