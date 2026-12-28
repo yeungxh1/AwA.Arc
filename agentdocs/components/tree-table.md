@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Tables`
 - Gallery: https://awaui.com/arc/core/tree-table
 - Canonical markdown: https://awaui.com/arc/components/tree-table.md
-- Generated from AwA.Arc `0.3.10`
+- Generated from AwA.Arc `0.3.11`
 - React Arc design counterpart: https://uiarc.dev/components/tree-table (visual/behavioral reference only; APIs differ)
 
 ## Agent selection contract
@@ -63,11 +63,12 @@ new TreeTable
 | `Caption` | `string?` | `null` | `set` | `configuration` | Optional table caption/aria-label. |
 | `CascadeSelection` | `bool` | `true` | `set` | `configuration` | Cascades parent check state to descendants and computes indeterminate ancestors. |
 | `Density` | `TreeTableDensity?` | `null` | `set` | `configuration` | Regular (44 px rows) or Compact (32 px rows); defaults to theme density. |
+| `Editable` | `bool` | `false` | `set` | `configuration` | Enables inline cell editing across all non-aggregated columns (or leave false and mark individual Editable columns). |
 | `EmptyMessage` | `string` | `"No rows to display."` | `set` | `configuration` | Message shown when Rows is empty or no rows match the active filter. |
 | `FilterQuery` | `string?` | `null` | `set` | `configuration` | Controlled search query preserving matching descendants and their ancestor paths. |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Overrides theme motion level (Full, Reduced, Off). |
 | `Overscan` | `int` | `4` | `set` | `configuration` | Extra rows realized above and below the visible viewport band. |
-| `ReadOnly` | `bool` | `false` | `set` | `configuration` | Control-level read-only mode (distinct from per-row Disabled). Disables check toggles while keeping expand/collapse and keyboard navigation active. |
+| `ReadOnly` | `bool` | `false` | `set` | `configuration` | Control-level read-only mode (distinct from per-row Disabled). Disables check toggles and cell edits while keeping expand/collapse and keyboard navigation active. |
 | `SearchPlaceholder` | `string` | `"Filter rows..."` | `set` | `configuration` | Placeholder text for the built-in search input. |
 | `Selectable` | `bool` | `false` | `set` | `configuration` | Displays tri-state selection checkboxes in the header and every row. |
 | `ShowGuides` | `bool` | `true` | `set` | `configuration` | Renders 1 px per-level vertical indent guides with active-branch highlighting. |
@@ -86,6 +87,8 @@ new TreeTable
 | `ExpandedIdsChanged` | `Action<IReadOnlyList<string>>?` | `null` | `set` | `callback` | Invoked when a row is expanded or collapsed. |
 | `FilterQueryChanged` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the search query changes. |
 | `LoadChildrenAsync` | `Func<TreeTableRow, CancellationToken, Task<IReadOnlyList<TreeTableRow>>>?` | `null` | `set` | `callback` | Async callback invoked when expanding a row whose HasChildren is true and children are not yet loaded. |
+| `OnCellCommit` | `Action<TreeTableCellEditEventArgs>?` | `null` | `set` | `callback` | Invoked when a cell edit is committed, undone, or redone. |
+| `OnCellValidating` | `Action<TreeTableCellValidatingEventArgs>?` | `null` | `set` | `callback` | Invoked before committing a cell edit; set ErrorMessage to reject. |
 | `OnReady` | `Action<TreeTable>?` | `null` | `set` | `callback` | Invoked once when the component is mounted for programmatic control or test inspection. |
 | `OnRowActivated` | `Action<TreeTableRow>?` | `null` | `set` | `callback` | Invoked when a row is clicked or activated via Enter. |
 | `SelectedIdsChanged` | `Action<IReadOnlyList<string>>?` | `null` | `set` | `callback` | Invoked when the selection changes. |
@@ -94,8 +97,14 @@ new TreeTable
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 | `ActiveBranchId` | `string?` | `not extracted` | `get` | `read-only` | Read-only active branch id state exposed by the component. |
 | `BuildCount` | `int` | `not extracted` | `get` | `read-only` | Number of Build executions for performance verification. |
+| `CanRedo` | `bool` | `not extracted` | `get` | `read-only` | Read-only can redo state exposed by the component. |
+| `CanUndo` | `bool` | `not extracted` | `get` | `read-only` | Read-only can undo state exposed by the component. |
+| `EditingCell` | `ValueTuple<string, string>?` | `not extracted` | `get` | `read-only` | Read-only editing cell state exposed by the component. |
+| `EditingDraft` | `string` | `not extracted` | `get` | `read-only` | Read-only editing draft state exposed by the component. |
+| `EditingError` | `string?` | `not extracted` | `get` | `read-only` | Read-only editing error state exposed by the component. |
 | `FocusedRowId` | `string?` | `not extracted` | `get` | `read-only` | Read-only focused row id state exposed by the component. |
 | `HasActiveAnimationTimer` | `bool` | `not extracted` | `get` | `read-only` | Read-only has active animation timer state exposed by the component. |
+| `IsEditing` | `bool` | `not extracted` | `get` | `read-only` | Read-only is editing state exposed by the component. |
 | `IsVirtualized` | `bool` | `not extracted` | `get` | `read-only` | Read-only is virtualized state exposed by the component. |
 | `ProjectionCount` | `int` | `not extracted` | `get` | `read-only` | Read-only projection count state exposed by the component. |
 | `RealizedFirstIndex` | `int` | `not extracted` | `get` | `read-only` | Read-only realized first index state exposed by the component. |
@@ -133,6 +142,61 @@ Subtree roll-up aggregate function applied to a TreeTableColumn.
 | `Count` | `` | `5` |  |
 | `Custom` | `` | `6` |  |
 
+### `TreeTableCellContext` (record)
+
+Context passed to CellTemplate when rendering a custom read-mode cell.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Row` | `TreeTableRow` | `` | Structured data supplied by the consuming application. |
+| `Column` | `TreeTableColumn` | `` | Structured data supplied by the consuming application. |
+| `Value` | `string` | `` | Primary value carried by the model. |
+| `Depth` | `int` | `` | Numeric value supplied by the consuming application. |
+| `HasChildren` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsExpanded` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsSelected` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsAggregated` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `IsEditable` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `BeginEdit` | `Action` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+
+### `TreeTableCellEditContext` (record)
+
+Context passed to CellEditorTemplate when a TreeTable cell is actively being edited, providing the same draft / validation / commit / cancel lifecycle as `DataGrid`.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Row` | `TreeTableRow` | `` | Structured data supplied by the consuming application. |
+| `Column` | `TreeTableColumn` | `` | Structured data supplied by the consuming application. |
+| `OriginalValue` | `string` | `` | Text data supplied by the consuming application. |
+| `DraftValue` | `string` | `` | Text data supplied by the consuming application. |
+| `Error` | `string?` | `` | Text data supplied by the consuming application. |
+| `SetDraft` | `Action<string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `Commit` | `Func<bool>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `Cancel` | `Action` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+
+### `TreeTableCellEditEventArgs` (class)
+
+Event data raised when a TreeTable cell edit is committed, undone, or redone.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Row` | `TreeTableRow` | `` | Structured data supplied by the consuming application. |
+| `Column` | `TreeTableColumn` | `` | Structured data supplied by the consuming application. |
+| `OldValue` | `string` | `` | Text data supplied by the consuming application. |
+| `NewValue` | `string` | `` | Text data supplied by the consuming application. |
+
+### `TreeTableCellValidatingEventArgs` (class)
+
+Event data raised before committing a TreeTable cell edit; set ErrorMessage to reject.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Row` | `TreeTableRow` | `` | Structured data supplied by the consuming application. |
+| `Column` | `TreeTableColumn` | `` | Structured data supplied by the consuming application. |
+| `OldValue` | `string` | `` | Text data supplied by the consuming application. |
+| `NewValue` | `string` | `` | Text data supplied by the consuming application. |
+| `ErrorMessage` | `string?` | `` | Non-empty validation error message that blocks commit and displays inline feedback. |
+
 ### `TreeTableColumn` (record)
 
 Column definition for TreeTable.
@@ -147,6 +211,10 @@ Column definition for TreeTable.
 | `Aggregate` | `TreeTableAggregateKind` | `` | Structured data supplied by the consuming application. |
 | `AggregateFormat` | `string?` | `` | Text data supplied by the consuming application. |
 | `AggregateReducer` | `Func<IReadOnlyList<TreeTableRow>, string>?` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `Editable` | `bool` | `` | Enables inline cell editing across all non-aggregated columns (or leave false and mark individual Editable columns). |
+| `CellTemplate` | `Func<TreeTableCellContext, Node>?` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `CellEditorTemplate` | `Func<TreeTableCellEditContext, Node>?` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `Validator` | `Func<TreeTableRow, string, string>?` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
 
 ### `TreeTableDensity` (enum)
 
@@ -273,4 +341,4 @@ new TreeTable
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.10. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.

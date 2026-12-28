@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Workflow`
 - Gallery: https://awaui.com/arc/studio/workflow-canvas
 - Canonical markdown: https://awaui.com/arc/components/workflow-canvas.md
-- Generated from AwA.Arc `0.3.10`
+- Generated from AwA.Arc `0.3.11`
 
 ## Agent selection contract
 
@@ -75,6 +75,8 @@ canvas.Overlay =
 | `SnapToGrid` | `bool` | `false` | `set` | `configuration` | When true, dragged nodes and auto-arranged nodes snap to multiples of GridSize. |
 | `ZoomStep` | `double` | `0.15` | `set` | `configuration` | Multiplicative zoom increment used by ZoomIn and ZoomOut. |
 | `Overlay` | `NodeList?` | `null` | `set` | `slot` | Optional extra child overlay nodes (for example WorkflowMinimap or WorkflowZoomControls). |
+| `EdgeLabelRenderer` | `Func<WorkflowEdgeRenderContext, Node>?` | `null` | `set` | `callback` | Optional custom edge midpoint overlay/label renderer positioned in screen coordinates. Return a Node to render a custom badge/label for an edge, or `null` to fall back to the default Label pill. |
+| `EdgeRenderer` | `Func<WorkflowEdgeRenderContext, bool>?` | `null` | `set` | `callback` | Optional custom edge wire/marker renderer invoked during canvas painting (once on the wire pass behind nodes and once on the marker pass above nodes). Return `true` to replace the default rendering for that pass, or `false` to draw custom decorations (e.g. crow's-foot, cardinality ticks, diamonds) alongside the built-in wire/arrowhead. |
 | `NodeContentRenderer` | `Func<WorkflowNode, Node>?` | `null` | `set` | `callback` | Optional custom content renderer injected inside each WorkflowNodeCard. |
 | `OnEdgeClick` | `Action<WorkflowEdge>?` | `null` | `set` | `callback` | Invoked when an edge is clicked. |
 | `OnEdgeConnected` | `Action<WorkflowEdge>?` | `null` | `set` | `callback` | Invoked when a new edge is created interactively by dragging between ports. |
@@ -133,6 +135,8 @@ Interactive multi-layer workflow graph canvas supporting pan &amp; zoom, coordin
 | `AnimateRunningEdges` | `bool` | `` | When true (default), animates flow indicators along running or IsAnimated edges. |
 | `MarqueeOnDrag` | `bool` | `` | When true, left-dragging on empty canvas starts marquee selection instead of panning (Shift always toggles). |
 | `NodeContentRenderer` | `Func<WorkflowNode, Node>?` | `` | Optional custom content renderer injected inside each WorkflowNodeCard. |
+| `EdgeRenderer` | `Func<WorkflowEdgeRenderContext, bool>?` | `` | Optional custom edge wire/marker renderer invoked during canvas painting (once on the wire pass behind nodes and once on the marker pass above nodes). Return `true` to replace the default rendering for that pass, or `false` to draw custom decorations (e.g. crow's-foot, cardinality ticks, diamonds) alongside the built-in wire/arrowhead. |
+| `EdgeLabelRenderer` | `Func<WorkflowEdgeRenderContext, Node>?` | `` | Optional custom edge midpoint overlay/label renderer positioned in screen coordinates. Return a Node to render a custom badge/label for an edge, or `null` to fall back to the default Label pill. |
 | `Clipboard` | `WorkflowClipboard?` | `` | Clipboard instance used by copy/paste/duplicate shortcuts (defaults to Shared). |
 | `OnNodeClick` | `Action<WorkflowNode>?` | `` | Invoked when a node card is clicked. |
 | `OnNodeDoubleClick` | `Action<WorkflowNode>?` | `` | Invoked when a node card is double-clicked. |
@@ -187,6 +191,35 @@ A directed connection between two nodes (and optional ports) in a WorkflowGraph.
 | `IsAnimated` | `bool` | `` | When true, displays animated flow pulses along the edge. |
 | `IsSelected` | `bool` | `` | Whether this edge is currently selected. |
 | `State` | `WorkflowNodeState` | `` | Execution or validation state of this edge. |
+
+#### `WorkflowEdgeRenderContext` (class)
+
+Context passed to EdgeRenderer and EdgeLabelRenderer with resolved port coordinates, precomputed path geometry, visual style, and pass flags.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Edge` | `WorkflowEdge` | `` | The workflow edge being rendered. |
+| `SourceNode` | `WorkflowNode` | `` | Source node of Edge. |
+| `TargetNode` | `WorkflowNode` | `` | Target node of Edge. |
+| `Start` | `Point` | `` | Source port anchor in canvas coordinates. |
+| `End` | `Point` | `` | Target port anchor in canvas coordinates. |
+| `Midpoint` | `Point` | `` | Path midpoint in canvas coordinates (ideal for labels, cardinality badges, or action pills). |
+| `StartSide` | `WorkflowPortSide` | `` | Side of the source node the edge leaves from. |
+| `EndSide` | `WorkflowPortSide` | `` | Side of the target node the edge enters. |
+| `EndTangent` | `ValueTuple<float, float>` | `` | Structured data supplied by the consuming application. |
+| `EdgeStyle` | `WorkflowEdgeStyle` | `` | Effective routing style for this edge. |
+| `EffectiveState` | `WorkflowNodeState` | `` | Effective runtime execution state for this edge. |
+| `Color` | `Color` | `` | Resolved theme-aware stroke color for this edge. |
+| `StrokeWidth` | `float` | `` | Resolved stroke width scaled to the current canvas zoom. |
+| `Scale` | `float` | `` | Current clamped zoom scale factor. |
+| `IsSelected` | `bool` | `` | True when Edge is currently selected. |
+| `IsRunning` | `bool` | `` | True when Edge is currently running or animated. |
+| `IsSkipped` | `bool` | `` | True when Edge is skipped. |
+| `Path` | `VectorPath` | `` | Precomputed path for this edge in canvas coordinates. |
+| `DrawingContext` | `DrawingContext?` | `` | Drawing context for custom vector rendering (non-null during EdgeRenderer). |
+| `PathBuilder` | `PathBuilder?` | `` | Reusable path builder for constructing custom paths or endpoint markers (non-null during EdgeRenderer). |
+| `IsWirePass` | `bool` | `` | True during the background wire pass (rendered behind node cards). |
+| `IsMarkerPass` | `bool` | `` | True during the foreground marker/arrowhead pass (rendered above node cards). |
 
 #### `WorkflowEdgeStyle` (enum)
 
@@ -274,6 +307,30 @@ A positioned node in a WorkflowGraph.
 | `IsSelected` | `bool` | `` | Whether this node is currently selected. |
 | `Bounds` | `Rect` | `` | Structured data supplied by the consuming application. |
 | `Center` | `Point` | `` | Structured data supplied by the consuming application. |
+
+#### `WorkflowNodeState` (enum)
+
+Execution or validation state of a workflow node or edge.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Idle` | `` | `0` |  |
+| `Running` | `` | `1` |  |
+| `Succeeded` | `` | `2` |  |
+| `Failed` | `` | `3` |  |
+| `Skipped` | `` | `4` |  |
+| `Warning` | `` | `5` |  |
+
+#### `WorkflowPortSide` (enum)
+
+Edge of a WorkflowNode where a WorkflowPort is anchored.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Left` | `` | `0` |  |
+| `Right` | `` | `1` |  |
+| `Top` | `` | `2` |  |
+| `Bottom` | `` | `3` |  |
 
 ### `WorkflowZoomControls`
 
@@ -311,6 +368,8 @@ Interactive multi-layer workflow graph canvas supporting pan &amp; zoom, coordin
 | `AnimateRunningEdges` | `bool` | `` | When true (default), animates flow indicators along running or IsAnimated edges. |
 | `MarqueeOnDrag` | `bool` | `` | When true, left-dragging on empty canvas starts marquee selection instead of panning (Shift always toggles). |
 | `NodeContentRenderer` | `Func<WorkflowNode, Node>?` | `` | Optional custom content renderer injected inside each WorkflowNodeCard. |
+| `EdgeRenderer` | `Func<WorkflowEdgeRenderContext, bool>?` | `` | Optional custom edge wire/marker renderer invoked during canvas painting (once on the wire pass behind nodes and once on the marker pass above nodes). Return `true` to replace the default rendering for that pass, or `false` to draw custom decorations (e.g. crow's-foot, cardinality ticks, diamonds) alongside the built-in wire/arrowhead. |
+| `EdgeLabelRenderer` | `Func<WorkflowEdgeRenderContext, Node>?` | `` | Optional custom edge midpoint overlay/label renderer positioned in screen coordinates. Return a Node to render a custom badge/label for an edge, or `null` to fall back to the default Label pill. |
 | `Clipboard` | `WorkflowClipboard?` | `` | Clipboard instance used by copy/paste/duplicate shortcuts (defaults to Shared). |
 | `OnNodeClick` | `Action<WorkflowNode>?` | `` | Invoked when a node card is clicked. |
 | `OnNodeDoubleClick` | `Action<WorkflowNode>?` | `` | Invoked when a node card is double-clicked. |
@@ -365,6 +424,35 @@ A directed connection between two nodes (and optional ports) in a WorkflowGraph.
 | `IsAnimated` | `bool` | `` | When true, displays animated flow pulses along the edge. |
 | `IsSelected` | `bool` | `` | Whether this edge is currently selected. |
 | `State` | `WorkflowNodeState` | `` | Execution or validation state of this edge. |
+
+#### `WorkflowEdgeRenderContext` (class)
+
+Context passed to EdgeRenderer and EdgeLabelRenderer with resolved port coordinates, precomputed path geometry, visual style, and pass flags.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Edge` | `WorkflowEdge` | `` | The workflow edge being rendered. |
+| `SourceNode` | `WorkflowNode` | `` | Source node of Edge. |
+| `TargetNode` | `WorkflowNode` | `` | Target node of Edge. |
+| `Start` | `Point` | `` | Source port anchor in canvas coordinates. |
+| `End` | `Point` | `` | Target port anchor in canvas coordinates. |
+| `Midpoint` | `Point` | `` | Path midpoint in canvas coordinates (ideal for labels, cardinality badges, or action pills). |
+| `StartSide` | `WorkflowPortSide` | `` | Side of the source node the edge leaves from. |
+| `EndSide` | `WorkflowPortSide` | `` | Side of the target node the edge enters. |
+| `EndTangent` | `ValueTuple<float, float>` | `` | Structured data supplied by the consuming application. |
+| `EdgeStyle` | `WorkflowEdgeStyle` | `` | Effective routing style for this edge. |
+| `EffectiveState` | `WorkflowNodeState` | `` | Effective runtime execution state for this edge. |
+| `Color` | `Color` | `` | Resolved theme-aware stroke color for this edge. |
+| `StrokeWidth` | `float` | `` | Resolved stroke width scaled to the current canvas zoom. |
+| `Scale` | `float` | `` | Current clamped zoom scale factor. |
+| `IsSelected` | `bool` | `` | True when Edge is currently selected. |
+| `IsRunning` | `bool` | `` | True when Edge is currently running or animated. |
+| `IsSkipped` | `bool` | `` | True when Edge is skipped. |
+| `Path` | `VectorPath` | `` | Precomputed path for this edge in canvas coordinates. |
+| `DrawingContext` | `DrawingContext?` | `` | Drawing context for custom vector rendering (non-null during EdgeRenderer). |
+| `PathBuilder` | `PathBuilder?` | `` | Reusable path builder for constructing custom paths or endpoint markers (non-null during EdgeRenderer). |
+| `IsWirePass` | `bool` | `` | True during the background wire pass (rendered behind node cards). |
+| `IsMarkerPass` | `bool` | `` | True during the foreground marker/arrowhead pass (rendered above node cards). |
 
 #### `WorkflowEdgeStyle` (enum)
 
@@ -452,6 +540,30 @@ A positioned node in a WorkflowGraph.
 | `IsSelected` | `bool` | `` | Whether this node is currently selected. |
 | `Bounds` | `Rect` | `` | Structured data supplied by the consuming application. |
 | `Center` | `Point` | `` | Structured data supplied by the consuming application. |
+
+#### `WorkflowNodeState` (enum)
+
+Execution or validation state of a workflow node or edge.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Idle` | `` | `0` |  |
+| `Running` | `` | `1` |  |
+| `Succeeded` | `` | `2` |  |
+| `Failed` | `` | `3` |  |
+| `Skipped` | `` | `4` |  |
+| `Warning` | `` | `5` |  |
+
+#### `WorkflowPortSide` (enum)
+
+Edge of a WorkflowNode where a WorkflowPort is anchored.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Left` | `` | `0` |  |
+| `Right` | `` | `1` |  |
+| `Top` | `` | `2` |  |
+| `Bottom` | `` | `3` |  |
 
 ## Supporting API models
 
@@ -510,6 +622,35 @@ Serializable DTO representing a WorkflowEdge.
 | `Style` | `WorkflowEdgeStyle?` | `` | Structured data supplied by the consuming application. |
 | `IsAnimated` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 | `State` | `WorkflowNodeState` | `` | Structured data supplied by the consuming application. |
+
+### `WorkflowEdgeRenderContext` (class)
+
+Context passed to EdgeRenderer and EdgeLabelRenderer with resolved port coordinates, precomputed path geometry, visual style, and pass flags.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Edge` | `WorkflowEdge` | `` | The workflow edge being rendered. |
+| `SourceNode` | `WorkflowNode` | `` | Source node of Edge. |
+| `TargetNode` | `WorkflowNode` | `` | Target node of Edge. |
+| `Start` | `Point` | `` | Source port anchor in canvas coordinates. |
+| `End` | `Point` | `` | Target port anchor in canvas coordinates. |
+| `Midpoint` | `Point` | `` | Path midpoint in canvas coordinates (ideal for labels, cardinality badges, or action pills). |
+| `StartSide` | `WorkflowPortSide` | `` | Side of the source node the edge leaves from. |
+| `EndSide` | `WorkflowPortSide` | `` | Side of the target node the edge enters. |
+| `EndTangent` | `ValueTuple<float, float>` | `` | Structured data supplied by the consuming application. |
+| `EdgeStyle` | `WorkflowEdgeStyle` | `` | Effective routing style for this edge. |
+| `EffectiveState` | `WorkflowNodeState` | `` | Effective runtime execution state for this edge. |
+| `Color` | `Color` | `` | Resolved theme-aware stroke color for this edge. |
+| `StrokeWidth` | `float` | `` | Resolved stroke width scaled to the current canvas zoom. |
+| `Scale` | `float` | `` | Current clamped zoom scale factor. |
+| `IsSelected` | `bool` | `` | True when Edge is currently selected. |
+| `IsRunning` | `bool` | `` | True when Edge is currently running or animated. |
+| `IsSkipped` | `bool` | `` | True when Edge is skipped. |
+| `Path` | `VectorPath` | `` | Precomputed path for this edge in canvas coordinates. |
+| `DrawingContext` | `DrawingContext?` | `` | Drawing context for custom vector rendering (non-null during EdgeRenderer). |
+| `PathBuilder` | `PathBuilder?` | `` | Reusable path builder for constructing custom paths or endpoint markers (non-null during EdgeRenderer). |
+| `IsWirePass` | `bool` | `` | True during the background wire pass (rendered behind node cards). |
+| `IsMarkerPass` | `bool` | `` | True during the foreground marker/arrowhead pass (rendered above node cards). |
 
 ### `WorkflowEdgeStyle` (enum)
 
@@ -632,6 +773,17 @@ Execution or validation state of a workflow node or edge.
 | `Skipped` | `` | `4` |  |
 | `Warning` | `` | `5` |  |
 
+### `WorkflowPortSide` (enum)
+
+Edge of a WorkflowNode where a WorkflowPort is anchored.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Left` | `` | `0` |  |
+| `Right` | `` | `1` |  |
+| `Top` | `` | `2` |  |
+| `Bottom` | `` | `3` |  |
+
 ## Implementation notes
 
 Interactive multi-layer workflow graph canvas supporting pan &amp; zoom, coordinate transforms, native DrawingSurface vector grid and edge layers with directional arrowheads, animated running edge highlights, live port-to-port connection drafting, node dragging with snap-to-grid, marquee box selection, undo/redo, clipboard operations, and keyboard shortcuts.
@@ -691,4 +843,4 @@ canvas.Overlay =
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.10. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.

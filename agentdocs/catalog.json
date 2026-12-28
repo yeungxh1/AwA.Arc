@@ -1,8 +1,8 @@
 {
   "name": "awa-arc",
   "homepage": "https://awaui.com/arc",
-  "generatedAt": "2026-12-25T18:21:22.8627010Z",
-  "version": "0.3.10",
+  "generatedAt": "2026-12-27T13:59:37.7424430Z",
+  "version": "0.3.11",
   "description": "AwA.Arc machine-readable agent catalog: Native AOT-safe AwAUI/C# components, blocks, screens, mobile controls, and special AI/motion widgets.",
   "install": "dotnet add package AwAUI.Arc",
   "llms": "https://awaui.com/arc/llms.txt",
@@ -2664,6 +2664,14 @@
           "access": "set",
           "kind": "configuration",
           "description": "Disables user interaction and applies the component\u0027s disabled visual semantics."
+        },
+        {
+          "name": "IconOnly",
+          "type": "bool?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Explicitly forces icon-only or labeled presentation. When null, infers icon-only when both Label and CopiedLabel are empty."
         },
         {
           "name": "Label",
@@ -19691,10 +19699,10 @@
         {
           "name": "DefaultTime",
           "type": "TimeOnly?",
-          "defaultValue": "TimeOnly",
+          "defaultValue": "null",
           "access": "set",
           "kind": "configuration",
-          "description": "Initial selected time when uncontrolled (default 09:00)."
+          "description": "Initial selected time when uncontrolled (defaults to \u0060null\u0060 so empty inputs display Placeholder)."
         },
         {
           "name": "Disabled",
@@ -19750,7 +19758,7 @@
           "defaultValue": "null",
           "access": "set",
           "kind": "configuration",
-          "description": "Controlled selected time. Leave null for uncontrolled mode."
+          "description": "Controlled selected time. Leave unset for uncontrolled mode; assign \u0060null\u0060 explicitly to stay controlled with no selection."
         },
         {
           "name": "Size",
@@ -29568,7 +29576,7 @@
       ],
       "accessibility": [],
       "motion": [
-        "Styled overflow scroll container backed by a stable ScrollController with optional zero-rebuild progressive scroll edge fade masks."
+        "Styled overflow scroll container backed by a stable ScrollController with themeable Arc overlay Scrollbar tracks (\u0060--arc-scrollbar-*\u0060 tokens) and optional zero-rebuild progressive scroll edge fade masks."
       ],
       "responsive": [
         "Bounded overflow scroll viewport for vertical, horizontal or dual-axis content."
@@ -29587,8 +29595,16 @@
         "resizable-panels"
       ],
       "childrenItems": [],
-      "implementationNotes": "Styled overflow scroll container backed by a stable ScrollController with optional zero-rebuild progressive scroll edge fade masks.",
+      "implementationNotes": "Styled overflow scroll container backed by a stable ScrollController with themeable Arc overlay Scrollbar tracks (\u0060--arc-scrollbar-*\u0060 tokens) and optional zero-rebuild progressive scroll edge fade masks.",
       "api": [
+        {
+          "name": "Dir",
+          "type": "Direction?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Optional explicit text direction for RTL scrollbar placement and horizontal dragging."
+        },
         {
           "name": "FadeSizePx",
           "type": "int",
@@ -29620,6 +29636,30 @@
           "access": "set",
           "kind": "configuration",
           "description": "Optional external ScrollController for programmatic scrolling."
+        },
+        {
+          "name": "ScrollHideDelay",
+          "type": "int",
+          "defaultValue": "600",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Hide delay in milliseconds for Hover and Scroll modes (default 600)."
+        },
+        {
+          "name": "ScrollbarSize",
+          "type": "ScrollbarSize",
+          "defaultValue": "ScrollbarSize.Default",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Thumb/track sizing preset (Default or Touch)."
+        },
+        {
+          "name": "Scrollbars",
+          "type": "ScrollbarVisibility",
+          "defaultValue": "ScrollbarVisibility.Auto",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Visibility mode for the themed Arc overlay scrollbars (default Auto)."
         },
         {
           "name": "ShowFadeMask",
@@ -29678,6 +29718,62 @@
               "type": "",
               "description": "",
               "value": "2"
+            }
+          ]
+        },
+        {
+          "name": "ScrollbarSize",
+          "kind": "enum",
+          "description": "Interactive size preset for Scrollbar.",
+          "members": [
+            {
+              "name": "Default",
+              "type": "",
+              "description": "Standard desktop thickness driven by \u0060--arc-scrollbar-size\u0060 (8px compact / 10px comfortable).",
+              "value": "0"
+            },
+            {
+              "name": "Touch",
+              "type": "",
+              "description": "Expanded touch-friendly track and thumb target (18px track, 44px minimum thumb length).",
+              "value": "1"
+            }
+          ]
+        },
+        {
+          "name": "ScrollbarVisibility",
+          "kind": "enum",
+          "description": "Visibility behavior for Arc themed scrollbars.",
+          "members": [
+            {
+              "name": "Auto",
+              "type": "",
+              "description": "Visible whenever the scroll container overflows.",
+              "value": "0"
+            },
+            {
+              "name": "Always",
+              "type": "",
+              "description": "Track is always visible (thumb stays hidden when there is no overflow).",
+              "value": "1"
+            },
+            {
+              "name": "Hover",
+              "type": "",
+              "description": "Visible while the pointer hovers the scroll area or during active scrolling, then fades after ScrollHideDelay.",
+              "value": "2"
+            },
+            {
+              "name": "Scroll",
+              "type": "",
+              "description": "Visible while scrolling or interacting with the scrollbar, then fades after ScrollHideDelay.",
+              "value": "3"
+            },
+            {
+              "name": "Hidden",
+              "type": "",
+              "description": "Hides the Arc custom overlay scrollbar (falls back to platform/native scrolling behavior).",
+              "value": "4"
             }
           ]
         }
@@ -30089,6 +30185,14 @@
               "access": "set",
               "kind": "callback",
               "description": "Invoked when the pointer down outside event occurs; inspect the delegate signature for its event payload."
+            },
+            {
+              "name": "RenderBody",
+              "type": "Func\u003CNode\u003E?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "callback",
+              "description": "Lazy body factory invoked only while the dialog portal is mounted (avoids eager construction when closed)."
             },
             {
               "name": "Children",
@@ -30533,6 +30637,14 @@
               "access": "set",
               "kind": "callback",
               "description": "Invoked when the pointer down outside event occurs; inspect the delegate signature for its event payload."
+            },
+            {
+              "name": "RenderBody",
+              "type": "Func\u003CNode\u003E?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "callback",
+              "description": "Lazy body factory invoked only while the drawer portal is mounted (avoids eager construction when closed)."
             },
             {
               "name": "Children",
@@ -52679,6 +52791,22 @@
           "description": "Optional fixed row height override used by the virtualizer."
         },
         {
+          "name": "ExternalSort",
+          "type": "bool",
+          "defaultValue": "false",
+          "access": "set",
+          "kind": "configuration",
+          "description": "When true, displays sort indicators and invokes SortChanged without reordering Rows (for server-side / SQL sorting)."
+        },
+        {
+          "name": "FillHeight",
+          "type": "bool",
+          "defaultValue": "false",
+          "access": "set",
+          "kind": "configuration",
+          "description": "When true, stretches the scroller and body via flex (\u0060flex-1 min-h-0\u0060) to fill the parent height without fixed pixel height overflow."
+        },
+        {
           "name": "FilterQuery",
           "type": "string?",
           "defaultValue": "null",
@@ -53374,6 +53502,14 @@
           "description": "Regular (44 px rows) or Compact (32 px rows); defaults to theme density."
         },
         {
+          "name": "Editable",
+          "type": "bool",
+          "defaultValue": "false",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Enables inline cell editing across all non-aggregated columns (or leave false and mark individual Editable columns)."
+        },
+        {
           "name": "EmptyMessage",
           "type": "string",
           "defaultValue": "\u0022No rows to display.\u0022",
@@ -53411,7 +53547,7 @@
           "defaultValue": "false",
           "access": "set",
           "kind": "configuration",
-          "description": "Control-level read-only mode (distinct from per-row Disabled). Disables check toggles while keeping expand/collapse and keyboard navigation active."
+          "description": "Control-level read-only mode (distinct from per-row Disabled). Disables check toggles and cell edits while keeping expand/collapse and keyboard navigation active."
         },
         {
           "name": "SearchPlaceholder",
@@ -53558,6 +53694,22 @@
           "description": "Async callback invoked when expanding a row whose HasChildren is true and children are not yet loaded."
         },
         {
+          "name": "OnCellCommit",
+          "type": "Action\u003CTreeTableCellEditEventArgs\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when a cell edit is committed, undone, or redone."
+        },
+        {
+          "name": "OnCellValidating",
+          "type": "Action\u003CTreeTableCellValidatingEventArgs\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked before committing a cell edit; set ErrorMessage to reject."
+        },
+        {
           "name": "OnReady",
           "type": "Action\u003CTreeTable\u003E?",
           "defaultValue": "null",
@@ -53622,6 +53774,46 @@
           "description": "Number of Build executions for performance verification."
         },
         {
+          "name": "CanRedo",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only can redo state exposed by the component."
+        },
+        {
+          "name": "CanUndo",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only can undo state exposed by the component."
+        },
+        {
+          "name": "EditingCell",
+          "type": "ValueTuple\u003Cstring, string\u003E?",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only editing cell state exposed by the component."
+        },
+        {
+          "name": "EditingDraft",
+          "type": "string",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only editing draft state exposed by the component."
+        },
+        {
+          "name": "EditingError",
+          "type": "string?",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only editing error state exposed by the component."
+        },
+        {
           "name": "FocusedRowId",
           "type": "string?",
           "defaultValue": "not extracted",
@@ -53636,6 +53828,14 @@
           "access": "get",
           "kind": "read-only",
           "description": "Read-only has active animation timer state exposed by the component."
+        },
+        {
+          "name": "IsEditing",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only is editing state exposed by the component."
         },
         {
           "name": "IsVirtualized",
@@ -53763,6 +53963,169 @@
           ]
         },
         {
+          "name": "TreeTableCellContext",
+          "kind": "record",
+          "description": "Context passed to CellTemplate when rendering a custom read-mode cell.",
+          "members": [
+            {
+              "name": "Row",
+              "type": "TreeTableRow",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Column",
+              "type": "TreeTableColumn",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Value",
+              "type": "string",
+              "description": "Primary value carried by the model."
+            },
+            {
+              "name": "Depth",
+              "type": "int",
+              "description": "Numeric value supplied by the consuming application."
+            },
+            {
+              "name": "HasChildren",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "IsExpanded",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "IsSelected",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "IsAggregated",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "IsEditable",
+              "type": "bool",
+              "description": "Boolean state or feature flag supplied by the consuming application."
+            },
+            {
+              "name": "BeginEdit",
+              "type": "Action",
+              "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
+            }
+          ]
+        },
+        {
+          "name": "TreeTableCellEditContext",
+          "kind": "record",
+          "description": "Context passed to CellEditorTemplate when a TreeTable cell is actively being edited, providing the same draft / validation / commit / cancel lifecycle as \u0060DataGrid\u0060.",
+          "members": [
+            {
+              "name": "Row",
+              "type": "TreeTableRow",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Column",
+              "type": "TreeTableColumn",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "OriginalValue",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "DraftValue",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "Error",
+              "type": "string?",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "SetDraft",
+              "type": "Action\u003Cstring\u003E",
+              "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
+            },
+            {
+              "name": "Commit",
+              "type": "Func\u003Cbool\u003E",
+              "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
+            },
+            {
+              "name": "Cancel",
+              "type": "Action",
+              "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
+            }
+          ]
+        },
+        {
+          "name": "TreeTableCellEditEventArgs",
+          "kind": "class",
+          "description": "Event data raised when a TreeTable cell edit is committed, undone, or redone.",
+          "members": [
+            {
+              "name": "Row",
+              "type": "TreeTableRow",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Column",
+              "type": "TreeTableColumn",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "OldValue",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "NewValue",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "TreeTableCellValidatingEventArgs",
+          "kind": "class",
+          "description": "Event data raised before committing a TreeTable cell edit; set ErrorMessage to reject.",
+          "members": [
+            {
+              "name": "Row",
+              "type": "TreeTableRow",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Column",
+              "type": "TreeTableColumn",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "OldValue",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "NewValue",
+              "type": "string",
+              "description": "Text data supplied by the consuming application."
+            },
+            {
+              "name": "ErrorMessage",
+              "type": "string?",
+              "description": "Non-empty validation error message that blocks commit and displays inline feedback."
+            }
+          ]
+        },
+        {
           "name": "TreeTableColumn",
           "kind": "record",
           "description": "Column definition for TreeTable.",
@@ -53805,6 +54168,26 @@
             {
               "name": "AggregateReducer",
               "type": "Func\u003CIReadOnlyList\u003CTreeTableRow\u003E, string\u003E?",
+              "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
+            },
+            {
+              "name": "Editable",
+              "type": "bool",
+              "description": "Enables inline cell editing across all non-aggregated columns (or leave false and mark individual Editable columns)."
+            },
+            {
+              "name": "CellTemplate",
+              "type": "Func\u003CTreeTableCellContext, Node\u003E?",
+              "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
+            },
+            {
+              "name": "CellEditorTemplate",
+              "type": "Func\u003CTreeTableCellEditContext, Node\u003E?",
+              "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
+            },
+            {
+              "name": "Validator",
+              "type": "Func\u003CTreeTableRow, string, string\u003E?",
               "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
             }
           ]
@@ -70990,7 +71373,7 @@
           "defaultValue": "null",
           "access": "set",
           "kind": "configuration",
-          "description": "Optional platform host used to lift Window panes into native OS windows. When \u0060null\u0060 or SupportsNativeWindows is \u0060false\u0060, DockLayout falls back to the built-in in-viewport overlay cards."
+          "description": "Optional platform host used to lift Window (and Auto) panes into native OS windows. When \u0060null\u0060 and a multi-window AwAUI WindowManager is active, DockLayout automatically creates an AwAUIDockFloatingWindowHost. Falls back to built-in in-viewport overlay cards when native windows are unavailable."
         },
         {
           "name": "IsLocked",
@@ -73020,6 +73403,22 @@
           "description": "Optional extra child overlay nodes (for example WorkflowMinimap or WorkflowZoomControls)."
         },
         {
+          "name": "EdgeLabelRenderer",
+          "type": "Func\u003CWorkflowEdgeRenderContext, Node\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Optional custom edge midpoint overlay/label renderer positioned in screen coordinates. Return a Node to render a custom badge/label for an edge, or \u0060null\u0060 to fall back to the default Label pill."
+        },
+        {
+          "name": "EdgeRenderer",
+          "type": "Func\u003CWorkflowEdgeRenderContext, bool\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Optional custom edge wire/marker renderer invoked during canvas painting (once on the wire pass behind nodes and once on the marker pass above nodes). Return \u0060true\u0060 to replace the default rendering for that pass, or \u0060false\u0060 to draw custom decorations (e.g. crow\u0027s-foot, cardinality ticks, diamonds) alongside the built-in wire/arrowhead."
+        },
+        {
           "name": "NodeContentRenderer",
           "type": "Func\u003CWorkflowNode, Node\u003E?",
           "defaultValue": "null",
@@ -73277,6 +73676,16 @@
                   "description": "Optional custom content renderer injected inside each WorkflowNodeCard."
                 },
                 {
+                  "name": "EdgeRenderer",
+                  "type": "Func\u003CWorkflowEdgeRenderContext, bool\u003E?",
+                  "description": "Optional custom edge wire/marker renderer invoked during canvas painting (once on the wire pass behind nodes and once on the marker pass above nodes). Return \u0060true\u0060 to replace the default rendering for that pass, or \u0060false\u0060 to draw custom decorations (e.g. crow\u0027s-foot, cardinality ticks, diamonds) alongside the built-in wire/arrowhead."
+                },
+                {
+                  "name": "EdgeLabelRenderer",
+                  "type": "Func\u003CWorkflowEdgeRenderContext, Node\u003E?",
+                  "description": "Optional custom edge midpoint overlay/label renderer positioned in screen coordinates. Return a Node to render a custom badge/label for an edge, or \u0060null\u0060 to fall back to the default Label pill."
+                },
+                {
                   "name": "Clipboard",
                   "type": "WorkflowClipboard?",
                   "description": "Clipboard instance used by copy/paste/duplicate shortcuts (defaults to Shared)."
@@ -73461,6 +73870,123 @@
                   "name": "State",
                   "type": "WorkflowNodeState",
                   "description": "Execution or validation state of this edge."
+                }
+              ]
+            },
+            {
+              "name": "WorkflowEdgeRenderContext",
+              "kind": "class",
+              "description": "Context passed to EdgeRenderer and EdgeLabelRenderer with resolved port coordinates, precomputed path geometry, visual style, and pass flags.",
+              "members": [
+                {
+                  "name": "Edge",
+                  "type": "WorkflowEdge",
+                  "description": "The workflow edge being rendered."
+                },
+                {
+                  "name": "SourceNode",
+                  "type": "WorkflowNode",
+                  "description": "Source node of Edge."
+                },
+                {
+                  "name": "TargetNode",
+                  "type": "WorkflowNode",
+                  "description": "Target node of Edge."
+                },
+                {
+                  "name": "Start",
+                  "type": "Point",
+                  "description": "Source port anchor in canvas coordinates."
+                },
+                {
+                  "name": "End",
+                  "type": "Point",
+                  "description": "Target port anchor in canvas coordinates."
+                },
+                {
+                  "name": "Midpoint",
+                  "type": "Point",
+                  "description": "Path midpoint in canvas coordinates (ideal for labels, cardinality badges, or action pills)."
+                },
+                {
+                  "name": "StartSide",
+                  "type": "WorkflowPortSide",
+                  "description": "Side of the source node the edge leaves from."
+                },
+                {
+                  "name": "EndSide",
+                  "type": "WorkflowPortSide",
+                  "description": "Side of the target node the edge enters."
+                },
+                {
+                  "name": "EndTangent",
+                  "type": "ValueTuple\u003Cfloat, float\u003E",
+                  "description": "Structured data supplied by the consuming application."
+                },
+                {
+                  "name": "EdgeStyle",
+                  "type": "WorkflowEdgeStyle",
+                  "description": "Effective routing style for this edge."
+                },
+                {
+                  "name": "EffectiveState",
+                  "type": "WorkflowNodeState",
+                  "description": "Effective runtime execution state for this edge."
+                },
+                {
+                  "name": "Color",
+                  "type": "Color",
+                  "description": "Resolved theme-aware stroke color for this edge."
+                },
+                {
+                  "name": "StrokeWidth",
+                  "type": "float",
+                  "description": "Resolved stroke width scaled to the current canvas zoom."
+                },
+                {
+                  "name": "Scale",
+                  "type": "float",
+                  "description": "Current clamped zoom scale factor."
+                },
+                {
+                  "name": "IsSelected",
+                  "type": "bool",
+                  "description": "True when Edge is currently selected."
+                },
+                {
+                  "name": "IsRunning",
+                  "type": "bool",
+                  "description": "True when Edge is currently running or animated."
+                },
+                {
+                  "name": "IsSkipped",
+                  "type": "bool",
+                  "description": "True when Edge is skipped."
+                },
+                {
+                  "name": "Path",
+                  "type": "VectorPath",
+                  "description": "Precomputed path for this edge in canvas coordinates."
+                },
+                {
+                  "name": "DrawingContext",
+                  "type": "DrawingContext?",
+                  "description": "Drawing context for custom vector rendering (non-null during EdgeRenderer)."
+                },
+                {
+                  "name": "PathBuilder",
+                  "type": "PathBuilder?",
+                  "description": "Reusable path builder for constructing custom paths or endpoint markers (non-null during EdgeRenderer)."
+                },
+                {
+                  "name": "IsWirePass",
+                  "type": "bool",
+                  "description": "True during the background wire pass (rendered behind node cards)."
+                },
+                {
+                  "name": "IsMarkerPass",
+                  "type": "bool",
+                  "description": "True during the foreground marker/arrowhead pass (rendered above node cards)."
                 }
               ]
             },
@@ -73736,6 +74262,80 @@
                   "name": "Center",
                   "type": "Point",
                   "description": "Structured data supplied by the consuming application."
+                }
+              ]
+            },
+            {
+              "name": "WorkflowNodeState",
+              "kind": "enum",
+              "description": "Execution or validation state of a workflow node or edge.",
+              "members": [
+                {
+                  "name": "Idle",
+                  "type": "",
+                  "description": "",
+                  "value": "0"
+                },
+                {
+                  "name": "Running",
+                  "type": "",
+                  "description": "",
+                  "value": "1"
+                },
+                {
+                  "name": "Succeeded",
+                  "type": "",
+                  "description": "",
+                  "value": "2"
+                },
+                {
+                  "name": "Failed",
+                  "type": "",
+                  "description": "",
+                  "value": "3"
+                },
+                {
+                  "name": "Skipped",
+                  "type": "",
+                  "description": "",
+                  "value": "4"
+                },
+                {
+                  "name": "Warning",
+                  "type": "",
+                  "description": "",
+                  "value": "5"
+                }
+              ]
+            },
+            {
+              "name": "WorkflowPortSide",
+              "kind": "enum",
+              "description": "Edge of a WorkflowNode where a WorkflowPort is anchored.",
+              "members": [
+                {
+                  "name": "Left",
+                  "type": "",
+                  "description": "",
+                  "value": "0"
+                },
+                {
+                  "name": "Right",
+                  "type": "",
+                  "description": "",
+                  "value": "1"
+                },
+                {
+                  "name": "Top",
+                  "type": "",
+                  "description": "",
+                  "value": "2"
+                },
+                {
+                  "name": "Bottom",
+                  "type": "",
+                  "description": "",
+                  "value": "3"
                 }
               ]
             }
@@ -73877,6 +74477,16 @@
                   "description": "Optional custom content renderer injected inside each WorkflowNodeCard."
                 },
                 {
+                  "name": "EdgeRenderer",
+                  "type": "Func\u003CWorkflowEdgeRenderContext, bool\u003E?",
+                  "description": "Optional custom edge wire/marker renderer invoked during canvas painting (once on the wire pass behind nodes and once on the marker pass above nodes). Return \u0060true\u0060 to replace the default rendering for that pass, or \u0060false\u0060 to draw custom decorations (e.g. crow\u0027s-foot, cardinality ticks, diamonds) alongside the built-in wire/arrowhead."
+                },
+                {
+                  "name": "EdgeLabelRenderer",
+                  "type": "Func\u003CWorkflowEdgeRenderContext, Node\u003E?",
+                  "description": "Optional custom edge midpoint overlay/label renderer positioned in screen coordinates. Return a Node to render a custom badge/label for an edge, or \u0060null\u0060 to fall back to the default Label pill."
+                },
+                {
                   "name": "Clipboard",
                   "type": "WorkflowClipboard?",
                   "description": "Clipboard instance used by copy/paste/duplicate shortcuts (defaults to Shared)."
@@ -74061,6 +74671,123 @@
                   "name": "State",
                   "type": "WorkflowNodeState",
                   "description": "Execution or validation state of this edge."
+                }
+              ]
+            },
+            {
+              "name": "WorkflowEdgeRenderContext",
+              "kind": "class",
+              "description": "Context passed to EdgeRenderer and EdgeLabelRenderer with resolved port coordinates, precomputed path geometry, visual style, and pass flags.",
+              "members": [
+                {
+                  "name": "Edge",
+                  "type": "WorkflowEdge",
+                  "description": "The workflow edge being rendered."
+                },
+                {
+                  "name": "SourceNode",
+                  "type": "WorkflowNode",
+                  "description": "Source node of Edge."
+                },
+                {
+                  "name": "TargetNode",
+                  "type": "WorkflowNode",
+                  "description": "Target node of Edge."
+                },
+                {
+                  "name": "Start",
+                  "type": "Point",
+                  "description": "Source port anchor in canvas coordinates."
+                },
+                {
+                  "name": "End",
+                  "type": "Point",
+                  "description": "Target port anchor in canvas coordinates."
+                },
+                {
+                  "name": "Midpoint",
+                  "type": "Point",
+                  "description": "Path midpoint in canvas coordinates (ideal for labels, cardinality badges, or action pills)."
+                },
+                {
+                  "name": "StartSide",
+                  "type": "WorkflowPortSide",
+                  "description": "Side of the source node the edge leaves from."
+                },
+                {
+                  "name": "EndSide",
+                  "type": "WorkflowPortSide",
+                  "description": "Side of the target node the edge enters."
+                },
+                {
+                  "name": "EndTangent",
+                  "type": "ValueTuple\u003Cfloat, float\u003E",
+                  "description": "Structured data supplied by the consuming application."
+                },
+                {
+                  "name": "EdgeStyle",
+                  "type": "WorkflowEdgeStyle",
+                  "description": "Effective routing style for this edge."
+                },
+                {
+                  "name": "EffectiveState",
+                  "type": "WorkflowNodeState",
+                  "description": "Effective runtime execution state for this edge."
+                },
+                {
+                  "name": "Color",
+                  "type": "Color",
+                  "description": "Resolved theme-aware stroke color for this edge."
+                },
+                {
+                  "name": "StrokeWidth",
+                  "type": "float",
+                  "description": "Resolved stroke width scaled to the current canvas zoom."
+                },
+                {
+                  "name": "Scale",
+                  "type": "float",
+                  "description": "Current clamped zoom scale factor."
+                },
+                {
+                  "name": "IsSelected",
+                  "type": "bool",
+                  "description": "True when Edge is currently selected."
+                },
+                {
+                  "name": "IsRunning",
+                  "type": "bool",
+                  "description": "True when Edge is currently running or animated."
+                },
+                {
+                  "name": "IsSkipped",
+                  "type": "bool",
+                  "description": "True when Edge is skipped."
+                },
+                {
+                  "name": "Path",
+                  "type": "VectorPath",
+                  "description": "Precomputed path for this edge in canvas coordinates."
+                },
+                {
+                  "name": "DrawingContext",
+                  "type": "DrawingContext?",
+                  "description": "Drawing context for custom vector rendering (non-null during EdgeRenderer)."
+                },
+                {
+                  "name": "PathBuilder",
+                  "type": "PathBuilder?",
+                  "description": "Reusable path builder for constructing custom paths or endpoint markers (non-null during EdgeRenderer)."
+                },
+                {
+                  "name": "IsWirePass",
+                  "type": "bool",
+                  "description": "True during the background wire pass (rendered behind node cards)."
+                },
+                {
+                  "name": "IsMarkerPass",
+                  "type": "bool",
+                  "description": "True during the foreground marker/arrowhead pass (rendered above node cards)."
                 }
               ]
             },
@@ -74336,6 +75063,80 @@
                   "name": "Center",
                   "type": "Point",
                   "description": "Structured data supplied by the consuming application."
+                }
+              ]
+            },
+            {
+              "name": "WorkflowNodeState",
+              "kind": "enum",
+              "description": "Execution or validation state of a workflow node or edge.",
+              "members": [
+                {
+                  "name": "Idle",
+                  "type": "",
+                  "description": "",
+                  "value": "0"
+                },
+                {
+                  "name": "Running",
+                  "type": "",
+                  "description": "",
+                  "value": "1"
+                },
+                {
+                  "name": "Succeeded",
+                  "type": "",
+                  "description": "",
+                  "value": "2"
+                },
+                {
+                  "name": "Failed",
+                  "type": "",
+                  "description": "",
+                  "value": "3"
+                },
+                {
+                  "name": "Skipped",
+                  "type": "",
+                  "description": "",
+                  "value": "4"
+                },
+                {
+                  "name": "Warning",
+                  "type": "",
+                  "description": "",
+                  "value": "5"
+                }
+              ]
+            },
+            {
+              "name": "WorkflowPortSide",
+              "kind": "enum",
+              "description": "Edge of a WorkflowNode where a WorkflowPort is anchored.",
+              "members": [
+                {
+                  "name": "Left",
+                  "type": "",
+                  "description": "",
+                  "value": "0"
+                },
+                {
+                  "name": "Right",
+                  "type": "",
+                  "description": "",
+                  "value": "1"
+                },
+                {
+                  "name": "Top",
+                  "type": "",
+                  "description": "",
+                  "value": "2"
+                },
+                {
+                  "name": "Bottom",
+                  "type": "",
+                  "description": "",
+                  "value": "3"
                 }
               ]
             }
@@ -74498,6 +75299,123 @@
               "name": "State",
               "type": "WorkflowNodeState",
               "description": "Structured data supplied by the consuming application."
+            }
+          ]
+        },
+        {
+          "name": "WorkflowEdgeRenderContext",
+          "kind": "class",
+          "description": "Context passed to EdgeRenderer and EdgeLabelRenderer with resolved port coordinates, precomputed path geometry, visual style, and pass flags.",
+          "members": [
+            {
+              "name": "Edge",
+              "type": "WorkflowEdge",
+              "description": "The workflow edge being rendered."
+            },
+            {
+              "name": "SourceNode",
+              "type": "WorkflowNode",
+              "description": "Source node of Edge."
+            },
+            {
+              "name": "TargetNode",
+              "type": "WorkflowNode",
+              "description": "Target node of Edge."
+            },
+            {
+              "name": "Start",
+              "type": "Point",
+              "description": "Source port anchor in canvas coordinates."
+            },
+            {
+              "name": "End",
+              "type": "Point",
+              "description": "Target port anchor in canvas coordinates."
+            },
+            {
+              "name": "Midpoint",
+              "type": "Point",
+              "description": "Path midpoint in canvas coordinates (ideal for labels, cardinality badges, or action pills)."
+            },
+            {
+              "name": "StartSide",
+              "type": "WorkflowPortSide",
+              "description": "Side of the source node the edge leaves from."
+            },
+            {
+              "name": "EndSide",
+              "type": "WorkflowPortSide",
+              "description": "Side of the target node the edge enters."
+            },
+            {
+              "name": "EndTangent",
+              "type": "ValueTuple\u003Cfloat, float\u003E",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "EdgeStyle",
+              "type": "WorkflowEdgeStyle",
+              "description": "Effective routing style for this edge."
+            },
+            {
+              "name": "EffectiveState",
+              "type": "WorkflowNodeState",
+              "description": "Effective runtime execution state for this edge."
+            },
+            {
+              "name": "Color",
+              "type": "Color",
+              "description": "Resolved theme-aware stroke color for this edge."
+            },
+            {
+              "name": "StrokeWidth",
+              "type": "float",
+              "description": "Resolved stroke width scaled to the current canvas zoom."
+            },
+            {
+              "name": "Scale",
+              "type": "float",
+              "description": "Current clamped zoom scale factor."
+            },
+            {
+              "name": "IsSelected",
+              "type": "bool",
+              "description": "True when Edge is currently selected."
+            },
+            {
+              "name": "IsRunning",
+              "type": "bool",
+              "description": "True when Edge is currently running or animated."
+            },
+            {
+              "name": "IsSkipped",
+              "type": "bool",
+              "description": "True when Edge is skipped."
+            },
+            {
+              "name": "Path",
+              "type": "VectorPath",
+              "description": "Precomputed path for this edge in canvas coordinates."
+            },
+            {
+              "name": "DrawingContext",
+              "type": "DrawingContext?",
+              "description": "Drawing context for custom vector rendering (non-null during EdgeRenderer)."
+            },
+            {
+              "name": "PathBuilder",
+              "type": "PathBuilder?",
+              "description": "Reusable path builder for constructing custom paths or endpoint markers (non-null during EdgeRenderer)."
+            },
+            {
+              "name": "IsWirePass",
+              "type": "bool",
+              "description": "True during the background wire pass (rendered behind node cards)."
+            },
+            {
+              "name": "IsMarkerPass",
+              "type": "bool",
+              "description": "True during the foreground marker/arrowhead pass (rendered above node cards)."
             }
           ]
         },
@@ -74893,6 +75811,37 @@
               "type": "",
               "description": "",
               "value": "5"
+            }
+          ]
+        },
+        {
+          "name": "WorkflowPortSide",
+          "kind": "enum",
+          "description": "Edge of a WorkflowNode where a WorkflowPort is anchored.",
+          "members": [
+            {
+              "name": "Left",
+              "type": "",
+              "description": "",
+              "value": "0"
+            },
+            {
+              "name": "Right",
+              "type": "",
+              "description": "",
+              "value": "1"
+            },
+            {
+              "name": "Top",
+              "type": "",
+              "description": "",
+              "value": "2"
+            },
+            {
+              "name": "Bottom",
+              "type": "",
+              "description": "",
+              "value": "3"
             }
           ]
         }
@@ -79165,6 +80114,38 @@
       "implementationNotes": "Full-featured PDF viewer component for AwAUI supporting page rendering, thumbnails sidebar, outline/TOC navigation, NFKC/whole-word full-document search with highlights, text selection, internal \u0026amp; safe-scheme external links (PdfLinkPolicy), zoom/rotation, and password prompt state.",
       "api": [
         {
+          "name": "AllowManualBoxAnnotation",
+          "type": "bool",
+          "defaultValue": "false",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Enables interactive manual rectangle annotation drawing and the toolbar draw-box toggle."
+        },
+        {
+          "name": "DefaultBoxFillColor",
+          "type": "Color?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Default fill color for box annotations when FillColor is null."
+        },
+        {
+          "name": "DefaultBoxStrokeColor",
+          "type": "Color?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Default stroke color for box annotations when StrokeColor is null."
+        },
+        {
+          "name": "DefaultInteractionMode",
+          "type": "PdfInteractionMode",
+          "defaultValue": "PdfInteractionMode.SelectText",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Initial canvas interaction mode (SelectText or DrawBox)."
+        },
+        {
           "name": "DefaultLayoutMode",
           "type": "PdfLayoutMode",
           "defaultValue": "PdfLayoutMode.Single",
@@ -79205,6 +80186,14 @@
           "description": "Height of the component or drawing surface, in device-independent units."
         },
         {
+          "name": "SelectedAnnotationId",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Optional controlled selected box annotation id."
+        },
+        {
           "name": "ShowSidebar",
           "type": "bool",
           "defaultValue": "true",
@@ -79235,6 +80224,38 @@
           "access": "set",
           "kind": "configuration",
           "description": "Width of the component or drawing surface, in device-independent units."
+        },
+        {
+          "name": "BoxAnnotations",
+          "type": "IReadOnlyList\u003CPdfBoxAnnotation\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "data",
+          "description": "External/programmatic box annotations to display on pages (e.g., OCR bounding boxes)."
+        },
+        {
+          "name": "OnBoxAnnotationAdded",
+          "type": "Action\u003CPdfBoxAnnotation\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when a user finishes drawing a new box annotation manually."
+        },
+        {
+          "name": "OnBoxAnnotationRemoved",
+          "type": "Action\u003CPdfBoxAnnotation\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when a manual box annotation is removed."
+        },
+        {
+          "name": "OnBoxAnnotationSelected",
+          "type": "Action\u003CPdfBoxAnnotation\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Invoked when the selected box annotation changes (or is cleared with \u0060null\u0060)."
         },
         {
           "name": "OnExternalLinkClick",
@@ -79285,6 +80306,14 @@
           "description": "Captured unmatched attributes forwarded to the rendered root element."
         },
         {
+          "name": "ActiveAnnotationId",
+          "type": "string?",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only active annotation id state exposed by the component."
+        },
+        {
           "name": "ActiveMatchIndex",
           "type": "int",
           "defaultValue": "not extracted",
@@ -79293,12 +80322,28 @@
           "description": "Read-only active match index state exposed by the component."
         },
         {
+          "name": "AllBoxAnnotations",
+          "type": "IReadOnlyList\u003CPdfBoxAnnotation\u003E",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "All box annotations currently shown (external BoxAnnotations followed by manual annotations)."
+        },
+        {
           "name": "CurrentFitMode",
           "type": "PdfFitMode",
           "defaultValue": "not extracted",
           "access": "get",
           "kind": "read-only",
           "description": "Read-only current fit mode state exposed by the component."
+        },
+        {
+          "name": "CurrentInteractionMode",
+          "type": "PdfInteractionMode",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only current interaction mode state exposed by the component."
         },
         {
           "name": "CurrentLayoutMode",
@@ -79323,6 +80368,14 @@
           "access": "get",
           "kind": "read-only",
           "description": "Read-only current zoom state exposed by the component."
+        },
+        {
+          "name": "ManualBoxAnnotations",
+          "type": "IReadOnlyList\u003CPdfBoxAnnotation\u003E",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only manual box annotations state exposed by the component."
         },
         {
           "name": "Outline",
@@ -79359,6 +80412,53 @@
       ],
       "supportingComponents": [],
       "models": [
+        {
+          "name": "PdfBoxAnnotation",
+          "kind": "record",
+          "description": "A rectangular box annotation anchored in PDF page coordinates (matching Bounds and PdfPageText character rectangles), suitable for displaying OCR bounding boxes or manually drawn user regions.",
+          "members": [
+            {
+              "name": "Id",
+              "type": "string",
+              "description": "Stable identifier for the model instance."
+            },
+            {
+              "name": "PageIndex",
+              "type": "int",
+              "description": "Numeric value supplied by the consuming application."
+            },
+            {
+              "name": "Bounds",
+              "type": "Rect",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "Label",
+              "type": "string?",
+              "description": "Display label shown in the UI."
+            },
+            {
+              "name": "StrokeColor",
+              "type": "Color?",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "FillColor",
+              "type": "Color?",
+              "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "StrokeWidth",
+              "type": "float",
+              "description": "Numeric value supplied by the consuming application."
+            },
+            {
+              "name": "Tag",
+              "type": "object?",
+              "description": "Structured data supplied by the consuming application."
+            }
+          ]
+        },
         {
           "name": "PdfDestination",
           "kind": "record",
@@ -79511,6 +80611,25 @@
               "type": "",
               "description": "Scales pages so an entire page fits within the stage viewport.",
               "value": "2"
+            }
+          ]
+        },
+        {
+          "name": "PdfInteractionMode",
+          "kind": "enum",
+          "description": "Pointer interaction mode on the PdfViewer page canvas.",
+          "members": [
+            {
+              "name": "SelectText",
+              "type": "",
+              "description": "Pointer drags select page text; clicking an existing box annotation selects it.",
+              "value": "0"
+            },
+            {
+              "name": "DrawBox",
+              "type": "",
+              "description": "Pointer drags draw a new rectangular PdfBoxAnnotation on the active page.",
+              "value": "1"
             }
           ]
         },
@@ -79841,6 +80960,14 @@
           "access": "get",
           "kind": "read-only",
           "description": "Underlying playback engine (AVFoundation on macOS, SimulatedAudioBackend in CI)."
+        },
+        {
+          "name": "IsSimulated",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only is simulated state exposed by the component."
         }
       ],
       "supportingComponents": [],
@@ -80116,6 +81243,14 @@
           "access": "get",
           "kind": "read-only",
           "description": "Read-only current chapter state exposed by the component."
+        },
+        {
+          "name": "IsSimulated",
+          "type": "bool",
+          "defaultValue": "not extracted",
+          "access": "get",
+          "kind": "read-only",
+          "description": "Read-only is simulated state exposed by the component."
         },
         {
           "name": "State",
@@ -84721,6 +85856,14 @@
           "description": "Text used for the accessible label."
         },
         {
+          "name": "CustomElementRegistry",
+          "type": "ReportCustomElementRegistry?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Optional custom element renderer registry forwarded to Render."
+        },
+        {
           "name": "DataSource",
           "type": "ReportDataSource?",
           "defaultValue": "null",
@@ -85470,6 +86613,18 @@
           ]
         },
         {
+          "name": "ReportCustomElementRegistry",
+          "kind": "class",
+          "description": "Thread-safe registry mapping CustomTypeKey values to IReportCustomElementRenderer instances. Can be scoped per ReportRenderOptions or shared process-wide via Shared.",
+          "members": [
+            {
+              "name": "RegisteredKeys",
+              "type": "IReadOnlyList\u003Cstring\u003E",
+              "description": "Collection data supplied by the consuming application."
+            }
+          ]
+        },
+        {
           "name": "ReportDataSource",
           "kind": "class",
           "description": "Zero-reflection report data source holding rows, optional report-level parameters, and named sub-datasets for Subreport, Table, and CrossTab.",
@@ -85798,6 +86953,14 @@
           "access": "set",
           "kind": "configuration",
           "description": "Text used for the accessible label."
+        },
+        {
+          "name": "CustomElementRegistry",
+          "type": "ReportCustomElementRegistry?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Optional custom element renderer registry forwarded to preview rendering."
         },
         {
           "name": "DataSource",
@@ -86333,6 +87496,18 @@
               "type": "",
               "description": "",
               "value": "8"
+            }
+          ]
+        },
+        {
+          "name": "ReportCustomElementRegistry",
+          "kind": "class",
+          "description": "Thread-safe registry mapping CustomTypeKey values to IReportCustomElementRenderer instances. Can be scoped per ReportRenderOptions or shared process-wide via Shared.",
+          "members": [
+            {
+              "name": "RegisteredKeys",
+              "type": "IReadOnlyList\u003Cstring\u003E",
+              "description": "Collection data supplied by the consuming application."
             }
           ]
         },
@@ -88498,6 +89673,12 @@
               "type": "",
               "description": "",
               "value": "5"
+            },
+            {
+              "name": "Custom",
+              "type": "",
+              "description": "",
+              "value": "6"
             }
           ]
         },
@@ -88639,6 +89820,11 @@
               "name": "MaxValue",
               "type": "double?",
               "description": "Structured data supplied by the consuming application."
+            },
+            {
+              "name": "CustomAggregate",
+              "type": "Func\u003CIReadOnlyList\u003Cobject\u003E, double?\u003E?",
+              "description": "Callback supplied by the consuming application; inspect the delegate signature for its payload."
             }
           ]
         },
@@ -96416,7 +97602,7 @@
       "accessibility": [],
       "motion": [
         "Workspace navigation with sections, nested pages that open by height, and counts; springs to an icon rail with tooltips from the toggle or the [ key.",
-        "It springs to a 64px icon rail from the toggle or the \u0060[\u0060 key, where counts become dots and rows get tooltips; nested pages open by height."
+        "Springs to a 64px icon rail from the toggle or the \u0060[\u0060 key, where counts become dots, rows get tooltips, and clicking a parent item with nested pages opens a floating submenu popover beside the rail."
       ],
       "responsive": [],
       "performance": [],
@@ -96433,8 +97619,16 @@
         "empty-states"
       ],
       "childrenItems": [],
-      "implementationNotes": "Workspace navigation sidebar with workspace switcher, sections, nested pages and unread counts. It springs to a 64px icon rail from the toggle or the \u0060[\u0060 key, where counts become dots and rows get tooltips; nested pages open by height.",
+      "implementationNotes": "Workspace navigation sidebar with customizable header/footer slots, sections, nested pages and unread counts. Springs to a 64px icon rail from the toggle or the \u0060[\u0060 key, where counts become dots, rows get tooltips, and clicking a parent item with nested pages opens a floating submenu popover beside the rail.",
       "api": [
+        {
+          "name": "ActiveId",
+          "type": "string?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Optional controlled active navigation item id."
+        },
         {
           "name": "IsShortcutEnabled",
           "type": "bool",
@@ -96442,6 +97636,14 @@
           "access": "set",
           "kind": "configuration",
           "description": "Whether the \u0060[\u0060 key folds and unfolds the sidebar. Turn it off when the app uses that key itself."
+        },
+        {
+          "name": "ShowCollapseToggle",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "Whether to show the built-in collapse/expand toggle button in the top bar (default \u0060true\u0060)."
         },
         {
           "name": "Sections",
@@ -96460,12 +97662,44 @@
           "description": "Collection or structured workspaces data consumed by the component."
         },
         {
+          "name": "Footer",
+          "type": "Node?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "slot",
+          "description": "Optional custom footer node replacing the default user profile bar."
+        },
+        {
+          "name": "Header",
+          "type": "Node?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "slot",
+          "description": "Optional custom header node replacing the default workspace switcher."
+        },
+        {
           "name": "ItemSelected",
           "type": "Action\u003Cstring\u003E?",
           "defaultValue": "null",
           "access": "set",
           "kind": "callback",
           "description": "Invoked when the item selected event occurs; inspect the delegate signature for its event payload."
+        },
+        {
+          "name": "RenderFooter",
+          "type": "Func\u003Cbool, Node\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Optional collapsed-aware footer renderer (\u0060bool collapsed =\u0026gt; Node?\u0060) replacing the default user profile bar."
+        },
+        {
+          "name": "RenderHeader",
+          "type": "Func\u003Cbool, Node\u003E?",
+          "defaultValue": "null",
+          "access": "set",
+          "kind": "callback",
+          "description": "Optional collapsed-aware header renderer (\u0060bool collapsed =\u0026gt; Node?\u0060) replacing the default workspace switcher."
         },
         {
           "name": "Class",
@@ -144717,6 +145951,14 @@
           "description": "Renders a live tabular elapsed duration timer while Running with 0 DOM rebuilds."
         },
         {
+          "name": "ShowRetry",
+          "type": "bool",
+          "defaultValue": "true",
+          "access": "set",
+          "kind": "configuration",
+          "description": "When true (default), renders the Retry button on failed tool calls."
+        },
+        {
           "name": "OnApprove",
           "type": "Action\u003CToolCallItem\u003E?",
           "defaultValue": "null",
@@ -144852,6 +146094,22 @@
               "description": "Delay before auto-collapsing once settled (default 450 ms)."
             },
             {
+              "name": "HeaderMark",
+              "type": "SvgDocument?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Optional single icon used when HeaderMarkMode is Single (defaults to Wrench)."
+            },
+            {
+              "name": "HeaderMarkMode",
+              "type": "ToolCallGroupHeaderMarkMode",
+              "defaultValue": "ToolCallGroupHeaderMarkMode.Stack",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Controls how tool marks render in the group header (Stack by default)."
+            },
+            {
               "name": "IsActive",
               "type": "bool?",
               "defaultValue": "null",
@@ -144890,6 +146148,14 @@
               "access": "set",
               "kind": "configuration",
               "description": "Forwards live elapsed duration display while running to child rows."
+            },
+            {
+              "name": "ShowRetry",
+              "type": "bool?",
+              "defaultValue": "null",
+              "access": "set",
+              "kind": "configuration",
+              "description": "Controls whether failed child rows show a Retry button. Defaults to showing Retry only when OnRetry or a Simulation is attached."
             },
             {
               "name": "Simulation",
@@ -145076,6 +146342,31 @@
                   "name": "Value",
                   "type": "string",
                   "description": "The parsed JSON value."
+                }
+              ]
+            },
+            {
+              "name": "ToolCallGroupHeaderMarkMode",
+              "kind": "enum",
+              "description": "Controls how tool marks appear in a ToolCallGroup header.",
+              "members": [
+                {
+                  "name": "Stack",
+                  "type": "",
+                  "description": "Default overlapping stack of up to 4 distinct tool marks.",
+                  "value": "0"
+                },
+                {
+                  "name": "Single",
+                  "type": "",
+                  "description": "Single clean icon (HeaderMark or Wrench) without stacked discs.",
+                  "value": "1"
+                },
+                {
+                  "name": "None",
+                  "type": "",
+                  "description": "Hides the header mark completely.",
+                  "value": "2"
                 }
               ]
             },

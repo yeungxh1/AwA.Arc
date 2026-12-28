@@ -2,6 +2,46 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [0.3.11] - 2026-12-27
+
+**AwA.Arc 0.3.11 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.25`**、NetWasm 示例升级至 **`NetWasm.Sdk 0.18.1`**；一次性解决 16 个社区议题（`#42`、`#50`、`#54`、`#57`–`#60`、`#66`–`#67`、`#69`–`#75`），涵盖 ERP 核心扩展能力（可编辑 `TreeTable`、独立 `QueryBuilder`、可视化 `FormDesigner` / `FormSchemaRenderer`、`PivotGrid` 自定义聚合、`Reporting` 图表与自定义元素、`WorkflowCanvas` 自定义边渲染）、原生 OS 浮动停靠窗口宿主、主题化滚动条与变高虚拟列表、PDF 框选标注、全 30 个本地化包的俄语（`ru`）词典，以及终端 VT/Unicode 与多项基础控件缺陷修复；同步更新 `agentdocs/` 至 `0.3.11`。没有破坏性公开 API 变更。
+
+### 依赖
+
+- 全部 20 个 `AwAUI.*` 依赖由 `0.3.23` 升级至 **`0.3.25`**，`.github/workflows/ci.yml` 的 NetWasm 检出标签同步更新至 `v0.3.25`。
+- `samples/AwA.Arc.Gallery.NetWasm` 的 `NetWasm.Sdk` 由 `0.18.0-preview.1` 升级至 **`0.18.1`**。
+
+### 新特性
+
+- **ERP 控件覆盖与扩展能力（#42）**：
+  - **可编辑 `TreeTable` 与自定义树形单元格（`AwA.Arc.Tables`）**：`TreeTableColumn` 新增 `Editable`、`CellTemplate`、`CellEditorTemplate`、`Validator`；`TreeTable` 新增内联草稿编辑、校验、提交/取消、Undo/Redo（`F2` / 双击 / `Ctrl+Z` / `Ctrl+Y`）与焦点恢复契约，现有只读行为不变。
+  - **独立高级查询构建器 `QueryBuilder`（`AwA.Arc.Tables`）**：不依赖 `DataGrid` 实例，支持条件行增删复制、嵌套 AND/OR 分组、Text/Number/Date/Boolean/Enum/Lookup 与自定义 `ValueEditor`、`Evaluate` 求值及 NativeAOT JSON 序列化/回显。
+  - **可视化 `FormDesigner` 与 `FormSchemaRenderer`（`AwA.Arc.Pro`）**：提供 12 列网格对齐画布、9 种字段 Palette（Text/Number/Date/Select/Checkbox/Switch/TextArea/Lookup/SectionHeader）、拖拽移动与列宽缩放、属性与校验面板、NativeAOT JSON 快照 Undo/Redo、JSON 保存/加载、实时交互预览，以及 `FormSchema.ToRecordFieldDefinitions()` 直接桥接 `RecordEditor`。
+  - **`PivotGrid` 自定义聚合（`AwA.Arc.Planning`）**：新增 `PivotAggregate.Custom`、`PivotField.CustomAggregate` 委托与无反射 `PivotField.CustomMeasure<TRow>`，统一作用于 body、subtotal、grand total、Top N 并保留完整 `DrillDown` 匹配行。
+  - **`Reporting` 图表与自定义元素（`AwA.Arc.Reporting`）**：新增一等公民矢量图表 `ReportElementKind.Chart`（Bar/Line/Pie，支持报表数据绑定）与 `ReportElementKind.Custom` + `IReportCustomElementRenderer` / `ReportCustomElementRegistry`，在设计器、Viewer、HTML、PDF、XLSX 中输出一致，未注册自定义元素优雅降级并输出告警。
+  - **`WorkflowCanvas` 自定义边渲染（`AwA.Arc.Workflow`）**：新增 `WorkflowEdgeRenderContext` 及 `EdgeRenderer` / `EdgeLabelRenderer` 钩子，支持自定义端帽、crow's-foot 装饰与徽章标签，保持内置样式、命中测试、选中、Undo/Redo 与 JSON 序列化不变。
+- **Dock 原生 OS 独立浮动窗口宿主（#54，`AwA.Arc.Dock`）**：新增内置 `AwAUIDockFloatingWindowHost`（基于 AwAUI `WindowManager` / `Window`），支持主题实时同步、屏幕坐标拖出撕裂、激活层级同步、OS 关闭拦截与一键/双击回靠；`DockLayout` 在 `Window` / `Auto` 模式下自动发现多窗口宿主并在单视图宿主下优雅回退浮层。
+- **主题化滚动条与变高虚拟列表（#72、#73，`AwA.Arc.Primitives` / `AwA.Arc.Core`）**：
+  - 新增 `--arc-scrollbar-*` Light/Dark/High-Contrast 设计令牌与可复用 `Scrollbar` / `ScrollAreaCorner` 控件（支持触控尺寸与 RTL），并集成至 `ScrollArea`。
+  - 新增 `VirtualizingList` 与 `VirtualizingListController`，支持按需实测可变行高、按项预估高度、动态重测、滚动锚定、键盘导航与主题化滚动条。
+- **PDF 框选标注与 OCR 区域高亮（#50，`AwA.Arc.Pdf`）**：新增 `PdfBoxAnnotation`（含 `FromEdges` 辅助）、Single/Continuous 视图模式下的框选叠层与标签渲染、点击选中回调以及交互式手动绘制与删除标注。
+- **浮层、侧栏、AI 表面与 DX 增强（#60、#66、#69、#75）**：
+  - `DialogContent` / `DrawerContent` 新增惰性 `RenderBody` 委托；`CopyButton` 新增 `IconOnly` 与本地化支持（#60）。
+  - `Sidebar` 折叠为图标栏时新增悬停/点击子菜单浮层，新增 `Header` / `Footer` / `RenderHeader` / `RenderFooter` / `ShowCollapseToggle` / `ActiveId` 插槽（#66）。
+  - `ToolCall`、`ToolCallGroup`、`ReasoningBlock` 遵循外部 CSS 自定义属性与字号/图标尺寸；`ToolCallGroup` 新增 `HeaderMarkMode`、`ToolMark` 视觉去重与 `ShowRetry`（#69）。
+  - `ArcThemeManager` 立即执行晚注册的 `ModuleInitializer` 样式注册器；`StatusDot` 默认标签接入本地化；`Audio` / `Video` 暴露 `IsSimulated` 与模拟后端告警，并补充暗色主题与媒体后端配置说明（#75）。
+- **全量俄语（`ru`）本地化与文档对齐（#74）**：为全部 30 个本地化 UI 包补齐地道俄语 `Localization/ru.json`（每语种 4,032 条键），新增 `AwA.Arc.Mobile`、`AwA.Arc.Audio`、`AwA.Arc.Video` 的 `en` / `zh-Hans` / `ru` 词典与运行时接入；修正 `README.md` / `README.zh-CN.md` 的本地化包数（30 个）与内置 Lucide SVG 图标数（223 个）。
+
+### 修复
+
+- **图表与 AI 组件渲染（#67、#70、#71）**：修复 `DonutChartMath`、`DonutChartRenderer`、`WaffleChartMath` 中浮点与字节色道换算错误；新增 `ArcSpecialAiParts.ScaleAlpha` 保留 `StarterPrompts` 应用徽章透明度；为 `SourceCards` 预览/卡片/堆叠画布声明 `DrawingSurface.PaintOverflow`。
+- **日期时间选择器与表格（#57、#58、#59）**：修复 `DatePicker`、`Calendar`、`TimePicker` 受控 `null` 状态被覆盖的问题并将 `TimePicker.DefaultTime` 默认为 `null`；锁定 `Table` 滚动容器与表体正交溢出轴、新增 `FillHeight` 模式并同步列宽调整后的最小宽度；改用半透明排序列底色、通过 `OnDoubleClick` 触发 `OnRowActivated`、新增 `ExternalSort` 并让自定义 `Comparer` 控制空值排序。
+- **终端 VT / Unicode 与行缓存（`AwA.Arc.Terminal`）**：加固 `ManagedVtBackend` 宽字符覆盖/擦除/换行完整性、样式表压缩、BCE 样式归一化、滚动区越界保护及 `ICH`/`DCH`/`REP`/`HPA`/`HPR`/`VPR`/`CHT`/`CBT` CSI 序列处理；完善 `TerminalUnicode` 对 BMP Emoji、零宽格式符、VS16 与组合附加符的处理；在 `TerminalPalette` 变更时自动失效 `TerminalRowCache`。
+
+### 验证范围
+
+- 在 macOS（Apple Silicon）上完成 `AwA.Arc.slnx` 双目标（`net10.0` + `net11.0`）Release 构建与 NativeAOT/Trim 分析器校验（0 警告、0 错误），全部 11 组单元测试 **3,674 / 3,674 通过**，并重新生成全量 546 份 `agentdocs/` 文档。Windows / Linux 构建与 NuGet 打包发布由 CI 与发布流水线验证。
+
 ## [0.3.10] - 2026-12-26
 
 **AwA.Arc 0.3.10 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.23`**；完成全库 505 个组件的系统性性能优化与多处定时器/重建状态缺陷修复；改进代码编辑器的行内提示布局并新增 NativeAOT 安全的 TextMate 语法与语义高亮 API；重写营销页眉与页脚区块动画；同步更新 `agentdocs/` 至 `0.3.10`。没有破坏性公开 API 变更。

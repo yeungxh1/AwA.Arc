@@ -10,7 +10,7 @@
 - Install package: `AwAUI.Arc.Pdf`
 - Gallery: https://awaui.com/arc/studio/pdf-viewer
 - Canonical markdown: https://awaui.com/arc/components/pdf-viewer.md
-- Generated from AwA.Arc `0.3.10`
+- Generated from AwA.Arc `0.3.11`
 
 ## Agent selection contract
 
@@ -57,26 +57,39 @@ new PdfViewer
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `AllowManualBoxAnnotation` | `bool` | `false` | `set` | `configuration` | Enables interactive manual rectangle annotation drawing and the toolbar draw-box toggle. |
+| `DefaultBoxFillColor` | `Color?` | `null` | `set` | `configuration` | Default fill color for box annotations when FillColor is null. |
+| `DefaultBoxStrokeColor` | `Color?` | `null` | `set` | `configuration` | Default stroke color for box annotations when StrokeColor is null. |
+| `DefaultInteractionMode` | `PdfInteractionMode` | `PdfInteractionMode.SelectText` | `set` | `configuration` | Initial canvas interaction mode (SelectText or DrawBox). |
 | `DefaultLayoutMode` | `PdfLayoutMode` | `PdfLayoutMode.Single` | `set` | `configuration` | Initial page layout mode (Single or Continuous). |
 | `Document` | `PdfDocument?` | `null` | `set` | `configuration` | Opened PDF document instance (SimulatedPdfDocument or native PDFium backend). |
 | `ErrorKind` | `PdfErrorKind?` | `null` | `set` | `configuration` | Controls the error kind setting. |
 | `ErrorMessage` | `string?` | `null` | `set` | `configuration` | Text value controlling the component's error message content. |
 | `Height` | `float` | `640` | `set` | `configuration` | Height of the component or drawing surface, in device-independent units. |
+| `SelectedAnnotationId` | `string?` | `null` | `set` | `configuration` | Optional controlled selected box annotation id. |
 | `ShowSidebar` | `bool` | `true` | `set` | `configuration` | Displays collapsible Thumbnails / Outline navigation pane. |
 | `ShowToolbar` | `bool` | `true` | `set` | `configuration` | Displays page navigation, zoom, rotation and search toolbar. |
 | `Source` | `PdfSource?` | `null` | `set` | `configuration` | Controls the source setting. |
 | `Width` | `float` | `920` | `set` | `configuration` | Width of the component or drawing surface, in device-independent units. |
+| `BoxAnnotations` | `IReadOnlyList<PdfBoxAnnotation>?` | `null` | `set` | `data` | External/programmatic box annotations to display on pages (e.g., OCR bounding boxes). |
+| `OnBoxAnnotationAdded` | `Action<PdfBoxAnnotation>?` | `null` | `set` | `callback` | Invoked when a user finishes drawing a new box annotation manually. |
+| `OnBoxAnnotationRemoved` | `Action<PdfBoxAnnotation>?` | `null` | `set` | `callback` | Invoked when a manual box annotation is removed. |
+| `OnBoxAnnotationSelected` | `Action<PdfBoxAnnotation>?` | `null` | `set` | `callback` | Invoked when the selected box annotation changes (or is cleared with `null`). |
 | `OnExternalLinkClick` | `Action<Uri>?` | `null` | `set` | `callback` | Invoked when a safe-scheme external URI link is activated. |
 | `OnPageChanged` | `Action<int>?` | `null` | `set` | `callback` | Invoked after page changes; inspect the delegate signature for the updated value or event payload. |
 | `OnPasswordSubmit` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the password submit event occurs; inspect the delegate signature for its event payload. |
 | `OnSelectionChanged` | `Action<string>?` | `null` | `set` | `callback` | Invoked after selection changes; inspect the delegate signature for the updated value or event payload. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
+| `ActiveAnnotationId` | `string?` | `not extracted` | `get` | `read-only` | Read-only active annotation id state exposed by the component. |
 | `ActiveMatchIndex` | `int` | `not extracted` | `get` | `read-only` | Read-only active match index state exposed by the component. |
+| `AllBoxAnnotations` | `IReadOnlyList<PdfBoxAnnotation>` | `not extracted` | `get` | `read-only` | All box annotations currently shown (external BoxAnnotations followed by manual annotations). |
 | `CurrentFitMode` | `PdfFitMode` | `not extracted` | `get` | `read-only` | Read-only current fit mode state exposed by the component. |
+| `CurrentInteractionMode` | `PdfInteractionMode` | `not extracted` | `get` | `read-only` | Read-only current interaction mode state exposed by the component. |
 | `CurrentLayoutMode` | `PdfLayoutMode` | `not extracted` | `get` | `read-only` | Read-only current layout mode state exposed by the component. |
 | `CurrentPageIndex` | `int` | `not extracted` | `get` | `read-only` | Read-only current page index state exposed by the component. |
 | `CurrentZoom` | `double` | `not extracted` | `get` | `read-only` | Read-only current zoom state exposed by the component. |
+| `ManualBoxAnnotations` | `IReadOnlyList<PdfBoxAnnotation>` | `not extracted` | `get` | `read-only` | Read-only manual box annotations state exposed by the component. |
 | `Outline` | `IReadOnlyList<PdfOutlineItem>` | `not extracted` | `get` | `read-only` | Read-only outline state exposed by the component. |
 | `RotationDegrees` | `int` | `not extracted` | `get` | `read-only` | Read-only rotation degrees state exposed by the component. |
 | `SearchMatches` | `IReadOnlyList<PdfSearchMatch>` | `not extracted` | `get` | `read-only` | Read-only search matches state exposed by the component. |
@@ -87,6 +100,21 @@ Shared shell properties use AwA.Arc conventions: `Class` merges utility classes,
 ## Supporting API models
 
 These public enums, records, and data objects appear in the component API. Use their exact member names when constructing data; do not substitute anonymous or loosely typed shapes.
+
+### `PdfBoxAnnotation` (record)
+
+A rectangular box annotation anchored in PDF page coordinates (matching Bounds and PdfPageText character rectangles), suitable for displaying OCR bounding boxes or manually drawn user regions.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Id` | `string` | `` | Stable identifier for the model instance. |
+| `PageIndex` | `int` | `` | Numeric value supplied by the consuming application. |
+| `Bounds` | `Rect` | `` | Structured data supplied by the consuming application. |
+| `Label` | `string?` | `` | Display label shown in the UI. |
+| `StrokeColor` | `Color?` | `` | Structured data supplied by the consuming application. |
+| `FillColor` | `Color?` | `` | Structured data supplied by the consuming application. |
+| `StrokeWidth` | `float` | `` | Numeric value supplied by the consuming application. |
+| `Tag` | `object?` | `` | Structured data supplied by the consuming application. |
 
 ### `PdfDestination` (record)
 
@@ -144,6 +172,15 @@ Automatic viewport fit mode for PdfViewer.
 | `Custom` | `` | `0` | Uses the caller's explicit zoom factor. |
 | `FitWidth` | `` | `1` | Scales pages so page width fits the stage width. |
 | `FitPage` | `` | `2` | Scales pages so an entire page fits within the stage viewport. |
+
+### `PdfInteractionMode` (enum)
+
+Pointer interaction mode on the PdfViewer page canvas.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `SelectText` | `` | `0` | Pointer drags select page text; clicking an existing box annotation selects it. |
+| `DrawBox` | `` | `1` | Pointer drags draw a new rectangular PdfBoxAnnotation on the active page. |
 
 ### `PdfLayoutMode` (enum)
 
@@ -256,4 +293,4 @@ new PdfViewer
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.10. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
