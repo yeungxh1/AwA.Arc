@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Pure-managed solar-eclipse dark/light theme toggle for AwA.Arc featuring a real-time 3D normal-mapped cratered moon sphere, recessed soft-neumorphic track, dynamic solar bloom, diamond-ring flash, volumetric eclipse corona, bidirectional swirling spiral particle vortex, and twinkling starfield.</Description>
+    <RootNamespace>AwA.Arc.EclipseToggle</RootNamespace>
+    <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+    <AwAUITailwindRegister>false</AwAUITailwindRegister>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <PackageReference Include="AwAUI.Controls" />
+    <PackageReference Include="AwAUI.Tailwind" />
+    <PackageReference Include="AwAUI.UI" />
+    <PackageReference Include="AwAUI.Graphics" />
+    <PackageReference Include="AwAUI.Markup" PrivateAssets="all" />
+    <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <AwAUITailwindStylesheet Include="Styles/arc-eclipse-toggle.css" ClassName="ArcEclipseToggleTailwind" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="AwAUI.Render" />
+    <PackageReference Include="AwAUI.Text" />
+    <PackageReference Include="AwAUI.Imaging" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.EclipseToggle/AwA.Arc.EclipseToggle.csproj" />
+  </ItemGroup>
+</Project>

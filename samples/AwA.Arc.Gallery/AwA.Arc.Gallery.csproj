@@ -38,6 +38,7 @@
   <ItemGroup Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core'">
     <ProjectReference Include="../../src/AwA.Arc.QrCode/AwA.Arc.QrCode.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.GradientMesh/AwA.Arc.GradientMesh.csproj" />
+    <ProjectReference Include="../../src/AwA.Arc.EclipseToggle/AwA.Arc.EclipseToggle.csproj" />
     <ProjectReference Include="../../src/AwA.Arc.DataGrid/AwA.Arc.DataGrid.csproj" PrivateAssets="compile" />
   </ItemGroup>
 
@@ -106,6 +107,7 @@
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core' or '$(ArcGalleryBundle)' == 'Blocks'" Include="../../src/AwA.Arc.Pro/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core'" Include="../../src/AwA.Arc.QrCode/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core'" Include="../../src/AwA.Arc.GradientMesh/**/*.cs" />
+    <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Core'" Include="../../src/AwA.Arc.EclipseToggle/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Ai'" Include="../../src/AwA.Arc.Special*/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Blocks'" Include="../../src/AwA.Arc.AdvancedCharts/**/*.cs" />
     <AwAUITailwindSource Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Blocks'" Include="../../src/AwA.Arc.Blocks*/**/*.cs" />

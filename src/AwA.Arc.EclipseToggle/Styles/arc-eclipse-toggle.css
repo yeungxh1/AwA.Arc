@@ -1,0 +1,17 @@
+/* AwA.Arc.EclipseToggle Tailwind v4 utilities-only stylesheet (preflight comes from AwA.Arc). */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@custom-variant dark (&:is(.dark *, :root[data-aw-theme=dark] *, [data-arc-theme=dark] *));
+
+@theme inline {
+  --color-background: var(--arc-background);
+  --color-surface: var(--arc-surface);
+  --color-foreground: var(--arc-foreground);
+  --color-border: var(--arc-border);
+  --color-focus-ring: var(--arc-focus-ring);
+  --radius-panel: var(--arc-radius-panel);
+  --radius-pill: var(--arc-radius-pill);
+  --shadow-resting: var(--arc-shadow-resting);
+}

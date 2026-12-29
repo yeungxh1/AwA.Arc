@@ -12,6 +12,7 @@
     <Project Path="src/AwA.Arc/AwA.Arc.csproj" />
     <Project Path="src/AwA.Arc.QrCode/AwA.Arc.QrCode.csproj" />
     <Project Path="src/AwA.Arc.GradientMesh/AwA.Arc.GradientMesh.csproj" />
+    <Project Path="src/AwA.Arc.EclipseToggle/AwA.Arc.EclipseToggle.csproj" />
     <Project Path="src/AwA.Arc.Monarch/AwA.Arc.Monarch.csproj" />
     <Project Path="src/AwA.Arc.Monarch.Languages.Extra/AwA.Arc.Monarch.Languages.Extra.csproj" />
     <Project Path="src/AwA.Arc.Highlighting/AwA.Arc.Highlighting.csproj" />
@@ -84,5 +85,6 @@
     <Project Path="tests/AwA.Arc.Reporting.Tests/AwA.Arc.Reporting.Tests.csproj" />
     <Project Path="tests/AwA.Arc.Planning.Tests/AwA.Arc.Planning.Tests.csproj" />
     <Project Path="tests/AwA.Arc.StreamMark.Mermaid.Tests/AwA.Arc.StreamMark.Mermaid.Tests.csproj" />
+    <Project Path="tests/AwA.Arc.EclipseToggle.Tests/AwA.Arc.EclipseToggle.Tests.csproj" />
   </Folder>
 </Solution>

@@ -2308,4 +2308,60 @@ public sealed class ArcComponentTests
         Assert.True(gripRect.Top < firstRect.Bottom, "Grip pill should extend onto the top pane");
         Assert.True(gripRect.Bottom > secondRect.Top, "Grip pill should extend onto the bottom pane");
     }
+
+    [Fact]
+    public void ResizablePanels_ControlledDrag_KeepsGripCenteredDuringAndAfterDrag()
+    {
+        using var host = new ArcTestHost(width: 640f, height: 320f);
+        var ratioState = new State<double>(0.36);
+
+        host.Mount(() => new Div
+        {
+            Class = "p-6 w-[560px]",
+            Children =
+            [
+                new ResizablePanels
+                {
+                    InitialRatio = 0.36,
+                    MinRatio = 0.2,
+                    MaxRatio = 0.8,
+                    Ratio = ratioState.Value,
+                    RatioChanged = r => ratioState.Value = r,
+                    Class = "h-48 w-full",
+                    First = new Div { Class = "size-full bg-surface-muted/50", Children = [new UIText("Left")] },
+                    Second = new Div { Class = "size-full bg-surface", Children = [new UIText("Right")] },
+                },
+            ],
+        });
+
+        var handle = host.FindBySlot("arc-resizable-handle")!;
+        var grip = host.FindBySlot("arc-resizable-grip")!;
+        var start = grip.GetBoundingClientRect().Center;
+
+        // Start dragging and move right (triggers controlled rebuild while dragging)
+        host.PointerDown(start);
+        var mid = new Point(start.X + 44f, start.Y);
+        host.PointerMove(mid);
+
+        handle = host.FindBySlot("arc-resizable-handle")!;
+        grip = host.FindBySlot("arc-resizable-grip")!;
+        Assert.Equal("true", handle.GetAttribute("data-dragging"));
+
+        var handleMid = handle.GetBoundingClientRect();
+        var gripMid = grip.GetBoundingClientRect();
+        Assert.InRange(MathF.Abs(gripMid.Center.X - handleMid.Center.X), 0f, 1f);
+        Assert.InRange(MathF.Abs(gripMid.Center.Y - handleMid.Center.Y), 0f, 1f);
+
+        // Release drag: data-dragging must clear to "false" even when controlled Ratio already matches committed value
+        host.PointerUp(mid);
+
+        handle = host.FindBySlot("arc-resizable-handle")!;
+        grip = host.FindBySlot("arc-resizable-grip")!;
+        Assert.Equal("false", handle.GetAttribute("data-dragging"));
+
+        var handleAfter = handle.GetBoundingClientRect();
+        var gripAfter = grip.GetBoundingClientRect();
+        Assert.InRange(MathF.Abs(gripAfter.Center.X - handleAfter.Center.X), 0f, 1f);
+        Assert.InRange(MathF.Abs(gripAfter.Center.Y - handleAfter.Center.Y), 0f, 1f);
+    }
 }

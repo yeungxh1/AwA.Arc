@@ -103,6 +103,7 @@ public static class GalleryCatalog
 
             Cat("Toggles", "Toggles", "Components", "Components", "Components",
                 E("switch", "Switch", "Switch", "Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch."),
+                Pkg("eclipse-toggle", "EclipseToggle", "Eclipse toggle", "Cinematic solar-eclipse dark/light toggle with a 3D cratered moon sphere, recessed porcelain track, volumetric corona, and bidirectional swirling spiral particle vortex.", "AwA.Arc.EclipseToggle"),
                 E("checkbox", "Checkbox", "Checkbox", "Rounded checkbox supporting checked, unchecked and indeterminate mixed states."),
                 E("radio-group", "RadioGroup", "Radio group", "Mutually exclusive option list with crisp accent indicator dots."),
                 E("radio-cards", "RadioCards", "Radio cards", "Rich selectable option cards with titles, descriptions, badges and active accent rings."),

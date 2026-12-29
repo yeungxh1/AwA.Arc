@@ -1052,13 +1052,6 @@
                 background-color 160ms var(--ease-arc-standard),
                 border-color 160ms var(--ease-arc-standard);
   }
-  div[data-slot=arc-resizable-handle][data-dragging=true] {
-    background-color: var(--arc-accent);
-  }
-  div[data-slot=arc-resizable-handle][data-dragging=true] > div[data-slot=arc-resizable-grip] {
-    border-color: var(--arc-accent);
-    transform: translate(-50%, -50%) scale(1.06);
-  }
   span[data-slot=arc-billing-thumb] {
     transition: transform 604ms var(--ease-arc-settle), width 604ms var(--ease-arc-settle);
   }
@@ -1173,6 +1166,13 @@
 }
 
 /* Zero-rebuild hover preview states (unlayered so imperative attribute overrides win cleanly over utilities) */
+div[data-slot=arc-resizable-handle][data-dragging=true] {
+  background-color: var(--arc-accent);
+}
+div[data-slot=arc-resizable-handle][data-dragging=true] > div[data-slot=arc-resizable-grip] {
+  border-color: var(--arc-accent);
+  transform: scale(1.06);
+}
 button[data-slot=arc-rating-star][data-filled=true] {
   color: var(--arc-warning);
 }
@@ -1231,7 +1231,8 @@ button[data-slot=arc-money-currency-option][data-active=true] {
 [data-arc-motion=reduced] div[data-slot=arc-radio-indicator],
 [data-arc-motion=reduced] div[data-slot=arc-card][data-interactive=true],
 [data-arc-motion=reduced] span[data-slot=arc-theme-icon-wrap],
-[data-arc-motion=reduced] div[data-slot=arc-avatar-group] > div[data-slot=arc-avatar-item] {
+[data-arc-motion=reduced] div[data-slot=arc-avatar-group] > div[data-slot=arc-avatar-item],
+[data-arc-motion=reduced] div[data-slot=arc-resizable-handle][data-dragging=true] > div[data-slot=arc-resizable-grip] {
   transform: none !important;
   transition-duration: 120ms !important;
   transition-timing-function: var(--ease-arc-standard) !important;
@@ -1300,7 +1301,8 @@ button[data-slot=arc-money-currency-option][data-active=true] {
   .arc-press-97:active,
   .arc-press-965:active,
   .arc-press-96:active,
-  .arc-press-95:active {
+  .arc-press-95:active,
+  div[data-slot=arc-resizable-handle][data-dragging=true] > div[data-slot=arc-resizable-grip] {
     transform: none;
   }
   span[data-slot=arc-switch-thumb],

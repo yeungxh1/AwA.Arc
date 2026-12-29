@@ -178,6 +178,7 @@
     <Compile Remove="Demos/Components/FormFieldDemo.cs" />
     <Compile Remove="Demos/Components/GaugeDemo.cs" />
     <Compile Remove="Demos/Components/GradientMeshDemo.cs" />
+    <Compile Remove="Demos/Components/EclipseToggleDemo.cs" />
     <Compile Remove="Demos/Components/IllustrationsDemo.cs" />
     <Compile Remove="Demos/Components/InViewTitleDemo.cs" />
     <Compile Remove="Demos/Components/JsonViewerDemo.cs" />
@@ -265,6 +266,7 @@
     <Compile Remove="Demos/Components/FormFieldDemo.cs" />
     <Compile Remove="Demos/Components/GaugeDemo.cs" />
     <Compile Remove="Demos/Components/GradientMeshDemo.cs" />
+    <Compile Remove="Demos/Components/EclipseToggleDemo.cs" />
     <Compile Remove="Demos/Components/IllustrationsDemo.cs" />
     <Compile Remove="Demos/Components/InViewTitleDemo.cs" />
     <Compile Remove="Demos/Components/JsonViewerDemo.cs" />
@@ -467,6 +469,7 @@
     <Compile Remove="Demos/Components/FormFieldDemo.cs" />
     <Compile Remove="Demos/Components/GaugeDemo.cs" />
     <Compile Remove="Demos/Components/GradientMeshDemo.cs" />
+    <Compile Remove="Demos/Components/EclipseToggleDemo.cs" />
     <Compile Remove="Demos/Components/IllustrationsDemo.cs" />
     <Compile Remove="Demos/Components/InViewTitleDemo.cs" />
     <Compile Remove="Demos/Components/JsonViewerDemo.cs" />
@@ -678,6 +681,7 @@
     <Compile Remove="Demos/Components/FormFieldDemo.cs" />
     <Compile Remove="Demos/Components/GaugeDemo.cs" />
     <Compile Remove="Demos/Components/GradientMeshDemo.cs" />
+    <Compile Remove="Demos/Components/EclipseToggleDemo.cs" />
     <Compile Remove="Demos/Components/IllustrationsDemo.cs" />
     <Compile Remove="Demos/Components/InViewTitleDemo.cs" />
     <Compile Remove="Demos/Components/JsonViewerDemo.cs" />
@@ -888,6 +892,7 @@
     <Compile Remove="Demos/Components/FormFieldDemo.cs" />
     <Compile Remove="Demos/Components/GaugeDemo.cs" />
     <Compile Remove="Demos/Components/GradientMeshDemo.cs" />
+    <Compile Remove="Demos/Components/EclipseToggleDemo.cs" />
     <Compile Remove="Demos/Components/IllustrationsDemo.cs" />
     <Compile Remove="Demos/Components/InViewTitleDemo.cs" />
     <Compile Remove="Demos/Components/JsonViewerDemo.cs" />
@@ -1100,6 +1105,7 @@
     <Compile Remove="Demos/Components/FormFieldDemo.cs" />
     <Compile Remove="Demos/Components/GaugeDemo.cs" />
     <Compile Remove="Demos/Components/GradientMeshDemo.cs" />
+    <Compile Remove="Demos/Components/EclipseToggleDemo.cs" />
     <Compile Remove="Demos/Components/IllustrationsDemo.cs" />
     <Compile Remove="Demos/Components/InViewTitleDemo.cs" />
     <Compile Remove="Demos/Components/JsonViewerDemo.cs" />
