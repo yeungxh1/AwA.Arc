@@ -71,6 +71,88 @@ public sealed class WorkbookAndModelTests
         Assert.Empty(sh.MergedRanges);
     }
 
+    [Theory]
+    [InlineData("Locked")]
+    [InlineData("=\"\"")]
+    public void MergeCells_ReadOnlyCoveredInput_RejectsEntireMergeAndPreservesHistory(string input)
+    {
+        var wb = new SpreadsheetWorkbook();
+        SpreadsheetSheet sh = wb.ActiveSheet;
+        var c1 = new SpreadsheetAddress(0, 2);
+        wb.SetCellInput("A1", "Header");
+        wb.SetCellInput("B1", "Editable");
+        wb.SetCellInput("C1", input);
+        wb.SetCellReadOnly(sh, c1, true);
+        wb.SetCellInput("D1", "Unrelated");
+        Assert.True(wb.Undo());
+        int version = wb.Version;
+        int undoCount = wb.History.UndoCount;
+
+        var range = new SpreadsheetRange(new SpreadsheetAddress(0, 0), c1);
+        Assert.False(sh.CanMerge(range));
+        Assert.False(wb.MergeCells(sh, range));
+
+        Assert.Empty(sh.MergedRanges);
+        Assert.Equal("Header", sh.GetRawInput(0, 0));
+        Assert.Equal("Editable", sh.GetRawInput(0, 1));
+        Assert.Equal(input, sh.GetRawInput(0, 2));
+        Assert.True(sh.IsCellReadOnly(0, 2));
+        Assert.Equal(version, wb.Version);
+        Assert.Equal(undoCount, wb.History.UndoCount);
+        Assert.True(wb.Redo());
+        Assert.Equal("Unrelated", sh.GetRawInput(0, 3));
+    }
+
+    [Fact]
+    public void MergeCells_RedoAfterLockingCoveredCell_LeavesMergePendingUntilUnlocked()
+    {
+        var wb = new SpreadsheetWorkbook();
+        SpreadsheetSheet sh = wb.ActiveSheet;
+        var b1 = new SpreadsheetAddress(0, 1);
+        wb.SetCellInput("B1", "Protected");
+        Assert.True(wb.MergeCells(sh, new SpreadsheetRange(new SpreadsheetAddress(0, 0), b1)));
+        Assert.True(wb.Undo());
+
+        wb.SetCellReadOnly(sh, b1, true);
+        int version = wb.Version;
+        Assert.False(wb.Redo());
+        Assert.Equal(version, wb.Version);
+        Assert.Empty(sh.MergedRanges);
+        Assert.Equal("Protected", sh.GetRawInput(0, 1));
+        Assert.True(sh.IsCellReadOnly(0, 1));
+        Assert.Equal(1, wb.History.RedoCount);
+
+        wb.SetCellReadOnly(sh, b1, false);
+        Assert.True(wb.Redo());
+        Assert.Single(sh.MergedRanges);
+        Assert.Empty(sh.GetRawInput(0, 1));
+    }
+
+    [Fact]
+    public void MergeCells_ReadOnlyAnchorAndEmptyCoveredCell_PreserveProtectedCells()
+    {
+        var wb = new SpreadsheetWorkbook();
+        SpreadsheetSheet sh = wb.ActiveSheet;
+        var a1 = new SpreadsheetAddress(0, 0);
+        var c1 = new SpreadsheetAddress(0, 2);
+        wb.SetCellInput("A1", "Header");
+        wb.SetCellReadOnly(sh, a1, true);
+        wb.SetCellInput("B1", "Editable");
+        wb.SetCellReadOnly(sh, c1, true);
+
+        var range = new SpreadsheetRange(c1, a1);
+        Assert.True(sh.CanMerge(range));
+        Assert.True(wb.MergeCells(sh, range));
+        Assert.Equal(string.Empty, sh.GetRawInput(0, 1));
+        Assert.True(wb.Undo());
+        Assert.True(sh.IsCellReadOnly(0, 2));
+        Assert.Equal("Editable", sh.GetRawInput(0, 1));
+        Assert.True(wb.Redo());
+        Assert.Equal("Header", sh.GetRawInput(0, 0));
+        Assert.True(sh.IsCellReadOnly(0, 0));
+        Assert.Equal(string.Empty, sh.GetRawInput(0, 1));
+    }
+
     [Fact]
     public void ReadOnlyCellsAndSheets_BlockEdits()
     {
@@ -84,7 +166,9 @@ public sealed class WorkbookAndModelTests
 
         sh.ReadOnly = true;
         Assert.False(wb.SetCellInput(sh, new SpreadsheetAddress(1, 0), "Blocked"));
-        Assert.False(wb.MergeCells(sh, new SpreadsheetRange(new SpreadsheetAddress(0, 1), new SpreadsheetAddress(1, 2))));
+        var range = new SpreadsheetRange(new SpreadsheetAddress(0, 1), new SpreadsheetAddress(1, 2));
+        Assert.False(sh.CanMerge(range));
+        Assert.False(wb.MergeCells(sh, range));
     }
 
     [Fact]

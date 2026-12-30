@@ -30,6 +30,7 @@ public sealed partial class MoneyInput : Component
 {
     private static readonly IReadOnlyList<decimal> s_defaultQuickAdd = Array.AsReadOnly([10m, 50m, 100m]);
 
+    private InputValue<decimal?> _valueProp;
     private ControllableState<decimal?> _value => field ??= new();
     private ControllableState<string> _currency => field ??= new(StringComparer.OrdinalIgnoreCase);
     private State<string?> _draft => field ??= new((string?)null);
@@ -78,7 +79,11 @@ public sealed partial class MoneyInput : Component
     // ---- Public API (100% backward compatible + 1:1 TKCode.Arc API) ---------------------------
 
     /// <summary>Controlled amount in major units (e.g. 12.50m for $12.50).</summary>
-    public decimal? Value { get; set; }
+    public decimal? Value
+    {
+        get => _valueProp.Value;
+        set => _valueProp.Assign(value, IsMounted);
+    }
 
     /// <summary>Initial amount when uncontrolled.</summary>
     public decimal? DefaultValue { get; set; }
@@ -317,6 +322,9 @@ public sealed partial class MoneyInput : Component
 
     // ---- Render -------------------------------------------------------------------------------
 
+    protected override bool CanAdoptProps(Component other) =>
+        other is MoneyInput next && _valueProp.IsSpecified == next._valueProp.IsSpecified;
+
     protected override Node Build()
     {
         _domBuilds++;
@@ -326,7 +334,14 @@ public sealed partial class MoneyInput : Component
         var palette = MoneyInputTokens.ResolvePalette(tokens);
         var motion = MotionLevel ?? themeState.MotionLevel;
 
-        var current = _value.Sync(Value.HasValue, Value, DefaultValue, ValueChanged);
+        var current = _value.Sync(_valueProp.IsSpecified, Value, DefaultValue, ValueChanged);
+        bool cleared = _valueProp.IsSpecified && !current.HasValue;
+        UseEffect(() =>
+        {
+            if (cleared) _draft.Value = null;
+            return null;
+        }, cleared);
+
         string currencyCode = _currency.Sync(Currency is not null, Currency ?? "USD", DefaultCurrency, CurrencyChanged);
         var culture = Culture ?? MoneyCurrencies.DefaultCulture;
         var info = MoneyInputCurrencyInfo.Get(currencyCode, culture);

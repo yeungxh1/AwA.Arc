@@ -39,6 +39,8 @@ public sealed partial class Lookup : Component
         "data-[state=closed]:pointer-events-none";
 
     private string _gridId => field ??= ArcParts.NextId("arc-lookup-grid");
+    private InputValue<string?> _valueProp;
+    private InputValue<IReadOnlyList<string>?> _valuesProp;
     private ControllableState<string> _singleValue => field ??= new(StringComparer.Ordinal);
     private ControllableState<IReadOnlyList<string>> _multiValues => field ??= new(StringListComparer.Instance);
     private ControllableState<IReadOnlyList<string>> _recentKeys => field ??= new(StringListComparer.Instance);
@@ -98,7 +100,11 @@ public sealed partial class Lookup : Component
     public LookupSelectionMode SelectionMode { get; set; } = LookupSelectionMode.Single;
 
     /// <summary>Controlled selected item key (Single mode).</summary>
-    public string? Value { get; set; }
+    public string? Value
+    {
+        get => _valueProp.Value;
+        set => _valueProp.Assign(value, IsMounted);
+    }
 
     /// <summary>Default selected item key when uncontrolled (Single mode).</summary>
     public string DefaultValue { get; set; } = "";
@@ -110,7 +116,11 @@ public sealed partial class Lookup : Component
     public Action<LookupItem?>? ItemSelected { get; set; }
 
     /// <summary>Controlled selected keys (Multiple mode).</summary>
-    public IReadOnlyList<string>? Values { get; set; }
+    public IReadOnlyList<string>? Values
+    {
+        get => _valuesProp.Value;
+        set => _valuesProp.Assign(value, IsMounted);
+    }
 
     /// <summary>Default selected keys when uncontrolled (Multiple mode).</summary>
     public IReadOnlyList<string>? DefaultValues { get; set; }
@@ -220,6 +230,10 @@ public sealed partial class Lookup : Component
         CancelPendingLoad();
     }
 
+    protected override bool CanAdoptProps(Component other) =>
+        other is Lookup next && _valueProp.IsSpecified == next._valueProp.IsSpecified
+            && _valuesProp.IsSpecified == next._valuesProp.IsSpecified;
+
     protected override Node Build()
     {
         _buildCount++;
@@ -239,8 +253,8 @@ public sealed partial class Lookup : Component
         int pageSize = PageSize;
         bool isRemote = LoadAsync is not null && tab == LookupFilterTab.All;
 
-        string singleSelected = _singleValue.Sync(Value is not null, Value ?? "", DefaultValue, ValueChanged);
-        var multiSelected = _multiValues.Sync(Values is not null, Values ?? Array.Empty<string>(), DefaultValues ?? Array.Empty<string>(), ValuesChanged);
+        string singleSelected = _singleValue.Sync(_valueProp.IsSpecified, Value ?? "", DefaultValue, ValueChanged);
+        var multiSelected = _multiValues.Sync(_valuesProp.IsSpecified, Values ?? Array.Empty<string>(), DefaultValues ?? Array.Empty<string>(), ValuesChanged);
         var recentKeys = _recentKeys.Sync(RecentKeys is not null, RecentKeys ?? Array.Empty<string>(), DefaultRecentKeys ?? Array.Empty<string>(), RecentKeysChanged);
         var favoriteKeys = _favoriteKeys.Sync(FavoriteKeys is not null, FavoriteKeys ?? Array.Empty<string>(), DefaultFavoriteKeys ?? Array.Empty<string>(), FavoriteKeysChanged);
         _lastSingle = singleSelected;

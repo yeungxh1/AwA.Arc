@@ -150,7 +150,8 @@ public static partial class ScrubExpression
 /// </summary>
 public sealed partial class ScrubInput : Component
 {
-    private ControllableState<double> _value => field ??= new();
+    private InputValue<double?> _valueProp;
+    private ControllableState<double?> _value => field ??= new();
     private ControllableState<string> _unit => field ??= new(StringComparer.OrdinalIgnoreCase);
     private State<string?> _draft => field ??= new((string?)null);
     private State<bool> _scrubbing => field ??= new(false);
@@ -165,7 +166,11 @@ public sealed partial class ScrubInput : Component
     public string Label { get; set; } = "X";
 
     /// <summary>Controlled numeric value.</summary>
-    public double? Value { get; set; }
+    public double? Value
+    {
+        get => _valueProp.Value;
+        set => _valueProp.Assign(value, IsMounted);
+    }
 
     /// <summary>Initial value when uncontrolled.</summary>
     public double DefaultValue { get; set; }
@@ -246,10 +251,26 @@ public sealed partial class ScrubInput : Component
         StopDrag();
     }
 
+    private void OnValueChanged(double? next)
+    {
+        if (next.HasValue) ValueChanged?.Invoke(next.Value);
+    }
+
+    protected override bool CanAdoptProps(Component other) =>
+        other is ScrubInput next && _valueProp.IsSpecified == next._valueProp.IsSpecified;
+
     protected override Node Build()
     {
         _buildCount++;
-        double current = Normalize(_value.Sync(Value.HasValue, Value ?? 0, Normalize(DefaultValue), ValueChanged));
+        double? selected = _value.Sync(_valueProp.IsSpecified, Value, Normalize(DefaultValue), OnValueChanged);
+        double current = Normalize(selected ?? 0);
+        bool cleared = _valueProp.IsSpecified && !selected.HasValue;
+        UseEffect(() =>
+        {
+            if (cleared) _draft.Value = null;
+            return null;
+        }, cleared);
+
         string currentUnit = _unit.Sync(Unit is not null, Unit ?? "", DefaultUnit, UnitChanged);
         var units = BuildUnitList(currentUnit, Units);
         if (currentUnit.Length == 0 && units.Count == 0 && Mode is NumberFieldMode.Percentage or NumberFieldMode.Ratio)
@@ -344,7 +365,7 @@ public sealed partial class ScrubInput : Component
         handle.Attributes["data-slot"] = "arc-scrub-handle";
         handle.Attributes["aria-label"] = Label + " drag handle";
 
-        string display = _draft.Value ?? FormatNumber(current);
+        string display = _draft.Value ?? (selected.HasValue ? FormatNumber(current) : string.Empty);
         var input = new UIInput
         {
             Value = display,
@@ -462,7 +483,7 @@ public sealed partial class ScrubInput : Component
         for (int i = 0; i < presets.Count; i++)
         {
             double preset = presets[i];
-            bool active = Math.Abs(current - preset) < 1e-9;
+            bool active = selected.HasValue && Math.Abs(current - preset) < 1e-9;
             double shownVal = Mode == NumberFieldMode.Ratio ? preset * 100.0 : preset;
             string label = shownVal.ToString("G", CultureInfo.InvariantCulture) + shownPresetUnit;
             var btn = new UIButton
@@ -526,7 +547,7 @@ public sealed partial class ScrubInput : Component
         if (eval is not { } res)
         {
             TriggerInvalidFlash();
-            _value.Set(fallback);
+            if (_value.Value.HasValue) _value.Set(fallback);
             return;
         }
 
@@ -534,7 +555,7 @@ public sealed partial class ScrubInput : Component
         if ((!AllowZero && Math.Abs(candidate) < 1e-12) || (!AllowNegative && candidate < 0))
         {
             TriggerInvalidFlash();
-            _value.Set(fallback);
+            if (_value.Value.HasValue) _value.Set(fallback);
             return;
         }
 

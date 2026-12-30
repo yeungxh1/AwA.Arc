@@ -70,6 +70,18 @@ public sealed class SpreadsheetMergeCommand : ISpreadsheetUndoCommand
     public void Undo(SpreadsheetWorkbook workbook)
         => workbook.ApplyMergeChange(_sheetId, _added, _removed, _cellDeltas, undo: true);
 
+    internal bool CanRedo(SpreadsheetWorkbook workbook)
+    {
+        if (_added.Count == 0) return true;
+        SpreadsheetSheet? sheet = workbook.GetSheetById(_sheetId);
+        if (sheet is null) return false;
+        for (int i = 0; i < _added.Count; i++)
+        {
+            if (!sheet.CanMerge(_added[i].ToRange())) return false;
+        }
+        return true;
+    }
+
     public void Redo(SpreadsheetWorkbook workbook)
         => workbook.ApplyMergeChange(_sheetId, _removed, _added, _cellDeltas, undo: false);
 }
@@ -172,6 +184,8 @@ public sealed class SpreadsheetHistory
     {
         if (_redo.Count == 0) return false;
         ISpreadsheetUndoCommand cmd = _redo[^1];
+        // Cell protection can change after Undo without invalidating the redo stack.
+        if (cmd is SpreadsheetMergeCommand merge && !merge.CanRedo(workbook)) return false;
         _redo.RemoveAt(_redo.Count - 1);
         cmd.Redo(workbook);
         _undo.Add(cmd);

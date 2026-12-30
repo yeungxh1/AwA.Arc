@@ -4,6 +4,145 @@ namespace AwA.Arc.Reporting.Tests;
 
 public sealed class ReportEnginePaginationTests
 {
+    [Theory]
+    [InlineData(15, 2, null)]
+    [InlineData(24, 3, null)]
+    [InlineData(15, 2, "PageNumber == TotalPages")]
+    public void Render_MultiPageTable_FollowingBandStartsAtLastRowBottom(int rowCount, int expectedPages, string? visibility)
+    {
+        var report = new ReportDefinition
+        {
+            PageSettings = new ReportPageSettings
+            {
+                PaperSize = ReportPaperSize.Custom,
+                CustomWidthMm = 180,
+                CustomHeightMm = 90,
+                Margins = new ReportMargins(8, 8, 8, 8),
+            },
+            Bands =
+            [
+                new ReportBand { Kind = ReportBandKind.ReportHeader, HeightMm = 24 },
+                new ReportBand
+                {
+                    Kind = ReportBandKind.ReportHeader,
+                    Elements =
+                    [
+                        new ReportElement
+                        {
+                            Id = "table",
+                            Kind = ReportElementKind.Table,
+                            VisibleExpression = visibility,
+                            TableHeaderHeightMm = 5,
+                            TableRowHeightMm = 5,
+                            RepeatHeaderOnNewPage = true,
+                            TableColumns = [new ReportTableColumn { Header = "ID", Expression = "[ID]", WidthMm = 40 }],
+                        },
+                    ],
+                },
+                new ReportBand
+                {
+                    Kind = ReportBandKind.ReportFooter,
+                    HeightMm = 6,
+                    Elements = [new ReportElement { Kind = ReportElementKind.Text, Text = "END", HeightMm = 6 }],
+                },
+            ],
+        };
+        var rows = Enumerable.Range(1, rowCount).Select(i => new Dictionary<string, object?> { ["ID"] = i });
+
+        RenderedReport rendered = ReportEngine.Render(report, ReportDataSource.FromDictionaries(rows));
+
+        Assert.Equal(expectedPages, rendered.TotalPages);
+        Assert.Equal(visibility is null, rendered.Pages[0].Primitives.Any(p => p.ElementId == "table"));
+        var texts = rendered.Pages[^1].Primitives.OfType<RenderedText>().ToList();
+        var lastRow = texts.Last(t => t.ElementId == "table");
+        Assert.Equal(rowCount.ToString(), lastRow.Text);
+        Assert.Equal(lastRow.YMm + lastRow.HeightMm, texts.Single(t => t.Text == "END").YMm);
+    }
+
+    private sealed class TrackingRenderer : IReportCustomElementRenderer
+    {
+        public string TypeKey => "track";
+        public List<(string Id, int Page)> Calls { get; } = [];
+
+        public void Render(ReportCustomElementRenderContext context)
+        {
+            Calls.Add((context.Element.Id, context.ExpressionContext.PageNumber));
+            context.AddText(0, 0, 20, 6, context.Element.Id);
+        }
+    }
+
+    [Fact]
+    public void Render_VisibleExpression_PageAggregateInvokesCustomRendererOnlyOnVisiblePages()
+    {
+        var tracker = new TrackingRenderer();
+        var options = new ReportRenderOptions { CustomElementRegistry = new ReportCustomElementRegistry().Register(tracker) };
+        var report = new ReportDefinition
+        {
+            Bands =
+            [
+                new ReportBand
+                {
+                    Kind = ReportBandKind.PageHeader,
+                    Elements =
+                    [
+                        new ReportElement { Kind = ReportElementKind.Custom, Id = "always", CustomTypeKey = tracker.TypeKey },
+                        new ReportElement
+                        {
+                            Kind = ReportElementKind.Custom, Id = "positive", CustomTypeKey = tracker.TypeKey,
+                            VisibleExpression = "Sum([Amount], \"Page\") > 0",
+                        },
+                    ],
+                },
+                new ReportBand { Kind = ReportBandKind.ReportHeader, PageBreakAfter = true },
+                new ReportBand { Kind = ReportBandKind.Detail },
+            ],
+        };
+        var data = ReportDataSource.FromDictionaries([new Dictionary<string, object?> { ["Amount"] = 42m }]);
+
+        RenderedReport rendered = ReportEngine.Render(report, data, options);
+
+        Assert.Equal(2, rendered.TotalPages);
+        Assert.Equal(new[] { ("always", 1), ("always", 2), ("positive", 2) }, tracker.Calls);
+        Assert.DoesNotContain(rendered.Pages[0].Primitives, p => p.ElementId == "positive");
+        Assert.Contains(rendered.Pages[1].Primitives, p => p.ElementId == "positive");
+    }
+
+    [Fact]
+    public void Render_VisibleExpression_UsesFinalPageCountAndPreservesElementOrder()
+    {
+        var report = new ReportDefinition
+        {
+            Bands =
+            [
+                new ReportBand { Kind = ReportBandKind.ReportHeader, PageBreakAfter = true },
+                new ReportBand { Kind = ReportBandKind.Detail },
+                new ReportBand
+                {
+                    Kind = ReportBandKind.PageFooter,
+                    Elements =
+                    [
+                        new ReportElement { Kind = ReportElementKind.Text, Text = "BEFORE" },
+                        new ReportElement { Kind = ReportElementKind.Text, Text = "LAST {{TotalPages}}", VisibleExpression = "PageNumber == TotalPages" },
+                        new ReportElement { Kind = ReportElementKind.Field, Expression = "PageNumber", VisibleExpression = "TotalPages > 1" },
+                        new ReportElement { Kind = ReportElementKind.Rect, Id = "continued", VisibleExpression = "PageNumber < TotalPages" },
+                        new ReportElement { Kind = ReportElementKind.Custom, CustomTypeKey = "hidden", VisibleExpression = "TotalPages == 1" },
+                        new ReportElement { Kind = ReportElementKind.Text, Text = "AFTER" },
+                    ],
+                },
+            ],
+        };
+
+        var data = ReportDataSource.FromDictionaries([new Dictionary<string, object?>()]);
+        RenderedReport rendered = ReportEngine.Render(report, data);
+
+        Assert.Equal(2, rendered.TotalPages);
+        Assert.Empty(rendered.Warnings);
+        Assert.Equal(new[] { "BEFORE", "1", "AFTER" }, rendered.Pages[0].Primitives.OfType<RenderedText>().Select(t => t.Text));
+        Assert.Equal(new[] { "BEFORE", "LAST 2", "2", "AFTER" }, rendered.Pages[1].Primitives.OfType<RenderedText>().Select(t => t.Text));
+        Assert.Contains(rendered.Pages[0].Primitives, p => p.ElementId == "continued");
+        Assert.DoesNotContain(rendered.Pages[1].Primitives, p => p.ElementId == "continued");
+    }
+
     [Fact]
     public void Render_NestedGrouping_RepeatingGroupHeaders_TwoPassTotalPages_AndPageAggregates()
     {
@@ -286,6 +425,52 @@ public sealed class ReportEnginePaginationTests
         Assert.Contains("250", allTexts); // North row total (100+150)
         Assert.Contains("300", allTexts); // Q1 col total (100+200)
         Assert.Contains("450", allTexts); // Grand total (100+150+200)
+    }
+
+    [Fact]
+    public void Render_CrossTab_CaseVariantsShareCellsAndTotalsAndKeepFirstLabels()
+    {
+        var report = new ReportDefinition
+        {
+            Bands =
+            [
+                new ReportBand
+                {
+                    Kind = ReportBandKind.CrossTab,
+                    CrossTab = new CrossTabDefinition
+                    {
+                        CornerLabel = "Region",
+                        RowField = "Region",
+                        ColumnField = "Quarter",
+                        ValueField = "Amount",
+                        Aggregate = CrossTabAggregate.Sum,
+                    },
+                },
+            ],
+        };
+        static IDictionary<string, object?> Sale(string region, string quarter, decimal amount)
+            => new Dictionary<string, object?> { ["Region"] = region, ["Quarter"] = quarter, ["Amount"] = amount };
+
+        var data = ReportDataSource.FromDictionaries(
+        [
+            Sale("South", "q2", 20m),
+            Sale("South", "Q2", 4m),
+            Sale("North", "Q2", 10m),
+            Sale("North", "Q1", 100m),
+            Sale("north", "Q1", 50m),
+            Sale("SOUTH", "q1", 3m),
+        ]);
+
+        RenderedReport rendered = ReportEngine.Render(report, data);
+        var page = Assert.Single(rendered.Pages);
+        string[] expected =
+        [
+            "Region", "q2", "Q1", "Total",
+            "South", "24", "3", "27",
+            "North", "10", "150", "160",
+            "Total", "34", "153", "187",
+        ];
+        Assert.Equal(expected, page.Primitives.OfType<RenderedText>().Select(t => t.Text));
     }
 
     [Fact]

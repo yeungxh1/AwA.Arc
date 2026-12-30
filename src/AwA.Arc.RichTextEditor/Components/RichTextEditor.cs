@@ -619,49 +619,47 @@ public sealed partial class RichTextEditor : Component
     {
         if (ReadOnly) return;
 
+        var targetCell = _surface.ActiveTableCell;
+        var originalDocument = _engine.Document;
         var cb = _surfaceRef.Current?.Root?.Input.Clipboard ?? Root?.Input.Clipboard;
-        if (cb is null || !cb.IsSupported)
-        {
-            if (_internalClipboard is { IsEmpty: false } fallback)
-            {
-                RunOnUiThread(() =>
-                {
-                    if (!ReadOnly)
-                    {
-                        _engine.Paste(fallback);
-                        BumpChrome();
-                    }
-                });
-            }
-            return;
-        }
-
+        if (cb is { IsSupported: false }) cb = null;
         string? sysText = null;
         string? sysHtml = null;
-        try
+        if (cb is not null)
         {
-            sysText = await cb.GetTextAsync().ConfigureAwait(false);
-            if ((cb.SupportedFormats & ClipboardFormats.Html) != 0)
+            try
             {
-                sysHtml = await cb.GetHtmlAsync().ConfigureAwait(false);
+                sysText = await cb.GetTextAsync().ConfigureAwait(false);
+                if ((cb.SupportedFormats & ClipboardFormats.Html) != 0)
+                {
+                    sysHtml = await cb.GetHtmlAsync().ConfigureAwait(false);
+                }
             }
-        }
-        catch
-        {
-            // Fall through to internal fallback only if not synced to system
+            catch
+            {
+                // Fall through to internal fallback only if not synced to system
+            }
         }
 
         RunOnUiThread(() =>
         {
-            if (ReadOnly) return;
+            // Never let a delayed cell paste become a document paste or overwrite a different cell.
+            if (ReadOnly || _surface.ActiveTableCell != targetCell) return;
+            if (targetCell.HasValue && (!IsMounted || !_surface.IsFocused || !ReferenceEquals(originalDocument, _engine.Document))) return;
+
+            void PasteFragment(RichTextClipboardFragment fragment)
+            {
+                if (targetCell is { } tc) _surface.PasteIntoTableCell(tc, fragment);
+                else _engine.Paste(fragment);
+                BumpChrome();
+            }
 
             var internalFrag = _internalClipboard;
             if (sysText is null && sysHtml is null)
             {
-                if (internalFrag is { IsEmpty: false } && !_internalClipboardSyncedToSystem)
+                if (internalFrag is { IsEmpty: false } && (cb is null || !_internalClipboardSyncedToSystem))
                 {
-                    _engine.Paste(internalFrag);
-                    BumpChrome();
+                    PasteFragment(internalFrag);
                 }
                 return;
             }
@@ -680,32 +678,21 @@ public sealed partial class RichTextEditor : Component
             // Only reuse our lossless internal fragment if the external system clipboard still matches what we wrote.
             if (internalFrag is { IsEmpty: false } && textMatchesInternal && htmlMatchesInternal)
             {
-                _engine.Paste(internalFrag);
-                BumpChrome();
+                PasteFragment(internalFrag);
                 return;
             }
 
             // System clipboard contains newer external content: invalidate stale internal fragment.
             ClearInternalClipboard();
 
-            if (!htmlMatchesInternal && !string.IsNullOrWhiteSpace(sysHtml))
+            if (!string.IsNullOrWhiteSpace(sysHtml) && (!htmlMatchesInternal || string.IsNullOrEmpty(sysText)))
             {
-                _engine.PasteHtml(sysHtml);
-                BumpChrome();
-            }
-            else if (!textMatchesInternal && !string.IsNullOrEmpty(sysText))
-            {
-                _engine.PastePlainText(sysText);
-                BumpChrome();
-            }
-            else if (!string.IsNullOrWhiteSpace(sysHtml))
-            {
-                _engine.PasteHtml(sysHtml);
-                BumpChrome();
+                PasteFragment(RichTextClipboardFragment.FromHtml(sysHtml));
             }
             else if (!string.IsNullOrEmpty(sysText))
             {
-                _engine.PastePlainText(sysText);
+                if (targetCell is { } tc) _surface.PasteIntoTableCell(tc, sysText);
+                else _engine.PastePlainText(sysText);
                 BumpChrome();
             }
         });

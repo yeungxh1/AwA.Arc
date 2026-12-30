@@ -75,7 +75,9 @@ public sealed record GanttWorkingCalendar
 
     public IReadOnlySet<DayOfWeek> WorkingDays { get; init; } = s_monToFri;
     public IReadOnlySet<DateOnly> Holidays { get; init; } = FrozenSet<DateOnly>.Empty;
+    /// <summary>Inclusive start of the daily shift, clamped to 0–23.</summary>
     public int WorkStartHour { get; init; } = 9;
+    /// <summary>Exclusive end of the shift, clamped to at least one hour after opening and at most 24.</summary>
     public int WorkEndHour { get; init; } = 17;
     public bool SkipNonWorkingDays { get; init; } = true;
 
@@ -154,77 +156,77 @@ public sealed record GanttWorkingCalendar
         return count;
     }
 
+    // Local ticks allow a shift to end at 24:00 without constructing an out-of-range midnight.
+    private (long Open, long Close) ShiftTicks(DateOnly day)
+    {
+        int start = Math.Clamp(WorkStartHour, 0, 23);
+        int end = Math.Clamp(WorkEndHour, start + 1, 24);
+        long midnight = day.DayNumber * TimeSpan.TicksPerDay;
+        return (midnight + start * TimeSpan.TicksPerHour, midnight + end * TimeSpan.TicksPerHour);
+    }
+
     /// <summary>
-    /// Computes effective working duration between <paramref name="start"/> and <paramref name="end"/>
-    /// (excluding non-working days when <see cref="SkipNonWorkingDays"/> is true).
+    /// Counts the overlap with working shifts in [<paramref name="start"/>, <paramref name="end"/>)
+    /// using the offset of <paramref name="start"/>. Disabling the calendar counts elapsed time.
     /// </summary>
     public TimeSpan EffectiveDuration(DateTimeOffset start, DateTimeOffset end)
     {
         if (end <= start) return TimeSpan.Zero;
         if (!SkipNonWorkingDays || WorkingDays.Count == 0) return end - start;
 
-        var startDate = DateOnly.FromDateTime(start.Date);
-        var endDate = DateOnly.FromDateTime(end.Date);
-        if (startDate == endDate)
+        long endTicks = end.UtcTicks + start.Offset.Ticks;
+        long lastDay = Math.Min(DateOnly.MaxValue.DayNumber, (endTicks - 1) / TimeSpan.TicksPerDay);
+        long total = 0;
+        for (int day = DateOnly.FromDateTime(start.Date).DayNumber; day <= lastDay; day++)
         {
-            return IsWorkingDay(startDate) ? end - start : TimeSpan.Zero;
+            var date = DateOnly.FromDayNumber(day);
+            if (!IsWorkingDay(date)) continue;
+            var (open, close) = ShiftTicks(date);
+            total += Math.Max(0, Math.Min(endTicks, close) - Math.Max(start.Ticks, open));
         }
-
-        double totalDays = 0;
-        var cursor = startDate;
-        while (cursor <= endDate)
-        {
-            if (IsWorkingDay(cursor))
-            {
-                var dayStart = new DateTimeOffset(cursor.ToDateTime(TimeOnly.MinValue), start.Offset);
-                var dayEnd = dayStart.AddDays(1);
-                var s = start > dayStart ? start : dayStart;
-                var e = end < dayEnd ? end : dayEnd;
-                if (e > s) totalDays += (e - s).TotalDays;
-            }
-            cursor = cursor.AddDays(1);
-        }
-        return TimeSpan.FromDays(totalDays);
+        return TimeSpan.FromTicks(total);
     }
 
     /// <summary>
-    /// Advances from <paramref name="start"/> by <paramref name="workingDuration"/>, skipping non-working days when enabled.
+    /// Adds signed working time, skipping closed hours and non-working days. Zero leaves the instant unchanged.
     /// </summary>
     public DateTimeOffset AddWorkingDuration(DateTimeOffset start, TimeSpan workingDuration)
+        => workingDuration == TimeSpan.Zero
+            ? start
+            : ShiftWorkingTime(start, workingDuration, forward: workingDuration > TimeSpan.Zero);
+
+    internal DateTimeOffset SnapToWorkingTime(DateTimeOffset instant, bool forward)
+        => ShiftWorkingTime(instant, TimeSpan.Zero, forward);
+
+    private DateTimeOffset ShiftWorkingTime(DateTimeOffset start, TimeSpan duration, bool forward)
     {
-        if (!SkipNonWorkingDays || WorkingDays.Count == 0 || workingDuration == TimeSpan.Zero)
-        {
-            return start + workingDuration;
-        }
+        if (!SkipNonWorkingDays || WorkingDays.Count == 0) return start + duration;
 
-        int wholeDays = (int)Math.Floor(Math.Abs(workingDuration.TotalDays));
-        var remainder = TimeSpan.FromDays(Math.Abs(workingDuration.TotalDays) - wholeDays);
-        int sign = workingDuration >= TimeSpan.Zero ? 1 : -1;
-
-        var startDate = DateOnly.FromDateTime(start.Date);
-        var snappedDate = sign > 0 ? NextWorkingDay(startDate) : PreviousWorkingDay(startDate);
-        var movedDate = AddWorkingDays(snappedDate, sign * wholeDays);
-        var result = new DateTimeOffset(movedDate.ToDateTime(TimeOnly.FromTimeSpan(start.TimeOfDay)), start.Offset);
-        if (remainder > TimeSpan.Zero)
+        long remaining = duration.Ticks;
+        for (var day = DateOnly.FromDateTime(start.Date); ; day = day.AddDays(forward ? 1 : -1))
         {
-            result = result.Add(sign > 0 ? remainder : -remainder);
-            while (!IsWorkingDay(DateOnly.FromDateTime(result.Date)))
+            if (!IsWorkingDay(day)) continue;
+            var (open, close) = ShiftTicks(day);
+            // Clamping puts later shifts at opening time and earlier shifts at closing time.
+            long cursor = Math.Clamp(start.Ticks, open, close);
+            long available = (forward ? close : open) - cursor;
+            if (available == 0) continue;
+            if (forward ? remaining <= available : remaining >= available)
             {
-                result = result.AddDays(sign);
+                return new DateTimeOffset(cursor + remaining, start.Offset);
             }
+            remaining -= available;
         }
-        return result;
     }
 
-    /// <summary>Snaps a moved task range to working days when <see cref="SkipNonWorkingDays"/> is enabled.</summary>
+    /// <summary>Moves a task to the next working instant while preserving its working duration.</summary>
     public (DateTimeOffset Start, DateTimeOffset End) SnapRange(DateTimeOffset newStart, TimeSpan originalEffectiveDuration)
     {
         if (!SkipNonWorkingDays || WorkingDays.Count == 0)
         {
             return (newStart, newStart + originalEffectiveDuration);
         }
-        var d = NextWorkingDay(DateOnly.FromDateTime(newStart.Date));
-        var start = new DateTimeOffset(d.ToDateTime(TimeOnly.FromTimeSpan(newStart.TimeOfDay)), newStart.Offset);
+        var start = SnapToWorkingTime(newStart, forward: true);
         var end = originalEffectiveDuration <= TimeSpan.Zero
             ? start
             : AddWorkingDuration(start, originalEffectiveDuration);

@@ -6,6 +6,21 @@ namespace AwA.Arc.RichTextEditor;
 
 public sealed partial class RichTextEditorEngine
 {
+    // A cell edit has its own offsets. The document selection is collapsed on the table block.
+    internal void ReplaceTableCellRange(int blockIndex, int rowIndex, int columnIndex,
+        int start, int end, ImmutableArray<RichTextRun> replacement)
+    {
+        var table = _document.Blocks[blockIndex];
+        var row = table.TableRows[rowIndex];
+        var cell = row.Cells[columnIndex];
+        var runs = RichTextRun.ReplaceRange(cell.Runs, start, end, replacement);
+        var updatedCell = new RichTextTableCell(runs, cell.IsHeader, cell.Alignment);
+        var updatedRow = new RichTextTableRow(row.Cells.SetItem(columnIndex, updatedCell), row.IsHeader);
+        var updatedTable = table.WithTableRows(table.TableRows.SetItem(rowIndex, updatedRow));
+        _lastGesture = EditGesture.None;
+        Commit(new RichTextDocument(_document.Blocks.SetItem(blockIndex, updatedTable)), _selection, RichTextHistoryKind.Command, true);
+    }
+
     /// <summary>
     /// Copies the current selection into a lossless <see cref="RichTextClipboardFragment"/>.
     /// When the selection is collapsed, copies the active block.

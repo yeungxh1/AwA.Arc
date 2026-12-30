@@ -43,7 +43,8 @@ public sealed partial class Select : Component
             [ControlSize.Large] = "h-[var(--arc-control-lg)] px-4 text-[15px]",
         });
 
-    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private InputValue<string?> _valueProp;
+    private ControllableState<string?> _value => field ??= new(StringComparer.Ordinal);
     private State<bool> _open => field ??= new(false);
     private ArcListHighlight _highlight => field ??= new();
     private List<Ref<Element>> _itemRefs => field ??= new();
@@ -54,7 +55,12 @@ public sealed partial class Select : Component
     internal int BuildCount => _buildCount;
 
     public IReadOnlyList<SelectOption> Options { get; set; } = Array.Empty<SelectOption>();
-    public string? Value { get; set; }
+    /// <summary>Selected key. Supply null for no selection, or omit to use local state.</summary>
+    public string? Value
+    {
+        get => _valueProp.Value;
+        set => _valueProp.Assign(value, IsMounted);
+    }
     public string DefaultValue { get; set; } = "";
     public Action<string>? ValueChanged { get; set; }
     public string? Placeholder { get; set; } = "Select an option...";
@@ -64,11 +70,19 @@ public sealed partial class Select : Component
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    private void OnValueChanged(string? next)
+    {
+        if (next is not null) ValueChanged?.Invoke(next);
+    }
+
+    protected override bool CanAdoptProps(Component other) =>
+        other is Select next && _valueProp.IsSpecified == next._valueProp.IsSpecified;
+
     protected override Node Build()
     {
         _buildCount++;
         var options = Options ?? Array.Empty<SelectOption>();
-        string current = _value.Sync(Value is not null, Value ?? "", DefaultValue, ValueChanged);
+        string? current = _value.Sync(_valueProp.IsSpecified, Value, DefaultValue, OnValueChanged);
         bool open = !Disabled && _open.Value;
         int activeIndex = _activeIndex;
 
@@ -258,7 +272,7 @@ public sealed partial class Select : Component
         };
     }
 
-    private void OpenDropdown(IReadOnlyList<SelectOption> options, string current)
+    private void OpenDropdown(IReadOnlyList<SelectOption> options, string? current)
     {
         int selectedIndex = -1;
         for (int i = 0; i < options.Count; i++)
@@ -366,7 +380,7 @@ public sealed partial class Select : Component
         }
     }
 
-    private static SelectOption? FindSelected(IReadOnlyList<SelectOption> options, string value)
+    private static SelectOption? FindSelected(IReadOnlyList<SelectOption> options, string? value)
     {
         for (int i = 0; i < options.Count; i++)
         {

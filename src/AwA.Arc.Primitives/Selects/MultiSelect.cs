@@ -40,6 +40,7 @@ public sealed partial class MultiSelect : Component
             [ControlSize.Large] = "min-h-[var(--arc-control-lg)] px-3.5 py-1.5 text-[15px]",
         });
 
+    private InputValue<IReadOnlyList<string>?> _valuesProp;
     private ControllableState<IReadOnlyList<string>> _values => field ??= new(StringListComparer.Instance);
     private State<bool> _open => field ??= new(false);
     private State<string> _query => field ??= new("");
@@ -53,7 +54,11 @@ public sealed partial class MultiSelect : Component
     public IReadOnlyList<SelectOption> Options { get; set; } = Array.Empty<SelectOption>();
 
     /// <summary>Controlled list of selected option values.</summary>
-    public IReadOnlyList<string>? Values { get; set; }
+    public IReadOnlyList<string>? Values
+    {
+        get => _valuesProp.Value;
+        set => _valuesProp.Assign(value, IsMounted);
+    }
 
     /// <summary>Initial selected option values when uncontrolled.</summary>
     public IReadOnlyList<string>? DefaultValues { get; set; }
@@ -93,12 +98,15 @@ public sealed partial class MultiSelect : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    protected override bool CanAdoptProps(Component other) =>
+        other is MultiSelect next && _valuesProp.IsSpecified == next._valuesProp.IsSpecified;
+
     protected override Node Build()
     {
         _buildCount++;
         var options = Options ?? Array.Empty<SelectOption>();
         var current = _values.Sync(
-            Values is not null,
+            _valuesProp.IsSpecified,
             Values ?? Array.Empty<string>(),
             DefaultValues ?? Array.Empty<string>(),
             ValuesChanged);

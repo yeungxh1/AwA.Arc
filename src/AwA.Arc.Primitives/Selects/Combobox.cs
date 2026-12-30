@@ -31,7 +31,8 @@ public sealed partial class Combobox : Component
             [ControlSize.Large] = "h-[var(--arc-control-lg)] px-4 text-[15px]",
         });
 
-    private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
+    private InputValue<string?> _valueProp;
+    private ControllableState<string?> _value => field ??= new(StringComparer.Ordinal);
     private State<bool> _open => field ??= new(false);
     private State<string> _query => field ??= new("");
     private Ref<Element> _searchRef => field ??= new();
@@ -44,7 +45,12 @@ public sealed partial class Combobox : Component
     internal int BuildCount => _buildCount;
 
     public IReadOnlyList<SelectOption> Options { get; set; } = Array.Empty<SelectOption>();
-    public string? Value { get; set; }
+    /// <summary>Selected key. Supply null for no selection, or omit to use local state.</summary>
+    public string? Value
+    {
+        get => _valueProp.Value;
+        set => _valueProp.Assign(value, IsMounted);
+    }
     public string DefaultValue { get; set; } = "";
     public Action<string>? ValueChanged { get; set; }
     public string? Placeholder { get; set; } = "Select...";
@@ -54,11 +60,19 @@ public sealed partial class Combobox : Component
     public bool Disabled { get; set; }
     public string? Class { get; set; }
 
+    private void OnValueChanged(string? next)
+    {
+        if (next is not null) ValueChanged?.Invoke(next);
+    }
+
+    protected override bool CanAdoptProps(Component other) =>
+        other is Combobox next && _valueProp.IsSpecified == next._valueProp.IsSpecified;
+
     protected override Node Build()
     {
         _buildCount++;
         var options = Options ?? Array.Empty<SelectOption>();
-        string current = _value.Sync(Value is not null, Value ?? "", DefaultValue, ValueChanged);
+        string? current = _value.Sync(_valueProp.IsSpecified, Value, DefaultValue, OnValueChanged);
         bool open = !Disabled && _open.Value;
         string query = _query.Value;
 
@@ -403,7 +417,7 @@ public sealed partial class Combobox : Component
         }
     }
 
-    private static SelectOption? FindSelected(IReadOnlyList<SelectOption> options, string value)
+    private static SelectOption? FindSelected(IReadOnlyList<SelectOption> options, string? value)
     {
         for (int i = 0; i < options.Count; i++)
         {

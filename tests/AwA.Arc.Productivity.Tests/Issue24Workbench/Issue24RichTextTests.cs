@@ -3,13 +3,14 @@ using AwA.Arc.RichTextEditor;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using RichEditor = AwA.Arc.RichTextEditor.RichTextEditor;
 
 namespace AwA.Arc.Productivity.Tests.Issue24Workbench;
 
 [Collection("ProductivityTheme")]
 public sealed class Issue24RichTextTests
 {
-    private sealed class AsyncTestClipboard : Clipboard
+    private sealed class AsyncTestClipboard(bool supported = true, ClipboardFormats formats = ClipboardFormats.Text | ClipboardFormats.Html) : Clipboard
     {
         public string? Text;
         public string? Html;
@@ -19,7 +20,8 @@ public sealed class Issue24RichTextTests
         public int TextWrites;
         public int HtmlWrites;
 
-        public override ClipboardFormats SupportedFormats => ClipboardFormats.Text | ClipboardFormats.Html;
+        public override bool IsSupported => supported;
+        public override ClipboardFormats SupportedFormats => formats;
 
         public override Task<string?> GetTextAsync()
         {
@@ -54,6 +56,142 @@ public sealed class Issue24RichTextTests
             Html = html;
             return Task.FromResult(true);
         }
+    }
+
+    private static RichEditor MountTableCell(ProductivityHost host, AsyncTestClipboard clipboard, bool readOnly = false)
+    {
+        host.Root.Input.Clipboard = clipboard;
+        var table = new RichTextBlock(RichTextBlockKind.Table, tableRows:
+        [
+            RichTextTableRow.Create(true, "Name", "Score"),
+            new RichTextTableRow([
+                RichTextTableCell.FromText("Alpha"),
+                new RichTextTableCell([new RichTextRun("9", RichTextMarks.Bold), new RichTextRun("8", RichTextMarks.Italic)],
+                    alignment: RichTextAlignment.End),
+            ]),
+        ]);
+        var editor = new RichEditor { Document = new RichTextDocument([table]), ReadOnly = readOnly };
+        host.Mount(new Div { Class = "w-[960px] p-4", Children = [editor] });
+        var bounds = host.FindBySlot("arc-rte-surface")!.GetBoundingClientRect();
+        Assert.True(editor.SurfaceForTesting.TryGetTableCellLocalRect(0, 1, 1, out var cell));
+        host.ClickPoint(new Point(bounds.X + cell.X + cell.Width / 2, bounds.Y + cell.Y + cell.Height / 2));
+        Assert.Equal(1, editor.SurfaceForTesting.ActiveTableCell?.Col);
+        return editor;
+    }
+
+    private static void Key(ProductivityHost host, PhysicalKey key, string text, KeyModifiers mods = KeyModifiers.Control)
+    {
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down, key, mods, false, 0, TimeSpan.FromMilliseconds(64), text));
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Up, key, mods, false, 0, TimeSpan.FromMilliseconds(80), text));
+        host.Frame();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TableCellClipboard_SelectAllCutAndPaste_KeepTableAndSeparateUndoSteps(bool systemClipboard)
+    {
+        using var host = new ProductivityHost(960, 600);
+        var clipboard = new AsyncTestClipboard(supported: systemClipboard);
+        var editor = MountTableCell(host, clipboard);
+        var original = editor.Engine.Document;
+        Key(host, PhysicalKey.KeyA, "a");
+        Key(host, PhysicalKey.KeyX, "x");
+
+        var table = Assert.Single(editor.Engine.Blocks);
+        Assert.Equal(RichTextBlockKind.Table, table.Kind);
+        Assert.Equal("Alpha", table.TableRows[1].Cells[0].PlainText);
+        Assert.Empty(table.TableRows[1].Cells[1].Runs);
+        if (systemClipboard)
+        {
+            Assert.Equal("98", clipboard.Text);
+            Assert.DoesNotContain("<table", clipboard.Html!, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal(0, clipboard.TextWrites);
+        }
+        Assert.Equal(0, editor.SurfaceForTesting.ActiveTableCell?.FocusOffset);
+
+        Key(host, PhysicalKey.KeyV, "v");
+        Assert.True(original.ContentEquals(editor.Engine.Document));
+        Assert.Equal(2, editor.SurfaceForTesting.ActiveTableCell?.FocusOffset);
+        Assert.True(editor.Engine.Undo());
+        Assert.Empty(editor.Engine.Blocks[0].TableRows[1].Cells[1].Runs);
+        Assert.True(editor.Engine.Undo());
+        Assert.True(original.ContentEquals(editor.Engine.Document));
+        Assert.True(editor.Engine.Redo());
+        Assert.True(editor.Engine.Redo());
+        Assert.True(original.ContentEquals(editor.Engine.Document));
+    }
+
+    [Fact]
+    public void TableCellClipboard_PartialSelectionAndExternalPaste_PreserveOtherRuns()
+    {
+        using var host = new ProductivityHost(960, 600);
+        var clipboard = new AsyncTestClipboard { Text = "untouched" };
+        var editor = MountTableCell(host, clipboard);
+        Key(host, PhysicalKey.End, "End", KeyModifiers.None);
+        Key(host, PhysicalKey.KeyC, "c");
+        Key(host, PhysicalKey.KeyX, "x");
+        Assert.Equal(0, clipboard.TextWrites);
+        Assert.False(editor.Engine.CanUndo);
+
+        Key(host, PhysicalKey.ArrowLeft, "ArrowLeft", KeyModifiers.Shift);
+        Key(host, PhysicalKey.KeyC, "c", KeyModifiers.Meta);
+        Assert.Equal("8", clipboard.Text);
+        Assert.Contains("<em>8</em>", clipboard.Html!, StringComparison.Ordinal);
+        clipboard.Text = "A\r\nB";
+        clipboard.Html = null;
+        Key(host, PhysicalKey.KeyV, "v", KeyModifiers.Meta);
+        var cell = Assert.Single(editor.Engine.Blocks).TableRows[1].Cells[1];
+        Assert.Equal("9A B", cell.PlainText);
+        Assert.Equal(RichTextMarks.Bold, cell.Runs[0].Marks);
+        Assert.Equal(RichTextAlignment.End, cell.Alignment);
+        Assert.Equal(4, editor.SurfaceForTesting.ActiveTableCell?.FocusOffset);
+
+        clipboard.Text = null;
+        clipboard.Html = "<p><strong>HTML</strong></p>";
+        Key(host, PhysicalKey.KeyA, "a");
+        Key(host, PhysicalKey.KeyV, "v");
+        var pasted = Assert.Single(Assert.Single(editor.Engine.Blocks).TableRows[1].Cells[1].Runs);
+        Assert.Equal("HTML", pasted.Text);
+        Assert.Equal(RichTextMarks.Bold, pasted.Marks);
+    }
+
+    [Fact]
+    public void TableCellClipboard_ReadOnly_CopiesOnlySelectionAndIgnoresCutAndPaste()
+    {
+        using var host = new ProductivityHost(960, 600);
+        var clipboard = new AsyncTestClipboard();
+        var editor = MountTableCell(host, clipboard, readOnly: true);
+        Key(host, PhysicalKey.KeyA, "a");
+        Key(host, PhysicalKey.KeyC, "c");
+        Assert.Equal("98", clipboard.Text);
+        clipboard.Text = "other";
+        Key(host, PhysicalKey.KeyX, "x");
+        Key(host, PhysicalKey.KeyV, "v");
+        Assert.Equal("other", clipboard.Text);
+        Assert.Equal("98", editor.Engine.Blocks[0].TableRows[1].Cells[1].PlainText);
+        Assert.False(editor.Engine.CanUndo);
+    }
+
+    [Fact]
+    public async Task TableCellClipboard_DelayedPaste_DoesNotWriteToNewSelection()
+    {
+        using var host = new ProductivityHost(960, 600);
+        var clipboard = new AsyncTestClipboard(formats: ClipboardFormats.Text) { DelayReads = true };
+        var editor = MountTableCell(host, clipboard);
+        var original = editor.Engine.Document;
+        Key(host, PhysicalKey.KeyA, "a");
+        var pending = editor.PasteFromClipboardAsync();
+        Assert.False(pending.IsCompleted);
+        Key(host, PhysicalKey.Tab, "Tab", KeyModifiers.Shift);
+        Assert.Equal(0, editor.SurfaceForTesting.ActiveTableCell?.Col);
+        clipboard.PendingTextRead!.SetResult("late");
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        host.Frame();
+        Assert.Same(original, editor.Engine.Document);
     }
 
     private static RichTextDocument BuildFullFidelityDocument() => new([

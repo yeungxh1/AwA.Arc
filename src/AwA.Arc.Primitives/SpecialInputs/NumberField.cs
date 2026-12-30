@@ -37,6 +37,7 @@ public sealed partial class NumberField : Component
             [ControlSize.Large] = "h-[var(--arc-control-lg)] px-2 text-[15px]",
         });
 
+    private InputValue<double?> _valueProp;
     private ControllableState<double?> _value => field ??= new();
     private State<string?> _draft => field ??= new((string?)null);
     private double? _draftValue;
@@ -44,7 +45,12 @@ public sealed partial class NumberField : Component
     private State<bool> _shaking => field ??= new(false);
     private IDisposable? _shakeTimer;
 
-    public double? Value { get; set; }
+    /// <summary>Supply null for an empty field. Omit to use local state unless NullableValueChanged is set.</summary>
+    public double? Value
+    {
+        get => _valueProp.Value;
+        set => _valueProp.Assign(value, IsMounted);
+    }
     public double DefaultValue { get; set; }
     public Action<double>? ValueChanged { get; set; }
     /// <summary>Enables controlled nullable input. A null Value displays an empty field, not DefaultValue.</summary>
@@ -81,19 +87,24 @@ public sealed partial class NumberField : Component
         _shakeTimer = null;
     }
 
+    protected override bool CanAdoptProps(Component other) =>
+        other is NumberField next && _valueProp.IsSpecified == next._valueProp.IsSpecified;
+
     protected override Node Build()
     {
-        double clampedDefault = Clamp(DefaultValue);
         bool nullable = NullableValueChanged is not null;
-        double? bound = _value.Sync(nullable || Value.HasValue, Value, clampedDefault, PublishValue);
-        double current = Clamp(bound ?? clampedDefault);
+        bool controlled = _valueProp.IsSpecified || nullable;
+        double? bound = _value.Sync(controlled, Value, Clamp(DefaultValue), PublishValue);
+        // Keep the nullable callback's step origin; an explicitly cleared Value otherwise steps from zero.
+        double current = Clamp(bound ?? (nullable ? DefaultValue : 0));
         // Preserve intermediate text ("1.", "-") across echoed values, but never
         // commit a previous record's draft after an external value replacement.
         UseEffect(() =>
         {
-            if (nullable && _draftValue != Value) _draft.Value = null;
+            if (controlled && (!bound.HasValue || _draftValue != bound)) _draft.Value = null;
             return null;
-        }, Value, nullable);
+        }, bound, controlled);
+
         double step = Step > 0 && double.IsFinite(Step) ? Step : 1;
         bool shaking = _shaking.Value;
         int shakeCount = _shakeCount.Value;
@@ -149,7 +160,7 @@ public sealed partial class NumberField : Component
         incBtn.Attributes["aria-label"] = ArcLocalization.Text(this, "arc.NumberField.Increase", "Increase value");
         incBtn.Attributes["data-slot"] = "arc-number-increment";
 
-        string display = _draft.Value ?? (bound.HasValue ? FormatValue(current) : "");
+        string display = _draft.Value ?? (bound.HasValue ? FormatValue(current) : string.Empty);
 
         var input = new UIInput
         {
@@ -410,7 +421,7 @@ public sealed partial class NumberField : Component
         if (!AllowZero && Math.Abs(clamped) < 1e-12)
         {
             TriggerLimitShake();
-            _value.Set(fallback);
+            if (_value.Value.HasValue) _value.Set(fallback);
             return;
         }
         _value.Set(clamped);

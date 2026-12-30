@@ -31,6 +31,98 @@ public sealed class GanttChartTests
     }
 
     [Fact]
+    public void WorkingCalendar_CountsOnlyShiftHoursAndMovesInBothDirections()
+    {
+        var cal = GanttWorkingCalendar.Default;
+        var monday15 = BaseMon.AddHours(6);
+        var monday17 = BaseMon.AddHours(8);
+        var tuesday09 = BaseMon.AddDays(1);
+        var tuesday11 = tuesday09.AddHours(2);
+
+        Assert.Equal(TimeSpan.Zero, cal.EffectiveDuration(monday17, tuesday09));
+        Assert.Equal(TimeSpan.FromHours(4), cal.EffectiveDuration(monday15, tuesday11));
+        Assert.Equal(tuesday11, cal.AddWorkingDuration(monday15, TimeSpan.FromHours(4)));
+        Assert.Equal(monday15, cal.AddWorkingDuration(tuesday11, TimeSpan.FromHours(-4)));
+        Assert.Equal(monday17, cal.AddWorkingDuration(BaseMon, TimeSpan.FromHours(8)));
+        Assert.Equal(BaseMon, cal.AddWorkingDuration(monday17, TimeSpan.FromHours(-8)));
+        Assert.Equal(tuesday09.AddTicks(1), cal.AddWorkingDuration(monday17, TimeSpan.FromTicks(1)));
+        Assert.Equal(monday17.AddTicks(-1), cal.AddWorkingDuration(tuesday09, TimeSpan.FromTicks(-1)));
+        Assert.Equal(monday17, cal.AddWorkingDuration(monday17, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void WorkingCalendar_CustomHoursSkipWeekendsAndHolidaysAndKeepLocalOffset()
+    {
+        var cal = new GanttWorkingCalendar
+        {
+            WorkStartHour = 10,
+            WorkEndHour = 16,
+            Holidays = new HashSet<DateOnly> { new(2026, 11, 9) }, // Monday
+        };
+        var friday = new DateTimeOffset(2026, 11, 6, 15, 30, 0, TimeSpan.FromHours(8));
+        var tuesday = friday.AddDays(4).AddHours(-4); // 11:30
+
+        Assert.Equal(TimeSpan.FromHours(2), cal.EffectiveDuration(friday, tuesday.ToUniversalTime()));
+        var end = cal.AddWorkingDuration(friday, TimeSpan.FromHours(2));
+        Assert.Equal(tuesday, end);
+        Assert.Equal(friday.Offset, end.Offset);
+        Assert.Equal(friday, cal.AddWorkingDuration(tuesday, TimeSpan.FromHours(-2)));
+        Assert.Equal(tuesday, cal.AddWorkingDuration(friday.AddDays(1), TimeSpan.FromMinutes(90)));
+        Assert.Equal(friday, cal.AddWorkingDuration(tuesday.AddHours(-3), TimeSpan.FromMinutes(-30)));
+        Assert.Equal((tuesday.AddMinutes(-90), tuesday), cal.SnapRange(friday.AddHours(2), TimeSpan.FromMinutes(90)));
+    }
+
+    [Fact]
+    public void WorkingCalendar_FullDayAndDisabledCalendarPreserveElapsedTime()
+    {
+        var cal = new GanttWorkingCalendar { WorkStartHour = 0, WorkEndHour = 24 };
+        var midnight = new DateTimeOffset(BaseMon.Date.AddDays(4), BaseMon.Offset);
+        Assert.Equal(TimeSpan.FromDays(1), cal.EffectiveDuration(midnight, midnight.AddDays(3)));
+        Assert.Equal(midnight.AddDays(1), cal.AddWorkingDuration(midnight, TimeSpan.FromDays(1)));
+        Assert.Equal(midnight, cal.AddWorkingDuration(midnight.AddDays(3), TimeSpan.FromDays(-1)));
+        Assert.Equal(TimeSpan.FromTicks(1), cal.EffectiveDuration(DateTimeOffset.MaxValue.AddTicks(-1), DateTimeOffset.MaxValue));
+
+        var continuous = new GanttWorkingCalendar { SkipNonWorkingDays = false };
+        Assert.Equal(TimeSpan.FromDays(3), continuous.EffectiveDuration(midnight, midnight.AddDays(3)));
+        Assert.Equal(midnight.AddDays(2), continuous.AddWorkingDuration(midnight, TimeSpan.FromDays(2)));
+        Assert.Equal(midnight, continuous.AddWorkingDuration(midnight.AddDays(2), TimeSpan.FromDays(-2)));
+    }
+
+    [Fact]
+    public void GanttChart_MovePreservesWorkingTimeAcrossOvernightGap()
+    {
+        var chart = new GanttChart
+        {
+            Tasks = [new("build", "Build", BaseMon, BaseMon.AddHours(4))],
+            Today = BaseMon,
+        };
+        using var host = new PlanningHost(1024, 520);
+        host.Mount(chart);
+
+        var moved = chart.UpdateTaskDates("build", BaseMon.AddHours(6), BaseMon.AddHours(10));
+        Assert.NotNull(moved);
+        Assert.Equal(BaseMon.AddHours(6), moved.Task.Start);
+        Assert.Equal(BaseMon.AddDays(1).AddHours(2), moved.Task.End);
+    }
+
+    [Fact]
+    public void CriticalPath_OvernightGapKeepsDependencyCriticalAndShiftBoundariesAligned()
+    {
+        var friday = BaseMon.AddDays(4);
+        var monday = friday.AddDays(3);
+        var cpm = GanttEngine.ComputeCriticalPath(
+            [new("a", "Build", friday, friday.AddDays(1)), new("b", "Ship", friday, friday.AddHours(2))],
+            [new("ab", "a", "b")]);
+
+        Assert.Equal(friday.AddHours(8), cpm.EarliestFinish["a"]);
+        Assert.Equal(friday.AddHours(8), cpm.LatestFinish["a"]);
+        Assert.Equal(monday, cpm.EarliestStart["b"]);
+        Assert.Equal(TimeSpan.FromHours(10), cpm.ProjectDuration);
+        Assert.Equal(TimeSpan.Zero, cpm.TotalFloat["a"]);
+        Assert.Contains("ab", cpm.CriticalDependencyIds);
+    }
+
+    [Fact]
     public void CriticalPath_ComputesZeroFloatChainAndDetectsCycles()
     {
         var tasks = new List<GanttTask>

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Immutable;
 using System.Globalization;
 using AwA.Arc;
 using AwAUI;
@@ -611,7 +612,22 @@ internal sealed partial class RichTextEditorSurface
             return false;
         }
 
-        string text = block.TableRows[tc.Row].Cells[tc.Col].PlainText;
+        var cell = block.TableRows[tc.Row].Cells[tc.Col];
+        bool cut = mod && !shift && string.Equals(e.Key, "x", StringComparison.OrdinalIgnoreCase);
+        if (cut || (mod && string.Equals(e.Key, "c", StringComparison.OrdinalIgnoreCase)))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            if (tc.IsCollapsed || (cut && _owner.ReadOnly)) return true;
+
+            var selected = RichTextRun.Slice(cell.Runs, tc.Start, tc.End);
+            var fragment = new RichTextClipboardFragment([new RichTextBlock(runs: selected)]);
+            _owner.StoreClipboardFragment(fragment);
+            if (cut) ReplaceTableCellSelection(tc, []);
+            return true;
+        }
+
+        string text = cell.PlainText;
         int rows = block.TableRows.Length;
         int cols = block.TableRows[tc.Row].Cells.Length;
 
@@ -794,13 +810,41 @@ internal sealed partial class RichTextEditorSurface
         return false;
     }
 
+    internal void PasteIntoTableCell(TableCellCaret tc, RichTextClipboardFragment fragment)
+    {
+        if (fragment.PlainText.Length == 0) return;
+        // Preserve inline formatting for a single line. Cells cannot contain nested blocks.
+        if (fragment.Blocks is [{ IsTextual: true } block] && !fragment.PlainText.AsSpan().ContainsAny('\r', '\n'))
+        {
+            ReplaceTableCellSelection(tc, block.Runs);
+        }
+        else
+        {
+            PasteIntoTableCell(tc, fragment.PlainText);
+        }
+    }
+
+    internal void PasteIntoTableCell(TableCellCaret tc, string text) =>
+        ReplaceTableCellSelection(tc, [new RichTextRun(SingleLineCellText(text))]);
+
+    private void ReplaceTableCellSelection(TableCellCaret tc, ImmutableArray<RichTextRun> replacement)
+    {
+        int next = tc.Start;
+        foreach (var run in replacement) next += run.Length;
+        _activeTableCell = tc with { AnchorOffset = next, FocusOffset = next };
+        Engine.ReplaceTableCellRange(tc.BlockIndex, tc.Row, tc.Col, tc.Start, tc.End, replacement);
+    }
+
+    private static string SingleLineCellText(string text) =>
+        text.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\n', ' ').Replace('\r', ' ');
+
     private void InsertTextIntoActiveTableCell(TableCellCaret tc, string text)
     {
         if (tc.BlockIndex < 0 || tc.BlockIndex >= Engine.Blocks.Length) return;
         var block = Engine.Blocks[tc.BlockIndex];
         if (block.Kind != RichTextBlockKind.Table || tc.Row >= block.TableRows.Length || tc.Col >= block.TableRows[tc.Row].Cells.Length) return;
 
-        string clean = text.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\n', ' ').Replace('\r', ' ');
+        string clean = SingleLineCellText(text);
         string current = block.TableRows[tc.Row].Cells[tc.Col].PlainText;
         int s = Math.Clamp(tc.Start, 0, current.Length);
         int e = Math.Clamp(tc.End, s, current.Length);

@@ -165,30 +165,8 @@ public static class ReportEngine
         // Finalize last page footer
         state.FinalizeCurrentPageFooter();
 
-        // Pass 2: resolve deferred TotalPages and Page-scoped aggregate expressions!
-        int totalPages = state.Pages.Count;
-        foreach (DeferredTextBinding binding in state.DeferredTexts)
-        {
-            var pageBuilder = binding.Page;
-            var ctx = new ReportExpressionContext
-            {
-                CurrentRow = binding.CurrentRow,
-                GroupRows = binding.GroupRows,
-                ReportRows = dataSource.Rows,
-                PageRows = pageBuilder.RowsOnPage,
-                Parameters = state.Parameters,
-                PageNumber = pageBuilder.PageNumber,
-                TotalPages = totalPages,
-                RowNumber = binding.RowNumber,
-                GroupRowNumber = binding.GroupRowNumber,
-                PrintDate = state.PrintDate,
-                DefaultAggregateScope = binding.DefaultScope,
-                Culture = options.Culture,
-            };
-            binding.Target.Text = binding.IsTemplate
-                ? ReportExpressionEvaluator.EvaluateTemplate(binding.Expression, ctx, state.Warnings)
-                : ReportExpressionEvaluator.EvaluateFormatted(binding.Expression, ctx, binding.Format, state.Warnings);
-        }
+        // Resolve only elements that needed the final page count or page aggregates.
+        state.ResolveDeferredElements();
 
         // Apply optional calibration offset & scale transform (套打) and freeze immutable pages.
         bool hasTransform = Math.Abs(offsetXMm) > 1e-6
@@ -263,6 +241,7 @@ public static class ReportEngine
         public int PageNumber { get; }
         public List<RenderedPrimitive> Primitives { get; } = new();
         public List<IReportRow> RowsOnPage { get; } = new();
+        public List<DeferredElement> DeferredElements { get; } = new();
         public bool FooterRendered { get; set; }
 
         public PageBuilder(int pageNumber) => PageNumber = pageNumber;
@@ -270,17 +249,14 @@ public static class ReportEngine
 
     private sealed record ActiveGroupHeader(ReportBand Band, IReportRow? SampleRow, IReadOnlyList<IReportRow> GroupRows);
 
-    private sealed record DeferredTextBinding(
-        PageBuilder Page,
-        RenderedText Target,
-        string Expression,
-        string? Format,
-        bool IsTemplate,
-        IReportRow? CurrentRow,
-        IReadOnlyList<IReportRow> GroupRows,
-        int RowNumber,
-        int GroupRowNumber,
-        string DefaultScope);
+    private sealed record DeferredElement(
+        int Position,
+        ReportBandKind BandKind,
+        ReportElement Element,
+        double XMm,
+        double YMm,
+        ReportExpressionContext Context,
+        List<RenderedPrimitive>? TableCells = null);
 
     private sealed class LayoutState
     {
@@ -307,7 +283,6 @@ public static class ReportEngine
         public double CursorYMm { get; set; }
         public PageBuilder CurrentPage { get; private set; } = null!;
         public List<PageBuilder> Pages { get; } = new();
-        public List<DeferredTextBinding> DeferredTexts { get; } = new();
         public List<string> Warnings { get; } = new();
         public Dictionary<string, object?> Parameters { get; }
         public DateTimeOffset PrintDate { get; }
@@ -520,8 +495,7 @@ public static class ReportEngine
                     }
 
                     CurrentPage.RowsOnPage.Add(row);
-                    double consumed = RenderBandAt(detail, ContentLeftMm, CursorYMm, row, groupRows, isGrouped ? "Group" : "Report", _globalRowNumber, groupRowNumber, allowPageBreaks: true);
-                    CursorYMm += Math.Max(height, consumed);
+                    CursorYMm = RenderBandAt(detail, ContentLeftMm, CursorYMm, row, groupRows, isGrouped ? "Group" : "Report", _globalRowNumber, groupRowNumber, allowPageBreaks: true);
 
                     if (detail.PageBreakAfter)
                     {
@@ -558,8 +532,7 @@ public static class ReportEngine
             }
 
             _ = allowTableSingleExpand;
-            double consumed = RenderBandAt(band, ContentLeftMm, CursorYMm, currentRow, groupRows, defaultScope, _globalRowNumber, 0, allowPageBreaks: true);
-            CursorYMm += Math.Max(height, consumed);
+            CursorYMm = RenderBandAt(band, ContentLeftMm, CursorYMm, currentRow, groupRows, defaultScope, _globalRowNumber, 0, allowPageBreaks: true);
 
             if (band.PageBreakAfter)
             {
@@ -594,154 +567,191 @@ public static class ReportEngine
                     band.BorderWidthMm));
             }
 
-            double maxConsumed = bandH;
-            var ctx = new ReportExpressionContext
-            {
-                CurrentRow = currentRow,
-                GroupRows = groupRows,
-                ReportRows = _dataSource.Rows,
-                PageRows = CurrentPage.RowsOnPage,
-                Parameters = Parameters,
-                PageNumber = CurrentPage.PageNumber,
-                TotalPages = 1,
-                RowNumber = rowNumber,
-                GroupRowNumber = groupRowNumber,
-                PrintDate = PrintDate,
-                DefaultAggregateScope = defaultScope,
-                Culture = _options.Culture,
-            };
-
+            double bottomYMm = originYMm + bandH;
+            var ctx = CreateContext(currentRow, groupRows, defaultScope, rowNumber, groupRowNumber);
             foreach (ReportElement el in band.Elements)
             {
                 if (!el.Visible) continue;
-                if (!string.IsNullOrWhiteSpace(el.VisibleExpression))
-                {
-                    object? visVal = ReportExpressionEvaluator.Evaluate(el.VisibleExpression, ctx, Warnings);
-                    if (!ReportExpressionEvaluator.ToBoolean(visVal)) continue;
-                }
 
                 double ex = originXMm + el.XMm;
                 double ey = originYMm + el.YMm;
-
-                switch (el.Kind)
+                bool deferVisibility = ReportExpressionEvaluator.RequiresSecondPass(el.VisibleExpression);
+                if (el.Kind == ReportElementKind.Table)
                 {
-                    case ReportElementKind.Text:
+                    if (!deferVisibility && !IsVisible(el, ctx)) continue;
+                    PageBuilder startPage = CurrentPage;
+                    double endY = RenderTableElement(band.Kind, el, ex, ey, ctx, allowPageBreaks, deferVisibility);
+                    // A page break resets the coordinate system, including any repeated headers.
+                    if (CurrentPage != startPage)
                     {
-                        string raw = el.Text ?? string.Empty;
-                        bool deferred = ReportExpressionEvaluator.TemplateRequiresSecondPass(raw);
-                        string text = deferred ? raw : ReportExpressionEvaluator.EvaluateTemplate(raw, ctx, Warnings);
-                        var prim = new RenderedText(
-                            band.Kind, el.Id, ex, ey, el.WidthMm, el.HeightMm, text,
-                            el.FontFamily, el.FontSizePt, el.Bold, el.Italic, el.Underline,
-                            el.ForegroundColor, el.BackgroundColor, el.BorderColor, el.BorderWidthMm,
-                            el.Align, el.VerticalAlign, el.PaddingMm, el.WordWrap);
-                        CurrentPage.Primitives.Add(prim);
-                        if (deferred)
-                        {
-                            DeferredTexts.Add(new DeferredTextBinding(CurrentPage, prim, raw, null, true, currentRow, groupRows, rowNumber, groupRowNumber, defaultScope));
-                        }
-                        break;
+                        bottomYMm = endY;
+                        originYMm = CursorYMm;
+                        ctx = CreateContext(currentRow, groupRows, defaultScope, rowNumber, groupRowNumber);
                     }
-                    case ReportElementKind.Field:
+                    else
                     {
-                        string expr = el.Expression ?? el.Text ?? string.Empty;
-                        bool deferred = ReportExpressionEvaluator.RequiresSecondPass(expr);
-                        string text = deferred ? string.Empty : ReportExpressionEvaluator.EvaluateFormatted(expr, ctx, el.Format, Warnings);
-                        var prim = new RenderedText(
-                            band.Kind, el.Id, ex, ey, el.WidthMm, el.HeightMm, text,
-                            el.FontFamily, el.FontSizePt, el.Bold, el.Italic, el.Underline,
-                            el.ForegroundColor, el.BackgroundColor, el.BorderColor, el.BorderWidthMm,
-                            el.Align, el.VerticalAlign, el.PaddingMm, el.WordWrap);
-                        CurrentPage.Primitives.Add(prim);
-                        if (deferred)
-                        {
-                            DeferredTexts.Add(new DeferredTextBinding(CurrentPage, prim, expr, el.Format, false, currentRow, groupRows, rowNumber, groupRowNumber, defaultScope));
-                        }
-                        break;
+                        bottomYMm = Math.Max(bottomYMm, endY);
                     }
-                    case ReportElementKind.Line:
-                    {
-                        (double x1, double y1, double x2, double y2) = el.LineOrientation switch
-                        {
-                            ReportLineOrientation.Vertical => (ex, ey, ex, ey + el.HeightMm),
-                            ReportLineOrientation.DiagonalDown => (ex, ey, ex + el.WidthMm, ey + el.HeightMm),
-                            ReportLineOrientation.DiagonalUp => (ex, ey + el.HeightMm, ex + el.WidthMm, ey),
-                            _ => (ex, ey + el.HeightMm * 0.5, ex + el.WidthMm, ey + el.HeightMm * 0.5),
-                        };
-                        CurrentPage.Primitives.Add(new RenderedLine(
-                            band.Kind, el.Id, x1, y1, x2, y2, el.ForegroundColor, Math.Max(0.1, el.StrokeWidthMm), el.Dashed));
-                        break;
-                    }
-                    case ReportElementKind.Rect:
-                    {
-                        CurrentPage.Primitives.Add(new RenderedRect(
-                            band.Kind, el.Id, ex, ey, el.WidthMm, el.HeightMm,
-                            el.BackgroundColor, el.BorderColor ?? el.ForegroundColor,
-                            el.BorderWidthMm > 0 ? el.BorderWidthMm : 0.25, el.CornerRadiusMm));
-                        break;
-                    }
-                    case ReportElementKind.CheckBox:
-                    {
-                        bool isChecked = !string.IsNullOrWhiteSpace(el.Expression)
-                            ? ReportExpressionEvaluator.ToBoolean(ReportExpressionEvaluator.Evaluate(el.Expression, ctx, Warnings))
-                            : el.Checked;
-                        CurrentPage.Primitives.Add(new RenderedCheckBox(
-                            band.Kind, el.Id, ex, ey, el.WidthMm, el.HeightMm,
-                            isChecked, el.Text, el.FontSizePt, el.ForegroundColor,
-                            el.BorderColor ?? el.ForegroundColor, el.BorderWidthMm > 0 ? el.BorderWidthMm : 0.3));
-                        break;
-                    }
-                    case ReportElementKind.Barcode:
-                    {
-                        string payload = !string.IsNullOrWhiteSpace(el.Expression)
-                            ? ReportExpressionEvaluator.EvaluateFormatted(el.Expression, ctx, el.Format, Warnings)
-                            : (el.Text ?? string.Empty);
-                        ReportBarcodeHelper.EncodedBarcode encoded = ReportBarcodeHelper.Encode(el.BarcodeType, payload);
-                        if (!encoded.Success && !string.IsNullOrEmpty(encoded.Error))
-                        {
-                            Warnings.Add($"Barcode '{el.Name}': {encoded.Error}");
-                        }
-                        CurrentPage.Primitives.Add(new RenderedBarcode(
-                            band.Kind, el.Id, ex, ey, el.WidthMm, el.HeightMm,
-                            el.BarcodeType, payload, encoded.DisplayText, el.BarcodeShowText,
-                            encoded.Modules, encoded.Width, encoded.Height,
-                            el.ForegroundColor, el.BackgroundColor ?? "#FFFFFF"));
-                        break;
-                    }
-                    case ReportElementKind.Image:
-                    {
-                        string? base64 = el.ImageBase64;
-                        if (string.IsNullOrWhiteSpace(base64) && !string.IsNullOrWhiteSpace(el.Expression))
-                        {
-                            base64 = ReportExpressionEvaluator.EvaluateFormatted(el.Expression, ctx, null, Warnings);
-                        }
-                        byte[]? bytes = TryDecodeBase64(base64);
-                        string mime = string.IsNullOrWhiteSpace(el.ImageMimeType) ? "image/png" : el.ImageMimeType;
-                        CurrentPage.Primitives.Add(new RenderedImage(
-                            band.Kind, el.Id, ex, ey, el.WidthMm, el.HeightMm,
-                            bytes, base64, mime, el.Text ?? el.ImageDataUri, el.PreserveAspectRatio));
-                        break;
-                    }
-                    case ReportElementKind.Table:
-                    {
-                        double endY = RenderTableElement(band.Kind, el, ex, ey, currentRow, groupRows, defaultScope, allowPageBreaks);
-                        maxConsumed = Math.Max(maxConsumed, endY - originYMm);
-                        break;
-                    }
-                    case ReportElementKind.Chart:
-                    {
-                        RenderChartElement(band.Kind, el, ex, ey, currentRow, groupRows, defaultScope);
-                        break;
-                    }
-                    case ReportElementKind.Custom:
-                    {
-                        RenderCustomElement(band.Kind, el, ex, ey, ctx);
-                        break;
-                    }
+                }
+                else if (deferVisibility ||
+                         (el.Kind == ReportElementKind.Text && ReportExpressionEvaluator.TemplateRequiresSecondPass(el.Text)) ||
+                         (el.Kind == ReportElementKind.Field && ReportExpressionEvaluator.RequiresSecondPass(el.Expression ?? el.Text)))
+                {
+                    CurrentPage.DeferredElements.Add(new DeferredElement(CurrentPage.Primitives.Count, band.Kind, el, ex, ey, ctx));
+                }
+                else if (IsVisible(el, ctx))
+                {
+                    RenderElement(band.Kind, el, ex, ey, ctx);
                 }
             }
 
-            return maxConsumed;
+            return bottomYMm;
+        }
+
+        private ReportExpressionContext CreateContext(
+            IReportRow? currentRow, IReadOnlyList<IReportRow> groupRows, string defaultScope,
+            int rowNumber, int groupRowNumber, int totalPages = 1) => new()
+        {
+            CurrentRow = currentRow,
+            GroupRows = groupRows,
+            ReportRows = _dataSource.Rows,
+            PageRows = CurrentPage.RowsOnPage,
+            Parameters = Parameters,
+            PageNumber = CurrentPage.PageNumber,
+            TotalPages = totalPages,
+            RowNumber = rowNumber,
+            GroupRowNumber = groupRowNumber,
+            PrintDate = PrintDate,
+            DefaultAggregateScope = defaultScope,
+            Culture = _options.Culture,
+        };
+
+        private bool IsVisible(ReportElement el, ReportExpressionContext ctx)
+            => string.IsNullOrWhiteSpace(el.VisibleExpression)
+               || ReportExpressionEvaluator.ToBoolean(ReportExpressionEvaluator.Evaluate(el.VisibleExpression, ctx, Warnings));
+
+        public void ResolveDeferredElements()
+        {
+            foreach (PageBuilder page in Pages)
+            {
+                if (page.DeferredElements.Count == 0) continue;
+                CurrentPage = page;
+                // Merge deferred output in paint order, without rerunning unrelated renderers.
+                var original = page.Primitives.ToArray();
+                page.Primitives.Clear();
+                int position = 0;
+                foreach (DeferredElement item in page.DeferredElements)
+                {
+                    while (position < item.Position) page.Primitives.Add(original[position++]);
+                    var saved = item.Context;
+                    var ctx = CreateContext(saved.CurrentRow, saved.GroupRows, saved.DefaultAggregateScope,
+                        saved.RowNumber, saved.GroupRowNumber, Pages.Count);
+                    if (!IsVisible(item.Element, ctx)) continue;
+                    if (item.TableCells is not null)
+                    {
+                        page.Primitives.AddRange(item.TableCells);
+                    }
+                    else
+                    {
+                        RenderElement(item.BandKind, item.Element, item.XMm, item.YMm, ctx);
+                    }
+                }
+                while (position < original.Length) page.Primitives.Add(original[position++]);
+            }
+        }
+
+        private void RenderElement(ReportBandKind bandKind, ReportElement el, double ex, double ey, ReportExpressionContext ctx)
+        {
+            switch (el.Kind)
+            {
+                case ReportElementKind.Text:
+                case ReportElementKind.Field:
+                {
+                    string text = el.Kind == ReportElementKind.Text
+                        ? ReportExpressionEvaluator.EvaluateTemplate(el.Text, ctx, Warnings)
+                        : ReportExpressionEvaluator.EvaluateFormatted(el.Expression ?? el.Text, ctx, el.Format, Warnings);
+                    var prim = new RenderedText(
+                        bandKind, el.Id, ex, ey, el.WidthMm, el.HeightMm, text,
+                        el.FontFamily, el.FontSizePt, el.Bold, el.Italic, el.Underline,
+                        el.ForegroundColor, el.BackgroundColor, el.BorderColor, el.BorderWidthMm,
+                        el.Align, el.VerticalAlign, el.PaddingMm, el.WordWrap);
+                    CurrentPage.Primitives.Add(prim);
+                    break;
+                }
+                case ReportElementKind.Line:
+                {
+                    (double x1, double y1, double x2, double y2) = el.LineOrientation switch
+                    {
+                        ReportLineOrientation.Vertical => (ex, ey, ex, ey + el.HeightMm),
+                        ReportLineOrientation.DiagonalDown => (ex, ey, ex + el.WidthMm, ey + el.HeightMm),
+                        ReportLineOrientation.DiagonalUp => (ex, ey + el.HeightMm, ex + el.WidthMm, ey),
+                        _ => (ex, ey + el.HeightMm * 0.5, ex + el.WidthMm, ey + el.HeightMm * 0.5),
+                    };
+                    CurrentPage.Primitives.Add(new RenderedLine(
+                        bandKind, el.Id, x1, y1, x2, y2, el.ForegroundColor, Math.Max(0.1, el.StrokeWidthMm), el.Dashed));
+                    break;
+                }
+                case ReportElementKind.Rect:
+                {
+                    CurrentPage.Primitives.Add(new RenderedRect(
+                        bandKind, el.Id, ex, ey, el.WidthMm, el.HeightMm,
+                        el.BackgroundColor, el.BorderColor ?? el.ForegroundColor,
+                        el.BorderWidthMm > 0 ? el.BorderWidthMm : 0.25, el.CornerRadiusMm));
+                    break;
+                }
+                case ReportElementKind.CheckBox:
+                {
+                    bool isChecked = !string.IsNullOrWhiteSpace(el.Expression)
+                        ? ReportExpressionEvaluator.ToBoolean(ReportExpressionEvaluator.Evaluate(el.Expression, ctx, Warnings))
+                        : el.Checked;
+                    CurrentPage.Primitives.Add(new RenderedCheckBox(
+                        bandKind, el.Id, ex, ey, el.WidthMm, el.HeightMm,
+                        isChecked, el.Text, el.FontSizePt, el.ForegroundColor,
+                        el.BorderColor ?? el.ForegroundColor, el.BorderWidthMm > 0 ? el.BorderWidthMm : 0.3));
+                    break;
+                }
+                case ReportElementKind.Barcode:
+                {
+                    string payload = !string.IsNullOrWhiteSpace(el.Expression)
+                        ? ReportExpressionEvaluator.EvaluateFormatted(el.Expression, ctx, el.Format, Warnings)
+                        : (el.Text ?? string.Empty);
+                    ReportBarcodeHelper.EncodedBarcode encoded = ReportBarcodeHelper.Encode(el.BarcodeType, payload);
+                    if (!encoded.Success && !string.IsNullOrEmpty(encoded.Error))
+                    {
+                        Warnings.Add($"Barcode '{el.Name}': {encoded.Error}");
+                    }
+                    CurrentPage.Primitives.Add(new RenderedBarcode(
+                        bandKind, el.Id, ex, ey, el.WidthMm, el.HeightMm,
+                        el.BarcodeType, payload, encoded.DisplayText, el.BarcodeShowText,
+                        encoded.Modules, encoded.Width, encoded.Height,
+                        el.ForegroundColor, el.BackgroundColor ?? "#FFFFFF"));
+                    break;
+                }
+                case ReportElementKind.Image:
+                {
+                    string? base64 = el.ImageBase64;
+                    if (string.IsNullOrWhiteSpace(base64) && !string.IsNullOrWhiteSpace(el.Expression))
+                    {
+                        base64 = ReportExpressionEvaluator.EvaluateFormatted(el.Expression, ctx, null, Warnings);
+                    }
+                    byte[]? bytes = TryDecodeBase64(base64);
+                    string mime = string.IsNullOrWhiteSpace(el.ImageMimeType) ? "image/png" : el.ImageMimeType;
+                    CurrentPage.Primitives.Add(new RenderedImage(
+                        bandKind, el.Id, ex, ey, el.WidthMm, el.HeightMm,
+                        bytes, base64, mime, el.Text ?? el.ImageDataUri, el.PreserveAspectRatio));
+                    break;
+                }
+                case ReportElementKind.Chart:
+                {
+                    RenderChartElement(bandKind, el, ex, ey, ctx);
+                    break;
+                }
+                case ReportElementKind.Custom:
+                {
+                    RenderCustomElement(bandKind, el, ex, ey, ctx);
+                    break;
+                }
+            }
         }
 
         private static readonly string[] s_chartPalette =
@@ -755,9 +765,7 @@ public static class ReportEngine
             ReportElement el,
             double xMm,
             double yMm,
-            IReportRow? currentRow,
-            IReadOnlyList<IReportRow> groupRows,
-            string defaultScope)
+            ReportExpressionContext context)
         {
             double w = Math.Max(12.0, el.WidthMm);
             double h = Math.Max(12.0, el.HeightMm);
@@ -783,8 +791,8 @@ public static class ReportEngine
             }
 
             IReadOnlyList<IReportRow> rows = !string.IsNullOrWhiteSpace(el.ChartDataKey)
-                ? _dataSource.ResolveSubDataset(el.ChartDataKey, currentRow).Rows
-                : (groupRows.Count > 0 ? groupRows : _dataSource.Rows);
+                ? _dataSource.ResolveSubDataset(el.ChartDataKey, context.CurrentRow).Rows
+                : (context.GroupRows.Count > 0 ? context.GroupRows : _dataSource.Rows);
 
             string labelExpr = !string.IsNullOrWhiteSpace(el.ChartLabelExpression) ? el.ChartLabelExpression : "[Name]";
             string valueExpr = !string.IsNullOrWhiteSpace(el.ChartValueExpression) ? el.ChartValueExpression : "[Amount]";
@@ -792,21 +800,7 @@ public static class ReportEngine
             var points = new List<(string Label, double Value)>(rows.Count);
             for (int i = 0; i < rows.Count; i++)
             {
-                var rowCtx = new ReportExpressionContext
-                {
-                    CurrentRow = rows[i],
-                    GroupRows = rows,
-                    ReportRows = _dataSource.Rows,
-                    PageRows = CurrentPage.RowsOnPage,
-                    Parameters = Parameters,
-                    PageNumber = CurrentPage.PageNumber,
-                    TotalPages = 1,
-                    RowNumber = i + 1,
-                    GroupRowNumber = i + 1,
-                    PrintDate = PrintDate,
-                    DefaultAggregateScope = defaultScope,
-                    Culture = _options.Culture,
-                };
+                var rowCtx = CreateContext(rows[i], rows, context.DefaultAggregateScope, i + 1, i + 1, context.TotalPages);
                 string lbl = ReportExpressionEvaluator.EvaluateFormatted(labelExpr, rowCtx, null, Warnings);
                 object? rawVal = ReportExpressionEvaluator.Evaluate(valueExpr, rowCtx, Warnings);
                 double num = ToChartDouble(rawVal);
@@ -1028,16 +1022,15 @@ public static class ReportEngine
             ReportElement table,
             double startXMm,
             double startYMm,
-            IReportRow? currentRow,
-            IReadOnlyList<IReportRow> groupRows,
-            string defaultScope,
-            bool allowPageBreaks)
+            ReportExpressionContext context,
+            bool allowPageBreaks,
+            bool deferVisibility)
         {
             if (table.TableColumns.Count == 0) return startYMm;
 
             IReadOnlyList<IReportRow> rows = !string.IsNullOrWhiteSpace(table.TableDataKey)
-                ? _dataSource.ResolveSubDataset(table.TableDataKey, currentRow).Rows
-                : groupRows;
+                ? _dataSource.ResolveSubDataset(table.TableDataKey, context.CurrentRow).Rows
+                : context.GroupRows;
 
             double headerH = Math.Max(4.0, table.TableHeaderHeightMm);
             double rowH = Math.Max(4.0, table.TableRowHeightMm);
@@ -1051,13 +1044,25 @@ public static class ReportEngine
                 y = CursorYMm;
             }
 
+            // Tables affect pagination. Reserve their footprint once and defer only the
+            // visibility of each page's cells so the final page count remains stable.
+            List<RenderedPrimitive> GetPageOutput()
+            {
+                if (!deferVisibility) return CurrentPage.Primitives;
+                var cells = new List<RenderedPrimitive>();
+                CurrentPage.DeferredElements.Add(new DeferredElement(
+                    CurrentPage.Primitives.Count, bandKind, table, startXMm, y, context, cells));
+                return cells;
+            }
+
+            var output = GetPageOutput();
             void EmitHeaderRow(double rowY)
             {
                 double x = startXMm;
                 for (int c = 0; c < table.TableColumns.Count; c++)
                 {
                     ReportTableColumn col = table.TableColumns[c];
-                    CurrentPage.Primitives.Add(new RenderedText(
+                    output.Add(new RenderedText(
                         bandKind, table.Id, x, rowY, col.WidthMm, headerH, col.Header,
                         table.FontFamily, Math.Max(6.5, table.FontSizePt), bold: true,
                         foregroundColor: table.ForegroundColor,
@@ -1080,6 +1085,7 @@ public static class ReportEngine
                 {
                     StartNewPage(emitRepeatingGroupHeaders: true);
                     y = CursorYMm;
+                    output = GetPageOutput();
                     if (table.RepeatHeaderOnNewPage)
                     {
                         EmitHeaderRow(y);
@@ -1089,21 +1095,7 @@ public static class ReportEngine
 
                 IReportRow row = rows[r];
                 CurrentPage.RowsOnPage.Add(row);
-                var rowCtx = new ReportExpressionContext
-                {
-                    CurrentRow = row,
-                    GroupRows = rows,
-                    ReportRows = _dataSource.Rows,
-                    PageRows = CurrentPage.RowsOnPage,
-                    Parameters = Parameters,
-                    PageNumber = CurrentPage.PageNumber,
-                    TotalPages = 1,
-                    RowNumber = r + 1,
-                    GroupRowNumber = r + 1,
-                    PrintDate = PrintDate,
-                    DefaultAggregateScope = defaultScope,
-                    Culture = _options.Culture,
-                };
+                var rowCtx = CreateContext(row, rows, context.DefaultAggregateScope, r + 1, r + 1);
 
                 string? rowBg = (r % 2 == 1) ? table.TableZebraBackgroundColor : null;
                 double x = startXMm;
@@ -1111,7 +1103,7 @@ public static class ReportEngine
                 {
                     ReportTableColumn col = table.TableColumns[c];
                     string text = ReportExpressionEvaluator.EvaluateFormatted(col.Expression, rowCtx, col.Format, Warnings);
-                    CurrentPage.Primitives.Add(new RenderedText(
+                    output.Add(new RenderedText(
                         bandKind, table.Id, x, y, col.WidthMm, rowH, text,
                         table.FontFamily, Math.Max(6.5, table.FontSizePt - 0.5), bold: false,
                         foregroundColor: table.ForegroundColor,
@@ -1132,6 +1124,7 @@ public static class ReportEngine
                 {
                     StartNewPage(emitRepeatingGroupHeaders: true);
                     y = CursorYMm;
+                    output = GetPageOutput();
                 }
 
                 var footCtx = new ReportExpressionContext
@@ -1154,7 +1147,7 @@ public static class ReportEngine
                     string text = !string.IsNullOrWhiteSpace(col.FooterExpression)
                         ? ReportExpressionEvaluator.EvaluateFormatted(col.FooterExpression, footCtx, col.Format, Warnings)
                         : (c == 0 ? "Total" : string.Empty);
-                    CurrentPage.Primitives.Add(new RenderedText(
+                    output.Add(new RenderedText(
                         bandKind, table.Id, x, y, col.WidthMm, headerH, text,
                         table.FontFamily, Math.Max(6.5, table.FontSizePt - 0.5), bold: true,
                         foregroundColor: table.ForegroundColor,
@@ -1253,12 +1246,20 @@ public static class ReportEngine
             var colKeySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var cells = new Dictionary<(string Row, string Col), List<decimal>>();
 
+            // Use the first spelling for both the displayed headers and the cell keys.
+            static string GetDimensionKey(IReportRow row, string field, HashSet<string> keys, List<string> orderedKeys)
+            {
+                string key = row.TryGetValue(field, out object? value) ? (value?.ToString() ?? string.Empty) : string.Empty;
+                if (keys.TryGetValue(key, out string? existing)) return existing;
+                keys.Add(key);
+                orderedKeys.Add(key);
+                return key;
+            }
+
             foreach (IReportRow row in rows)
             {
-                string rk = row.TryGetValue(ct.RowField, out object? rv) ? (rv?.ToString() ?? string.Empty) : string.Empty;
-                string ck = row.TryGetValue(ct.ColumnField, out object? cv) ? (cv?.ToString() ?? string.Empty) : string.Empty;
-                if (rowKeySet.Add(rk)) rowKeys.Add(rk);
-                if (colKeySet.Add(ck)) colKeys.Add(ck);
+                string rk = GetDimensionKey(row, ct.RowField, rowKeySet, rowKeys);
+                string ck = GetDimensionKey(row, ct.ColumnField, colKeySet, colKeys);
 
                 var key = (rk, ck);
                 if (!cells.TryGetValue(key, out List<decimal>? bucket))

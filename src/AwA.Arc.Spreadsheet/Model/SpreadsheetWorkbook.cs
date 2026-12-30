@@ -383,7 +383,6 @@ public sealed class SpreadsheetWorkbook
     public bool MergeCells(SpreadsheetSheet sheet, SpreadsheetRange range, bool recordHistory = true)
     {
         ArgumentNullException.ThrowIfNull(sheet);
-        if (sheet.ReadOnly) return false;
         SpreadsheetRange norm = range.Normalize();
         if (!sheet.CanMerge(norm)) return false;
 

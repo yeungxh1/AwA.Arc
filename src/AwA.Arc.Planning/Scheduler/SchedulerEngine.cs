@@ -11,15 +11,19 @@ namespace AwA.Arc.Planning;
 /// </summary>
 public static class SchedulerEngine
 {
-    private const int MaxGeneratedPerSeries = 2000;
-
-    /// <summary>Expands all events (including recurring RRULE series) intersecting [<paramref name="rangeStart"/>, <paramref name="rangeEnd"/>).</summary>
+    /// <summary>
+    /// Expands events intersecting [<paramref name="rangeStart"/>, <paramref name="rangeEnd"/>).
+    /// A detached event takes precedence over a generated occurrence of the same series
+    /// with identical start and end times.
+    /// </summary>
     public static List<SchedulerEventOccurrence> ExpandOccurrences(
         IReadOnlyList<SchedulerEvent> events,
         DateTimeOffset rangeStart,
         DateTimeOffset rangeEnd)
     {
         var result = new List<SchedulerEventOccurrence>(events.Count);
+        if (rangeEnd <= rangeStart) return result;
+        HashSet<(string SeriesId, DateTimeOffset Start, DateTimeOffset End)>? overrides = null;
         for (int i = 0; i < events.Count; i++)
         {
             var ev = events[i];
@@ -28,13 +32,25 @@ public static class SchedulerEngine
             {
                 if (ev.End > rangeStart && ev.Start < rangeEnd)
                 {
+                    var end = ev.Start + duration;
                     result.Add(new SchedulerEventOccurrence(
-                        ev, ev.Id, ev.Start, ev.Start + duration, false, ev.OriginalStart ?? ev.Start));
+                        ev, ev.Id, ev.Start, end, false, ev.OriginalStart ?? ev.Start));
+                    if (ev.SeriesId is { } seriesId && ev.OriginalStart.HasValue)
+                    {
+                        (overrides ??= []).Add((seriesId, ev.Start, end));
+                    }
                 }
                 continue;
             }
 
             ExpandSeries(ev, ev.Recurrence, duration, rangeStart, rangeEnd, result);
+        }
+
+        // Month-end clamping can move a generated slot onto an override. Do not persist
+        // an extra exception: moving the override away must reveal the slot again.
+        if (overrides is { } occupied)
+        {
+            result.RemoveAll(o => o.IsRecurring && occupied.Contains((o.SourceEvent.Id, o.Start, o.End)));
         }
 
         result.Sort(static (a, b) =>
@@ -55,101 +71,94 @@ public static class SchedulerEngine
         DateTimeOffset rangeEnd,
         List<SchedulerEventOccurrence> output)
     {
+        if (ev.Start >= rangeEnd || rule.Until < ev.Start || rule.Count <= 0) return;
+
+        // Each start is a whole number of days from DTSTART at its original offset.
+        // Keep starts strictly after rangeStart - duration, strictly before rangeEnd and at or before UNTIL.
+        var elapsed = rangeStart - ev.Start - duration;
+        int firstDay = elapsed < TimeSpan.Zero ? 0 : elapsed.Days + 1;
+        int lastDay = (rangeEnd - ev.Start - TimeSpan.FromTicks(1)).Days;
+        if (rule.Until is { } until) lastDay = Math.Min(lastDay, (until - ev.Start).Days);
+        var origin = DateOnly.FromDateTime(ev.Start.Date);
+        lastDay = Math.Min(lastDay, DateOnly.MaxValue.DayNumber - origin.DayNumber);
+        if (firstDay > lastDay) return;
+
         int interval = Math.Max(1, rule.Interval);
-        var effectiveEnd = rule.Until is { } u && u < rangeEnd ? u : rangeEnd;
-        HashSet<DateOnly>? exceptions = null;
-        if (rule.Exceptions is { Count: > 0 } exc)
-        {
-            exceptions = new HashSet<DateOnly>(exc);
-        }
-
-        int emittedTotal = 0;
-        int safety = 0;
         int maxCount = rule.Count ?? int.MaxValue;
+        var exceptions = rule.Exceptions is { Count: > 0 } exc ? new HashSet<DateOnly>(exc) : null;
 
-        void TryAdd(DateTimeOffset start)
+        void TryAdd(int day)
         {
-            if (rule.Until is { } until && start > until) return;
-            emittedTotal++;
-            var date = DateOnly.FromDateTime(start.Date);
-            if (exceptions is not null && exceptions.Contains(date)) return;
-            var end = start + duration;
-            if (end > rangeStart && start < rangeEnd)
-            {
-                string occId = string.Concat(ev.Id, "@", start.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture));
-                output.Add(new SchedulerEventOccurrence(ev, occId, start, end, true, start));
-            }
+            if (day < firstDay || day > lastDay || exceptions?.Contains(origin.AddDays(day)) == true) return;
+            var start = ev.Start.AddDays(day);
+            string occId = string.Concat(ev.Id, "@", start.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture));
+            output.Add(new SchedulerEventOccurrence(ev, occId, start, start + duration, true, start));
         }
 
+        // Bound every loop by the requested dates. COUNT refers to the ordinal from DTSTART
+        // before exclusions, even when whole periods are skipped to reach the window.
         switch (rule.Frequency)
         {
             case SchedulerRecurrenceFrequency.Daily:
             {
-                var cursor = ev.Start;
-                while (cursor <= effectiveEnd && emittedTotal < maxCount && safety++ < MaxGeneratedPerSeries)
+                for (int step = firstDay / interval; step <= lastDay / interval && step < maxCount; step++)
                 {
-                    TryAdd(cursor);
-                    cursor = cursor.AddDays(interval);
+                    TryAdd(step * interval);
                 }
                 break;
             }
             case SchedulerRecurrenceFrequency.Weekly:
             {
-                var allowedDays = rule.ByDay is { Count: > 0 } bd
-                    ? bd
-                    : [ev.Start.DayOfWeek];
-                // Start at Monday/Sunday of the event's week
-                int diffToSun = (int)ev.Start.DayOfWeek;
-                var weekAnchor = ev.Start.AddDays(-diffToSun);
-                while (weekAnchor <= effectiveEnd && emittedTotal < maxCount && safety++ < MaxGeneratedPerSeries)
+                var allowedDays = rule.ByDay is { Count: > 0 } bd ? bd : [ev.Start.DayOfWeek];
+                int startDay = (int)ev.Start.DayOfWeek;
+                Span<int> offsets = stackalloc int[7];
+                int daysPerWeek = 0;
+                int beforeStart = 0;
+                for (int day = 0; day < 7; day++)
                 {
-                    for (int offset = 0; offset < 7 && emittedTotal < maxCount; offset++)
+                    if (!ContainsDay(allowedDays, (DayOfWeek)day)) continue;
+                    offsets[daysPerWeek++] = day - startDay;
+                    if (day < startDay) beforeStart++;
+                }
+                if (daysPerWeek == 0) return;
+
+                // Weeks start on Sunday. The first week may omit days before DTSTART.
+                long weekLength = 7L * interval;
+                long firstWeek = (firstDay + startDay) / weekLength;
+                long lastWeek = (lastDay + startDay) / weekLength;
+                for (long week = firstWeek; week <= lastWeek; week++)
+                {
+                    long ordinal = week * daysPerWeek - beforeStart;
+                    if (ordinal >= maxCount) break;
+                    for (int i = 0; i < daysPerWeek && ordinal + i < maxCount; i++)
                     {
-                        var candidate = weekAnchor.AddDays(offset);
-                        if (candidate < ev.Start) continue;
-                        if (candidate > effectiveEnd) break;
-                        if (rule.Until is { } until && candidate > until) return;
-                        if (ContainsDay(allowedDays, candidate.DayOfWeek))
-                        {
-                            TryAdd(candidate);
-                        }
+                        TryAdd((int)(week * weekLength) + offsets[i]);
                     }
-                    weekAnchor = weekAnchor.AddDays(7 * interval);
                 }
                 break;
             }
             case SchedulerRecurrenceFrequency.Monthly:
             {
-                int targetDay = rule.ByMonthDay is { } dom ? Math.Clamp(dom, 1, 31) : ev.Start.Day;
-                var baseDate = ev.Start;
-                int step = 0;
-                while (emittedTotal < maxCount && safety++ < MaxGeneratedPerSeries)
+                int targetDay = Math.Clamp(rule.ByMonthDay ?? origin.Day, 1, 31);
+                int firstValidStep = targetDay < origin.Day ? 1 : 0;
+                int MonthsSinceStart(DateOnly date) => (date.Year - origin.Year) * 12 + date.Month - origin.Month;
+                int firstStep = Math.Max(firstValidStep, MonthsSinceStart(origin.AddDays(firstDay)) / interval);
+                int lastStep = MonthsSinceStart(origin.AddDays(lastDay)) / interval;
+                for (int step = firstStep; step <= lastStep && step - firstValidStep < maxCount; step++)
                 {
-                    var monthAnchor = new DateTime(baseDate.Year, baseDate.Month, 1, baseDate.Hour, baseDate.Minute, baseDate.Second, DateTimeKind.Unspecified)
-                        .AddMonths(step * interval);
-                    int dim = DateTime.DaysInMonth(monthAnchor.Year, monthAnchor.Month);
-                    int day = Math.Min(targetDay, dim);
-                    var candidate = new DateTimeOffset(monthAnchor.Year, monthAnchor.Month, day, baseDate.Hour, baseDate.Minute, baseDate.Second, baseDate.Offset);
-                    step++;
-                    if (candidate < ev.Start) continue;
-                    if (candidate > effectiveEnd) break;
-                    TryAdd(candidate);
+                    var month = origin.AddMonths(step * interval);
+                    int day = Math.Min(targetDay, DateTime.DaysInMonth(month.Year, month.Month));
+                    TryAdd(month.DayNumber - origin.DayNumber + day - month.Day);
                 }
                 break;
             }
             case SchedulerRecurrenceFrequency.Yearly:
             {
-                int step = 0;
-                while (emittedTotal < maxCount && safety++ < MaxGeneratedPerSeries)
+                int firstStep = (origin.AddDays(firstDay).Year - origin.Year) / interval;
+                int lastStep = (origin.AddDays(lastDay).Year - origin.Year) / interval;
+                for (int step = firstStep; step <= lastStep && step < maxCount; step++)
                 {
-                    int year = ev.Start.Year + step * interval;
-                    step++;
-                    if (year > 9999) break;
-                    int dim = DateTime.DaysInMonth(year, ev.Start.Month);
-                    int day = Math.Min(ev.Start.Day, dim);
-                    var candidate = new DateTimeOffset(year, ev.Start.Month, day, ev.Start.Hour, ev.Start.Minute, ev.Start.Second, ev.Start.Offset);
-                    if (candidate > effectiveEnd) break;
-                    TryAdd(candidate);
+                    TryAdd(origin.AddYears(step * interval).DayNumber - origin.DayNumber);
                 }
                 break;
             }
@@ -312,6 +321,8 @@ public static class SchedulerEngine
     /// Applies a single-occurrence or series-wide edit to a recurring event list cleanly.
     /// For <see cref="SchedulerEditScope.Single"/>, adds the occurrence date to the master's
     /// <see cref="SchedulerRecurrenceRule.Exceptions"/> and inserts a detached override event.
+    /// Moving a series shifts its exclusions and detached events together, retaining each override's
+    /// own duration and resource.
     /// </summary>
     public static List<SchedulerEvent> ApplyOccurrenceEdit(
         IReadOnlyList<SchedulerEvent> events,
@@ -329,6 +340,9 @@ public static class SchedulerEngine
 
         if (!occurrence.IsRecurring || scope == SchedulerEditScope.Series)
         {
+            var anchor = master.Recurrence is { Frequency: SchedulerRecurrenceFrequency.Monthly, ByMonthDay: not null }
+                ? occurrence.Start : master.Start;
+            var shifted = anchor + deltaStart;
             for (int i = 0; i < events.Count; i++)
             {
                 var ev = events[i];
@@ -339,6 +353,23 @@ public static class SchedulerEngine
                         Start = ev.Start + deltaStart,
                         End = ev.End + deltaEnd,
                         ResourceId = newResourceId,
+                        Recurrence = ShiftRule(ev.Recurrence, anchor, shifted),
+                    });
+                }
+                else if (occurrence.IsRecurring && ev.Recurrence is null &&
+                         string.Equals(ev.SeriesId, master.Id, StringComparison.Ordinal))
+                {
+                    var shift = deltaStart;
+                    if (shifted.Date != anchor.Date && ev.OriginalStart is { } original && master.Recurrence is { } series)
+                    {
+                        var date = ShiftDate(DateOnly.FromDateTime(original.Date), series.Frequency, anchor, shifted);
+                        shift = date.ToDateTime(TimeOnly.FromTimeSpan(shifted.TimeOfDay)) - original.DateTime;
+                    }
+                    next.Add(ev with
+                    {
+                        OriginalStart = ev.OriginalStart + shift,
+                        Start = ev.Start + shift,
+                        End = ev.End + shift,
                     });
                 }
                 else
@@ -376,6 +407,52 @@ public static class SchedulerEngine
             Recurrence = null,
         });
         return next;
+    }
+
+    private static DateOnly ShiftDate(DateOnly date, SchedulerRecurrenceFrequency frequency,
+        DateTimeOffset anchor, DateTimeOffset shifted)
+    {
+        // Month ends and leap days may clamp differently after a move. Match the same calendar
+        // period in the shifted series rather than applying a fixed day count to a clamped date.
+        if (frequency == SchedulerRecurrenceFrequency.Monthly)
+        {
+            var month = date.AddMonths((shifted.Year - anchor.Year) * 12 + shifted.Month - anchor.Month);
+            return new DateOnly(month.Year, month.Month, Math.Min(shifted.Day, DateTime.DaysInMonth(month.Year, month.Month)));
+        }
+        if (frequency == SchedulerRecurrenceFrequency.Yearly)
+        {
+            return DateOnly.FromDateTime(shifted.Date).AddYears(date.Year - anchor.Year);
+        }
+        return date.AddDays((shifted.Date - anchor.Date).Days);
+    }
+
+    private static SchedulerRecurrenceRule? ShiftRule(SchedulerRecurrenceRule? rule, DateTimeOffset anchor, DateTimeOffset shifted)
+    {
+        if (rule is null) return null;
+        // A sub-day move can still cross midnight in the series' offset.
+        int days = (shifted.Date - anchor.Date).Days;
+        if (days == 0) return rule;
+
+        if (rule.Exceptions is { Count: > 0 } exceptions)
+        {
+            var moved = new DateOnly[exceptions.Count];
+            for (int i = 0; i < moved.Length; i++) moved[i] = ShiftDate(exceptions[i], rule.Frequency, anchor, shifted);
+            rule = rule with { Exceptions = moved };
+        }
+        if (rule.Frequency == SchedulerRecurrenceFrequency.Weekly && rule.ByDay is { Count: > 0 } weekdays)
+        {
+            var moved = new DayOfWeek[weekdays.Count];
+            for (int i = 0; i < moved.Length; i++)
+            {
+                moved[i] = (DayOfWeek)(((int)weekdays[i] + days % 7 + 7) % 7);
+            }
+            rule = rule with { ByDay = moved };
+        }
+        else if (rule.Frequency == SchedulerRecurrenceFrequency.Monthly && rule.ByMonthDay.HasValue)
+        {
+            rule = rule with { ByMonthDay = shifted.Day };
+        }
+        return rule;
     }
 
     /// <summary>Computes the visible date window for any <see cref="SchedulerView"/>.</summary>

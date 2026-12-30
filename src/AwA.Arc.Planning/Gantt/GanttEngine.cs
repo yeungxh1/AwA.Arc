@@ -245,10 +245,9 @@ public static class GanttEngine
                 }
             }
 
-            if (cal.SkipNonWorkingDays && !t.IsMilestone && !parentIds.Contains(id) && !t.IsSummary && !cal.IsWorkingDay(earliestStart))
+            if (!t.IsMilestone && !parentIds.Contains(id) && !t.IsSummary)
             {
-                var wd = cal.NextWorkingDay(DateOnly.FromDateTime(earliestStart.Date));
-                earliestStart = new DateTimeOffset(wd.ToDateTime(TimeOnly.FromTimeSpan(earliestStart.TimeOfDay)), earliestStart.Offset);
+                earliestStart = cal.SnapToWorkingTime(earliestStart, forward: true);
             }
 
             es[id] = earliestStart;
@@ -287,6 +286,10 @@ public static class GanttEngine
                 }
             }
 
+            if (d > TimeSpan.Zero && !parentIds.Contains(id) && !taskById[id].IsSummary)
+            {
+                latestFinish = cal.SnapToWorkingTime(latestFinish, forward: false);
+            }
             lf[id] = latestFinish;
             ls[id] = d <= TimeSpan.Zero ? latestFinish : cal.AddWorkingDuration(latestFinish, -d);
         }
@@ -295,10 +298,9 @@ public static class GanttEngine
         for (int i = 0; i < tasks.Count; i++)
         {
             var id = tasks[i].Id;
-            var flt = cal.SkipNonWorkingDays
-                ? cal.EffectiveDuration(es[id], ls[id]) * (ls[id] >= es[id] ? 1 : -1)
-                : ls[id] - es[id];
-            if (ls[id] < es[id]) flt = ls[id] - es[id];
+            var flt = ls[id] >= es[id]
+                ? cal.EffectiveDuration(es[id], ls[id])
+                : -cal.EffectiveDuration(ls[id], es[id]);
             totalFloat[id] = flt;
             if (flt <= epsilon)
             {
@@ -320,7 +322,11 @@ public static class GanttEngine
             DateTimeOffset target = dep.Type is GanttDependencyType.FinishToFinish or GanttDependencyType.StartToFinish
                 ? ef[dep.ToTaskId]
                 : es[dep.ToTaskId];
-            if ((target - driven).Duration() <= epsilon)
+            // A predecessor can finish at closing time and drive a successor at the next opening.
+            var gap = driven <= target
+                ? cal.EffectiveDuration(driven, target)
+                : cal.EffectiveDuration(target, driven);
+            if (gap <= epsilon)
             {
                 criticalDeps.Add(dep.Id);
             }
