@@ -6,6 +6,15 @@
     <Description>Geist and Geist Mono (SIL OFL 1.1, Vercel) for AwA.Arc, with embedded OpenType resources and AwAUI FontManager / TextEngine registration extensions. Install AwAUI.Arc.Fonts.Pixel for optional Silkscreen and VT323 pixel fonts.</Description>
   </PropertyGroup>
 
+  <!-- Only the gallery browser build shares these fonts across bundles. Keep
+       its binaries separate from normal embedded-font builds and NuGet packs. -->
+  <PropertyGroup Condition="'$(ArcGallerySharedFonts)' == 'true'">
+    <IsPackable>false</IsPackable>
+    <OutputPath>bin/$(Configuration)/gallery-browser/</OutputPath>
+    <IntermediateOutputPath>obj/$(Configuration)/gallery-browser/</IntermediateOutputPath>
+    <DefineConstants>$(DefineConstants);ARC_GALLERY_SHARED_FONTS</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Core/AwA.Arc.Core.csproj" />
     <PackageReference Include="AwAUI.Graphics" />
@@ -16,11 +25,14 @@
   <ItemGroup>
     <InternalsVisibleTo Include="AwA.Arc.Fonts.Pixel" />
     <InternalsVisibleTo Include="AwA.Arc.Tests" />
+    <InternalsVisibleTo Include="AwA.Arc.Gallery.NetWasm" Condition="'$(ArcGallerySharedFonts)' == 'true'" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(ArcGallerySharedFonts)' != 'true'">
     <EmbeddedResource Include="Assets/Geist/*.ttf" LogicalName="AwA.Arc.Fonts.Assets.Geist.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Assets/GeistMono/*.ttf" LogicalName="AwA.Arc.Fonts.Assets.GeistMono.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <EmbeddedResource Include="Assets/OFL.txt" LogicalName="AwA.Arc.Fonts.Assets.OFL.txt" />
     <None Include="Assets/OFL.txt" Pack="true" PackagePath="licenses/Geist-OFL.txt" />
   </ItemGroup>

@@ -179,6 +179,7 @@ internal static class GalleryDocMarkdownView
                                 {
                                     Key = $"{entry.Slug}-docdemo-{demoIdx}",
                                     Section = ex,
+                                    Entry = entry,
                                     Toasts = toasts,
                                     ShowHeading = !d.IsHero && !hasPrecedingIntro,
                                 },

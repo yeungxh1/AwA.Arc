@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using AwA.Arc;
 using AwA.Arc.Special.Ai;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 
 namespace AwA.Arc.Special.Tests.Fidelity;
@@ -133,6 +134,104 @@ public sealed partial class EnrichColumnFidelityTests
         Assert.Equal(1, glyph.LayerCount);
         Assert.Equal(EnrichColumnCellStatus.Failed, glyph.Status);
         Assert.False(glyph.IsAnimating(ArcMotionLevel.Off));
+    }
+
+    [Theory]
+    [InlineData(304, true)]
+    [InlineData(372, true)]
+    [InlineData(599, false)]
+    [InlineData(760, false)]
+    public void Accounts_Stack_Results_Below_Company_Only_On_Compact_Cards(int width, bool stacked)
+    {
+        using var pair = MountTable(width: width + 32, height: 980, setup: table =>
+        {
+            table.Simulation = EnrichColumnSimulation.CreateAccounts();
+            table.AutoRun = false;
+        });
+        var host = pair.Host;
+        var card = host.FindBySlot("arc-enrich-column")!.GetBoundingClientRect();
+        var row = host.FindBySlot("arc-enrich-column-row")!.GetBoundingClientRect();
+        var cell = host.FindBySlot("arc-enrich-column-cell")!.GetBoundingClientRect();
+        Assert.Equal(width, card.Width);
+        Assert.Equal(stacked ? 79 : 45, row.Height);
+        Assert.True(stacked ? cell.Y >= row.Y + 30 : cell.X >= row.X + row.Width * 0.3f);
+        Assert.True(cell.Right <= row.Right && cell.Bottom <= row.Bottom);
+        var edit = host.FindBySlot("arc-enrich-column-edit")!;
+        host.Click(edit);
+        for (int i = 0; i < 22; i++) host.AdvanceClock(16);
+        Assert.True(pair.Table.IsEditing);
+        var save = host.FindBySlot("arc-enrich-column-save")!.GetBoundingClientRect();
+        Assert.True(save.X >= card.X && save.Right <= card.Right);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Accounts_ManualRun_Citation_Retry_And_Edit()
+    {
+        EnrichColumnSource? opened = null;
+        using var pair = MountTable(width: 631, setup: t =>
+        {
+            t.Simulation = EnrichColumnSimulation.CreateAccounts();
+            t.AutoRun = false;
+            t.OnSourceRequested = (_, source) => opened = source;
+        });
+        var (host, table) = pair;
+        Assert.Equal("Accounts", table.DisplayedTitle);
+        Assert.Equal(EnrichColumnCellStatus.Idle, table.GetCell("linear").Status);
+        Assert.False(table.HasActiveTimers);
+        host.Click(host.FindBySlot("arc-enrich-column-run")!);
+        for (int i = 0; i < 16; i++) host.AdvanceClock(16);
+        Assert.Equal(EnrichColumnCellStatus.Running, table.GetCell("vercel").Status);
+        Assert.Equal(EnrichColumnCellStatus.Queued, table.GetCell("notion").Status);
+        for (int i = 0; i < 300; i++) host.AdvanceClock(16);
+        Assert.Equal((4, 1, 5), table.Counts());
+        Assert.Equal("No dated source found", table.GetCell("retool").Error);
+        host.Click(host.FindAllBySlot("arc-enrich-column-source")[0]);
+        Assert.Equal("linear.app/now", opened?.Label);
+        host.Click(host.FindAllBySlot("arc-enrich-column-retry")[4]);
+        for (int i = 0; i < 135; i++) host.AdvanceClock(16);
+        Assert.Equal((5, 0, 5), table.Counts());
+        Assert.Equal("techcrunch.com", table.GetCell("retool").Source?.Label);
+        Assert.False(table.HasActiveTimers);
+        Assert.False(table.HasActiveAnimationLoop);
+        host.Click(host.FindBySlot("arc-enrich-column-edit")!);
+        for (int i = 0; i < 25; i++) host.AdvanceClock(16);
+        table.SaveEdit("Funding", "Find the most recent funding round");
+        Assert.True(table.IsRunning);
+        Assert.Equal("Funding", table.EffectiveColumn.Name);
+        Assert.Equal(1, table.BuildCount);
+    }
+
+    [Theory]
+    [InlineData(KeyModifiers.Control)]
+    [InlineData(KeyModifiers.Meta)]
+    public void Accounts_Editor_Focus_Cancel_And_Save_Shortcuts(KeyModifiers modifier)
+    {
+        using var pair = MountTable(width: 631, height: 800, setup: t =>
+        {
+            t.Simulation = EnrichColumnSimulation.CreateAccounts();
+            t.AutoRun = false;
+        });
+        var (host, table) = pair;
+        var edit = host.FindBySlot("arc-enrich-column-edit")!;
+        host.Click(edit);
+        host.AdvanceClock(350);
+        Assert.Same(host.FindBySlot("arc-enrich-column-prompt-input"), host.Focused);
+        host.KeyDown(host.FindBySlot("arc-enrich-column-save")!, PhysicalKey.Escape);
+        Assert.False(table.IsEditing);
+        Assert.False(table.IsRunning);
+        Assert.Same(edit, host.Focused);
+        host.AdvanceClock(350);
+        host.Click(edit);
+        host.AdvanceClock(350);
+        var prompt = host.FindBySlot("arc-enrich-column-prompt-input")!;
+        Assert.Same(prompt, host.Focused);
+        host.KeyDown(prompt, PhysicalKey.Enter, mods: modifier);
+        Assert.False(table.IsEditing);
+        Assert.True(table.IsRunning);
+        Assert.Same(edit, host.Focused);
+        Assert.Equal(1, table.BuildCount);
+        Assert.Empty(host.Diagnostics);
     }
 
     // ---- 2. Backward-Compatible Slots & Zero Idle Timers on Idle Mount ----

@@ -38,6 +38,7 @@ public sealed class DictationButtonLabels
             Dictate = ArcLocalization.Text(localization, "arc.DictationButton.Dictate", d.Dictate),
             Cancel = ArcLocalization.Text(localization, "arc.DictationButton.Cancel", d.Cancel),
             Insert = ArcLocalization.Text(localization, "arc.DictationButton.Insert", d.Insert),
+            SpeakNow = ArcLocalization.Text(localization, "arc.DictationButton.SpeakNow", d.SpeakNow),
             Transcribing = ArcLocalization.Text(localization, "arc.DictationButton.Transcribing", d.Transcribing),
             TryAgain = ArcLocalization.Text(localization, "arc.DictationButton.TryAgain", d.TryAgain),
             Send = ArcLocalization.Text(localization, "arc.DictationButton.Send", d.Send),
@@ -62,6 +63,7 @@ public sealed class DictationButtonLabels
                 ? ArcLocalization.Text(localization, "arc.DictationButton.InsertedOne", "Inserted 1 word")
                 : ArcLocalization.Text(localization, "arc.DictationButton.InsertedMany", "Inserted {0} words", words),
             CancelledAnnouncement = ArcLocalization.Text(localization, "arc.DictationButton.CancelledAnnouncement", d.CancelledAnnouncement),
+            SimulatedSent = ArcLocalization.Text(localization, "arc.DictationButton.SimulatedSent", d.SimulatedSent),
             SentAnnouncement = ArcLocalization.Text(localization, "arc.DictationButton.SentAnnouncement", d.SentAnnouncement),
             ErrorAnnouncement = code => ArcLocalization.Text(localization, ErrorKey(code) + "Announcement", ErrorAnnouncementDefault(code)),
         };
@@ -115,6 +117,9 @@ public sealed class DictationButtonLabels
 
     /// <summary>Accessible name and tooltip of the pill's insert button.</summary>
     public string Insert { get; init; } = "Insert";
+
+    /// <summary>Shown before the first words arrive in the composer.</summary>
+    public string SpeakNow { get; init; } = "Speak now";
 
     /// <summary>Accessible name and tooltip of the insert button while the last words settle.</summary>
     public string Transcribing { get; init; } = "Transcribing";
@@ -189,6 +194,9 @@ public sealed class DictationButtonLabels
     public string CancelledAnnouncement { get; init; } = "Dictation cancelled";
 
     /// <summary>Announced when a message has been sent.</summary>
+    public string SimulatedSent { get; init; } = "Sent, simulated";
+
+    /// <summary>The announcement after sending a message.</summary>
     public string SentAnnouncement { get; init; } = "Message sent";
 
     /// <summary>Announced for an error, with how to fix it.</summary>

@@ -215,11 +215,11 @@ internal sealed class ReasoningTimeEngine
             return;
         }
         var layout = EnsureLayout(engine, _text);
-        if (!_hasPaint || !_cachedColor.Equals(tokens.Foreground))
+        if (!_hasPaint || !_cachedColor.Equals(tokens.TextMuted))
         {
             _hasPaint = true;
-            _cachedColor = tokens.Foreground;
-            _paint = new Paint(tokens.Foreground);
+            _cachedColor = tokens.TextMuted;
+            _paint = new Paint(tokens.TextMuted);
         }
         float y = (bounds.Height - layout.Height) * 0.5f;
         layout.Paint(dc, new Point(0f, y), _paint);
@@ -412,11 +412,15 @@ internal sealed class ReasoningPreviewEngine
     public float LineHeight { get; set; } = ReasoningBlockTokens.PreviewLineHeight;
 
     public string Text => _text;
+    private const double SwapSeconds = .16;
+    private TextLayout? _outgoing;
+    private double _swap;
+    public bool AlignTop { get; set; }
     public double GlideOffset => _glide.Value;
     public int ActiveChunkCount => _chunks.Count;
 
     public bool IsAnimating(ArcMotionLevel level)
-        => level == ArcMotionLevel.Full && (_glide.IsAnimating || _chunks.Count > 0);
+        => level == ArcMotionLevel.Full && (_glide.IsAnimating || _chunks.Count > 0 || _outgoing is not null);
 
     public bool Configure(string latestTail, ArcMotionLevel level, bool animate)
     {
@@ -427,6 +431,17 @@ internal sealed class ReasoningPreviewEngine
         }
 
         string prev = _text;
+        if (AlignTop && animate && level == ArcMotionLevel.Full && latestTail.Length > 0
+            && !latestTail.StartsWith(prev, StringComparison.Ordinal))
+        {
+            _outgoing = _cachedSolid;
+            _swap = 0;
+            _chunks.Clear();
+        }
+        else if (latestTail.Length == 0 || !animate || level != ArcMotionLevel.Full)
+        {
+            _outgoing = null;
+        }
         _text = latestTail;
         _cachedSolid = null;
 
@@ -493,6 +508,7 @@ internal sealed class ReasoningPreviewEngine
     public void Snap()
     {
         _chunks.Clear();
+        _outgoing = null;
         _glide.Jump(0.0);
     }
 
@@ -500,7 +516,7 @@ internal sealed class ReasoningPreviewEngine
     {
         if (level != ArcMotionLevel.Full)
         {
-            if (_glide.IsAnimating || _chunks.Count > 0)
+            if (_glide.IsAnimating || _chunks.Count > 0 || _outgoing is not null)
             {
                 Snap();
                 return true;
@@ -509,6 +525,12 @@ internal sealed class ReasoningPreviewEngine
         }
 
         bool dirty = _glide.Step(dt, restDelta: 0.1, restVelocity: 0.5);
+        if (_outgoing is not null)
+        {
+            _swap += dt;
+            if (_swap >= SwapSeconds) _outgoing = null;
+            dirty = true;
+        }
         for (int i = _chunks.Count - 1; i >= 0; i--)
         {
             var c = _chunks[i];
@@ -555,7 +577,7 @@ internal sealed class ReasoningPreviewEngine
         if (_prevMeasuredHeight > 0.5f)
         {
             float grew = measuredH - _prevMeasuredHeight;
-            if (grew > 0.5f && level == ArcMotionLevel.Full)
+            if (!AlignTop && grew > 0.5f && level == ArcMotionLevel.Full)
             {
                 double startY = Math.Max(0.0, _glide.Value) + grew;
                 _glide.Jump(startY);
@@ -567,8 +589,21 @@ internal sealed class ReasoningPreviewEngine
         dc.Save();
         dc.ClipRect(new Rect(0f, 0f, bounds.Width, bounds.Height));
         // VerticalAlignment="Bottom" inside the 40px 2-line clip + upward glide transform
-        float y = bounds.Height - measuredH + (float)_glide.Value;
-        layout.Paint(dc, new Point(0f, y));
+        float y = (AlignTop ? MathF.Min(0f, bounds.Height - measuredH) : bounds.Height - measuredH) + (float)_glide.Value;
+        if (_outgoing is { } previous && level == ArcMotionLevel.Full)
+        {
+            float t = (float)Math.Clamp(_swap / SwapSeconds, 0, 1);
+            dc.PushLayer(new LayerOptions(1f - t));
+            previous.Paint(dc, new Point(0, -3 * t));
+            dc.PopLayer();
+            dc.PushLayer(new LayerOptions(t));
+            layout.Paint(dc, new Point(0, y + 3 * (1 - t)));
+            dc.PopLayer();
+        }
+        else
+        {
+            layout.Paint(dc, new Point(0f, y));
+        }
         dc.Restore();
     }
 
@@ -697,6 +732,8 @@ internal sealed class ReasoningStepsEngine
     private static readonly Stroke s_dotStroke = new(ReasoningBlockTokens.DotStrokeWidth, StrokeCap.Round, StrokeJoin.Round);
 
     private readonly List<StepSlot> _slots = new(6);
+    private ReasoningStatus? _stepStatus;
+    private double _pulse;
     private TextEngine? _engine;
     private uint _paletteStamp;
     private float _measuredWidth = float.NaN;
@@ -735,9 +772,11 @@ internal sealed class ReasoningStepsEngine
         return false;
     }
 
-    public bool SyncSteps(IReadOnlyList<ReasoningStep> steps, bool isExpanded, ArcMotionLevel level, bool animate)
+    public bool SyncSteps(IReadOnlyList<ReasoningStep> steps, bool isExpanded, ArcMotionLevel level, bool animate, ReasoningStatus? status = null)
     {
-        bool changed = false;
+        bool changed = _stepStatus != status;
+        _stepStatus = status;
+        if (changed) _pulse = 0;
         int count = steps.Count;
 
         // Check if existing slots form a compatible prefix (matching TKCode.Arc SyncStepViews)
@@ -863,7 +902,8 @@ internal sealed class ReasoningStepsEngine
             return false;
         }
 
-        bool dirty = false;
+        bool dirty = _stepStatus == ReasoningStatus.Thinking && _slots.Count > 0;
+        if (dirty) _pulse = (_pulse + dt / 1.6) % 1.0;
         for (int i = 0; i < _slots.Count; i++)
         {
             var s = _slots[i];
@@ -913,7 +953,7 @@ internal sealed class ReasoningStepsEngine
         return new Size(w, _totalHeight);
     }
 
-    public void Paint(DrawingContext dc, TextEngine engine, Size bounds, ArcDesignTokens tokens, ReasoningBlockVariant variant, ArcMotionLevel level)
+    public void Paint(DrawingContext dc, TextEngine engine, Size bounds, ArcDesignTokens tokens, ReasoningBlockVariant variant, ArcMotionLevel level, ToolCallIconCache icons)
     {
         if (_slots.Count == 0 || bounds.Width <= 1f || bounds.Height <= 1f)
         {
@@ -955,8 +995,22 @@ internal sealed class ReasoningStepsEngine
 
             // 2. Hollow dot on rail (7 px, Surface fill, 1.5 px BorderStrong stroke)
             var dotCenter = new Point(MathF.Round(railCenterX), dotCenterY);
-            dc.FillCircle(dotCenter, dotRadius, dotFill);
-            ArcSpecialAiParts.StrokeCircle(dc, dotCenter.X, dotCenter.Y, dotRadius, tokens.BorderStrong, s_dotStroke);
+            bool active = _stepStatus == ReasoningStatus.Thinking && i == count - 1;
+            if (active)
+            {
+                float strength = level == ArcMotionLevel.Full ? (float)(.5 - .5 * Math.Cos(_pulse * Math.Tau)) : 0;
+                dc.FillCircle(dotCenter, dotRadius + 4f + 2f * strength,
+                    ArcSpecialAiParts.WithAlpha(tokens.Foreground, .06f + .04f * strength));
+            }
+            float radius = _stepStatus.HasValue ? dotRadius - .75f : dotRadius;
+            dc.FillCircle(dotCenter, radius, dotFill);
+            ArcSpecialAiParts.StrokeCircle(dc, dotCenter.X, dotCenter.Y, radius,
+                active ? tokens.Foreground : _stepStatus.HasValue ? tokens.TextMuted : tokens.BorderStrong, s_dotStroke);
+            if (_stepStatus.HasValue)
+            {
+                var glyph = i < count - 1 || _stepStatus == ReasoningStatus.Done ? ArcIcons.Check : ArcIcons.Clock;
+                icons.Draw(dc, glyph, new Rect(dotCenter.X - dotRadius, dotCenter.Y - dotRadius, 14f, 14f), tokens.Foreground);
+            }
 
             // 3. Heading + wrapped body text
             float y = top;
@@ -1008,7 +1062,7 @@ internal sealed class ReasoningStepsEngine
             FontSize = FontSize,
             FontWeight = FontWeight.Medium,
             Color = tokens.Foreground,
-            LineHeight = new LineHeight(new PixelLineHeight(lh)),
+            LineHeight = new LineHeight(new PixelLineHeight(ReasoningBlockTokens.StepHeadingLineHeight)),
         };
         var headingPara = new ParagraphStyle
         {
@@ -1082,7 +1136,7 @@ internal sealed class ReasoningStepsEngine
                 contentH = ReasoningBlockTokens.StepHeadingLineHeight;
             }
 
-            s.Height = contentH + ReasoningBlockTokens.StepGap;
+            s.Height = contentH + (i < _slots.Count - 1 ? ReasoningBlockTokens.StepGap : 0f);
             y += s.Height;
         }
         _totalHeight = y;
@@ -1262,6 +1316,7 @@ internal sealed class ReasoningErrorEngine
 internal sealed class ReasoningFooterStatusEngine
 {
     private bool _isDone = true;
+    private bool _isError;
     private string _text = "Done";
     private TextEngine? _engine;
     private string? _cachedText;
@@ -1273,14 +1328,15 @@ internal sealed class ReasoningFooterStatusEngine
     public string Text => _text;
     public bool IsDone => _isDone;
 
-    public bool Configure(bool isDone, string text)
+    public bool Configure(bool isDone, string text, bool error = false)
     {
         text ??= string.Empty;
-        if (_isDone == isDone && string.Equals(_text, text, StringComparison.Ordinal))
+        if (_isDone == isDone && _isError == error && string.Equals(_text, text, StringComparison.Ordinal))
         {
             return false;
         }
         _isDone = isDone;
+        _isError = error;
         _text = text;
         return true;
     }
@@ -1311,9 +1367,9 @@ internal sealed class ReasoningFooterStatusEngine
         if (bounds.Width <= 1f || bounds.Height <= 1f) return;
         float glyphSize = _glyphSize;
         float glyphY = (bounds.Height - glyphSize) * 0.5f;
-        SvgDocument icon = _isDone ? ArcIcons.Check : ArcIcons.Square;
-        Color glyphColor = _isDone ? tokens.Success : tokens.TextMuted;
-        icons.Draw(dc, icon, new Rect(0f, glyphY, glyphSize, glyphSize), glyphColor);
+        SvgDocument icon = _isDone ? ArcIcons.Check : _isError ? ArcIcons.CircleAlert : ArcIcons.Square;
+        Color glyphColor = _isDone ? tokens.Success : _isError ? tokens.Danger : tokens.TextMuted;
+        icons.Draw(dc, icon, new Rect(3f, glyphY, glyphSize, glyphSize), glyphColor);
 
         if (!string.IsNullOrEmpty(_text))
         {

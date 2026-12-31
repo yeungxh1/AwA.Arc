@@ -2,6 +2,8 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
+    <ArcGalleryBundle Condition="'$(ArcGalleryBundle)' == ''">All</ArcGalleryBundle>
+    <DefineConstants Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Studio'">$(DefineConstants);ARC_GALLERY_MEDIA</DefineConstants>
     <IsPackable>false</IsPackable>
     <RootNamespace>AwA.Arc.Gallery.Desktop</RootNamespace>
     <ServerGarbageCollection>false</ServerGarbageCollection>

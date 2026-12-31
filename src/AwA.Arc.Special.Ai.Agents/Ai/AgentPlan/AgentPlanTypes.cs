@@ -61,7 +61,7 @@ public enum AgentPlanNoteKind
     /// <summary>A step the agent suggested while planning (Keep planning): the mark and "Suggested".</summary>
     Suggested,
 
-    /// <summary>A step the agent inserted while running: the mark and "Added by the agent".</summary>
+    /// <summary>A step the agent inserted while running: the mark and "Added by agent".</summary>
     AddedByAgent,
 }
 
@@ -158,7 +158,7 @@ public sealed record AgentPlanStep(
 
     /// <summary>
     /// Optional note under the title. Null falls back to the default text of <see cref="NoteKind"/> ("Suggested",
-    /// "Added by the agent") or <see cref="Detail"/> when provided.
+    /// "Added by agent") or <see cref="Detail"/> when provided.
     /// </summary>
     public string? Note { get; init; }
 

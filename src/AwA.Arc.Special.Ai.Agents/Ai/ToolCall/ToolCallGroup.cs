@@ -125,6 +125,7 @@ public sealed partial class ToolCallGroup : Component
 
     // Timers
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private IDisposable? _collapseTimer;
     private TimeSpan _lastClock;
     private bool _hasClock;
@@ -569,7 +570,8 @@ public sealed partial class ToolCallGroup : Component
     private void HandleSimulationSnapshot()
     {
         if (!IsMounted) return;
-        SyncSource(animate: true);
+        // A zero-delay script can publish its entire initial group inside Start().
+        SyncSource(animate: _readyFired);
     }
 
     private void HandleThemeChanged(ArcThemeState _)
@@ -870,7 +872,7 @@ public sealed partial class ToolCallGroup : Component
             Ref = _labelSurfaceRef,
             Measure = _measureLabel,
             ClipToBounds = false,
-            Class = "block min-w-0 flex-1 text-[14px] leading-[19.6px] select-none pointer-events-none",
+            Class = "block min-w-0 flex-1 text-[13px] leading-[19.6px] select-none pointer-events-none",
         };
         labelSurface.Attributes["data-slot"] = "arc-tool-call-group-label";
 
@@ -901,7 +903,7 @@ public sealed partial class ToolCallGroup : Component
         {
             Ref = _headerBtnRef,
             AriaLabel = _headerText,
-            Class = "relative flex w-full cursor-pointer items-center gap-2.5 rounded-[12px] border-0 bg-transparent px-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
+            Class = "relative flex w-full cursor-pointer items-center gap-2.5 rounded-[14px] border-0 bg-transparent px-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
             OnClick = _ => Toggle(),
             OnPointerEnter = _ => SetHeaderHovered(true),
             OnPointerLeave = _ => SetHeaderHovered(false),
@@ -934,6 +936,7 @@ public sealed partial class ToolCallGroup : Component
                 Key = FormattableString.Invariant($"tcg-row-{item.Id}"),
                 Item = item,
                 IsFlush = true,
+                ReleaseReview = ShownSimulation?.IsReleaseReview == true,
                 Labels = labels,
                 OutputTemplate = _outputTemplate,
                 ShowLiveDuration = _showLiveDuration,
@@ -957,7 +960,7 @@ public sealed partial class ToolCallGroup : Component
         var listInner = new Div
         {
             Ref = _listInnerRef,
-            Class = "flex w-full flex-col border-t border-border-subtle p-1",
+            Class = "flex w-full flex-col p-1",
             Children = rowNodes,
         };
 
@@ -989,7 +992,7 @@ public sealed partial class ToolCallGroup : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-tool-call-group",
-            "relative flex w-full max-w-[560px] flex-col overflow-hidden rounded-[16px] border border-border bg-surface text-foreground",
+            "relative flex w-full max-w-[560px] flex-col overflow-hidden rounded-[20px] border border-border bg-surface text-foreground",
             Class,
             Rest);
     }
@@ -1263,6 +1266,7 @@ public sealed partial class ToolCallGroup : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -1276,6 +1280,12 @@ public sealed partial class ToolCallGroup : Component
             _hasClock = false;
             return;
         }
+
+        // Let row height settle so the page keeps its layout while offscreen.
+        if (DemoViewport.Enabled && !_listHeightEngine.IsAnimating(EffectiveMotionLevel) &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
+
         double dt = 0.016;
         if (Root?.Clock is { } clock)
         {

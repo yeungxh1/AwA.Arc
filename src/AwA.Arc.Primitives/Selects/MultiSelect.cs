@@ -112,6 +112,15 @@ public sealed partial class MultiSelect : Component
             ValuesChanged);
 
         bool open = !Disabled && _open.Value;
+        UseEffect(() =>
+        {
+            if (Disabled && _open.Peek())
+            {
+                _open.Value = false;
+                _query.Value = "";
+            }
+            return null;
+        }, Disabled);
         string query = _query.Value;
         var selectedSet = new HashSet<string>(current, StringComparer.Ordinal);
 

@@ -31,7 +31,7 @@ public static partial class AiSparkDemo
             new SpecialDemoItem(
                 "AiSpark",
                 "1:1 Arc AI spark mark with 4 primary + 4 diagonal tapered rays, critically damped spring blends, OKLCH luminescence, orbiting satellite sparks, and smooth crossfading/shimmering labels across Mark, Pill, Avatar, Button, and Inline variants.",
-                static () => new AiSparkInteractiveShowcase()));
+                static () => new MascotPreview { Kind = MascotKind.Spark }));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -112,6 +112,7 @@ public static partial class AiSparkDemo
                 bool paused = KnobBool(values, "IsPaused", false);
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.Append("<AiSpark");
@@ -157,13 +158,9 @@ public static partial class AiSparkDemo
                 new ComponentDemoSection(
                     "Interactive state blend & self-play",
                     "Every state change blends smoothly from the mark's live pose and velocity via a critically damped spring (0.48 s visual duration), with monotonic cubic-Hermite spin glide home, done gather, error shake, and 0 per-frame DOM rebuilds.",
-                    _ => new AiSparkInteractiveShowcase(),
+                    _ => new MascotPreview { Kind = MascotKind.Spark },
                     """
-                    new AiSpark
-                    {
-                        Status = AiSparkStatus.Thinking,
-                        Variant = AiSparkVariant.Pill,
-                    };
+                    new AiSpark { Size = 120, Luminescence = false };
                     """,
                     IsHero: true,
                     Playground: playground),
@@ -191,11 +188,18 @@ public static partial class AiSparkDemo
                         ],
                     },
                     """
-                    new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Thinking };
-                    new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking };
-                    new AiSpark { Variant = AiSparkVariant.Avatar, Status = AiSparkStatus.Writing };
-                    new AiSpark { Variant = AiSparkVariant.Button, Status = AiSparkStatus.Idle, Label = "Ask AI" };
-                    new AiSpark { Variant = AiSparkVariant.Inline, Status = AiSparkStatus.Writing, Label = "drafting reply" };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Thinking },
+                            new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking },
+                            new AiSpark { Variant = AiSparkVariant.Avatar, Status = AiSparkStatus.Writing },
+                            new AiSpark { Variant = AiSparkVariant.Button, Status = AiSparkStatus.Idle, Label = "Ask AI" },
+                            new AiSpark { Variant = AiSparkVariant.Inline, Status = AiSparkStatus.Writing, Label = "drafting reply" },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Optical weight hinting & satellite particles",
@@ -214,8 +218,15 @@ public static partial class AiSparkDemo
                         ],
                     },
                     """
-                    new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Size = 14f };
-                    new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Size = 48f };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Size = 14f },
+                            new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Size = 48f },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Semantic tones & custom MarkColor",
@@ -235,8 +246,15 @@ public static partial class AiSparkDemo
                         ],
                     },
                     """
-                    new AiSpark { Variant = AiSparkVariant.Avatar, Tone = AiSparkTone.Accent, Size = 40f };
-                    new AiSpark { Variant = AiSparkVariant.Avatar, MarkColor = Color.Parse("#7C3AED"), Size = 40f };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new AiSpark { Variant = AiSparkVariant.Avatar, Tone = AiSparkTone.Accent, Size = 40f },
+                            new AiSpark { Variant = AiSparkVariant.Avatar, MarkColor = Color.FromRgb(0x7C, 0x3A, 0xED), Size = 40f },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Motion levels (Full, Reduced, Off)",
@@ -252,8 +270,15 @@ public static partial class AiSparkDemo
                         ],
                     },
                     """
-                    new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Reduced };
-                    new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Off };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Reduced },
+                            new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Off },
+                        ],
+                    };
                     """),
             ],
             [
@@ -333,68 +358,4 @@ public static partial class AiSparkDemo
             int i => i,
             _ => fallback,
         } : fallback;
-}
-
-/// <summary>Interactive hero stage showing live state transitions across large Mark, Pill, and Avatar simultaneously.</summary>
-internal sealed partial class AiSparkInteractiveShowcase : Component
-{
-    private static readonly (string Label, AiSparkStatus? Value)[] s_states =
-    [
-        ("Self-play", null),
-        ("Idle", AiSparkStatus.Idle),
-        ("Thinking", AiSparkStatus.Thinking),
-        ("Writing", AiSparkStatus.Writing),
-        ("Done", AiSparkStatus.Done),
-        ("Error", AiSparkStatus.Error),
-    ];
-
-    private readonly State<int> _selected = new(0);
-
-    protected override Node Build()
-    {
-        int idx = _selected.Value;
-        AiSparkStatus? status = s_states[idx].Value;
-
-        var buttons = new NodeList(s_states.Length);
-        for (int i = 0; i < s_states.Length; i++)
-        {
-            int target = i;
-            bool active = idx == target;
-            var btn = new UIButton
-            {
-                Class = TailwindMerge.Cn(
-                    "inline-flex items-center justify-center rounded-pill px-3 py-1 text-xs font-medium transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    active
-                        ? "bg-foreground text-background shadow-resting"
-                        : "bg-surface text-secondary border border-border hover:bg-surface-muted hover:text-foreground"),
-                OnClick = _ => _selected.Value = target,
-                Children = [new UIText(s_states[i].Label)],
-            };
-            btn.Attributes["type"] = "button";
-            buttons.Add(btn);
-        }
-
-        return new Div
-        {
-            Class = "flex w-full flex-col items-center gap-6 py-2",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex flex-wrap items-center justify-center gap-8",
-                    Children =
-                    [
-                        new AiSpark { Status = status, Variant = AiSparkVariant.Mark, Size = 64f },
-                        new AiSpark { Status = status, Variant = AiSparkVariant.Pill },
-                        new AiSpark { Status = status, Variant = AiSparkVariant.Avatar, Size = 44f },
-                    ],
-                },
-                new Div
-                {
-                    Class = "flex flex-wrap items-center justify-center gap-1.5",
-                    Children = buttons,
-                },
-            ],
-        };
-    }
 }

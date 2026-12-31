@@ -339,7 +339,7 @@ internal sealed class EclipseStarfield
 /// <summary>
 /// Renders the starfield exactly like the reference: razor-sharp pinpoints (batched into 12 colour × brightness
 /// buckets), small soft glows, hero hairline 4-point diffraction spikes with independent H/V scintillation, and
-/// tapered lavender (dusk) / coral (dawn) needles for landing and departing stars. Zero per-frame allocations.
+/// tapered lavender (dusk) / coral (dawn) needles for landing and departing stars.
 /// </summary>
 internal sealed class EclipseStarfieldRenderer
 {
@@ -373,6 +373,7 @@ internal sealed class EclipseStarfieldRenderer
     /// </summary>
     public void Draw(
         DrawingContext dc,
+        EclipseParticlePaths paths,
         in EclipseToggleLayout layout,
         ReadOnlySpan<EclipseStar> stars,
         float skyDark,
@@ -529,13 +530,13 @@ internal sealed class EclipseStarfieldRenderer
             dc.FillCircle(new Point(hx, hy), coreR, new Color(core.R, core.G, core.B, a));
         }
 
-        // Flush needles (2 calls) then dots (≤ 12 calls).
+        // Draw the needles before the dust, preserving tint and brightness order.
         if (_needleCount > 0)
         {
             Color tailCol = lightInk ? new Color(0.95f, 0.52f, 0.42f, 0.34f) : new Color(0.55f, 0.48f, 0.98f, 0.38f);
             Color headCol = lightInk ? new Color(0.96f, 0.42f, 0.34f, 0.88f) : new Color(0.76f, 0.70f, 1.00f, 0.90f);
-            dc.FillPath(_needleTail.ToPathShared(), tailCol);
-            dc.FillPath(_needleHead.ToPathShared(), headCol);
+            paths.Fill(dc, _needleTail.ToPathShared(), tailCol);
+            paths.Fill(dc, _needleHead.ToPathShared(), headCol);
         }
 
         for (int t = 0; t < TintCount; t++)
@@ -546,7 +547,7 @@ internal sealed class EclipseStarfieldRenderer
                 int bucket = t * TierCount + k;
                 if (_dotCounts[bucket] == 0) continue;
                 var col = k == TierCount - 1 ? Mix(c, Color.White, 0.35f) : c;
-                dc.FillPath(_dots[bucket].ToPathShared(), new Color(col.R, col.G, col.B, s_tierAlpha[k]));
+                paths.Fill(dc, _dots[bucket].ToPathShared(), new Color(col.R, col.G, col.B, s_tierAlpha[k]), _dotCounts[bucket]);
             }
         }
     }

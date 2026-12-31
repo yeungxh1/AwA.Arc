@@ -28,11 +28,7 @@ public static partial class ToneTunerDemo
             new SpecialDemoItem(
                 "ToneTuner",
                 "1:1 Arc brand-voice & tone tuner: Friendly / Confident / Empathetic voice chips, 3-stop Formality & Detail spring sliders, per-sentence crossfade message surface with WordDiff highlights & height reservation, shimmering status line, Changes switch, Reset, and Copy → Check morph.",
-                static () => new ToneTuner
-                {
-                    Simulation = ToneTunerSimulation.CreateDefault(),
-                    AutoPlay = true,
-                }));
+                static () => ToneTuner.CreateBillingExample()));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -94,6 +90,7 @@ public static partial class ToneTunerDemo
                     : "ToneTunerSimulation.CreateDefault()";
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<ToneTuner");
@@ -129,26 +126,9 @@ public static partial class ToneTunerDemo
             [
                 new ComponentDemoSection(
                     "Interactive brand-voice & tone tuner",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with strictly 0 per-frame DOM rebuilds: Friendly / Confident / Empathetic voice chips, 3-stop Formality & Detail spring sliders, per-sentence crossfade message surface with WordDiff highlights & height reservation, shimmering status line, Changes switch, Reset, and Copy → Check spring morph.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new ToneTuner
-                            {
-                                Simulation = ToneTunerSimulation.CreateDefault(),
-                                AutoPlay = true,
-                            },
-                        ],
-                    },
-                    """
-                    new ToneTuner
-                    {
-                        Simulation = ToneTunerSimulation.CreateDefault(),
-                        AutoPlay = true,
-                    };
-                    """,
+                    "Watch a billing reply change tone, then adjust the voice, formality and detail. Changes highlights new words against the original.",
+                    _ => ToneTuner.CreateBillingExample(),
+                    "ToneTuner.CreateBillingExample();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(

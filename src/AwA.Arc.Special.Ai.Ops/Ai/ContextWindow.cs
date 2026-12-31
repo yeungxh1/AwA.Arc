@@ -52,6 +52,7 @@ public sealed partial class ContextWindow : Component
         public readonly Ref<Element> TrimBtnRef = new();
         public readonly Ref<Element> ClearBtnRef = new();
         public readonly Ref<Element> CompactBtnRef = new();
+        public readonly Ref<Element> CompactIconRef = new();
         public readonly Ref<Element> StatusSurfaceRef = new();
         public readonly Ref<Element> AnnouncerRef = new();
         public readonly Ref<Element> FocusHolderRef = new();
@@ -95,15 +96,15 @@ public sealed partial class ContextWindow : Component
         rt.OnThemeChanged = HandleThemeChanged;
 
         rt.MeasureReadout = ctx => rt.Readout.Measure(ctx.TextEngine, ctx.AvailableWidth);
-        rt.PaintReadout = ctx => rt.Readout.Paint(ctx, ArcThemeManager.PeekTokens());
+        rt.PaintReadout = ctx => rt.Readout.Paint(ctx, Tokens);
         rt.MeasurePill = ctx => rt.Pill.Measure(ctx.TextEngine);
-        rt.PaintPill = ctx => rt.Pill.Paint(ctx, ArcThemeManager.PeekTokens());
+        rt.PaintPill = ctx => rt.Pill.Paint(ctx, Tokens);
         rt.MeasureGrid = ctx => rt.Grid.Measure(ctx.TextEngine, ctx.AvailableWidth);
-        rt.PaintGrid = ctx => rt.Grid.Paint(ctx, ArcThemeManager.PeekTokens());
+        rt.PaintGrid = ctx => rt.Grid.Paint(ctx, Tokens);
         rt.MeasureLegend = ctx => rt.Legend.Measure(ctx.AvailableWidth, _stacked);
-        rt.PaintLegend = ctx => rt.Legend.Paint(ctx, rt.Grid, ArcThemeManager.PeekTokens());
+        rt.PaintLegend = ctx => rt.Legend.Paint(ctx, rt.Grid, Tokens);
         rt.MeasureStatus = ctx => rt.Status.Measure(ctx.TextEngine, ctx.AvailableWidth);
-        rt.PaintStatus = ctx => rt.Status.Paint(ctx, ArcThemeManager.PeekTokens());
+        rt.PaintStatus = ctx => rt.Status.Paint(ctx, Tokens);
         return rt;
     }
 
@@ -201,7 +202,11 @@ public sealed partial class ContextWindow : Component
     private bool _menuOpen;
     private int _menuHighlightIndex = -1;
     private bool _stacked;
+    internal bool UseExampleTheme { get; set; }
+    private ArcDesignTokens Tokens => UseExampleTheme ? ArcSpecialAiParts.ExampleTokens : ArcThemeManager.PeekTokens();
     private bool _compactHeader;
+    private bool _compactActions;
+    private bool _tightActions;
     private bool _themeSubscribed;
     private bool _readyFired;
     private int _buildCount;
@@ -250,6 +255,7 @@ public sealed partial class ContextWindow : Component
             && _keepRecentMessages == o._keepRecentMessages
             && _autoCompact == o._autoCompact
             && ContextWindowLabels.ContentEquals(_labels, o._labels)
+            && UseExampleTheme == o.UseExampleTheme
             && _showBudgetBar == o._showBudgetBar
             && _showTrimAction == o._showTrimAction
             && _showClearAction == o._showClearAction
@@ -267,6 +273,7 @@ public sealed partial class ContextWindow : Component
     protected override void AdoptProps(Component other)
     {
         var o = (ContextWindow)other;
+        UseExampleTheme = o.UseExampleTheme;
         if (_modelsExplicit != o._modelsExplicit || !SeqEquals(_modelsProp, o._modelsProp)) Models = o._modelsProp;
         if (!Equals(_selectedModelProp, o._selectedModelProp)) SelectedModel = o._selectedModelProp;
         if (_initialItemsExplicit != o._initialItemsExplicit || !SeqEquals(_initialItemsProp, o._initialItemsProp)) InitialItems = o._initialItemsProp;
@@ -526,7 +533,7 @@ public sealed partial class ContextWindow : Component
             _containerWidthOverride = value;
             if (IsMounted && value is > 0)
             {
-                UpdateBreakpoints((float)value.Value);
+                UpdateBreakpoints((float)value.Value - ContextWindowTokens.OverrideInset);
             }
         }
     }
@@ -993,7 +1000,7 @@ public sealed partial class ContextWindow : Component
 
         int start = wave == ContextWindowWave.Relayout ? 0 : ContextWindowBudget.FirstChange(previous?.Kinds, layout.Kinds);
         var gridWave = previous is null || start < 0 ? ContextWindowWave.None : wave;
-        _grid.Apply(layout.Kinds, layout.ThresholdRow, gridWave, Math.Max(0, start), IsFullMotion, ArcThemeManager.PeekTokens());
+        _grid.Apply(layout.Kinds, layout.ThresholdRow, gridWave, Math.Max(0, start), IsFullMotion, Tokens);
 
         UpdateRollingNumbers(animate: previous is not null && wave != ContextWindowWave.None);
         UpdateLayoutTexts();
@@ -1705,33 +1712,25 @@ public sealed partial class ContextWindow : Component
     private void SyncBreakpointsFromHost()
     {
         if (_containerWidthOverride is > 0)
-        {
-            UpdateBreakpoints((float)_containerWidthOverride.Value);
-            return;
-        }
-        if (_rootRef.Current is { } root)
-        {
-            float w = root.GetBoundingClientRect().Width;
-            if (w > 40f && float.IsFinite(w))
-            {
-                UpdateBreakpoints(w);
-            }
-        }
+            UpdateBreakpoints((float)_containerWidthOverride.Value - ContextWindowTokens.OverrideInset);
+        else if (_headerRef.Current is { } header)
+            UpdateBreakpoints(header.GetBoundingClientRect().Width);
     }
 
-    private void UpdateBreakpoints(float cardWidth)
+    private void UpdateBreakpoints(float content)
     {
-        if (cardWidth <= 0f) return;
-        double content = cardWidth - ContextWindowTokens.CardPadding * 2.0;
-        bool stacked = content <= ContextWindowTokens.StackWidth + 0.01;
-        bool compactHeader = content <= ContextWindowTokens.HeaderStackWidth + 0.01;
+        if (content <= 0f || !float.IsFinite(content)) return;
+        bool stacked = content <= ContextWindowTokens.StackWidth;
+        bool compactHeader = content <= ContextWindowTokens.HeaderStackWidth;
+        bool compactActions = content <= ContextWindowTokens.CompactActionsWidth;
+        bool tightActions = content <= ContextWindowTokens.TightActionsWidth;
+        if (_stacked == stacked && _compactHeader == compactHeader &&
+            _tightActions == tightActions && _compactActions == compactActions) return;
 
-        if (_stacked == stacked && _compactHeader == compactHeader)
-        {
-            return;
-        }
         _stacked = stacked;
         _compactHeader = compactHeader;
+        _compactActions = compactActions;
+        _tightActions = tightActions;
         _grid.IsStacked = stacked;
 
         SyncBreakpointStylesImperative();
@@ -1751,13 +1750,20 @@ public sealed partial class ContextWindow : Component
         if (_headerRef.Current is { } headerEl)
         {
             headerEl.SetStyleOverride("flex-direction", _compactHeader ? "column" : "row");
-            headerEl.SetStyleOverride("align-items", _compactHeader ? "flex-start" : "flex-start");
-            headerEl.SetStyleOverride("gap", _compactHeader ? "16px" : "16px");
         }
+        _menuRef.Current?.SetStyleOverride("left", _compactHeader ? "0px" : "auto");
+        _menuRef.Current?.SetStyleOverride("right", _compactHeader ? "auto" : "0px");
+        string padding = _tightActions ? "0 6px" : _compactActions ? "0 8px" : "0 12px";
+        _sendBtnRef.Current?.SetStyleOverride("padding", padding);
+        _attachBtnRef.Current?.SetStyleOverride("padding", padding);
+        _compactBtnRef.Current?.SetStyleOverride("padding", padding);
+        _compactBtnRef.Current?.SetStyleOverride("margin-left", _compactActions ? "0px" : "auto");
+        Rt.CompactIconRef.Current?.SetStyleOverride("display", _tightActions ? "none" : "flex");
+        _statusSurfaceRef.Current?.SetStyleOverride("min-height", _tightActions ? "38px" : "20px");
         if (_bodyRef.Current is { } bodyEl)
         {
             bodyEl.SetStyleOverride("flex-direction", _stacked ? "column" : "row");
-            bodyEl.SetStyleOverride("gap", _stacked ? "20px" : "32px");
+            bodyEl.SetStyleOverride("gap", _stacked ? "18px" : "24px");
         }
         if (_legendSurfaceRef.Current is { } legendEl)
         {
@@ -1892,7 +1898,7 @@ public sealed partial class ContextWindow : Component
     private void HandleThemeChanged(ArcThemeState _)
     {
         if (!IsMounted) return;
-        _grid.SyncPalette(ArcThemeManager.PeekTokens());
+        _grid.SyncPalette(Tokens);
         HandleMotionChanged();
         InvalidateAllSurfaces();
     }
@@ -1935,7 +1941,7 @@ public sealed partial class ContextWindow : Component
 
         if (_containerWidthOverride is > 0)
         {
-            double content = _containerWidthOverride.Value - ContextWindowTokens.CardPadding * 2.0;
+            double content = _containerWidthOverride.Value - ContextWindowTokens.OverrideInset;
             _stacked = content <= ContextWindowTokens.StackWidth + 0.01;
             _compactHeader = content <= ContextWindowTokens.HeaderStackWidth + 0.01;
             _grid.IsStacked = _stacked;
@@ -1972,7 +1978,7 @@ public sealed partial class ContextWindow : Component
         var pillBtn = new UIButton
         {
             Ref = _pillBtnRef,
-            Class = "inline-flex h-9 shrink-0 items-center rounded-pill border border-border bg-surface pl-3 pr-2.5 text-sm text-foreground hover:bg-surface-muted hover:border-border-strong transition-colors cursor-pointer",
+            Class = "inline-flex h-8 shrink-0 items-center rounded-[13px] border border-border bg-surface px-3 text-sm text-foreground hover:bg-surface-muted hover:border-border-strong transition-colors cursor-pointer",
             Style = idle ? null : "opacity:0.55;pointer-events:none;",
             OnClick = _ => ToggleMenu(keyboard: false),
             OnKeyDown = OnPillKeyDown,
@@ -2014,7 +2020,7 @@ public sealed partial class ContextWindow : Component
             {
                 rowChildren.Add(new Span { Class = "size-4 shrink-0" });
             }
-            rowChildren.Add(new UIText(mdl.Name) { Class = "flex-1 truncate text-left text-sm font-medium text-foreground" });
+            rowChildren.Add(new UIText(mdl.Name) { Class = "flex-1 min-w-0 truncate text-left text-sm font-medium text-foreground" });
             rowChildren.Add(new UIText(winText) { Class = "text-sm text-muted tabular-nums" });
             rowChildren.Add(ArcSpecialAiParts.Glyph(ArcIcons.Check, ArcSpecialAiParts.Cn("size-4 shrink-0 text-accent", selected ? "opacity-100" : "opacity-0")));
 
@@ -2039,7 +2045,7 @@ public sealed partial class ContextWindow : Component
         var menuPanel = new Div
         {
             Ref = _menuRef,
-            Class = "absolute right-0 top-[42px] z-30 min-w-[232px] flex-col gap-0.5 rounded-surface border border-border bg-surface p-1.5 shadow-elevated",
+            Class = "absolute right-0 top-[38px] z-30 min-w-[220px] max-w-[260px] flex-col gap-0.5 rounded-surface border border-border bg-surface p-1.5 shadow-elevated",
             Style = _menuOpen ? "display:flex;" : "display:none;",
             Children = menuChildren,
         };
@@ -2058,9 +2064,22 @@ public sealed partial class ContextWindow : Component
         var header = new Div
         {
             Ref = _headerRef,
-            Class = "flex items-start justify-between gap-4",
+            Class = "relative flex items-start justify-between gap-4",
             Style = _compactHeader ? "flex-direction:column;" : "flex-direction:row;",
-            Children = [readoutSurface, pillWrap],
+            Children =
+            [
+                // The grid can initially have zero width beside the legend on phones.
+                // Observe the full row independently of its children and any preview scale.
+                new DrawingSurface
+                {
+                    Class = "absolute inset-x-0 top-0 h-px pointer-events-none",
+                    OnContentBoxChanged = (box, _) =>
+                    {
+                        if (_containerWidthOverride is not > 0) UpdateBreakpoints(box.Width);
+                    },
+                },
+                readoutSurface, pillWrap,
+            ],
         };
 
         // 2. Body: retained 200-cell Grid (+ budget bar + captions + floating tooltip) beside 7-row Legend
@@ -2072,7 +2091,6 @@ public sealed partial class ContextWindow : Component
             TabIndex = -1,
             ClipToBounds = false,
             Class = "block min-w-0 flex-1 cursor-pointer outline-none",
-            OnContentBoxChanged = (_, _) => SyncBreakpointsFromHost(),
             OnPointerMove = OnGridPointerMove,
             OnPointerLeave = OnGridPointerLeave,
             OnClick = OnGridClick,
@@ -2099,7 +2117,7 @@ public sealed partial class ContextWindow : Component
         {
             Ref = _bodyRef,
             Class = "flex items-start",
-            Style = _stacked ? "flex-direction:column;gap:20px;" : "flex-direction:row;gap:32px;",
+            Style = _stacked ? "flex-direction:column;gap:18px;" : "flex-direction:row;gap:24px;",
             Children = [gridSurface, legendSurface],
         };
 
@@ -2107,12 +2125,12 @@ public sealed partial class ContextWindow : Component
         var sendBtn = new UIButton
         {
             Ref = _sendBtnRef,
-            Class = "inline-flex h-8 items-center gap-2 rounded-control border-0 bg-accent px-3 text-xs font-medium text-accent-foreground hover:bg-accent-strong transition-colors cursor-pointer",
+            Class = "inline-flex h-8 items-center gap-2 rounded-[13px] border border-transparent bg-accent px-3 text-[13px] font-medium text-accent-foreground hover:bg-accent-strong transition-colors cursor-pointer",
             Style = _turns.Count > 0 ? "display:inline-flex;" : "display:none;",
             OnClick = _ => Send(),
             Children =
             [
-                ArcSpecialAiParts.Glyph(ArcIcons.Send, "size-3.5 shrink-0 pointer-events-none"),
+                ArcSpecialAiParts.Glyph(ArcIcons.Send),
                 new UIText(labels.Send),
             ],
         };
@@ -2123,12 +2141,12 @@ public sealed partial class ContextWindow : Component
         var attachBtn = new UIButton
         {
             Ref = _attachBtnRef,
-            Class = "inline-flex h-8 items-center gap-2 rounded-control border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted transition-colors cursor-pointer",
+            Class = "inline-flex h-8 items-center gap-2 rounded-[13px] border border-border bg-surface px-3 text-[13px] font-medium text-foreground hover:bg-surface-muted transition-colors cursor-pointer",
             Style = _files.Count > 0 ? "display:inline-flex;" : "display:none;",
             OnClick = _ => Attach(),
             Children =
             [
-                ArcSpecialAiParts.Glyph(ContextWindowIcons.FilePlusCorner, "size-3.5 shrink-0 pointer-events-none"),
+                ArcSpecialAiParts.Glyph(ContextWindowIcons.FilePlusCorner),
                 new UIText(labels.Attach),
             ],
         };
@@ -2139,7 +2157,7 @@ public sealed partial class ContextWindow : Component
         var trimBtn = new UIButton
         {
             Ref = _trimBtnRef,
-            Class = "inline-flex h-8 items-center gap-1.5 rounded-control border border-border-subtle bg-transparent px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
+            Class = "inline-flex h-8 items-center gap-1.5 rounded-[13px] border border-border-subtle bg-transparent px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
             Style = _showTrimAction ? "display:inline-flex;" : "display:none;",
             OnClick = _ => TrimOldest(),
             Children = [new UIText(labels.Trim)],
@@ -2151,7 +2169,7 @@ public sealed partial class ContextWindow : Component
         var clearBtn = new UIButton
         {
             Ref = _clearBtnRef,
-            Class = "inline-flex h-8 items-center gap-1.5 rounded-control border border-border-subtle bg-transparent px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
+            Class = "inline-flex h-8 items-center gap-1.5 rounded-[13px] border border-border-subtle bg-transparent px-2.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
             Style = _showClearAction ? "display:inline-flex;" : "display:none;",
             OnClick = _ => Clear(),
             Children =
@@ -2164,15 +2182,17 @@ public sealed partial class ContextWindow : Component
         clearBtn.Attributes["data-slot"] = "arc-context-window-clear";
         clearBtn.Attributes["aria-label"] = labels.Clear;
 
+        var compactIcon = ArcSpecialAiParts.Glyph(ArcIcons.Shrink);
+        compactIcon.Ref = Rt.CompactIconRef;
         var compactBtn = new UIButton
         {
             Ref = _compactBtnRef,
-            Class = "ml-auto inline-flex h-8 items-center gap-2 rounded-control border-0 bg-transparent px-3 text-xs font-medium text-foreground hover:bg-surface-muted transition-colors cursor-pointer",
+            Class = "ml-auto inline-flex h-8 items-center gap-2 rounded-[13px] border border-transparent bg-transparent px-3 text-[13px] font-medium text-secondary hover:bg-surface-muted transition-colors cursor-pointer",
             Style = CanCompact ? "opacity:1;" : "opacity:0.45;pointer-events:none;",
             OnClick = _ => Compact(),
             Children =
             [
-                ArcSpecialAiParts.Glyph(ArcIcons.Shrink, "size-3.5 shrink-0 pointer-events-none"),
+                compactIcon,
                 new UIText(labels.Compact),
             ],
         };
@@ -2183,7 +2203,7 @@ public sealed partial class ContextWindow : Component
 
         var actionsRow = new Div
         {
-            Class = "flex flex-wrap items-center gap-2",
+            Class = "flex flex-wrap items-center gap-1.5",
             Children = [sendBtn, attachBtn, trimBtn, clearBtn, compactBtn],
         };
 
@@ -2199,7 +2219,7 @@ public sealed partial class ContextWindow : Component
         var footer = new Div
         {
             Ref = _footerRef,
-            Class = "flex flex-col gap-3 border-t border-border-subtle pt-5",
+            Class = "flex flex-col gap-[11px] border-t border-border-subtle pt-[18px]",
             Children = [actionsRow, statusSurface],
         };
 
@@ -2245,7 +2265,7 @@ public sealed partial class ContextWindow : Component
         return ArcSpecialAiParts.Style(
             card,
             "arc-context-window",
-            "relative flex w-full flex-col gap-6 rounded-surface border border-border bg-surface p-6 text-foreground shadow-resting",
+            "relative flex w-full flex-col gap-5 rounded-[24px] border border-border bg-surface p-5 text-foreground",
             Class,
             Rest);
     }

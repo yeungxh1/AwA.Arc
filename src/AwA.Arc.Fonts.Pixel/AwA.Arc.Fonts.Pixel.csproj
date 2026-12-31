@@ -6,6 +6,15 @@
     <Description>Silkscreen and VT323 pixel fonts (SIL OFL 1.1) for the AwA.Arc Pixel theme, with embedded OpenType resources and AwAUI FontManager / TextEngine registration extensions.</Description>
   </PropertyGroup>
 
+  <!-- Only the gallery browser build shares these fonts across bundles. Keep
+       its binaries separate from normal embedded-font builds and NuGet packs. -->
+  <PropertyGroup Condition="'$(ArcGallerySharedFonts)' == 'true'">
+    <IsPackable>false</IsPackable>
+    <OutputPath>bin/$(Configuration)/gallery-browser/</OutputPath>
+    <IntermediateOutputPath>obj/$(Configuration)/gallery-browser/</IntermediateOutputPath>
+    <DefineConstants>$(DefineConstants);ARC_GALLERY_SHARED_FONTS</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="../AwA.Arc.Fonts/AwA.Arc.Fonts.csproj" />
   </ItemGroup>
@@ -14,8 +23,10 @@
     <InternalsVisibleTo Include="AwA.Arc.Tests" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(ArcGallerySharedFonts)' != 'true'">
     <EmbeddedResource Include="Assets/ArcPixel/*.ttf" LogicalName="AwA.Arc.Fonts.Assets.ArcPixel.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <EmbeddedResource Include="Assets/Silkscreen-OFL.txt" LogicalName="AwA.Arc.Fonts.Assets.Silkscreen-OFL.txt" />
     <EmbeddedResource Include="Assets/VT323-OFL.txt" LogicalName="AwA.Arc.Fonts.Assets.VT323-OFL.txt" />
     <None Include="Assets/Silkscreen-OFL.txt" Pack="true" PackagePath="licenses/Silkscreen-OFL.txt" />

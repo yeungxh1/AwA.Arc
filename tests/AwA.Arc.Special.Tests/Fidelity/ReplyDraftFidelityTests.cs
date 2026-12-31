@@ -73,6 +73,31 @@ public sealed partial class ReplyDraftFidelityTests
     // ---- 1. Pure Stream, Message & Simulation Helpers ----
 
     [Fact]
+    public void Renewal_ArrowKeysMoveFocusThroughAllRewriteOptions()
+    {
+        using var pair = MountDraft(setup: c => c.Simulation = ReplyDraftSimulation.CreateRenewal());
+        var (host, card) = pair;
+        host.AdvanceClock(3800);
+        foreach (string group in new[] { "tone", "length" })
+        {
+            var choices = host.FindAllBySlot($"arc-reply-draft-{group}-option");
+            Assert.Equal(3, choices.Count);
+            host.KeyDown(choices[0], "ArrowRight");
+            Assert.True(choices[1].IsFocused);
+            host.KeyDown(null, "ArrowRight");
+            Assert.True(choices[2].IsFocused);
+            Assert.Same(choices[2], Assert.Single(choices, el => el.IsTabStop));
+            Assert.Equal("true", choices[2].GetAttribute("aria-checked"));
+            host.KeyDown(null, "Home");
+            Assert.True(choices[0].IsFocused);
+            Assert.Same(choices[0], Assert.Single(choices, el => el.IsTabStop));
+            Assert.Equal("true", choices[0].GetAttribute("aria-checked"));
+        }
+        Assert.Equal(ReplyDraftLength.Short, card.Length);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
     public void Streams_MessageParagraphs_And_Simulation_Match_Official_1To1()
     {
         Assert.Equal("Maya", ReplyDraftStreams.FirstName("Maya Chen"));
@@ -114,6 +139,26 @@ public sealed partial class ReplyDraftFidelityTests
     // ---- 2. Zero Per-Frame DOM Rebuilds Across 150+ Streaming, Rewrite & Glide Frames ----
 
     [Fact]
+    public void Reading_HidesTheErrorPromptAndEditorFromTheFirstFrame()
+    {
+        using var pair = MountDraft(setup: r => r.Simulation = ReplyDraftSimulation.CreateRenewal());
+        var (host, draft) = pair;
+        foreach (int delay in new[] { 0, 60, 240 })
+        {
+            host.AdvanceClock(delay);
+            Assert.Equal(ReplyDraftStatus.Drafting, draft.Status);
+            Assert.True(host.FindBySlot("arc-reply-draft-stream")!.GetBoundingClientRect().Height > 0);
+            foreach (string slot in new[] { "empty", "alert", "editor" })
+            {
+                var layer = host.FindBySlot("arc-reply-draft-" + slot)!;
+                Assert.DoesNotContain(layer, host.Root.FocusManager.GetTabOrder());
+                Assert.True(layer.GetBoundingClientRect().Width == 0 || layer.GetBoundingClientRect().Height == 0, slot);
+            }
+        }
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
     public void Streaming_OptionGlides_CopyMorph_And_150PlusFrames_ZeroDomRebuilds_And_ZeroIdleTimers()
     {
         var toneEvents = new List<ReplyDraftTone>();
@@ -149,6 +194,7 @@ public sealed partial class ReplyDraftFidelityTests
             }
         }
         Assert.True(sawStreaming);
+        Assert.NotEqual(-1, host.FindBySlot("arc-reply-draft-editor")!.TabIndex);
         Assert.Equal(ReplyDraftStatus.Ready, draft.Status);
         Assert.False(string.IsNullOrWhiteSpace(draft.Draft));
         Assert.Equal(initialBuilds, draft.BuildCount);
@@ -159,6 +205,7 @@ public sealed partial class ReplyDraftFidelityTests
         host.Click(toneBtns[2]); // Formal
         Assert.Equal(ReplyDraftTone.Formal, draft.Tone);
         Assert.Equal(ReplyDraftStatus.Rewriting, draft.Status);
+        Assert.Equal(-1, host.FindBySlot("arc-reply-draft-editor")!.TabIndex);
         Assert.Equal([ReplyDraftTone.Formal], toneEvents);
 
         // Advance 65 frames through rewrite delay + 260ms crossfade + 260ms pill glide
@@ -192,7 +239,10 @@ public sealed partial class ReplyDraftFidelityTests
         Assert.Contains("Friday", draft.Draft, StringComparison.Ordinal);
 
         // Trigger Copy -> Check morph and let 1.6s hold + return settle (120 frames)
+        var clipboard = new AiTestClipboard();
+        host.Root.Input.Clipboard = clipboard;
         host.Click(host.FindBySlot("arc-reply-draft-copy")!);
+        Assert.Equal(copiedText, clipboard.Text);
         Assert.Equal(draft.Draft, copiedText);
         Assert.True(draft.CopyEngine.IsCopied);
         for (int f = 0; f < 120; f++)
@@ -337,6 +387,46 @@ public sealed partial class ReplyDraftFidelityTests
         Assert.False(draft.IsTourScheduled);
         Assert.False(draft.IsClockActive);
         Assert.Equal(1, draft.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public async Task Renewal_KeepsDraftWhenTimeoutOccurs_AndInsertsOnlyAfterRetry()
+    {
+        var simulation = ReplyDraftSimulation.CreateRenewal();
+        Assert.Equal(27, simulation.Replies!.Count);
+        int failures = 0;
+        int inserts = 0;
+        simulation.OnFailure = () => failures++;
+        using var pair = MountDraft(width: 392, height: 950, setup: draft =>
+        {
+            draft.Simulation = simulation;
+            draft.AutoPlay = false;
+            draft.Length = ReplyDraftLength.Short;
+            draft.OnInsert = _ => inserts++;
+        });
+        var (host, draft) = pair;
+        void Settle()
+        {
+            for (int frame = 0; frame < 90; frame++) host.AdvanceClock(16);
+        }
+        Settle();
+        string before = draft.Draft;
+        Assert.Contains("Thursday at 2 PM", before);
+        simulation.FailNextRequest = true;
+        draft.SetLength(ReplyDraftLength.Long);
+        Settle();
+        Assert.Equal(1, failures);
+        Assert.False(simulation.FailNextRequest);
+        Assert.Equal(before, draft.Draft);
+        await draft.Insert();
+        Assert.Equal(0, inserts);
+        draft.Regenerate();
+        Settle();
+        Assert.Equal(ReplyDraftStatus.Ready, draft.Status);
+        Assert.Contains("180 seats", draft.Draft);
+        await draft.Insert();
+        Assert.Equal(1, inserts);
         Assert.Empty(host.Diagnostics);
     }
 

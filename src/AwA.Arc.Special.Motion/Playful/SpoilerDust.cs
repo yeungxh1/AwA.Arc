@@ -85,6 +85,7 @@ public sealed partial class SpoilerDust : Component
 
     // Animation loop state (imperative; never mutates State<T>).
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasLastClock;
     private Action? _onFrameCallback;
@@ -719,6 +720,10 @@ public sealed partial class SpoilerDust : Component
             return;
         }
 
+        if (DemoViewport.Enabled && _field.Phase == SpoilerDustPhase.Concealed &&
+            (_viewport ??= new(_rootRef, EnsureTimer)).WaitIfHidden(Root))
+            return;
+
         double dt = _hasLastClock ? (clk.Now - _lastClock).TotalSeconds : FrameDtSec;
         _lastClock = clk.Now;
         _hasLastClock = true;
@@ -739,6 +744,7 @@ public sealed partial class SpoilerDust : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasLastClock = false;

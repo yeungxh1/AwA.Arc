@@ -48,7 +48,7 @@ public sealed class A2UIDataModel : IDisposable
         var segments = A2UIJsonPointer.Parse(path);
         var copy = value?.DeepClone();
         var normalized = A2UIJsonPointer.Format(segments);
-        if (A2UIJson.DeepEquals(Find(segments), copy))
+        if (A2UIJson.DeepEquals(FindForWrite(segments, normalized), copy))
         {
             return;
         }
@@ -184,19 +184,35 @@ public sealed class A2UIDataModel : IDisposable
         return node;
     }
 
+    // Validate the entire path before attaching any missing containers. A missing
+    // child will be a list exactly when its first segment is a numeric index.
+    private JsonNode? FindForWrite(string[] segments, string pointer)
+    {
+        var node = _root;
+        for (int i = 0; i < segments.Length; i++)
+        {
+            if (node is null)
+            {
+                if (i > 0 && A2UIJsonPointer.TryParseIndex(segments[i], out _))
+                {
+                    ListIndex(segments[i], pointer);
+                }
+            }
+            else if (node is JsonObject or JsonArray)
+            {
+                node = Child(node, segments[i], pointer);
+            }
+            else
+            {
+                throw A2UIException.DataError($"Cannot set path '{pointer}' through a {A2UIJson.TypeName(node)}.");
+            }
+        }
+        return node;
+    }
+
     private JsonNode Walk(string[] segments, string pointer)
     {
-        if (_root is null)
-        {
-            _root = new JsonObject();
-        }
-
-        if (_root is not (JsonObject or JsonArray))
-        {
-            throw A2UIException.DataError($"Cannot set path '{pointer}': the document root is not an object or a list.");
-        }
-
-        var node = _root;
+        var node = _root ??= new JsonObject();
         for (var i = 0; i < segments.Length - 1; i++)
         {
             var segment = segments[i];
@@ -205,10 +221,6 @@ public sealed class A2UIDataModel : IDisposable
             {
                 next = A2UIJsonPointer.TryParseIndex(segments[i + 1], out _) ? new JsonArray() : new JsonObject();
                 Assign(node, segment, next, pointer);
-            }
-            else if (next is not (JsonObject or JsonArray))
-            {
-                throw A2UIException.DataError($"Cannot set path '{pointer}': '{segment}' holds a {A2UIJson.TypeName(next)}.");
             }
 
             node = next;

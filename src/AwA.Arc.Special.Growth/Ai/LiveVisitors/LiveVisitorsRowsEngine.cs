@@ -25,6 +25,9 @@ internal sealed class LiveVisitorsPageListEngine
     internal const double FadeDuration = 0.16;
     internal const double BarDuration = 0.28;
 
+    internal bool Analytics { get; set; }
+    private float RowPitch => Analytics ? 36f : LiveVisitorsTokens.RowHeight;
+
     private static readonly float[] s_placeholderWidths = [0.92f, 0.74f, 0.58f, 0.46f, 0.38f, 0.30f];
     private static readonly string[] s_uiFonts = ["Geist", "Inter", "SF Pro Display", "Segoe UI", "system-ui", "sans-serif"];
     private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
@@ -35,6 +38,7 @@ internal sealed class LiveVisitorsPageListEngine
         public string Path { get; set; } = string.Empty;
         public int Visitors { get; set; }
         public string CountText { get; set; } = "0";
+        public LiveVisitorsCountEngine? Counter;
         public int Index { get; set; }
         public bool Leaving { get; set; }
 
@@ -111,7 +115,7 @@ internal sealed class LiveVisitorsPageListEngine
             for (int i = 0; i < _slots.Count; i++)
             {
                 var s = _slots[i];
-                if (s.YAnimating || s.OpacityAnimating || s.BarAnimating)
+                if (s.YAnimating || s.OpacityAnimating || s.BarAnimating || s.Counter?.IsAnimating == true)
                 {
                     return true;
                 }
@@ -171,7 +175,7 @@ internal sealed class LiveVisitorsPageListEngine
 
     public void Sync(IReadOnlyList<LiveVisitorsPage> pages, ArcMotionLevel motionLevel, bool instant)
     {
-        float rowHeight = LiveVisitorsTokens.RowHeight;
+        float rowHeight = RowPitch;
         bool animateSlides = !instant && motionLevel == ArcMotionLevel.Full;
         bool animateFades = !instant && motionLevel != ArcMotionLevel.Off;
         bool animateBars = !instant && motionLevel != ArcMotionLevel.Off;
@@ -240,7 +244,12 @@ internal sealed class LiveVisitorsPageListEngine
             slot.Index = targetIdx;
             slot.Path = key;
             slot.Visitors = page.Visitors;
-            slot.CountText = page.Visitors.ToString("N0", CultureInfo.InvariantCulture);
+            if (Analytics)
+            {
+                slot.Counter ??= new LiveVisitorsCountEngine { Analytics = true, PageCount = true };
+                slot.Counter.SetState(page.Visitors, string.Empty, false, motionLevel, instant);
+            }
+            else slot.CountText = page.Visitors.ToString("N0", CultureInfo.InvariantCulture);
 
             double fraction = Math.Clamp((double)page.Visitors / busiest, 0.0, 1.0);
             StartBar(slot, fraction, animateBars);
@@ -311,6 +320,7 @@ internal sealed class LiveVisitorsPageListEngine
                 }
             }
 
+            if (slot.Counter?.Step(dt, motionLevel) == true) moving = true;
             if (slot.BarAnimating)
             {
                 slot.BarElapsed += dt;
@@ -355,6 +365,7 @@ internal sealed class LiveVisitorsPageListEngine
             s.YAnimating = false;
             s.Opacity = 1.0;
             s.OpacityAnimating = false;
+            s.Counter?.Snap();
             s.BarFraction = s.BarTarget;
             s.BarAnimating = false;
         }
@@ -365,7 +376,7 @@ internal sealed class LiveVisitorsPageListEngine
         string? next = null;
         if (!_isPlaceholder && localPoint is { } pt && pt.Y >= 0f)
         {
-            int idx = (int)(pt.Y / LiveVisitorsTokens.RowHeight);
+            int idx = (int)(pt.Y / RowPitch);
             for (int i = 0; i < _slots.Count; i++)
             {
                 if (!_slots[i].Leaving && _slots[i].Index == idx)
@@ -386,7 +397,7 @@ internal sealed class LiveVisitorsPageListEngine
     public Size Measure(Size available)
     {
         float width = float.IsFinite(available.Width) && available.Width > 0f ? available.Width : 280f;
-        return new Size(width, Math.Max(1, _capacity) * LiveVisitorsTokens.RowHeight);
+        return new Size(width, (Math.Max(1, _capacity) - 1) * RowPitch + LiveVisitorsTokens.RowHeight);
     }
 
     public void Paint(DrawingContext dc, TextEngine textEngine, Size size, ArcDesignTokens tokens)
@@ -397,7 +408,7 @@ internal sealed class LiveVisitorsPageListEngine
         }
 
         float rowH = LiveVisitorsTokens.RowHeight;
-        float barH = MathF.Min(LiveVisitorsTokens.BarHeight, rowH);
+        float barH = Analytics ? rowH : MathF.Min(LiveVisitorsTokens.BarHeight, rowH);
         float barYOffset = (rowH - barH) * 0.5f;
 
         dc.Save();
@@ -409,8 +420,8 @@ internal sealed class LiveVisitorsPageListEngine
             for (int i = 0; i < count; i++)
             {
                 float w = size.Width * s_placeholderWidths[Math.Min(i, s_placeholderWidths.Length - 1)];
-                var rect = new Rect(0f, i * rowH + barYOffset, w, barH);
-                dc.FillRoundRect(new RoundRect(rect, LiveVisitorsTokens.BarCornerRadius), tokens.SurfaceMuted);
+                var rect = new Rect(0f, i * RowPitch + barYOffset, w, barH);
+                dc.FillRoundRect(new RoundRect(rect, Analytics ? 8 : LiveVisitorsTokens.BarCornerRadius), tokens.SurfaceMuted);
             }
             dc.Restore();
             return;
@@ -442,8 +453,10 @@ internal sealed class LiveVisitorsPageListEngine
             {
                 float barW = MathF.Max(barH * 0.5f, size.Width * (float)slot.BarFraction);
                 var barRect = new Rect(0f, y + barYOffset, barW, barH);
-                Color barFill = isHovered ? barHoverColor : tokens.AccentSubtle;
-                dc.FillRoundRect(new RoundRect(barRect, LiveVisitorsTokens.BarCornerRadius), ArcSpecialAiParts.WithAlpha(barFill, barFill.A * alpha));
+                Color barFill = Analytics
+                    ? ArcSpecialAiParts.WithAlpha(tokens.Accent, (tokens.IsDark ? .22f : .12f) + (isHovered ? .06f : 0))
+                    : isHovered ? barHoverColor : tokens.AccentSubtle;
+                dc.FillRoundRect(new RoundRect(barRect, Analytics ? 8 : LiveVisitorsTokens.BarCornerRadius), ArcSpecialAiParts.WithAlpha(barFill, barFill.A * alpha));
             }
 
             // Path text (left inset, character-ellipsized)
@@ -455,6 +468,12 @@ internal sealed class LiveVisitorsPageListEngine
             pathLayout.Paint(dc, new Point(inset, pathY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * alpha)));
 
             // Count text (right-aligned tabular)
+            if (Analytics && slot.Counter is { } counter)
+            {
+                counter.PaintPageCount(dc, textEngine, size.Width - inset, y + rowH * .5f,
+                    ArcSpecialAiParts.WithAlpha(isHovered ? tokens.Foreground : tokens.TextSecondary, alpha));
+                continue;
+            }
             var countLayout = EnsureCountLayout(slot, textEngine);
             float countX = MathF.Max(inset + pathMaxW, size.Width - inset - countLayout.Width);
             float countY = y + (rowH - countLayout.Height) * 0.5f;
@@ -595,6 +614,9 @@ internal sealed class LiveVisitorsPageListEngine
 /// </summary>
 internal sealed class LiveVisitorsEventListEngine
 {
+    internal bool Analytics { get; set; }
+    private float RowPitch => Analytics ? 36f : LiveVisitorsTokens.RowHeight;
+
     private static readonly float[] s_placeholderWidths = [0.92f, 0.74f, 0.58f, 0.46f, 0.38f, 0.30f];
     private static readonly string[] s_uiFonts = ["Geist", "Inter", "SF Pro Display", "Segoe UI", "system-ui", "sans-serif"];
     private static readonly string[] s_monoFonts = ["Geist Mono", "JetBrains Mono", "SF Mono", "Menlo", "Consolas", "monospace"];
@@ -769,7 +791,7 @@ internal sealed class LiveVisitorsEventListEngine
         ArcMotionLevel motionLevel,
         bool instant)
     {
-        float rowHeight = LiveVisitorsTokens.RowHeight;
+        float rowHeight = RowPitch;
         bool animateSlides = !instant && motionLevel == ArcMotionLevel.Full;
         bool animateFades = !instant && motionLevel != ArcMotionLevel.Off;
 
@@ -979,7 +1001,7 @@ internal sealed class LiveVisitorsEventListEngine
         string? next = null;
         if (!_isPlaceholder && localPoint is { } pt && pt.Y >= 0f)
         {
-            int idx = (int)(pt.Y / LiveVisitorsTokens.RowHeight);
+            int idx = (int)(pt.Y / RowPitch);
             for (int i = 0; i < _slots.Count; i++)
             {
                 if (!_slots[i].Leaving && _slots[i].Index == idx)
@@ -1000,7 +1022,7 @@ internal sealed class LiveVisitorsEventListEngine
     public Size Measure(Size available)
     {
         float width = float.IsFinite(available.Width) && available.Width > 0f ? available.Width : 280f;
-        return new Size(width, Math.Max(1, _capacity) * LiveVisitorsTokens.RowHeight);
+        return new Size(width, (Math.Max(1, _capacity) - 1) * RowPitch + LiveVisitorsTokens.RowHeight);
     }
 
     public void Paint(DrawingContext dc, TextEngine textEngine, Size size, ArcDesignTokens tokens)
@@ -1011,7 +1033,7 @@ internal sealed class LiveVisitorsEventListEngine
         }
 
         float rowH = LiveVisitorsTokens.RowHeight;
-        float barH = MathF.Min(LiveVisitorsTokens.BarHeight, rowH);
+        float barH = Analytics ? rowH : MathF.Min(LiveVisitorsTokens.BarHeight, rowH);
         float barYOffset = (rowH - barH) * 0.5f;
 
         dc.Save();
@@ -1023,18 +1045,19 @@ internal sealed class LiveVisitorsEventListEngine
             for (int i = 0; i < count; i++)
             {
                 float w = size.Width * s_placeholderWidths[Math.Min(i, s_placeholderWidths.Length - 1)];
-                var rect = new Rect(0f, i * rowH + barYOffset, w, barH);
-                dc.FillRoundRect(new RoundRect(rect, LiveVisitorsTokens.BarCornerRadius), tokens.SurfaceMuted);
+                var rect = new Rect(0f, i * RowPitch + barYOffset, w, barH);
+                dc.FillRoundRect(new RoundRect(rect, Analytics ? 8 : LiveVisitorsTokens.BarCornerRadius), tokens.SurfaceMuted);
             }
             dc.Restore();
             return;
         }
 
         bool hasActive = false;
-        float chipW = LiveVisitorsTokens.CodeChipWidth;
-        float chipH = LiveVisitorsTokens.CodeChipHeight;
+        float inset = Analytics ? LiveVisitorsTokens.RowInset : 0;
+        float chipW = Analytics ? 16 : LiveVisitorsTokens.CodeChipWidth;
+        float chipH = Analytics ? 12 : LiveVisitorsTokens.CodeChipHeight;
         float gap = LiveVisitorsTokens.EventGap;
-        float timeColW = LiveVisitorsTokens.TimeColumnWidth;
+        float timeColW = Analytics ? 28 : LiveVisitorsTokens.TimeColumnWidth;
 
         for (int i = 0; i < _slots.Count; i++)
         {
@@ -1057,12 +1080,12 @@ internal sealed class LiveVisitorsEventListEngine
             {
                 var hiRect = new Rect(0f, y + barYOffset, size.Width, barH);
                 dc.FillRoundRect(
-                    new RoundRect(hiRect, LiveVisitorsTokens.BarCornerRadius),
+                    new RoundRect(hiRect, Analytics ? 8 : LiveVisitorsTokens.BarCornerRadius),
                     ArcSpecialAiParts.WithAlpha(tokens.SurfaceMuted, tokens.SurfaceMuted.A * 0.65f * alpha));
             }
 
             // 1. Country code chip (or custom decorative Flag bitmap)
-            var chipRect = new Rect(0f, y + (rowH - chipH) * 0.5f, chipW, chipH);
+            var chipRect = new Rect(inset, y + (rowH - chipH) * 0.5f, chipW, chipH);
             if (slot.Flag is { } flagBmp)
             {
                 dc.Save();
@@ -1070,7 +1093,7 @@ internal sealed class LiveVisitorsEventListEngine
                 dc.DrawImage(flagBmp, chipRect, ImageSampling.Linear, alpha);
                 dc.Restore();
             }
-            else
+            else if (!Analytics || !LiveVisitorsFlags.Paint(dc, slot.Code, chipRect, alpha))
             {
                 dc.FillRoundRect(
                     new RoundRect(chipRect, LiveVisitorsTokens.CodeChipCornerRadius),
@@ -1085,20 +1108,21 @@ internal sealed class LiveVisitorsEventListEngine
             }
 
             // 2. Label + " · " + City (ellipsized within available width)
-            float textX = chipW + gap;
-            float textMaxW = MathF.Max(20f, size.Width - textX - gap - timeColW);
+            float textX = inset + chipW + gap;
+            float textMaxW = MathF.Max(20f, size.Width - inset - textX - gap - timeColW);
             var labelLayout = EnsureLabelLayout(slot, textEngine, textMaxW);
             float labelY = y + (rowH - labelLayout.Height) * 0.5f;
             labelLayout.Paint(dc, new Point(textX, labelY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * alpha)));
 
             if (slot.City.Length > 0)
             {
-                float remainW = textMaxW - labelLayout.Width;
+                float cityGap = Analytics ? 6 : 0;
+                float remainW = textMaxW - labelLayout.Width - cityGap;
                 if (remainW > 14f)
                 {
                     var cityLayout = EnsureCityLayout(slot, textEngine, remainW);
                     float cityY = y + (rowH - cityLayout.Height) * 0.5f;
-                    cityLayout.Paint(dc, new Point(textX + labelLayout.Width, cityY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, tokens.TextSecondary.A * alpha)));
+                    cityLayout.Paint(dc, new Point(textX + labelLayout.Width + cityGap, cityY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, tokens.TextSecondary.A * alpha)));
                 }
             }
 
@@ -1106,7 +1130,7 @@ internal sealed class LiveVisitorsEventListEngine
             if (slot.TimeText.Length > 0)
             {
                 var timeLayout = EnsureTimeLayout(slot, textEngine);
-                float timeX = MathF.Max(textX + textMaxW, size.Width - timeLayout.Width);
+                float timeX = MathF.Max(textX + textMaxW, size.Width - inset - timeLayout.Width);
                 float timeY = y + (rowH - timeLayout.Height) * 0.5f;
                 timeLayout.Paint(dc, new Point(timeX, timeY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * alpha)));
             }
@@ -1197,7 +1221,7 @@ internal sealed class LiveVisitorsEventListEngine
         return slot.CodeLayout;
     }
 
-    private static TextLayout EnsureLabelLayout(EventSlot slot, TextEngine engine, float maxWidth)
+    private TextLayout EnsureLabelLayout(EventSlot slot, TextEngine engine, float maxWidth)
     {
         float qw = MathF.Floor(maxWidth);
         if (slot.LabelLayout is not null
@@ -1211,7 +1235,7 @@ internal sealed class LiveVisitorsEventListEngine
         {
             FontFamilies = s_uiFonts,
             FontSize = LiveVisitorsTokens.RowFontSize,
-            FontWeight = FontWeight.Medium,
+            FontWeight = Analytics ? FontWeight.Normal : FontWeight.Medium,
             Color = Color.Black,
         };
         var para = new ParagraphStyle { TextStyle = style, MaxLines = 1, Ellipsis = ParagraphStyle.HorizontalEllipsis };
@@ -1222,9 +1246,9 @@ internal sealed class LiveVisitorsEventListEngine
         return slot.LabelLayout;
     }
 
-    private static TextLayout EnsureCityLayout(EventSlot slot, TextEngine engine, float maxWidth)
+    private TextLayout EnsureCityLayout(EventSlot slot, TextEngine engine, float maxWidth)
     {
-        string text = " · " + slot.City;
+        string text = Analytics ? slot.City : " · " + slot.City;
         float qw = MathF.Floor(maxWidth);
         if (slot.CityLayout is not null
             && ReferenceEquals(slot.CityEngine, engine)
@@ -1248,7 +1272,7 @@ internal sealed class LiveVisitorsEventListEngine
         return slot.CityLayout;
     }
 
-    private static TextLayout EnsureTimeLayout(EventSlot slot, TextEngine engine)
+    private TextLayout EnsureTimeLayout(EventSlot slot, TextEngine engine)
     {
         if (slot.TimeLayout is not null
             && ReferenceEquals(slot.TimeEngine, engine)
@@ -1259,7 +1283,7 @@ internal sealed class LiveVisitorsEventListEngine
         var style = new TextStyle
         {
             FontFamilies = s_uiFonts,
-            FontSize = LiveVisitorsTokens.RowFontSize,
+            FontSize = Analytics ? 12 : LiveVisitorsTokens.RowFontSize,
             FontWeight = FontWeight.Normal,
             Color = Color.Black,
             Features = s_tabularFeatures,

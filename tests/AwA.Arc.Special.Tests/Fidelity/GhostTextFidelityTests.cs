@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -100,6 +101,8 @@ public sealed partial class GhostTextFidelityTests
 
         Assert.Equal(GhostTextStatus.Ready, field.Status);
         Assert.True(field.HasSuggestion);
+        bool ChipTabbable() => host.Root.FocusManager.GetTabOrder().Contains(host.FindBySlot("arc-ghost-text-chip")!);
+        Assert.True(ChipTabbable());
         string expectedGhost = field.Suggestion;
         string initialText = field.Text!;
 
@@ -107,11 +110,15 @@ public sealed partial class GhostTextFidelityTests
         host.KeyDown(input, PhysicalKey.Tab, "Tab");
 
         Assert.Equal(initialText + expectedGhost, field.Text);
+        var native = Assert.IsAssignableFrom<InputElement>(input);
+        Assert.Equal(field.Text, native.Value);
+        Assert.Equal(native.Value.Length, native.SelectionFocus);
         Assert.Equal(expectedGhost, acceptedText);
         Assert.NotNull(detail);
         Assert.Equal(GhostTextAcceptMode.All, detail!.Mode);
         Assert.Equal(GhostTextStatus.Idle, field.Status);
         Assert.Equal(GhostTextChipState.Accepted, field.ChipState);
+        Assert.False(ChipTabbable());
         Assert.True(field.ChipEngine.IsTabStruck);
         Assert.Single(field.EditorEngine.Merges);
         Assert.Equal(GhostTextLabels.Default.AcceptedAnnouncement, field.LastAnnouncement);
@@ -124,9 +131,28 @@ public sealed partial class GhostTextFidelityTests
 
         // Advance past 1400 ms Accepted hold: chip returns to Idle
         for (int i = 0; i < 85; i++) host.AdvanceClock(16);
+        Assert.False(ChipTabbable());
         Assert.Equal(GhostTextChipState.Idle, field.ChipState);
         Assert.Equal(1, field.BuildCount);
         Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void AcceptedTextIsOneEditAndUndoRestoresTheNativeValue()
+    {
+        var changes = new List<string>();
+        using var pair = MountField(setup: g => g.OnTextChanged = changes.Add);
+        var (host, field) = pair;
+        var input = Assert.IsAssignableFrom<InputElement>(host.FindBySlot("arc-ghost-text-input"));
+        var initial = input.Value;
+        host.KeyDown(input, PhysicalKey.Tab, "Tab");
+        Assert.Equal(field.Text, Assert.Single(changes));
+        Assert.NotEqual(initial, input.Value);
+        var undoMod = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        host.KeyDown(input, PhysicalKey.KeyZ, "z", undoMod);
+        Assert.Equal(initial, input.Value);
+        Assert.Equal(initial, field.Text);
+        Assert.Equal(2, changes.Count);
     }
 
     [Fact]
@@ -146,6 +172,7 @@ public sealed partial class GhostTextFidelityTests
 
         host.KeyDown(input, PhysicalKey.ArrowRight, "ArrowRight", KeyModifiers.Control);
         Assert.Equal("Hello brave", field.Text);
+        Assert.Equal(field.Text, Assert.IsAssignableFrom<InputElement>(input).Value);
         Assert.Equal(" new world", field.Suggestion);
         Assert.Equal(GhostTextStatus.Ready, field.Status);
         Assert.True(field.HintsEngine.IsWordStruck);
@@ -310,6 +337,28 @@ public sealed partial class GhostTextFidelityTests
         Assert.Equal(GhostTextStatus.Ready, field.Status);
         Assert.Equal(" streamed smoothly.", field.Suggestion);
         Assert.Equal(2, field.EditorEngine.Chunks.Count);
+        Assert.Equal(1, field.BuildCount);
+    }
+
+    [Fact]
+    public void PullRequestScriptConsumesWordsAndDiscardsTheRestBeforeContinuing()
+    {
+        int words = 0, dismissals = 0;
+        using var pair = MountField(level: ArcMotionLevel.Reduced, setup: editor =>
+        {
+            editor.Simulation = GhostTextSimulation.CreatePullRequest();
+            editor.OnAcceptedDetail = e => { if (e.Mode == GhostTextAcceptMode.Word) words++; };
+            editor.OnDismissed = () => dismissals++;
+        });
+        var (host, field) = pair;
+        for (int i = 0; i < 940; i++) host.AdvanceClock(32);
+        Assert.Equal(4, words);
+        Assert.Equal(1, dismissals);
+        Assert.Contains("## Changes", field.Text);
+        Assert.Contains("`changed_at` so upgrades", field.Text);
+        Assert.DoesNotContain("invoice.ts", field.Text);
+        Assert.EndsWith("1,240 invoices in staging.", field.Text);
+        Assert.Equal(GhostTextSampleState.Finished, field.SampleState);
         Assert.Equal(1, field.BuildCount);
     }
 

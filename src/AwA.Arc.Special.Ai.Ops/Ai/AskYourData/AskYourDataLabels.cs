@@ -58,6 +58,19 @@ public sealed class AskYourDataLabels
             StoppedHint = ArcLocalization.Text(localization, "arc.AskYourData.StoppedHint", d.StoppedHint),
             TryAgain = ArcLocalization.Text(localization, "arc.AskYourData.TryAgain", d.TryAgain),
             ChartView = ArcLocalization.Text(localization, "arc.AskYourData.ChartView", d.ChartView),
+            Bar = ArcLocalization.Text(localization, "arc.AskYourData.Bar", d.Bar),
+            Line = ArcLocalization.Text(localization, "arc.AskYourData.Line", d.Line),
+            RunAgain = ArcLocalization.Text(localization, "arc.AskYourData.RunAgain", d.RunAgain),
+            NothingElse = ArcLocalization.Text(localization, "arc.AskYourData.NothingElse", d.NothingElse),
+            SqlIncomplete = ArcLocalization.Text(localization, "arc.AskYourData.SqlIncomplete", d.SqlIncomplete),
+            QueryStopped = ArcLocalization.Text(localization, "arc.AskYourData.QueryStopped", d.QueryStopped),
+            Unmatched = ArcLocalization.Text(localization, "arc.AskYourData.Unmatched", d.Unmatched),
+            DifferentQuestion = ArcLocalization.Text(localization, "arc.AskYourData.DifferentQuestion", d.DifferentQuestion),
+            RowUnit = ArcLocalization.Text(localization, "arc.AskYourData.RowUnit", d.RowUnit),
+            Schema = ArcLocalization.Text(localization, "arc.AskYourData.Schema", d.Schema),
+            ReadOnly = ArcLocalization.Text(localization, "arc.AskYourData.ReadOnly", d.ReadOnly),
+            LinesCount = ArcLocalization.Text(localization, "arc.AskYourData.LinesCount", d.LinesCount),
+            UnknownQuery = ArcLocalization.Text(localization, "arc.AskYourData.UnknownQuery", d.UnknownQuery),
             Bars = ArcLocalization.Text(localization, "arc.AskYourData.Bars", d.Bars),
             Lines = ArcLocalization.Text(localization, "arc.AskYourData.Lines", d.Lines),
             Table = ArcLocalization.Text(localization, "arc.AskYourData.Table", d.Table),
@@ -148,6 +161,20 @@ public sealed class AskYourDataLabels
 
     /// <summary>The chart switch's name and its options.</summary>
     public string ChartView { get; init; } = "Chart view";
+
+    public string Bar { get; init; } = "Bar";
+    public string Line { get; init; } = "Line";
+    public string RunAgain { get; init; } = "Run again";
+    public string NothingElse { get; init; } = "Nothing else will run";
+    public string SqlIncomplete { get; init; } = "The SQL was not finished, so nothing ran.";
+    public string QueryStopped { get; init; } = "The query was stopped before it finished.";
+    public string Unmatched { get; init; } = "No matching data";
+    public string DifferentQuestion { get; init; } = "Try a different question";
+    public string RowUnit { get; init; } = "rows";
+    public string Schema { get; init; } = "Reading the {0} schema";
+    public string ReadOnly { get; init; } = "Read only on {0}";
+    public string LinesCount { get; init; } = "{0} lines";
+    public string UnknownQuery { get; init; } = "No table in analytics matches “{0}”. This preview knows signups, revenue and churn.";
 
     /// <summary>The bar view.</summary>
     public string Bars { get; init; } = "Bars";

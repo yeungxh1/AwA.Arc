@@ -71,6 +71,7 @@ public sealed partial class PdfViewer : Component
     private int _renderedPageIndex = -1;
     private int _renderedWidth;
     private int _renderedHeight;
+    private int _renderedRotation;
     private readonly Dictionary<int, PdfPageImage> _thumbnails = new();
     private readonly Dictionary<(int PageIndex, int Width, int Height, int Rotation), PdfPageImage> _continuousPages = new();
     private readonly Queue<(int PageIndex, int Width, int Height, int Rotation)> _continuousPageOrder = new();
@@ -84,7 +85,6 @@ public sealed partial class PdfViewer : Component
     private bool _drawingBox;
     private Point _boxDrawStart;
     private Point _boxDrawCurrent;
-    private Size _stagePageRawSize;
     private int _stagePageIndex;
     private readonly List<PdfBoxAnnotation> _stagePageBoxes = new();
     private string? _stageSelectedBoxId;
@@ -98,10 +98,7 @@ public sealed partial class PdfViewer : Component
     private int _buildCount;
     private int _paintVersion;
     private PdfPageImage? _stageBitmap;
-    private float _stagePageW;
-    private float _stagePageH;
-    private float _stageSx = 1f;
-    private float _stageSy = 1f;
+    private PdfPageTransform _stageTransform;
     private List<PdfSearchMatch> _stagePageMatches = new();
     private PdfSearchMatch? _stageActiveMatch;
     private readonly Action<DrawingSurfacePaintContext> _drawStage;
@@ -468,7 +465,8 @@ public sealed partial class PdfViewer : Component
         if (_renderedPage is not null &&
             _renderedPageIndex == pageIndex &&
             _renderedWidth == pixelW &&
-            _renderedHeight == pixelH)
+            _renderedHeight == pixelH &&
+            _renderedRotation == rotation)
         {
             return _renderedPage;
         }
@@ -482,6 +480,7 @@ public sealed partial class PdfViewer : Component
             _renderedPageIndex = pageIndex;
             _renderedWidth = pixelW;
             _renderedHeight = pixelH;
+            _renderedRotation = rotation;
         }
         return _renderedPage;
     }
@@ -868,12 +867,9 @@ public sealed partial class PdfViewer : Component
 
     private Node BuildStage(PdfDocument doc, int pageIdx, double zoom, int rotation, float stageW, float stageH)
     {
-        var pageSize = doc.GetPageSize(pageIdx);
-        float baseScale = MathF.Min((stageW - 32f) / MathF.Max(1f, pageSize.Width), (stageH - 32f) / MathF.Max(1f, pageSize.Height));
-        float drawScale = MathF.Max(0.2f, baseScale * (float)zoom);
-        float pageW = MathF.Max(64f, MathF.Round(pageSize.Width * drawScale));
-        float pageH = MathF.Max(64f, MathF.Round(pageSize.Height * drawScale));
-
+        _stageTransform = PdfPageTransform.Fit(doc.GetPageSize(pageIdx), rotation, stageW, stageH, zoom);
+        float pageW = _stageTransform.Width;
+        float pageH = _stageTransform.Height;
         _stageBitmap = EnsurePageBitmap(doc, pageIdx, (int)pageW, (int)pageH, rotation);
         _stagePageMatches.Clear();
         int activeMatchIdx = _activeMatchIndex.Value;
@@ -883,13 +879,6 @@ public sealed partial class PdfViewer : Component
             if (m.PageIndex == pageIdx) _stagePageMatches.Add(m);
         }
 
-        float sx = pageW / MathF.Max(1f, pageSize.Width);
-        float sy = pageH / MathF.Max(1f, pageSize.Height);
-        _stagePageW = pageW;
-        _stagePageH = pageH;
-        _stageSx = sx;
-        _stageSy = sy;
-        _stagePageRawSize = pageSize;
         _stagePageIndex = pageIdx;
         _stageSelectedBoxId = SelectedAnnotationId ?? _selectedBoxId.Value;
         CollectPageBoxes(pageIdx, _stagePageBoxes);
@@ -904,9 +893,9 @@ public sealed partial class PdfViewer : Component
             PaintVersion = _paintVersion,
             Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", stageW, stageH),
             Class = _interactionMode.Peek() == PdfInteractionMode.DrawBox ? "block select-none cursor-crosshair" : "block select-none",
-            OnPointerDown = e => HandleCanvasPointerDown(e, stageW, stageH, pageW, pageH, sx, sy),
-            OnPointerMove = e => HandleCanvasPointerMove(e, stageW, stageH, pageW, pageH, sx, sy),
-            OnPointerUp = e => HandleCanvasPointerUp(e, stageW, stageH, pageW, pageH, sx, sy),
+            OnPointerDown = e => HandleCanvasPointerDown(e, stageW, stageH),
+            OnPointerMove = e => HandleCanvasPointerMove(e, stageW, stageH),
+            OnPointerUp = e => HandleCanvasPointerUp(e, stageW, stageH),
             OnPointerCancel = _ =>
             {
                 _selecting = false;
@@ -934,22 +923,14 @@ public sealed partial class PdfViewer : Component
         var pageCards = new NodeList(doc.PageCount);
         int activeMatchIdx = _activeMatchIndex.Value;
         var activeMatch = activeMatchIdx >= 0 && activeMatchIdx < _matches.Count ? _matches[activeMatchIdx] : null;
-        bool quarter = (rotation % 180) != 0;
         _ = ArcThemeManager.Tokens;
 
         for (int i = 0; i < doc.PageCount; i++)
         {
             int idx = i;
-            var rawSize = doc.GetPageSize(idx);
-            float effW = MathF.Max(1f, quarter ? rawSize.Height : rawSize.Width);
-            float effH = MathF.Max(1f, quarter ? rawSize.Width : rawSize.Height);
-            float baseScale = MathF.Min((stageW - 32f) / effW, (stageH - 32f) / effH);
-            float drawScale = MathF.Max(0.2f, baseScale * (float)zoom);
-            float pageW = MathF.Max(64f, MathF.Round(effW * drawScale));
-            float pageH = MathF.Max(64f, MathF.Round(effH * drawScale));
-            float sx = pageW / MathF.Max(1f, rawSize.Width);
-            float sy = pageH / MathF.Max(1f, rawSize.Height);
-
+            var transform = PdfPageTransform.Fit(doc.GetPageSize(idx), rotation, stageW, stageH, zoom);
+            float pageW = transform.Width;
+            float pageH = transform.Height;
             var pageBmp = EnsureContinuousPageBitmap(doc, idx, (int)pageW, (int)pageH, rotation);
             List<PdfSearchMatch>? pageMatches = null;
             for (int m = 0; m < _matches.Count; m++)
@@ -984,11 +965,11 @@ public sealed partial class PdfViewer : Component
                             : new Color(0.98f, 0.82f, 0.22f, 0.35f);
                         foreach (var r in match.Rects)
                         {
-                            dc.FillRect(new Rect(rect.Left + r.Left * sx, rect.Top + r.Top * sy, r.Width * sx, r.Height * sy), highlight);
+                            dc.FillRect(transform.ToView(r, rect.Left, rect.Top), highlight);
                         }
                     }
                 }
-                PaintBoxAnnotations(ctx, rect.Left, rect.Top, sx, sy, pageBoxes, selectedId);
+                PaintBoxAnnotations(ctx, rect.Left, rect.Top, transform, pageBoxes, selectedId);
             })
             {
                 Key = "pdf-cont-page-" + idx.ToString(CultureInfo.InvariantCulture),
@@ -1027,7 +1008,7 @@ public sealed partial class PdfViewer : Component
         return stage;
     }
 
-    private Point ToPagePoint(PointerEvent e, float stageW, float stageH, float pageW, float pageH, float sx, float sy)
+    private Point ToPagePoint(PointerEvent e, float stageW, float stageH)
     {
         float lx = e.Position.X;
         float ly = e.Position.Y;
@@ -1044,15 +1025,15 @@ public sealed partial class PdfViewer : Component
             if (rect.Height > 0f && stageH > 0f && MathF.Abs(rect.Height - stageH) > 0.5f)
                 ly *= stageH / rect.Height;
         }
-        float px = MathF.Max(12f, (stageW - pageW) * 0.5f);
-        float py = MathF.Max(12f, (stageH - pageH) * 0.5f);
-        return new Point((lx - px) / sx, (ly - py) / sy);
+        float px = MathF.Max(12f, (stageW - _stageTransform.Width) * 0.5f);
+        float py = MathF.Max(12f, (stageH - _stageTransform.Height) * 0.5f);
+        return _stageTransform.ToPage(lx - px, ly - py);
     }
 
     private Point ClampToPage(Point pt)
         => new(
-            Math.Clamp(pt.X, 0f, MathF.Max(1f, _stagePageRawSize.Width)),
-            Math.Clamp(pt.Y, 0f, MathF.Max(1f, _stagePageRawSize.Height)));
+            Math.Clamp(pt.X, 0f, MathF.Max(1f, _stageTransform.Page.Width)),
+            Math.Clamp(pt.Y, 0f, MathF.Max(1f, _stageTransform.Page.Height)));
 
     private PdfBoxAnnotation? HitTestBox(Point pagePt)
     {
@@ -1067,9 +1048,9 @@ public sealed partial class PdfViewer : Component
         return null;
     }
 
-    private void HandleCanvasPointerDown(PointerEvent e, float stageW, float stageH, float pageW, float pageH, float sx, float sy)
+    private void HandleCanvasPointerDown(PointerEvent e, float stageW, float stageH)
     {
-        var pt = ToPagePoint(e, stageW, stageH, pageW, pageH, sx, sy);
+        var pt = ToPagePoint(e, stageW, stageH);
 
         if (_interactionMode.Peek() == PdfInteractionMode.DrawBox)
         {
@@ -1108,11 +1089,11 @@ public sealed partial class PdfViewer : Component
         }
     }
 
-    private void HandleCanvasPointerMove(PointerEvent e, float stageW, float stageH, float pageW, float pageH, float sx, float sy)
+    private void HandleCanvasPointerMove(PointerEvent e, float stageW, float stageH)
     {
         if (_drawingBox)
         {
-            var next = ClampToPage(ToPagePoint(e, stageW, stageH, pageW, pageH, sx, sy));
+            var next = ClampToPage(ToPagePoint(e, stageW, stageH));
             if (MathF.Abs(next.X - _boxDrawCurrent.X) > 0.25f || MathF.Abs(next.Y - _boxDrawCurrent.Y) > 0.25f)
             {
                 _boxDrawCurrent = next;
@@ -1122,7 +1103,7 @@ public sealed partial class PdfViewer : Component
         }
 
         if (!_selecting || _currentPageText is null) return;
-        var pt = ToPagePoint(e, stageW, stageH, pageW, pageH, sx, sy);
+        var pt = ToPagePoint(e, stageW, stageH);
         int nextCaret = _currentPageText.CaretAt(pt);
         if (nextCaret == _selCaret) return;
         _selCaret = nextCaret;
@@ -1130,12 +1111,12 @@ public sealed partial class PdfViewer : Component
         InvalidateCanvasSurface();
     }
 
-    private void HandleCanvasPointerUp(PointerEvent e, float stageW, float stageH, float pageW, float pageH, float sx, float sy)
+    private void HandleCanvasPointerUp(PointerEvent e, float stageW, float stageH)
     {
         _selecting = false;
         if (!_drawingBox) return;
         _drawingBox = false;
-        var end = ClampToPage(ToPagePoint(e, stageW, stageH, pageW, pageH, sx, sy));
+        var end = ClampToPage(ToPagePoint(e, stageW, stageH));
         _boxDrawCurrent = end;
 
         float left = MathF.Min(_boxDrawStart.X, end.X);
@@ -1184,10 +1165,8 @@ public sealed partial class PdfViewer : Component
         var stageBg = ArcThemeManager.PeekTokens().SurfaceMuted;
         dc.FillRect(bounds, stageBg);
 
-        float pageW = _stagePageW;
-        float pageH = _stagePageH;
-        float sx = _stageSx;
-        float sy = _stageSy;
+        float pageW = _stageTransform.Width;
+        float pageH = _stageTransform.Height;
         float px = bounds.Left + MathF.Max(12f, (bounds.Width - pageW) * 0.5f);
         float py = bounds.Top + MathF.Max(12f, (bounds.Height - pageH) * 0.5f);
         var pageRect = new Rect(px, py, pageW, pageH);
@@ -1208,7 +1187,7 @@ public sealed partial class PdfViewer : Component
             var highlight = isCurrent ? new Color(0.98f, 0.56f, 0.14f, 0.45f) : new Color(0.98f, 0.82f, 0.22f, 0.35f);
             foreach (var r in match.Rects)
             {
-                dc.FillRect(new Rect(px + r.Left * sx, py + r.Top * sy, r.Width * sx, r.Height * sy), highlight);
+                dc.FillRect(_stageTransform.ToView(r, px, py), highlight);
             }
         }
 
@@ -1222,7 +1201,7 @@ public sealed partial class PdfViewer : Component
             for (int i = 0; i < selRects.Count; i++)
             {
                 var r = selRects[i];
-                dc.FillRect(new Rect(px + r.Left * sx, py + r.Top * sy, r.Width * sx, r.Height * sy), selColor);
+                dc.FillRect(_stageTransform.ToView(r, px, py), selColor);
             }
         }
 
@@ -1232,12 +1211,12 @@ public sealed partial class PdfViewer : Component
         for (int i = 0; i < links.Count; i++)
         {
             var link = links[i];
-            var lr = new Rect(px + link.Bounds.Left * sx, py + link.Bounds.Top * sy, link.Bounds.Width * sx, link.Bounds.Height * sy);
+            var lr = _stageTransform.ToView(link.Bounds, px, py);
             dc.DrawLine(new Point(lr.Left, lr.Bottom), new Point(lr.Right, lr.Bottom), linkStroke, new Stroke(1.2f));
         }
 
         // OCR & manual box annotations
-        PaintBoxAnnotations(ctx, px, py, sx, sy, _stagePageBoxes, _stageSelectedBoxId);
+        PaintBoxAnnotations(ctx, px, py, _stageTransform, _stagePageBoxes, _stageSelectedBoxId);
 
         // Live manual drag rubber-band preview (zero DOM rebuilds)
         if (_drawingBox)
@@ -1250,7 +1229,7 @@ public sealed partial class PdfViewer : Component
             {
                 var accent = DefaultBoxStrokeColor ?? ArcThemeManager.PeekTokens().Accent;
                 var fill = DefaultBoxFillColor ?? new Color(accent.R, accent.G, accent.B, 0.18f);
-                var previewRect = new Rect(px + left * sx, py + top * sy, w * sx, h * sy);
+                var previewRect = _stageTransform.ToView(new Rect(left, top, w, h), px, py);
                 dc.FillRect(previewRect, fill);
                 dc.StrokeRect(previewRect, accent, new Stroke(1.75f));
             }
@@ -1261,8 +1240,7 @@ public sealed partial class PdfViewer : Component
         DrawingSurfacePaintContext ctx,
         float originX,
         float originY,
-        float sx,
-        float sy,
+        PdfPageTransform transform,
         IReadOnlyList<PdfBoxAnnotation> boxes,
         string? selectedId)
     {
@@ -1279,12 +1257,8 @@ public sealed partial class PdfViewer : Component
             var fillColor = box.FillColor ?? DefaultBoxFillColor ?? new Color(strokeColor.R, strokeColor.G, strokeColor.B, isSelected ? 0.22f : 0.12f);
             float strokeWidth = MathF.Max(0.75f, box.StrokeWidth) + (isSelected ? 1.0f : 0f);
 
-            var r = new Rect(
-                originX + box.Bounds.Left * sx,
-                originY + box.Bounds.Top * sy,
-                MathF.Max(1f, box.Bounds.Width * sx),
-                MathF.Max(1f, box.Bounds.Height * sy));
-
+            var bounds = transform.ToView(box.Bounds, originX, originY);
+            var r = new Rect(bounds.Left, bounds.Top, MathF.Max(1f, bounds.Width), MathF.Max(1f, bounds.Height));
             dc.FillRect(r, fillColor);
             dc.StrokeRect(r, strokeColor, new Stroke(strokeWidth));
 

@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Agents`
 - Gallery: https://awaui.com/arc/ai/agent-cursor
 - Canonical markdown: https://awaui.com/arc/components/agent-cursor.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -45,8 +45,8 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 new AgentCursor
 {
-    OnAccepted = blocks => SaveDocument(blocks),
-    OnUndone = () => Console.WriteLine("Reverted"),
+    Simulation = AgentCursorSimulation.CreateBillingLaunch(),
+    ShowPlaybackControls = false,
 };
 ````
 
@@ -175,6 +175,14 @@ Every word AgentCursor shows or says, in English by default (1:1 port of `TKCode
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
 | `Agent` | `string` | `` | The agent's name when the agent has none (on its cursor and in the statuses). |
+| `ReadDoc` | `string` | `` | Text data supplied by the consuming application. |
+| `Dropped` | `string` | `` | Text data supplied by the consuming application. |
+| `BeforeEdits` | `string` | `` | Text data supplied by the consuming application. |
+| `ReviewReady` | `string` | `` | Text data supplied by the consuming application. |
+| `Edits` | `string` | `` | Text data supplied by the consuming application. |
+| `AcceptedEdits` | `string` | `` | Text data supplied by the consuming application. |
+| `UndidEdits` | `string` | `` | Text data supplied by the consuming application. |
+| `AcceptShort` | `string` | `` | Text data supplied by the consuming application. |
 | `Idle` | `Func<string, string>` | `` | The status before a run, from the agent's name: "Agent can edit this doc". |
 | `Reading` | `Func<string, string>` | `` | The status while the agent reads, from its name: "Agent is reading". |
 | `Rewriting` | `string` | `` | The status of a rewrite with no description of its own. |
@@ -286,13 +294,13 @@ Use AgentCursor whenever an AI agent edits structured prose alongside a human co
 
 ### Autonomous collaborative AI cursor
 
-Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: watch the agent cursor emerge from its avatar, scan the document, drag-select a paragraph and stream a rewrite in 3–6 word chunks, grow a new Rollout heading, flag and fix a typo with a wavy underline, and present the floating review bar while a teammate reads along. Click anywhere in the document to Take over and edit live.
+Watch Claude rewrite the goals, add a heading and fix a typo. Stop mid-edit, review the changes or try a dropped connection.
 
 ````csharp
 new AgentCursor
 {
-    OnAccepted = blocks => SaveDocument(blocks),
-    OnUndone = () => Console.WriteLine("Reverted"),
+    Simulation = AgentCursorSimulation.CreateBillingLaunch(),
+    ShowPlaybackControls = false,
 };
 ````
 
@@ -303,11 +311,35 @@ Wire your own async Run delegate and inspect live phase transitions, Pause/Resum
 ````csharp
 new AgentCursor
 {
-    Blocks = blocks,
-    Run = async ct => await FetchAgentEditsAsync(ct),
-    OnPhaseChanged = phase => UpdateStatus(phase),
-    OnAccepted = updated => Persist(updated),
-    OnDocumentEdited = edited => SyncManualEdit(edited),
+    AutoPlay = false,
+    Blocks = [
+        new("title", AgentCursorBlockKind.Title, "Release brief: Real-time sync"),
+        new("summary-h", AgentCursorBlockKind.Heading, "Overview"),
+        new("summary", AgentCursorBlockKind.Paragraph,
+            "Real-time sync keeps workspace edits consistent across browser tabs and desktop clients. In this milestone we are replacing polling with a compact binary delta stream."),
+        new("notes", AgentCursorBlockKind.Paragraph,
+            "Canary tenants switch on Monday morning and full rollout follows after telemetry confirms recieve latency stays under 40ms."),
+    ],
+    Run = _ => Task.FromResult<System.Collections.Generic.IReadOnlyList<AgentCursorEdit>>([
+        AgentCursorEdit.Rewrite(
+            "summary",
+            "Real-time sync keeps edits consistent across every desktop and browser client using a compact binary delta stream instead of polling.",
+            "Tightening the overview"),
+        AgentCursorEdit.Insert(
+            "summary",
+            AgentCursorBlockKind.Heading,
+            "Rollout",
+            "rollout-h",
+            "Adding a Rollout heading"),
+        AgentCursorEdit.Fix(
+            "notes",
+            "recieve",
+            "receive",
+            "Fixing a typo"),
+    ]),
+    OnPhaseChanged = phase => Console.WriteLine(phase),
+    OnAccepted = blocks => Console.WriteLine($"Accepted {blocks.Count} blocks."),
+    OnDocumentEdited = blocks => Console.WriteLine($"Manual edit ({blocks.Count} blocks)."),
 };
 ````
 
@@ -337,4 +369,4 @@ new Div
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

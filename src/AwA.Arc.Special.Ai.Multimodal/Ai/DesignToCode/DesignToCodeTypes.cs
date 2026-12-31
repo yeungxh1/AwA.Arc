@@ -289,7 +289,7 @@ public sealed record DesignToCodeTarget(
 /// <see cref="DesignToCode.Generator"/> is set. Includes <see cref="CreateDefault"/> for the official 1:1
 /// Arc Pricing Card simulation (sketch, 5 regions, React/Tailwind TSX + AwAUI C# + HTML/CSS targets, and live interactive preview).
 /// </summary>
-public sealed class DesignToCodeSimulation
+public sealed partial class DesignToCodeSimulation
 {
     public DesignToCodeSource? Source { get; set; }
     public IList<DesignToCodeRegion>? Regions { get; set; }
@@ -696,6 +696,8 @@ public sealed partial class DesignToCodePricingPreview : Component
     {
         bool yearly = _yearly.Value;
         int price = yearly ? DesignToCodeSimulation.SampleYearlyPrice : DesignToCodeSimulation.SampleMonthlyPrice;
+
+        if (ProPlan) return BuildProPlan(yearly);
 
         var monthlyBtn = new UIButton(DesignToCodeSimulation.SampleMonthly)
         {

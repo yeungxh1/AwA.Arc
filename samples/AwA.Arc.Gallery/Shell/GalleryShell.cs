@@ -1,5 +1,6 @@
 using System;
 using AwA.Arc.Gallery.Catalog;
+using AwA.Arc.Gallery.Docs;
 using AwAUI.UI;
 
 namespace AwA.Arc.Gallery.Shell;
@@ -11,12 +12,21 @@ namespace AwA.Arc.Gallery.Shell;
 /// </summary>
 public sealed partial class GalleryShell : Component
 {
-    private readonly State<GalleryRoute> _route = new(GalleryRoute.Home);
+    private readonly State<GalleryRoute?> _route = new(null);
+    private readonly State<bool> _navigationOpen = new(false);
     private readonly ToastStore _toasts = new();
-    private bool _hasNavigated;
     private readonly Action<GalleryRoute> _onNavigate;
     private readonly Action<GalleryEntry> _onSelectEntry;
     private readonly Action _onFocusSearch;
+
+    // The label and count already form the button's accessible name. They are
+    // presentation inside that control and should be read only once.
+    internal static AwAUI.UI.Text ButtonText(string value, string? classes = null)
+    {
+        var text = new AwAUI.UI.Text(value) { Class = classes };
+        text.Attributes["role"] = "presentation";
+        return text;
+    }
 
     public GalleryShell()
     {
@@ -26,7 +36,7 @@ public sealed partial class GalleryShell : Component
             : GalleryRoute.ForComponent(selected.Slug));
         _onFocusSearch = () =>
         {
-            if (_route.Peek().Kind is GalleryRouteKind.Home or GalleryRouteKind.ComponentsIndex)
+            if ((_route.Peek() ?? ResolvePage(InitialPage)).Kind is GalleryRouteKind.Home or GalleryRouteKind.ComponentsIndex)
             {
                 Navigate(GalleryRoute.ForComponent("button"));
             }
@@ -55,10 +65,10 @@ public sealed partial class GalleryShell : Component
 
     protected override Node Build()
     {
-        var stateRoute = _route.Value;
-        var route = _hasNavigated ? stateRoute : ResolveInitialRoute();
+        var route = _route.Value ?? ResolvePage(InitialPage);
 
         Node body;
+        GalleryEntry? aiEntry = null;
 
         if (route.Kind == GalleryRouteKind.Home)
         {
@@ -80,6 +90,7 @@ public sealed partial class GalleryShell : Component
             var entry = GalleryCatalog.FindBySlug(route.Slug)
                         ?? (route.Kind == GalleryRouteKind.Docs ? GalleryCatalog.Docs[0] : GalleryCatalog.AllComponents[0]);
 
+            if (entry.CategoryCode == "Special.Ai") aiEntry = entry;
             body = new Div
             {
                 Class = "flex flex-1 min-h-0 w-full overflow-hidden",
@@ -89,6 +100,7 @@ public sealed partial class GalleryShell : Component
                     {
                         SelectedSlug = entry.Slug,
                         OnSelect = _onSelectEntry,
+                        CollapseOnMobile = aiEntry is not null,
                     },
                     new GalleryPageView
                     {
@@ -103,7 +115,8 @@ public sealed partial class GalleryShell : Component
 
         return new Div
         {
-            Class = "relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground",
+            Class = "relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground"
+                + (aiEntry is null ? "" : " gallery-ai-shell"),
             Children =
             [
                 new GalleryTopBar
@@ -111,22 +124,52 @@ public sealed partial class GalleryShell : Component
                     CurrentRoute = route,
                     OnNavigate = _onNavigate,
                     OnFocusSearch = _onFocusSearch,
+                    OnOpenNavigation = aiEntry is null ? null : () => _navigationOpen.Value = true,
                 },
                 body,
                 new ToastStack { Store = _toasts, Position = ToastPosition.BottomRight },
+                aiEntry is null ? new Fragment([]) : new Drawer
+                {
+                    Open = _navigationOpen.Value,
+                    OpenChanged = open => _navigationOpen.Value = open,
+                    Children =
+                    [
+                        new DrawerContent
+                        {
+                            Side = DrawerSide.Left,
+                            ShowCloseButton = false,
+                            Class = "overflow-hidden",
+                            Rest = new AttributeDictionary
+                            {
+                                ["aria-label"] = "Browse components",
+                                ["style"] = "width:282px;padding:0;gap:0",
+                            },
+                            RenderBody = () => new GallerySidebar { SelectedSlug = aiEntry.Slug, OnSelect = _onSelectEntry },
+                        },
+                    ],
+                },
             ],
         };
     }
 
-    private GalleryRoute ResolveInitialRoute()
+    // A history traversal must not create another history entry.
+    public void RestorePage(string? page) => SetRoute(ResolvePage(page));
+
+    private void SetRoute(GalleryRoute next)
     {
-        if (!string.IsNullOrWhiteSpace(InitialPage))
+        GalleryDocs.PrepareForNavigation(next.Slug);
+        _route.Value = next;
+    }
+
+    private static GalleryRoute ResolvePage(string? page)
+    {
+        if (!string.IsNullOrWhiteSpace(page))
         {
-            if (string.Equals(InitialPage, "components", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(page, "components", StringComparison.OrdinalIgnoreCase))
             {
                 return GalleryRoute.ComponentsIndex;
             }
-            if (GalleryCatalog.FindBySlug(InitialPage) is { } found)
+            if (GalleryCatalog.FindBySlug(page) is { } found)
             {
                 return found.IsDoc
                     ? GalleryRoute.ForDoc(found.Slug)
@@ -144,8 +187,8 @@ public sealed partial class GalleryShell : Component
         {
             return;
         }
-        _hasNavigated = true;
-        _route.Value = next;
+        _navigationOpen.Value = false;
+        SetRoute(next);
         GalleryBundleRouter.PushPathHandler?.Invoke(GalleryBundleRouter.PathForRoute(next));
     }
 }

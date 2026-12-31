@@ -278,6 +278,136 @@ public sealed partial class AiCommandPaletteFidelityTests
         Assert.Equal(1, palette.BuildCount);
     }
 
+    [Fact]
+    public void Billing_Keyboard_Tour_Preserves_The_Question_And_Opens_The_Active_Action()
+    {
+        var data = AiCommandPaletteSimulation.CreateBilling();
+        using var pair = MountPalette(width: 631, setup: p => p.Simulation = data);
+        var (host, palette) = pair;
+        void Tick(int count)
+        {
+            for (int i = 0; i < count; i++) host.AdvanceClock(20);
+        }
+
+        Assert.Equal(19, data.Items!.Count);
+        Assert.Equal(10, palette.ResultsEngine.SelectableRowCount);
+        Assert.Equal(300, host.FindBySlot("arc-ai-command-palette-results")!.GetBoundingClientRect().Height, 1);
+        palette.SetQuery("inv");
+        host.Frame();
+        Assert.Equal(5, palette.ResultsEngine.SelectableRowCount);
+        Assert.Equal("Invoices", palette.ResultsEngine.ActiveRow!.Text);
+        palette.Move(1);
+        Assert.Equal("Invite teammate", palette.ResultsEngine.ActiveRow!.Text);
+        palette.SetMode(AiCommandPaletteMode.Ask);
+        Assert.Equal("inv", palette.CurrentQuery);
+        Assert.Equal(4, palette.ResultsEngine.SelectableRowCount);
+        palette.SetQuery("");
+        palette.PressEnter();
+        Tick(45);
+        Assert.Equal(4, palette.ResultsEngine.SourceCount);
+        Assert.Equal(AiCommandPaletteAnswerState.Thinking, palette.AnswerState);
+        Tick(18);
+        Assert.Equal(AiCommandPaletteAnswerState.Streaming, palette.AnswerState);
+        Tick(40);
+        Assert.Equal(AiCommandPaletteAnswerState.Done, palette.AnswerState);
+        Assert.Equal(data.Questions![0], palette.CurrentQuery);
+        Assert.Equal(palette.CurrentQuery, Assert.IsType<InputElement>(host.FindBySlot("arc-ai-command-palette-input")).Value);
+        Assert.Contains("[4]", palette.ShownAnswerText, StringComparison.Ordinal);
+        palette.PressEnter();
+        Assert.Equal(AiCommandPaletteActionState.Running, palette.GetActionState("linear"));
+        Tick(56);
+        Assert.Equal(AiCommandPaletteActionState.Done, palette.GetActionState("linear"));
+        palette.Move(1);
+        palette.PressEnter();
+        Tick(55);
+        Assert.Equal(AiCommandPaletteActionState.Done, palette.GetActionState("notion"));
+        Assert.False(palette.HasActiveTimer);
+        Assert.True(palette.PressEscape());
+        Assert.Equal(AiCommandPaletteMode.Search, palette.CurrentMode);
+        Assert.Equal(data.Questions[0], palette.CurrentQuery);
+        Assert.True(palette.PressEscape());
+        Assert.Empty(palette.CurrentQuery);
+        Assert.Equal(1, palette.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Clicking_An_Action_Keeps_Enter_Connected_To_Its_Retry()
+    {
+        using var pair = MountPalette(width: 631, setup: p =>
+        {
+            p.Simulation = AiCommandPaletteSimulation.CreateBilling();
+            p.Simulation.SimulateFailures = true;
+        });
+        var (host, palette) = pair;
+        var input = host.FindBySlot("arc-ai-command-palette-input")!;
+        palette.Ask(palette.Simulation!.Questions![0]);
+        for (int i = 0; i < 30; i++) host.AdvanceClock(32);
+        void ClickAction()
+        {
+            var offset = host.FindBySlot("arc-ai-command-palette-results")!.GetBoundingClientRect();
+            var bounds = palette.ResultsEngine.ActiveRow!.Bounds;
+            if (bounds.Bottom > offset.Height)
+            {
+                palette.Move(1);
+                palette.Move(-1);
+                host.Frame();
+            }
+            var point = new Point(offset.Left + bounds.Center.X,
+                offset.Top + bounds.Center.Y - palette.ResultsEngine.ScrollOffset);
+            Assert.True(offset.Contains(point), $"Expected visible action at {point} in {offset}.");
+            host.ClickAt(point);
+            Assert.Same(input, host.Focused);
+        }
+        ClickAction();
+        for (int i = 0; i < 64; i++) host.AdvanceClock(32);
+        ClickAction();
+        for (int i = 0; i < 36; i++) host.AdvanceClock(32);
+        Assert.Equal(AiCommandPaletteActionState.Failed, palette.GetActionState("linear"));
+        host.KeyDown(null, PhysicalKey.Enter);
+        Assert.Equal(AiCommandPaletteActionState.Running, palette.GetActionState("linear"));
+        for (int i = 0; i < 40; i++) host.AdvanceClock(32);
+        Assert.Equal(AiCommandPaletteActionState.Done, palette.GetActionState("linear"));
+        Assert.Equal(1, palette.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData(0, "linear", 4)]
+    [InlineData(1, "remind", 2)]
+    [InlineData(2, "message", 2)]
+    [InlineData(-1, "ask", 0)]
+    public void Billing_Retries_An_Answer_And_An_Action_Independently(int index, string id, int sources)
+    {
+        var data = AiCommandPaletteSimulation.CreateBilling();
+        data.SimulateFailures = true;
+        using var pair = MountPalette(width: 392, setup: p => p.Simulation = data);
+        var (host, palette) = pair;
+        void Tick(int frames)
+        {
+            for (int i = 0; i < frames; i++) host.AdvanceClock(32);
+        }
+        palette.SetQuery(index < 0 ? "xylophone" : data.Questions![index]);
+        palette.PressTab();
+        Tick(32);
+        Assert.Equal(AiCommandPaletteAnswerState.Failed, palette.AnswerState);
+        palette.PressEnter();
+        Tick(72);
+        Assert.Equal(AiCommandPaletteAnswerState.Done, palette.AnswerState);
+        Assert.Equal(sources, palette.ResultsEngine.SourceCount);
+        string answer = palette.ShownAnswerText;
+        Assert.NotEmpty(answer);
+        palette.PressEnter();
+        Tick(40);
+        Assert.Equal(AiCommandPaletteActionState.Failed, palette.GetActionState(id));
+        palette.PressEnter();
+        Tick(42);
+        Assert.Equal(AiCommandPaletteActionState.Done, palette.GetActionState(id));
+        Assert.Equal(answer, palette.ShownAnswerText);
+        Assert.False(palette.HasActiveTimer);
+        Assert.Empty(host.Diagnostics);
+    }
+
     // ---- 5. AutoPlay Walkthrough & Stop on User Input ----
 
     [Fact]

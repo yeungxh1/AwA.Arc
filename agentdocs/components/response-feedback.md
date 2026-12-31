@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Writing`
 - Gallery: https://awaui.com/arc/ai/response-feedback
 - Canonical markdown: https://awaui.com/arc/components/response-feedback.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -43,13 +43,7 @@ Use the narrow package shown above when trimming/package granularity matters. Th
 The following gallery snippet is written for a C# node-producing method. Add the appropriate `using AwA.Arc...` and `using AwAUI.UI` directives for your package.
 
 ````csharp
-new ResponseFeedback
-{
-    MessageId = "msg-42",
-    ModelName = "Arc Assistant",
-    AllowsRegenerate = true,
-    AllowComment = true,
-};
+ResponseFeedback.CreateQueryExample();
 ````
 
 ## API reference
@@ -62,6 +56,7 @@ new ResponseFeedback
 | `AllowsShare` | `bool` | `false` | `set` | `configuration` | Shows an optional Share action button in the leading row. |
 | `CommentMaxLength` | `int` | `1000` | `set` | `configuration` | Maximum character length for the optional comment field. |
 | `CommentPlaceholder` | `string` | `"Add details (optional)"` | `set` | `configuration` | Placeholder for the optional comment field. |
+| `Compact` | `bool` | `false` | `set` | `configuration` | Compact conversation layout with the positive action next to the question. |
 | `CopyText` | `string?` | `null` | `set` | `configuration` | Plain text for the copy action; when null, falls back to ReplyText. |
 | `InitialRating` | `FeedbackRating` | `FeedbackRating.None` | `set` | `configuration` | Initial rating loaded from storage. |
 | `IsRatingEnabled` | `bool` | `true` | `set` | `configuration` | Whether the rating thumbs are enabled (disable while reply is streaming). |
@@ -89,6 +84,7 @@ new ResponseFeedback
 | `OnShare` | `Action<string>?` | `null` | `set` | `callback` | Invoked when the Share button is clicked. |
 | `OnSubmitFeedback` | `Action<FeedbackSubmission>?` | `null` | `set` | `callback` | Invoked when the submit feedback event occurs; inspect the delegate signature for its event payload. |
 | `OnUndo` | `Action?` | `null` | `set` | `callback` | Invoked when the user clicks Undo inside the thank-you state. |
+| `SimulateSendError` | `Func<bool>?` | `null` | `set` | `callback` | Called when a simulated detail submission finishes. Return true to retain the form for retry. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 | `Actions` | `FeedbackActions?` | `not extracted` | `get` | `read-only` | Read-only actions state exposed by the component. |
@@ -111,6 +107,7 @@ Standalone AI reply feedback row + spring-expanding reason/comment drawer + than
 | `AllowUndo` | `bool` | `true` | `set` | `configuration` | Shows an Undo button inside the thank-you state to clear feedback and fold away. |
 | `CommentMaxLength` | `int` | `1000` | `set` | `configuration` | Maximum character length of the note field. |
 | `CommentPlaceholder` | `string` | `"Add details (optional)"` | `set` | `configuration` | Placeholder for the optional note field. |
+| `Compact` | `bool` | `false` | `set` | `configuration` | Controls the compact behavior or state. |
 | `InitialRating` | `FeedbackRating` | `FeedbackRating.None` | `set` | `configuration` | Initial rating (e.g. loaded from a database). |
 | `IsRatingEnabled` | `bool` | `true` | `set` | `configuration` | Whether the thumbs can be pressed (disable while the reply is still streaming). |
 | `Labels` | `ResponseFeedbackLabels` | `ResponseFeedbackLabels` | `set` | `configuration` | Label and localization strings consumed by the component. |
@@ -130,6 +127,7 @@ Standalone AI reply feedback row + spring-expanding reason/comment drawer + than
 | `OnReady` | `Action<FeedbackActions>?` | `null` | `set` | `callback` | Invoked once mounted with this instance for imperative control or testing. |
 | `OnSubmitFeedback` | `Action<FeedbackSubmission>?` | `null` | `set` | `callback` | Invoked synchronously for every details submission (and rating submissions when EmitRatingSubmissionsToCallback is true). |
 | `OnUndo` | `Action?` | `null` | `set` | `callback` | Invoked when the user clicks Undo inside the thank-you state. |
+| `SimulateSendError` | `Func<bool>?` | `null` | `set` | `callback` | Invoked when the simulate send error event occurs; inspect the delegate signature for its event payload. |
 | `Class` | `string?` | `null` | `set` | `shared` | Optional extra CSS classes on the root container. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 | `Announcement` | `string?` | `not extracted` | `get` | `read-only` | Read-only announcement state exposed by the component. |
@@ -268,6 +266,8 @@ Standalone AI reply feedback row + spring-expanding reason/comment drawer + than
 | `IsRatingErrorShown` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 | `IsDetailsErrorShown` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 | `Announcement` | `string?` | `` | Text data supplied by the consuming application. |
+| `Compact` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
+| `SimulateSendError` | `Func<bool>?` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
 
 ### `FeedbackRating` (enum)
 
@@ -364,16 +364,10 @@ AI response card with copy → check spring morph, regenerate, optional share, t
 
 ### Interactive Playground
 
-Click Copy to see the spring-morphed Checkmark, press Thumbs Up or Thumbs Down for the 160 ms fill fade and 0.26 s bounce-free drawer expand, toggle inverted reason chips, add an optional note, submit for the 280 ms stroke-draw thank-you tick, or click Undo — all with 0 per-frame DOM rebuilds.
+Rate a reply, choose reasons, submit details or try a simulated send failure.
 
 ````csharp
-new ResponseFeedback
-{
-    MessageId = "msg-42",
-    ModelName = "Arc Assistant",
-    AllowsRegenerate = true,
-    AllowComment = true,
-};
+ResponseFeedback.CreateQueryExample();
 ````
 
 ### Standalone FeedbackActions Bar
@@ -393,14 +387,19 @@ new FeedbackActions
 Wire FeedbackHandler to persist both Rating and Details stages. If the first details request fails, the drawer stays open with an inline alert and switches Submit to Try again.
 
 ````csharp
-new ResponseFeedback
+Node BuildExample()
 {
-    MessageId = "msg-retry-1",
-    FeedbackHandler = async (submission, ct) =>
+    int attempts = 0;
+    return new ResponseFeedback
     {
-        await api.SaveFeedbackAsync(submission, ct);
-    },
-};
+        MessageId = "msg-retry-1",
+        FeedbackHandler = async (submission, ct) =>
+        {
+            await Task.Delay(600, ct);
+            if (++attempts == 1) throw new InvalidOperationException("Connection lost. Please retry.");
+        },
+    };
+}
 ````
 
 ## Related
@@ -417,4 +416,4 @@ new ResponseFeedback
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

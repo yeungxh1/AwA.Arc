@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Mascots`
 - Gallery: https://awaui.com/arc/ai/ai-spark
 - Canonical markdown: https://awaui.com/arc/components/ai-spark.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -43,11 +43,7 @@ Use the narrow package shown above when trimming/package granularity matters. Th
 The following gallery snippet is written for a C# node-producing method. Add the appropriate `using AwA.Arc...` and `using AwAUI.UI` directives for your package.
 
 ````csharp
-new AiSpark
-{
-    Status = AiSparkStatus.Thinking,
-    Variant = AiSparkVariant.Pill,
-};
+new AiSpark { Size = 120, Luminescence = false };
 ````
 
 ## API reference
@@ -216,11 +212,7 @@ Use AiSpark as a compact 16–24 px mark inside chat messages or headers, Pill f
 Every state change blends smoothly from the mark's live pose and velocity via a critically damped spring (0.48 s visual duration), with monotonic cubic-Hermite spin glide home, done gather, error shake, and 0 per-frame DOM rebuilds.
 
 ````csharp
-new AiSpark
-{
-    Status = AiSparkStatus.Thinking,
-    Variant = AiSparkVariant.Pill,
-};
+new AiSpark { Size = 120, Luminescence = false };
 ````
 
 ### All five variants
@@ -228,11 +220,18 @@ new AiSpark
 Mark (24 px standalone), Pill (28 px capsule with crossfading & shimmering label), Avatar (32 px OKLab tinted tile with 56% mark ratio), Button (32 px interactive capsule), and Inline (compact text-flow status).
 
 ````csharp
-new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Thinking };
-new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking };
-new AiSpark { Variant = AiSparkVariant.Avatar, Status = AiSparkStatus.Writing };
-new AiSpark { Variant = AiSparkVariant.Button, Status = AiSparkStatus.Idle, Label = "Ask AI" };
-new AiSpark { Variant = AiSparkVariant.Inline, Status = AiSparkStatus.Writing, Label = "drafting reply" };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Thinking },
+        new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking },
+        new AiSpark { Variant = AiSparkVariant.Avatar, Status = AiSparkStatus.Writing },
+        new AiSpark { Variant = AiSparkVariant.Button, Status = AiSparkStatus.Idle, Label = "Ask AI" },
+        new AiSpark { Variant = AiSparkVariant.Inline, Status = AiSparkStatus.Writing, Label = "drafting reply" },
+    ],
+};
 ````
 
 ### Optical weight hinting & satellite particles
@@ -240,8 +239,15 @@ new AiSpark { Variant = AiSparkVariant.Inline, Status = AiSparkStatus.Writing, L
 Rays automatically thicken below 32 px on a log scale (1.3× at 16 px), diagonals simplify into crisp dots below 18 px, and two orbiting satellite sparks fade in while writing at 40 px and above.
 
 ````csharp
-new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Size = 14f };
-new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Size = 48f };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Size = 14f },
+        new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Size = 48f },
+    ],
+};
 ````
 
 ### Semantic tones & custom MarkColor
@@ -249,8 +255,15 @@ new AiSpark { Variant = AiSparkVariant.Mark, Status = AiSparkStatus.Writing, Siz
 Diagonals, core, luminescence, and avatar tiles are derived automatically in OKLab from Accent, Foreground, Muted, Soft, Inherit, or any explicit MarkColor.
 
 ````csharp
-new AiSpark { Variant = AiSparkVariant.Avatar, Tone = AiSparkTone.Accent, Size = 40f };
-new AiSpark { Variant = AiSparkVariant.Avatar, MarkColor = Color.Parse("#7C3AED"), Size = 40f };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new AiSpark { Variant = AiSparkVariant.Avatar, Tone = AiSparkTone.Accent, Size = 40f },
+        new AiSpark { Variant = AiSparkVariant.Avatar, MarkColor = Color.FromRgb(0x7C, 0x3A, 0xED), Size = 40f },
+    ],
+};
 ````
 
 ### Motion levels (Full, Reduced, Off)
@@ -258,8 +271,15 @@ new AiSpark { Variant = AiSparkVariant.Avatar, MarkColor = Color.Parse("#7C3AED"
 Full runs continuous loops, spin, gather, shake, particles, and shimmer. Reduced uses calm still poses with a 200 ms ease-out blend and no spin/shake. Off switches immediately with zero active timers.
 
 ````csharp
-new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Reduced };
-new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Off };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Reduced },
+        new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Off },
+    ],
+};
 ````
 
 ## Related
@@ -276,4 +296,4 @@ new AiSpark { Variant = AiSparkVariant.Pill, Status = AiSparkStatus.Thinking, Mo
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

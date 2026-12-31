@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading.Tasks;
+using AwAUI.Imaging;
+using AwAUI.Platform;
 using AwA.Arc.Gallery.Catalog;
 using AwA.Arc.Special.Ai;
 using AwAUI;
@@ -38,7 +41,7 @@ public static partial class ImageGenerationDemo
             new SpecialDemoItem(
                 "ImageGeneration",
                 "1:1 Arc AI image generation studio: prompt composer, collapsing model chips, aspect-ratio shape chips, retained 2×2 5-level pixel-mosaic diffusion with diagonal shimmer, 2× expand-and-sweep upscaling, variations, and download slugging.",
-                static () => new ImageGeneration { AutoGenerate = true }));
+                static () => new TravelStudio()));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -126,6 +129,7 @@ public static partial class ImageGenerationDemo
                 bool paused = KnobBool(values, "IsPaused", false);
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<ImageGeneration");
@@ -164,18 +168,24 @@ public static partial class ImageGenerationDemo
             [
                 new ComponentDemoSection(
                     "Interactive 4-tile diffusion studio",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: 5-level true-average pixel mosaic (4→8→16→32→64 cols → crisp artwork), center-first coarse fade-in, stepped diagonal shimmer, progress ring pill, click to select, Upscale to expand & sweep 2× crispness, Vary to remix, and Download with 6-word PNG slug.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new ImageGeneration { AutoGenerate = true }],
-                    },
+                    "Generate four variations from a prompt, compare them, upscale a selection, or retry a failed image. The local simulation uses four Mediterranean photographs.",
+                    _ => new TravelStudio(),
                     """
                     new ImageGeneration
                     {
+                        Layout = ImageGenerationLayout.Filmstrip,
                         AutoGenerate = true,
-                        OnGenerated = img => Console.WriteLine($"Ready: {img.Id} ({img.Width}x{img.Height})"),
-                        OnDownload = e => Console.WriteLine($"Save {e.FileName}"),
+                        Simulation = new ImageGenerationSimulation
+                        {
+                            Prompt = "Mediterranean summer on 35mm film",
+                            Pictures = ImageRevealArtwork.DefaultPictures, // Or provide your photos.
+                            Models =
+                            [
+                                new("gpt", "GPT Image"),
+                                new("gemini", "Gemini Image"),
+                                new("grok", "Grok Imagine"),
+                            ],
+                        },
                     };
                     """,
                     IsHero: true,
@@ -254,6 +264,8 @@ public static partial class ImageGenerationDemo
                     """),
             ],
             [
+                new("Layout", "ImageGenerationLayout", "Grid", "Choose a four-image Grid or a large Filmstrip preview with four selectable thumbnails."),
+                new("SaveAsync", "Func<ImageGenerationDownloadEventArgs, Task<bool>>?", "null", "Return true once the image is saved. Cancelled file dialogs skip confirmation."),
                 new("Prompt / Placeholder", "string? / string", "Simulation default", "Prompt text and placeholder. Cmd/Ctrl+Enter triggers generation."),
                 new("Models / SelectedModelId", "IReadOnlyList<ImageGenerationModel>? / string?", "3 built-in models", "Collapsing radio chips showing 16 px SVG mark (or monogram) and expanding the selected model name."),
                 new("AspectRatios / SelectedAspectId", "IReadOnlyList<ImageGenerationAspect>? / string?", "1:1, 4:5, 16:9", "Output shape chips with 12 px proportional outline glyph and pixel dimensions."),
@@ -266,6 +278,66 @@ public static partial class ImageGenerationDemo
                 new("OnGenerated / OnSelectionChanged / OnDownloadRequested", "Action<ImageGenerationImage>?", "null", "Backward-compatible callbacks plus rich OnSelection and OnDownload (with generated PNG filename)."),
             ],
             Guidance: "Use ImageGeneration for interactive multi-variation diffusion workflows. Wire Generator and Upscaler to real image APIs while keeping the 5-level pixel mosaic, expand-and-sweep upscaling, and zero-rebuild DrawingSurface rendering out of the box.");
+    }
+
+    private sealed partial class TravelStudio : Component
+    {
+        private readonly State<bool> _fail = new(false);
+        private static readonly ImageGenerationAspect[] Aspects =
+        [
+            ImageGenerationAspect.FromSize("1:1", "1:1", 1024, 1024),
+            ImageGenerationAspect.FromSize("4:5", "4:5", 1024, 1280),
+            ImageGenerationAspect.FromSize("16:9", "16:9", 1536, 864),
+        ];
+        private readonly ImageGenerationSimulation _simulation = new()
+        {
+            Prompt = "Mediterranean summer on 35mm film",
+            Models =
+            [
+                new("gpt", "GPT Image") { Mark = AiMarks.OpenAi },
+                new("gemini", "Gemini Image") { Mark = AiMarks.Gemini },
+                new("grok", "Grok Imagine") { Mark = AiMarks.Xai },
+            ],
+            Pictures =
+            [
+                PreviewPhotos.Picture(0), PreviewPhotos.Picture(1),
+                PreviewPhotos.Picture(2), PreviewPhotos.Picture(3),
+            ],
+        };
+
+        protected override Node Build() => new Div
+        {
+            Class = "flex w-full flex-col items-center gap-4",
+            Children =
+            [
+                new ImageGeneration
+                {
+                    Layout = ImageGenerationLayout.Filmstrip,
+                    AutoGenerate = true,
+                    AspectRatios = Aspects,
+                    Simulation = _simulation,
+                    SaveAsync = SavePngAsync,
+                },
+                AiPreview.Toggle("Fail one image", _fail.Value, enabled =>
+                {
+                    _simulation.FailIndex = enabled ? 2 : null;
+                    _fail.Value = enabled;
+                }),
+            ],
+        };
+
+        private async Task<bool> SavePngAsync(ImageGenerationDownloadEventArgs request)
+        {
+            if (Root?.Platform.Files is not { IsSupported: true } files) return false;
+            var file = await files.SaveFileAsync(new FilePickerOptions { SuggestedFileName = request.FileName });
+            if (file is null) return false;
+            using var output = request.Image.RenderOutput();
+            if (output is null) return false;
+            byte[] png = PngCodec.Encode(output);
+            await using var stream = await file.OpenWriteAsync();
+            await stream.WriteAsync(png);
+            return true;
+        }
     }
 
     private static string ResolvePresetPrompt(string key)

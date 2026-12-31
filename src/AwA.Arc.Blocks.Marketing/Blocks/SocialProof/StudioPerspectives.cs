@@ -28,6 +28,8 @@ public sealed partial class StudioPerspectives : Component
     private readonly State<bool> _autoPlay = new(true);
     private readonly State<string> _announcement = new("");
     private IDisposable? _timer;
+    private Ref<Element>? _demoRoot;
+    private DemoViewport? _viewport;
 
     public IReadOnlyList<StudioTestimonial>? Quotes { get; set; }
     public string? Class { get; set; }
@@ -45,7 +47,7 @@ public sealed partial class StudioPerspectives : Component
         var current = quotes[idx];
         bool autoPlay = _autoPlay.Value;
 
-        if (autoPlay) EnsureTimer(quotes.Count);
+        if (autoPlay) EnsureTimer();
         else StopTimer();
 
         // Progress indicator bars
@@ -151,7 +153,7 @@ public sealed partial class StudioPerspectives : Component
             ],
         };
 
-        return BlockParts.Shell(
+        var shell = BlockParts.Shell(
             "arc-block-studio-perspectives",
             Class,
             Rest,
@@ -159,6 +161,8 @@ public sealed partial class StudioPerspectives : Component
                 BlockParts.HeaderBar("Studio perspectives", "Voices from teams shipping with AwA.Arc", controls, ArcIcons.Quote),
                 stage,
             ]);
+        if (DemoViewport.Enabled) shell.Ref = _demoRoot ??= new();
+        return shell;
     }
 
     private void Step(int count, int delta)
@@ -168,14 +172,17 @@ public sealed partial class StudioPerspectives : Component
         _announcement.Value = "Testimonial " + (next + 1).ToString(CultureInfo.InvariantCulture) + " of " + count.ToString(CultureInfo.InvariantCulture);
     }
 
-    private void EnsureTimer(int count)
+    private void EnsureTimer()
     {
-        if (_timer is not null || !IsMounted || Root?.Clock is not { } clock) return;
+        if (_timer is not null || !IsMounted || !_autoPlay.Peek() || Root?.Clock is not { } clock) return;
+        if (_viewport?.WaitIfHidden(Root) == true) return;
         void ScheduleNext() => _timer = clock.Schedule(TimeSpan.FromSeconds(5), Tick);
         void Tick()
         {
             _timer = null;
             if (!IsMounted || !_autoPlay.Peek() || Root?.Clock is null) return;
+            if (_demoRoot is { } view && (_viewport ??= new(view, EnsureTimer)).WaitIfHidden(Root)) return;
+            int count = Quotes is { Count: > 0 } quotes ? quotes.Count : DefaultQuotes.Length;
             _index.Value = (_index.Peek() + 1) % count;
             ScheduleNext();
         }
@@ -184,6 +191,8 @@ public sealed partial class StudioPerspectives : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
+        _viewport = null;
         _timer?.Dispose();
         _timer = null;
     }

@@ -238,6 +238,27 @@ internal sealed class DesignToCodeCanvasEngine
             f.Height * _shotRect.Height);
     }
 
+    internal Rect MeasureTag(DesignToCodeRegion region, TextEngine engine, ArcDesignTokens tokens)
+        => TagBounds(BoxOf(region), GetTagLayout(engine, region.Label, tokens.AccentStrong).Width);
+
+    private Rect TagBounds(Rect box, float textWidth)
+    {
+        var size = _lastBounds;
+        float tagW = MathF.Ceiling(textWidth) + DesignToCodeToken.TagPaddingX * 2f;
+        float tagH = DesignToCodeToken.TagHeight;
+        float x = box.X - DesignToCodeToken.TagGap - tagW;
+        float y = box.Y;
+        if (x < 0f)
+        {
+            x = box.X + DesignToCodeToken.TagGap;
+            y = box.Y + DesignToCodeToken.TagGap;
+        }
+        x = MathF.Round(Math.Clamp(x, 0f, MathF.Max(0f, size.Width - tagW)));
+        y = MathF.Round(Math.Clamp(y, 0f, MathF.Max(0f, size.Height - tagH)));
+
+        return new Rect(x, y, tagW, tagH);
+    }
+
     /// <summary>Hit-tests a revealed region tag first, then falls back to the smallest revealed region box.</summary>
     public string? HitTest(Point point)
     {
@@ -383,24 +404,12 @@ internal sealed class DesignToCodeCanvasEngine
             Color fg = highlighted ? tokens.AccentForeground : tokens.AccentStrong;
             var layout = GetTagLayout(textEngine, view.Region.Label, fg);
 
-            float tagW = MathF.Ceiling(layout.Width) + DesignToCodeToken.TagPaddingX * 2f;
-            float tagH = DesignToCodeToken.TagHeight;
-            float x = box.X - DesignToCodeToken.TagGap - tagW;
-            float y = box.Y;
-            if (x < 0f)
-            {
-                x = box.X + DesignToCodeToken.TagGap;
-                y = box.Y + DesignToCodeToken.TagGap;
-            }
-            x = MathF.Round(Math.Clamp(x, 0f, MathF.Max(0f, size.Width - tagW)));
-            y = MathF.Round(Math.Clamp(y, 0f, MathF.Max(0f, size.Height - tagH)));
-
-            var tagRect = new Rect(x, y, tagW, tagH);
+            Rect tagRect = TagBounds(box, layout.Width);
             view.TagRect = tagRect;
 
             dc.FillRoundRect(new RoundRect(tagRect, DesignToCodeToken.TagCornerRadius), ArcSpecialAiParts.WithAlpha(bg, bg.A * op));
             float textX = tagRect.X + DesignToCodeToken.TagPaddingX;
-            float textY = tagRect.Y + (tagH - layout.Height) * 0.5f;
+            float textY = tagRect.Y + (tagRect.Height - layout.Height) * 0.5f;
             if (op >= 0.995f)
             {
                 layout.Paint(dc, new Point(textX, textY));

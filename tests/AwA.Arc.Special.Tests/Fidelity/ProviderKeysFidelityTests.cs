@@ -61,6 +61,118 @@ public sealed partial class ProviderKeysFidelityTests
         return new MountedPair(host, mounted!);
     }
 
+    [Theory]
+    [InlineData(599, false)]
+    [InlineData(360, true)]
+    [InlineData(304, true)]
+    [InlineData(270, true)]
+    public void Example_OpensFirstUnsetProvider_AndWaitsForSimulatedConnection(float width, bool narrow)
+    {
+        using var host = new SpecialTestHost(width: width, height: 1200);
+        var card = ProviderKeys.CreateExample();
+        host.Mount(card);
+        Assert.Equal(narrow, card.IsNarrow);
+        Assert.Equal(5, card.Rows.Count);
+        Assert.Equal("sk-ant-••••4f2a", card.Rows[0].ShownKey);
+        Assert.Equal("Rejected 3 days ago", card.Rows[3].ShownMeta);
+        var row = card.Rows[4];
+        Assert.Equal("Get one at console.x.ai", row.ShownKey);
+        host.Click(host.FindAllBySlot("arc-provider-keys-add-first")[0]);
+        host.AdvanceClock(500);
+        Assert.Equal(ProviderKeysFormPhase.Editing, row.FormPhase);
+        host.Click(host.FindAllBySlot("arc-provider-keys-sample")[4]);
+        Assert.Equal("Format looks right", row.ShownHelper);
+        Assert.Equal(row.DraftKey, Assert.IsType<InputElement>(row.InputRef.Current).Value);
+        var save = host.FindAllBySlot("arc-provider-keys-save")[4];
+        var sample = host.FindAllBySlot("arc-provider-keys-sample")[4];
+        var drawerBounds = row.FormDrawerRef.Current!.GetBoundingClientRect();
+        var saveBounds = save.GetBoundingClientRect();
+        var sampleBounds = sample.GetBoundingClientRect();
+        Assert.True(saveBounds.Right <= drawerBounds.Right && saveBounds.Bottom <= drawerBounds.Bottom,
+            $"Save {saveBounds}, sample {sampleBounds}, drawer {drawerBounds}");
+        host.Click(save);
+        Assert.Equal(ProviderKeysFormPhase.Testing, row.FormPhase);
+        host.AdvanceClock(950);
+        Assert.Equal(ProviderKeysFormPhase.Connected, row.FormPhase);
+        Assert.Null(row.Key);
+        host.AdvanceClock(2200);
+        Assert.Equal(ProviderKeysFormPhase.Closed, row.FormPhase);
+        Assert.Equal("xai-••••FmFw", row.ShownKey);
+        Assert.Equal("Not used yet", row.ShownMeta);
+        Assert.False(card.HasActiveTimer);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData(304, 659, 40)]
+    [InlineData(554, 659, 40)]
+    [InlineData(555, 627, 32)]
+    [InlineData(561, 627, 32)]
+    [InlineData(562, 427, 32)]
+    [InlineData(599, 427, 32)]
+    public void Example_Adapts_Rows_And_Returns_Focus_To_The_Trigger(int width, int height, int targetSize)
+    {
+        using var host = new SpecialTestHost(width: width, height: 1200);
+        var card = ProviderKeys.CreateExample();
+        host.Mount(card);
+        var row = card.Rows[0];
+        var reveal = row.RevealBtnRef.Current!;
+        Assert.Equal(height, host.FindBySlot("arc-provider-keys")!.GetBoundingClientRect().Height);
+        Assert.Equal(targetSize, reveal.GetBoundingClientRect().Width);
+        var status = row.StatusBtnRef.Current!.GetBoundingClientRect();
+        Assert.InRange(status.Top, row.RowRootRef.Current!.GetBoundingClientRect().Top, reveal.GetBoundingClientRect().Top);
+        if (card.IsNarrow)
+        {
+            Assert.True(status.Bottom <= reveal.GetBoundingClientRect().Top);
+            Assert.True(row.MetaSurfaceRef.Current!.GetBoundingClientRect().Right <= reveal.GetBoundingClientRect().Left);
+        }
+        host.Click(reveal);
+        Assert.True(row.IsRevealed);
+        Assert.Equal("Hide the Anthropic key", reveal.GetAttribute("aria-label"));
+        var rotate = row.RotateBtnRef.Current!;
+        host.Click(rotate);
+        host.AdvanceClock(420);
+        Assert.Same(row.InputRef.Current, host.Focused);
+        Assert.Equal(row.HelperSurfaceRef.Current!.Id, row.InputRef.Current!.GetAttribute("aria-describedby"));
+        host.KeyDown(row.InputRef.Current!, "Escape");
+        host.AdvanceClock(420);
+        Assert.Equal(ProviderKeysFormPhase.Closed, row.FormPhase);
+        Assert.Same(rotate, host.Focused);
+        host.Click(row.RemoveBtnRef.Current!);
+        Assert.Same(row.UndoBtnRef.Current, host.Focused);
+        host.Click(row.UndoBtnRef.Current!);
+        Assert.Same(row.RemoveBtnRef.Current, host.Focused);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Example_RotationPreservesOldValueUntilCommit_AndRemovalCanBeUndone()
+    {
+        using var host = new SpecialTestHost(width: 599, height: 900);
+        var card = ProviderKeys.CreateExample();
+        host.Mount(card);
+        var row = card.Rows[0];
+        var old = row.Key;
+        host.Click(host.FindAllBySlot("arc-provider-keys-rotate")[0]);
+        host.AdvanceClock(650);
+        Assert.Contains("Replaces sk-ant-••••4f2a", row.ShownHelper);
+        host.Click(host.FindAllBySlot("arc-provider-keys-sample")[0]);
+        host.Click(host.FindAllBySlot("arc-provider-keys-save")[0]);
+        host.AdvanceClock(1100);
+        Assert.Same(old, row.Key);
+        host.AdvanceClock(2100);
+        Assert.Equal("sk-ant-••••FmFw", row.ShownKey);
+        var rotated = row.Key;
+        host.Click(host.FindAllBySlot("arc-provider-keys-remove")[0]);
+        Assert.Equal("Removed just now", row.ShownMeta);
+        host.AdvanceClock(1100);
+        host.Click(host.FindAllBySlot("arc-provider-keys-undo")[0]);
+        host.AdvanceClock(600);
+        Assert.Same(rotated, row.Key);
+        Assert.False(card.HasActiveTimer);
+        Assert.Empty(host.Diagnostics);
+    }
+
     // ---- 1. Format Validation, Masking & Relative Time Parity ----
 
     [Fact]

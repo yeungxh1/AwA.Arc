@@ -20,6 +20,55 @@ public sealed class GallerySmokeTests
         new ArcGalleryApp().Initialize();
     }
 
+    [Theory]
+    [InlineData("Allow")]
+    [InlineData("Deny")]
+    public void ToolCallPlaybackSurvivesStatusUpdatesAndCanReplay(string decision)
+    {
+        using var host = new ArcTestHost(width: 1024f, height: 1600f);
+        var section = Gallery.Demos.Components.ToolCallDemo.BuildSpec().Examples
+            .Single(example => example.Title.Contains("ToolCallSimulation", StringComparison.Ordinal));
+        host.Mount(section.CreatePreview(new ToastStore()));
+
+        void Click(string label) =>
+            host.Click(Assert.Single(host.FindAll(e => e.Tag == "button" && e.TextContent.Trim() == label)));
+
+        void Advance(int milliseconds)
+        {
+            for (int ms = 0; ms < milliseconds; ms += 50) host.AdvanceClock(50);
+        }
+
+        Advance(3800);
+        Assert.Contains("Export failed", host.Root.RootElement.TextContent, StringComparison.Ordinal);
+        Click("Retry");
+        Advance(1800);
+        Assert.Contains("Slack needs approval", host.Root.RootElement.TextContent, StringComparison.Ordinal);
+        Click(decision);
+        Advance(1500);
+        Assert.Contains("Turn settled", host.Root.RootElement.TextContent, StringComparison.Ordinal);
+        Click("Replay simulation");
+        Advance(500);
+        Assert.Contains("Running Search", host.Root.RootElement.TextContent, StringComparison.Ordinal);
+        Advance(3500);
+        Assert.Contains("Export failed", host.Root.RootElement.TextContent, StringComparison.Ordinal);
+        Assert.DoesNotContain(host.Diagnostics, diagnostic => diagnostic.Severity == AwAUI.UI.DiagnosticSeverity.Error);
+    }
+
+    [Fact]
+    public void ExpandingSearch_ExampleStartsCollapsedAndFocusesOnlyWhenOpened()
+    {
+        using var host = new ArcTestHost();
+        var entry = GalleryCatalog.AllComponents.Single(e => e.Slug == "expanding-search");
+        var section = ComponentDemoRegistry.Get(entry).Examples.Single(e => e.Title == "Anchored at start");
+        host.Mount(section.CreatePreview(new ToastStore()));
+
+        Assert.Null(host.Focused);
+        var trigger = Assert.Single(host.FindAllBySlot("arc-expanding-search-trigger"));
+        host.Click(trigger);
+        Assert.Equal("arc-expanding-search-input", host.Focused?.GetAttribute("data-slot"));
+        Assert.Equal("Find a dashboard", host.Focused?.GetAttribute("aria-label"));
+    }
+
     [Fact]
     public void GalleryControls_NonDefaultInitialValuesDoNotWriteStateDuringBuild()
     {

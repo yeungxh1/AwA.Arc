@@ -82,6 +82,7 @@ public sealed partial class PixelMascot : Component
     private bool _runningReducedBoundaryTimer;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClockNow;
     private bool _hasClockNow;
     private bool _readyFired;
@@ -231,6 +232,19 @@ public sealed partial class PixelMascot : Component
 
     /// <summary>Shows a retained zero-alloc status pill caption beneath the sprite. Default true for backward compatibility.</summary>
     public bool ShowStatusLabel { get; set; } = true;
+
+    /// <summary>Use a floating head with a sliding keyboard instead of the full body sprite.</summary>
+    public bool HeadOnly
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            _paletteDirty = true;
+            if (_grid is not null) Publish();
+        }
+    }
 
     /// <summary>Freezes the animation on the current frame without resetting the pose.</summary>
     public bool IsPaused
@@ -584,7 +598,8 @@ public sealed partial class PixelMascot : Component
     private void Publish()
     {
         EnsureGrid();
-        PixelMascotSprite.Compose(in _pose, _next!);
+        if (HeadOnly) PixelMascotSprite.ComposeHead(in _pose, _next!);
+        else PixelMascotSprite.Compose(in _pose, _next!);
         if (_next.AsSpan().SequenceEqual(_grid))
         {
             return;
@@ -648,11 +663,15 @@ public sealed partial class PixelMascot : Component
         _lastClockNow = clock.Now;
         _hasClockNow = true;
         _tickDelegate ??= OnTick;
-        _timer = clock.Schedule(delay < TimeSpan.Zero ? TimeSpan.Zero : delay, _tickDelegate);
+        var wait = delay < TimeSpan.Zero ? TimeSpan.Zero : delay;
+        _timer = reducedBoundary
+            ? AiVisibleTimer.Schedule(Root, _rootRef, wait, _tickDelegate)
+            : clock.Schedule(wait, _tickDelegate);
     }
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClockNow = false;
@@ -670,6 +689,19 @@ public sealed partial class PixelMascot : Component
         {
             return;
         }
+        if (!DemoViewport.Enabled && !wasReducedBoundary && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnTick, out _timer))
+        {
+            _hasClockNow = false;
+            return;
+        }
+
+        // A shared loop supplies status changes independently. Only its
+        // per-sprite motion needs to sleep. Keep observed built-in loops live.
+        if (DemoViewport.Enabled && !wasReducedBoundary &&
+            (_loop is not null || _status is not null ||
+             (OnShownStatusChanged is null && OnStatusChanged is null && ShownStatusChanged is null)) &&
+            (_viewport ??= new(_rootRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = PixelMascotMotion.TickSeconds;
         if (Root?.Clock is { } clock)
@@ -687,6 +719,10 @@ public sealed partial class PixelMascot : Component
             _hasClockNow = true;
         }
 
+        if (wasReducedBoundary)
+        {
+            dt = PixelMascotLoop.TimeToNextStep(TimeSpan.FromTicks(_loopElapsedTicks)).TotalSeconds;
+        }
         OnFrame(dt, wasReducedBoundary);
 
         // Reschedule according to current motion level & mode
@@ -707,7 +743,7 @@ public sealed partial class PixelMascot : Component
             _runningReducedBoundaryTimer = true;
             _tickDelegate ??= OnTick;
             var nextDelay = PixelMascotLoop.TimeToNextStep(TimeSpan.FromTicks(_loopElapsedTicks));
-            _timer = Root?.Clock?.Schedule(nextDelay, _tickDelegate);
+            _timer = AiVisibleTimer.Schedule(Root, _rootRef, nextDelay, _tickDelegate);
         }
     }
 
@@ -874,7 +910,8 @@ public sealed partial class PixelMascot : Component
         }
         _grid = new byte[PixelMascotSprite.Size * PixelMascotSprite.Size];
         _next = new byte[PixelMascotSprite.Size * PixelMascotSprite.Size];
-        PixelMascotSprite.Compose(in _pose, _grid);
+        if (HeadOnly) PixelMascotSprite.ComposeHead(in _pose, _grid);
+        else PixelMascotSprite.Compose(in _pose, _grid);
         _bitmapDirty = true;
     }
 
@@ -903,6 +940,17 @@ public sealed partial class PixelMascot : Component
             _screenColor,
             _shadowColor,
             _dangerColor);
+        if (HeadOnly)
+        {
+            var palette = _resolvedPalette;
+            _resolvedPalette = palette with
+            {
+                Screen = _screenColor ?? (tokens.IsDark ? palette.Screen : tokens.Accent),
+                Eye = Color.White,
+                ScreenTintHalf = Oklch.MixOklab(palette.Screen, palette.Shell, 0.5),
+                ScreenTintFull = Oklch.MixOklab(palette.Shell, palette.Danger, 0.14),
+            };
+        }
         _paletteRgba ??= new byte[PixelMascotSprite.PaletteSize * 4];
         _resolvedPalette.WritePremultipliedRgba(_paletteRgba);
         _bitmapDirty = true;

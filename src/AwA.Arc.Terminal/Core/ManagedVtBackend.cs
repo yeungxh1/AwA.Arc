@@ -724,13 +724,145 @@ public sealed class ManagedVtBackend : ITerminalBackend
         rows = Math.Max(1, rows);
         if (columns == _columns && rows == _rows) return;
 
+        bool reflow = columns != _columns;
         _columns = columns;
         _rows = rows;
         _heldSnapshot = null;
-        ResizeScreen(_primary);
+        if (reflow) ReflowPrimary();
+        else ResizeScreen(_primary);
         ResizeScreen(_alternate);
+        if (_searchNeedle.Length > 0)
+        {
+            RecomputeSearch();
+            _selectedMatchIndex = Math.Min(_selectedMatchIndex, _searchMatches.Count - 1);
+        }
         _generation++;
         FrameChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ReflowPrimary()
+    {
+        var buf = _primary;
+        long cursor = buf.Scrollback.Count + buf.CursorRow;
+        long saved = buf.Scrollback.Count + buf.SavedRow;
+        long last = TotalRowsOf(buf) - 1;
+        var anchors = new HashSet<long> { cursor, saved, buf.ViewportOffset };
+        if (_hasSelection && !IsAlternateScreen)
+        {
+            anchors.Add(_selStartRow);
+            anchors.Add(_selEndRow);
+        }
+        foreach (long row in buf.Graphics.PlacementRows()) anchors.Add(row);
+
+        // Discard only unused screen padding, otherwise the new wraps push the cursor into history.
+        while (last > cursor && !anchors.Contains(last))
+        {
+            var line = GetAbsoluteRow(buf, last);
+            if (line.Flags != RowFlags.None || line.Cells.AsSpan().ContainsAnyExcept(0UL)) break;
+            last--;
+        }
+
+        var positions = new Dictionary<long, (long Row, int Col)[]>();
+        var output = new Queue<MutableRow>();
+        long dropped = 0;
+        int col = 0;
+        MutableRow StartRow(bool continuation)
+        {
+            if (output.Count >= (long)_maxScrollback + _rows)
+            {
+                output.Dequeue();
+                dropped++;
+            }
+            var row = NewRow();
+            if (continuation) row.Flags = RowFlags.WrapContinuation;
+            output.Enqueue(row);
+            col = 0;
+            return row;
+        }
+
+        var dest = StartRow(false);
+        for (long r = 0; r <= last; r++)
+        {
+            var source = GetAbsoluteRow(buf, r);
+            bool wraps = r < last && (source.Flags & RowFlags.SoftWrapped) != 0
+                && (GetAbsoluteRow(buf, r + 1).Flags & RowFlags.WrapContinuation) != 0;
+            int length = source.Cells.Length;
+            if (!wraps)
+            {
+                while (length > 0 && source.Cells[length - 1] == 0) length--;
+                if (r == cursor) length = Math.Max(length, buf.CursorCol);
+            }
+            else if (source.Cells[^1] == 0 && TCell.Width(GetAbsoluteRow(buf, r + 1).Cells[0]) == CellWidth.Wide)
+            {
+                // A wide glyph at the old right margin left an unused padding cell.
+                length--;
+            }
+
+            var map = anchors.Contains(r) ? new (long Row, int Col)[source.Cells.Length + 1] : null;
+            if (map is not null) positions[r] = map;
+            for (int c = 0; c < length; c++)
+            {
+                ulong cell = source.Cells[c];
+                if (col == _columns || (col == _columns - 1 && TCell.Width(cell) == CellWidth.Wide))
+                {
+                    dest.Flags |= RowFlags.SoftWrapped;
+                    dest = StartRow(true);
+                }
+                if (map is not null) map[c] = (dropped + output.Count - 1, col);
+                if (c == 0) dest.Flags |= source.Flags & RowFlags.PromptLine;
+                if (TCell.Hyperlink(cell)) dest.Flags |= RowFlags.HasHyperlink;
+                if ((cell & (1UL << 43)) != 0) dest.Flags |= RowFlags.KittyPlaceholder;
+                int style = dest.InternStyle(source.Styles[TCell.StyleIndex(cell)]);
+                dest.Cells[col] = (cell & ~(0xFFFFUL << 24)) | ((ulong)(ushort)style << 24);
+                if (source.Graphemes is not null && source.Graphemes.TryGetValue(c, out var extras))
+                {
+                    (dest.Graphemes ??= new())[col] = extras;
+                }
+                col++;
+            }
+            if (length == 0) dest.Flags |= source.Flags & RowFlags.PromptLine;
+            if (map is not null)
+            {
+                for (int c = length; c < map.Length; c++)
+                    map[c] = (dropped + output.Count - 1, Math.Min(_columns, col + c - length));
+            }
+            if (!wraps && r < last) dest = StartRow(false);
+        }
+
+        (long Row, int Col) Map(long row, int column)
+        {
+            if (!positions.TryGetValue(row, out var cells)) return (row, Math.Clamp(column, 0, _columns - 1));
+            var point = cells[Math.Clamp(column, 0, cells.Length - 1)];
+            return (point.Row, Math.Min(point.Col, _columns - 1));
+        }
+
+        buf.Scrollback.Clear();
+        buf.Active.Clear();
+        while (output.Count > _rows) buf.Scrollback.Add(output.Dequeue());
+        buf.Active.AddRange(output);
+        while (buf.Active.Count < _rows) buf.Active.Add(NewRow());
+        long top = dropped + buf.Scrollback.Count;
+        var caret = positions[cursor][buf.CursorCol + (buf.WrapPending ? 1 : 0)];
+        buf.CursorRow = (int)Math.Clamp(caret.Row - top, 0, _rows - 1);
+        buf.CursorCol = Math.Min(caret.Col, _columns - 1);
+        buf.WrapPending = _autoWrap && caret.Col == _columns;
+        var restore = Map(saved, buf.SavedCol);
+        buf.SavedRow = (int)Math.Clamp(restore.Row - top, 0, _rows - 1);
+        buf.SavedCol = restore.Col;
+        buf.ScrollTop = 0;
+        buf.ScrollBottom = _rows - 1;
+        buf.ViewportOffset = Map(buf.ViewportOffset, 0).Row - dropped;
+        ClampViewport(buf);
+        buf.Graphics.RemapPlacements(Map);
+        buf.Graphics.TrimScrollback((int)dropped);
+        if (_hasSelection && !IsAlternateScreen)
+        {
+            (_selStartRow, _selStartCol) = Map(_selStartRow, _selStartCol);
+            (_selEndRow, _selEndCol) = Map(_selEndRow, _selEndCol);
+            _selStartRow -= dropped;
+            _selEndRow -= dropped;
+            if (_selStartRow < 0 || _selEndRow < 0) _hasSelection = false;
+        }
     }
 
     private void ResizeScreen(ScreenBuffer buf)
@@ -983,14 +1115,14 @@ public sealed class ManagedVtBackend : ITerminalBackend
     public void NextMatch()
     {
         if (_searchMatches.Count == 0) return;
-        _selectedMatchIndex = (_selectedMatchIndex - 1 + _searchMatches.Count) % _searchMatches.Count;
+        _selectedMatchIndex = (_selectedMatchIndex + 1) % _searchMatches.Count;
         ScrollToMatch(_searchMatches[_selectedMatchIndex].AbsRow);
     }
 
     public void PreviousMatch()
     {
         if (_searchMatches.Count == 0) return;
-        _selectedMatchIndex = (_selectedMatchIndex + 1) % _searchMatches.Count;
+        _selectedMatchIndex = (_selectedMatchIndex - 1 + _searchMatches.Count) % _searchMatches.Count;
         ScrollToMatch(_searchMatches[_selectedMatchIndex].AbsRow);
     }
 

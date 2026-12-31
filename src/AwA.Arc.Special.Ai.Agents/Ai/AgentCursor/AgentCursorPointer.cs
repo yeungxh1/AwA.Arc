@@ -46,6 +46,8 @@ internal sealed class AgentCursorPointerVisual
     }
 
     public Color Color { get; set; } = AgentCursorSimulation.DefaultAgentColor;
+    internal bool LaunchBrief { get; set; }
+    private AgentCursorIconCache? _icons;
     public bool TagOnLeft { get; set; }
     public Point Position { get; set; }
     public float Opacity { get; set; }
@@ -56,6 +58,7 @@ internal sealed class AgentCursorPointerVisual
     {
         EnsureText(engine);
         float labelW = _labelLayout is not null ? _labelLayout.Width : _label.Length * 7.2f;
+        if (LaunchBrief) return MathF.Ceiling(labelW + 33f);
         float width = AgentCursorTokens.TagPadding * 2f + labelW;
         if (!string.IsNullOrEmpty(_initials))
         {
@@ -126,20 +129,33 @@ internal sealed class AgentCursorPointerVisual
         }
 
         // 1. Arrow body + surface outline
-        dc.FillPath(AgentCursorTokens.ArrowPath, fill);
-        dc.StrokePath(AgentCursorTokens.ArrowPath, outline, new Stroke(AgentCursorTokens.CursorOutlineWidth, StrokeCap.Round, StrokeJoin.Round));
+        var arrow = LaunchBrief ? AgentCursorTokens.CollaborationArrow : AgentCursorTokens.ArrowPath;
+        dc.FillPath(arrow, fill);
+        dc.StrokePath(arrow, outline, new Stroke(AgentCursorTokens.CursorOutlineWidth, StrokeCap.Round, StrokeJoin.Round));
 
         // 2. Pill tag beside the arrow
         float tagWidth = MeasureTagWidth(engine);
-        float tagHeight = AgentCursorTokens.TagHeight;
+        float tagHeight = LaunchBrief ? 24f : AgentCursorTokens.TagHeight;
         float left = TagOnLeft ? -tagWidth + 2f : AgentCursorTokens.TagLeft;
-        var tagRect = new Rect(left, AgentCursorTokens.TagTop, tagWidth, tagHeight);
+        var tagRect = new Rect(left, LaunchBrief ? 19f : AgentCursorTokens.TagTop, tagWidth, tagHeight);
         float radius = MathF.Min(AgentCursorTokens.TagCornerRadius, tagHeight * 0.5f);
 
-        dc.FillRoundRect(new RoundRect(tagRect, radius), fill);
-
         float x = tagRect.X + AgentCursorTokens.TagPadding;
-        if (_initialsLayout is not null)
+        if (LaunchBrief)
+        {
+            var pill = new RoundRect(tagRect, 12f);
+            dc.FillRoundRect(pill, outline);
+            dc.FillRoundRect(pill, ArcSpecialAiParts.WithAlpha(Color, .12f * alpha));
+            dc.StrokeRoundRect(pill, ArcSpecialAiParts.WithAlpha(Color, .35f * alpha), new Stroke(1f));
+            var mark = new Rect(tagRect.X + 5f, tagRect.Y + 5f, 14f, 14f);
+            if (_initialsLayout is null) (_icons ??= new AgentCursorIconCache()).Draw(dc, AiMarks.Claude, mark, fill);
+            else AgentCursorHeaderEngine.PaintEmma(dc, mark);
+            x = mark.Right + 5f;
+            textColor = ArcSpecialAiParts.WithAlpha(palette.Foreground, alpha);
+        }
+        else dc.FillRoundRect(new RoundRect(tagRect, radius), fill);
+
+        if (!LaunchBrief && _initialsLayout is not null)
         {
             float pSize = AgentCursorTokens.TagPortraitSize;
             var disc = new Rect(

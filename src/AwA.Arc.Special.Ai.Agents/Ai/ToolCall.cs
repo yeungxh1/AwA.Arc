@@ -153,6 +153,7 @@ public sealed partial class ToolCall : Component
 
     // Clocks & timers
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private IDisposable? _actionTimer;
     private TimeSpan _lastClock;
     private bool _hasClock;
@@ -198,6 +199,7 @@ public sealed partial class ToolCall : Component
         && _defaultExpanded == o._defaultExpanded
         && _isExpandedProp == o._isExpandedProp
         && _isFlush == o._isFlush
+        && ReleaseReview == o.ReleaseReview
         && ReferenceEquals(_labels, o._labels)
         && _outputTemplate == o._outputTemplate
         && _showLiveDuration == o._showLiveDuration
@@ -216,6 +218,7 @@ public sealed partial class ToolCall : Component
     protected override void AdoptProps(Component other)
     {
         var o = (ToolCall)other;
+        ReleaseReview = o.ReleaseReview;
         if (o._itemExplicit) Item = o._item;
         else if (_itemExplicit)
         {
@@ -279,13 +282,11 @@ public sealed partial class ToolCall : Component
                 {
                     AnnounceStatus(nextStatus);
                 }
+                // Reconciliation retains the header button, including any previous attribute overrides.
+                SyncImperativeDom();
                 if (NeedsStructuralRebuild())
                 {
                     Invalidate();
-                }
-                else
-                {
-                    SyncImperativeDom();
                 }
                 UpdateClock();
             }
@@ -453,6 +454,8 @@ public sealed partial class ToolCall : Component
     internal int BuildCount => _buildCount;
     internal bool IsClockRunning => _frameTimer is not null;
     internal bool IsCompact => _isCompact;
+    internal bool ReleaseReview { get; set; }
+    private ArcDesignTokens CallTokens => ReleaseReview ? ArcSpecialAiParts.ExampleTokens : ArcThemeManager.PeekTokens();
     internal bool IsTight => _isTight;
     internal bool IsFoldExpanded => _foldExpanded;
     internal string LastAnnouncement => _lastAnnouncement;
@@ -647,7 +650,7 @@ public sealed partial class ToolCall : Component
             Ref = _titleSurfaceRef,
             Measure = _measureTitle,
             ClipToBounds = false,
-            Class = "block min-w-0 flex-1 text-[14px] leading-[20px] select-none pointer-events-none",
+            Class = "block w-full min-w-0 text-[13px] leading-[20px] select-none pointer-events-none",
         };
         titleSurface.Attributes["data-slot"] = "arc-tool-call-title";
 
@@ -695,8 +698,13 @@ public sealed partial class ToolCall : Component
             ? BuildActionsNode(item, status, labels)
             : null;
 
-        // First line of head: Mark + Title + (wide Actions or Meta) + Status + Chevron
-        var topLineChildren = new NodeList(6) { markNode, titleSurface };
+        bool withNote = !empty && ToolCallFormat.ShowsNote(status, item.Message);
+        var titleColumn = new Div
+        {
+            Class = "flex min-w-0 flex-1 flex-col gap-0.5",
+            Children = [titleSurface],
+        };
+        var topLineChildren = new NodeList(6) { markNode, titleColumn };
         if (actionsNode is not null && !_isCompact)
         {
             topLineChildren.Add(actionsNode);
@@ -713,35 +721,36 @@ public sealed partial class ToolCall : Component
 
         var topLine = new Div
         {
-            Class = "flex w-full items-center gap-2.5 min-h-[24px]",
+            Class = "flex w-full items-center gap-2 min-h-[20px]",
             Children = topLineChildren,
         };
-
         var headRows = new NodeList(3) { topLine };
-
-        // Optional reason / note line under title (Error or Approval with message)
-        if (!empty && ToolCallFormat.ShowsNote(status, item.Message))
+        if (withNote)
         {
-            var noteEl = new UIText(item.Message!)
+            var note = new UIText(item.Message!)
             {
                 Ref = _noteRef,
-                Class = ArcSpecialAiParts.Cn(
-                    "pl-[26px] text-xs leading-[18px] text-secondary pointer-events-none",
-                    _isCompact ? "whitespace-normal" : "truncate"),
+                Class = "text-xs leading-4 text-secondary pointer-events-none "
+                    + (_isCompact ? "mt-0.5 pl-6 whitespace-normal" : "truncate"),
             };
-            noteEl.Attributes["data-slot"] = "arc-tool-call-note";
-            headRows.Add(noteEl);
+            note.Attributes["data-slot"] = "arc-tool-call-note";
+            if (_isCompact) headRows.Add(note);
+            else
+            {
+                titleColumn.Children.Add(note);
+                // The side action is centered across both lines. The icons follow the title.
+                markNode.Class = markNode.Class.Text + " self-start mt-0.5";
+                statusSurface.Class = statusSurface.Class.Text + " self-start mt-0.5";
+                chevronSurface.Class = chevronSurface.Class.Text + " self-start mt-0.5";
+            }
         }
-
-        // Compact (< 440px) puts action buttons beneath the note, aligned with title
         if (actionsNode is not null && _isCompact)
         {
-            var compactActions = new Div
+            headRows.Add(new Div
             {
-                Class = "pl-[26px] pt-1.5 flex items-center gap-1.5",
+                Class = "pl-6 pt-2.5 flex items-center gap-1.5",
                 Children = [actionsNode],
-            };
-            headRows.Add(compactActions);
+            });
         }
 
         // Full-row toggle button sits behind the interactive actions so clicking anywhere on the row expands/collapses
@@ -763,13 +772,13 @@ public sealed partial class ToolCall : Component
         var headContent = new Div
         {
             Ref = _headContentRef,
-            Class = "relative z-10 flex w-full flex-col px-3 py-2 pointer-events-none",
+            Class = "relative z-10 flex w-full min-h-[42px] flex-col justify-center px-2.5 py-2.5 pointer-events-none",
             Children = headRows,
         };
 
         var headWrap = new Div
         {
-            Class = "relative w-full min-h-[40px]",
+            Class = "relative w-full min-h-[42px]",
             Children = [toggleBgBtn, headContent],
         };
 
@@ -782,7 +791,7 @@ public sealed partial class ToolCall : Component
             var bodyInner = new Div
             {
                 Ref = _bodyInnerRef,
-                Class = _isCompact ? "flex flex-col gap-2.5 px-3 pb-3" : "flex flex-col gap-2.5 pl-[38px] pr-3 pb-3",
+                Class = _isCompact ? "flex flex-col px-2.5 pb-2.5" : "flex flex-col pl-[34px] pr-2.5 pb-2.5",
                 Children = [bodyContent],
             };
 
@@ -842,7 +851,7 @@ public sealed partial class ToolCall : Component
             var retryBtn = new UIButton
             {
                 AriaLabel = labels.ActionName(labels.Retry, title),
-                Class = "pointer-events-auto inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = "pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-2 rounded-[12px] border border-border bg-surface px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = e =>
                 {
                     e.StopPropagation();
@@ -850,7 +859,7 @@ public sealed partial class ToolCall : Component
                 },
                 Children =
                 [
-                    ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5 shrink-0 pointer-events-none"),
+                    ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-4 shrink-0 pointer-events-none"),
                     new UIText(labels.Retry),
                 ],
             };
@@ -863,7 +872,7 @@ public sealed partial class ToolCall : Component
             var denyBtn = new UIButton
             {
                 AriaLabel = labels.ActionName(labels.Deny, title),
-                Class = "pointer-events-auto inline-flex h-7 cursor-pointer items-center rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = "pointer-events-auto inline-flex h-8 cursor-pointer items-center rounded-[12px] border border-border bg-surface px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = e =>
                 {
                     e.StopPropagation();
@@ -877,7 +886,7 @@ public sealed partial class ToolCall : Component
             var allowBtn = new UIButton
             {
                 AriaLabel = labels.ActionName(labels.Allow, title),
-                Class = "pointer-events-auto inline-flex h-7 cursor-pointer items-center rounded-full border-0 bg-accent px-3 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = "pointer-events-auto inline-flex h-8 cursor-pointer items-center rounded-[12px] border-0 bg-accent px-3.5 text-[13px] font-medium text-accent-foreground transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = e =>
                 {
                     e.StopPropagation();
@@ -895,7 +904,7 @@ public sealed partial class ToolCall : Component
         var wrap = new Div
         {
             Ref = _actionsWrapRef,
-            Class = "pointer-events-auto flex shrink-0 items-center gap-1.5",
+            Class = "pointer-events-auto flex shrink-0 items-center gap-1",
             Children = buttons,
         };
         wrap.Attributes["data-slot"] = "arc-tool-call-actions";
@@ -919,7 +928,7 @@ public sealed partial class ToolCall : Component
 
         return new Div
         {
-            Class = "flex w-full flex-col gap-2.5",
+            Class = "flex w-full flex-col gap-2",
             Children = sections,
         };
     }
@@ -933,7 +942,7 @@ public sealed partial class ToolCall : Component
             rows.Add(new Div
             {
                 Key = FormattableString.Invariant($"arg-{i}-{arg.Key}"),
-                Class = "flex items-baseline gap-4 font-mono text-xs leading-[18px]",
+                Class = "flex items-baseline gap-4 font-mono text-xs leading-5",
                 Children =
                 [
                     new UIText(arg.Key) { Class = "shrink-0 text-muted" },
@@ -942,7 +951,7 @@ public sealed partial class ToolCall : Component
             });
         }
 
-        var well = BuildWell(new Div { Class = "flex flex-col gap-1", Children = rows }, "px-3 py-2.5");
+        var well = BuildWell(new Div { Class = "flex flex-col", Children = rows }, "px-3 py-2");
         var copyBtn = BuildCopyButton(
             labels.CopyInput,
             "arc-tool-call-copy-input",
@@ -1040,7 +1049,7 @@ public sealed partial class ToolCall : Component
         int hidden = list.Items.Count - ToolCallTokens.FoldRows;
         float foldedH = ToolCallTokens.FoldRows * ToolCallTokens.ListRowHeight;
         float fullH = list.Items.Count * ToolCallTokens.ListRowHeight;
-        return BuildFoldableWell(listNode, hidden, foldedH, fullH, labels.ShowMoreRows, labels, "px-3 py-1", "px-3 pt-1 pb-1.5");
+        return BuildFoldableWell(listNode, hidden, foldedH, fullH, labels.ShowMoreRows, labels, "px-3 py-[3px]", "px-3 pt-1 pb-1.5");
     }
 
     private Node BuildTableWell(ToolCallTableOutput table, ToolCallLabels labels)
@@ -1229,7 +1238,7 @@ public sealed partial class ToolCall : Component
             [
                 new Div
                 {
-                    Class = "flex h-7 items-center justify-between",
+                    Class = "flex h-6 items-center justify-between",
                     Children = headChildren,
                 },
                 well,
@@ -1242,7 +1251,7 @@ public sealed partial class ToolCall : Component
     private static Node BuildWell(Node content, string paddingClass)
         => new Div
         {
-            Class = ArcSpecialAiParts.Cn("w-full rounded-[10px] bg-surface-muted", paddingClass),
+            Class = ArcSpecialAiParts.Cn("w-full rounded-[14px] bg-surface-muted", paddingClass),
             Children = [content],
         };
 
@@ -1269,7 +1278,7 @@ public sealed partial class ToolCall : Component
         var btn = new UIButton
         {
             AriaLabel = label,
-            Class = "-mr-1.5 inline-flex size-7 cursor-pointer items-center justify-center rounded-[9px] border-0 bg-transparent text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = "-mr-1 inline-flex size-6 cursor-pointer items-center justify-center rounded-[9px] border-0 bg-transparent text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnPointerEnter = _ =>
             {
                 if (isInput) _inputCopyHovered = true;
@@ -1364,6 +1373,7 @@ public sealed partial class ToolCall : Component
         _shownStatus = next;
         SyncVisualEngines(animate: true);
         AnnounceStatus(next);
+        SyncImperativeDom();
         Invalidate();
         UpdateClock();
     }
@@ -1512,7 +1522,7 @@ public sealed partial class ToolCall : Component
 
         if (_bodyInnerRef.Current is { } innerEl)
         {
-            innerEl.SetStyleOverride("padding-left", _isCompact ? "12px" : "38px");
+            innerEl.SetStyleOverride("padding-left", _isCompact ? "10px" : "34px");
         }
 
         SyncBodyClipImperative();
@@ -1638,22 +1648,24 @@ public sealed partial class ToolCall : Component
     private float EstimateBodyHeight()
     {
         var item = DisplayedItem;
-        float h = 16f;
+        float h = 10f;
         if (item.Input.Count > 0)
         {
-            h += ToolCallTokens.SectionHeadHeight + 20f + item.Input.Count * 22f + ToolCallTokens.SectionGap;
+            h += ToolCallTokens.SectionHeadHeight + 16f + item.Input.Count * 20f + ToolCallTokens.SectionGap;
         }
-        h += ToolCallTokens.SectionHeadHeight + 60f;
-        if (EffectiveStatus == ToolCallStatus.Success && item.EffectiveOutput is { } o)
+        h += ToolCallTokens.SectionHeadHeight;
+        // Before the first layout, include the well padding and the folded control (4px margin + 28px button).
+        var output = EffectiveStatus == ToolCallStatus.Success ? item.EffectiveOutput : null;
+        h += output switch
         {
-            h += o switch
-            {
-                ToolCallListOutput l => Math.Min(l.Items.Count, ToolCallTokens.FoldRows) * ToolCallTokens.ListRowHeight,
-                ToolCallTableOutput t => (Math.Min(t.Rows.Count, ToolCallTokens.FoldRows) + 1) * ToolCallTokens.TableRowHeight,
-                ToolCallJsonOutput => Math.Min(_jsonEngine.LineCount, ToolCallTokens.FoldLines) * ToolCallTokens.JsonLineHeight,
-                _ => 40f,
-            };
-        }
+            ToolCallListOutput l => (l.Items.Count > ToolCallTokens.FoldRows ? 10f + 32f : 6f)
+                + Math.Min(l.Items.Count, ToolCallTokens.FoldRows) * ToolCallTokens.ListRowHeight,
+            ToolCallTableOutput t => (t.Rows.Count > ToolCallTokens.FoldRows ? 10f + 32f : 8f)
+                + (Math.Min(t.Rows.Count, ToolCallTokens.FoldRows) + 1) * ToolCallTokens.TableRowHeight,
+            ToolCallJsonOutput => (_jsonEngine.LineCount > ToolCallTokens.FoldLines ? 16f + 32f : 20f)
+                + Math.Min(_jsonEngine.LineCount, ToolCallTokens.FoldLines) * ToolCallTokens.JsonLineHeight,
+            _ => 40f,
+        };
         return MathF.Max(80f, h);
     }
 
@@ -1713,7 +1725,7 @@ public sealed partial class ToolCall : Component
     // ------------------------------------------------------------------ Surface Paint Callbacks
 
     private void PaintBackdropSurface(DrawingSurfacePaintContext ctx)
-        => _backdropEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        => _backdropEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), CallTokens);
 
     private void ApplyTitleStyle(AwAUI.Css.ComputedStyle? style)
     {
@@ -1752,7 +1764,7 @@ public sealed partial class ToolCall : Component
     }
 
     private void PaintStatusSurface(DrawingSurfacePaintContext ctx)
-        => _statusEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel, _icons);
+        => _statusEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), CallTokens, EffectiveMotionLevel, _icons);
 
     private void PaintChevronSurface(DrawingSurfacePaintContext ctx)
     {
@@ -1820,6 +1832,7 @@ public sealed partial class ToolCall : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -1833,6 +1846,11 @@ public sealed partial class ToolCall : Component
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled &&
+            !_bodyHeightEngine.IsAnimating(EffectiveMotionLevel) && !_foldHeightEngine.IsAnimating(EffectiveMotionLevel) &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         double dt = 0.016;
         if (Root?.Clock is { } clock)

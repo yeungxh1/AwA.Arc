@@ -319,6 +319,7 @@ internal static class ProviderKeysVectorPainter
 /// </summary>
 internal sealed class ProviderKeysRowInfoEngine
 {
+    public bool Example { get; set; }
     private readonly ProviderKeysIconCache _icons;
     private ProviderKeyProvider _provider;
     private SvgDocument? _markDoc;
@@ -388,8 +389,9 @@ internal sealed class ProviderKeysRowInfoEngine
         float h = ctx.ContentBox.Height;
         if (w <= 1f || h <= 1f) return;
 
-        float markY = (h - ProviderKeysTokens.MarkSize) * 0.5f;
-        var markRect = new Rect(0f, markY, ProviderKeysTokens.MarkSize, ProviderKeysTokens.MarkSize);
+        float markSize = Example ? 20f : ProviderKeysTokens.MarkSize;
+        float markY = Example ? 1f : (h - markSize) * 0.5f;
+        var markRect = new Rect(0f, markY, markSize, markSize);
 
         if (_isPlaceholder)
         {
@@ -404,42 +406,57 @@ internal sealed class ProviderKeysRowInfoEngine
             return;
         }
 
-        // Provider mark box
-        Color markBg = ProviderKeysTokens.ResolveMarkBackground(tokens, _provider.MarkColor);
-        Color markFg = ProviderKeysTokens.ResolveMarkForeground(tokens, _provider.MarkColor);
-        dc.FillRoundRect(new RoundRect(markRect, ProviderKeysTokens.MarkCornerRadius), markBg);
-        dc.StrokeRoundRect(new RoundRect(markRect, ProviderKeysTokens.MarkCornerRadius), ArcSpecialAiParts.WithAlpha(tokens.BorderSubtle, 0.7f), new Stroke(1f));
-
-        if (_markDoc is not null)
+        if (Example)
         {
-            float pad = (ProviderKeysTokens.MarkSize - ProviderKeysTokens.MarkGlyphSize) * 0.5f;
-            _icons.Draw(dc, _markDoc, new Rect(markRect.X + pad, markRect.Y + pad, ProviderKeysTokens.MarkGlyphSize, ProviderKeysTokens.MarkGlyphSize), markFg);
+            var mark = _provider.Id switch
+            {
+                "anthropic" => AiMarks.Anthropic,
+                "openai" => AiMarks.OpenAi,
+                "google" => AiMarks.Gemini,
+                "mistral" => AiMarks.Mistral,
+                _ => AiMarks.Xai,
+            };
+            _icons.Draw(dc, mark, markRect, tokens.Foreground);
         }
-        else if (ctx.TextEngine is { } te)
+        else
         {
-            var ml = _monogramLayout.Get(te, _provider.ResolvedMonogram, ProviderKeysTokens.MarkFontSize, FontWeight.SemiBold, ProviderKeysTokens.MarkSize, ellipsis: false);
-            float mx = markRect.X + (markRect.Width - ml.Width) * 0.5f;
-            float my = markRect.Y + (markRect.Height - ml.Height) * 0.5f;
-            ml.Paint(dc, new Point(mx, my), new Paint(markFg));
+            // Provider mark box
+            Color markBg = ProviderKeysTokens.ResolveMarkBackground(tokens, _provider.MarkColor);
+            Color markFg = ProviderKeysTokens.ResolveMarkForeground(tokens, _provider.MarkColor);
+            dc.FillRoundRect(new RoundRect(markRect, ProviderKeysTokens.MarkCornerRadius), markBg);
+            dc.StrokeRoundRect(new RoundRect(markRect, ProviderKeysTokens.MarkCornerRadius), ArcSpecialAiParts.WithAlpha(tokens.BorderSubtle, 0.7f), new Stroke(1f));
+
+            if (_markDoc is not null)
+            {
+                float pad = (ProviderKeysTokens.MarkSize - ProviderKeysTokens.MarkGlyphSize) * 0.5f;
+                _icons.Draw(dc, _markDoc, new Rect(markRect.X + pad, markRect.Y + pad, ProviderKeysTokens.MarkGlyphSize, ProviderKeysTokens.MarkGlyphSize), markFg);
+            }
+            else if (ctx.TextEngine is { } te)
+            {
+                var ml = _monogramLayout.Get(te, _provider.ResolvedMonogram, ProviderKeysTokens.MarkFontSize, FontWeight.SemiBold, ProviderKeysTokens.MarkSize, ellipsis: false);
+                float mx = markRect.X + (markRect.Width - ml.Width) * 0.5f;
+                float my = markRect.Y + (markRect.Height - ml.Height) * 0.5f;
+                ml.Paint(dc, new Point(mx, my), new Paint(markFg));
+            }
         }
 
         if (ctx.TextEngine is not { } textEngine) return;
 
-        float colX = ProviderKeysTokens.MarkSize + ProviderKeysTokens.MarkGap;
+        float colX = markSize + ProviderKeysTokens.MarkGap;
         float avail = MathF.Max(24f, w - colX);
 
         // Provider name (14px medium)
-        var nameLayout = _nameLayout.Get(textEngine, _provider.Name, ProviderKeysTokens.NameFontSize, FontWeight.Medium, avail);
-        nameLayout.Paint(dc, new Point(colX, 1f), new Paint(tokens.Foreground));
+        var nameLayout = _nameLayout.Get(textEngine, _provider.Name, Example ? 13f : ProviderKeysTokens.NameFontSize, FontWeight.Medium, avail);
+        nameLayout.Paint(dc, new Point(colX, Example ? 2f : 1f), new Paint(tokens.Foreground));
 
         // Crossfading key line (12.5px mono when key present, foreground when revealed, muted otherwise)
         var (keyText, keyAlpha, keyOffsetY) = _keySwap.Sample(motionLevel);
         if (!string.IsNullOrEmpty(keyText) && keyAlpha > 0.01f)
         {
-            float fontSize = _keyMono ? ProviderKeysTokens.KeyFontSize : ProviderKeysTokens.MetaFontSize;
+            float fontSize = Example ? 12f : _keyMono ? ProviderKeysTokens.KeyFontSize : ProviderKeysTokens.MetaFontSize;
             var keyLayout = _keyLayout.Get(textEngine, keyText, fontSize, FontWeight.Normal, avail, tabular: _keyMono, mono: _keyMono);
             Color baseColor = _keyStrong ? tokens.Foreground : tokens.TextMuted;
-            keyLayout.Paint(dc, new Point(colX, 21f + keyOffsetY), new Paint(ArcSpecialAiParts.WithAlpha(baseColor, baseColor.A * keyAlpha)));
+            keyLayout.Paint(dc, new Point(colX, (Example ? 24f : 21f) + keyOffsetY), new Paint(ArcSpecialAiParts.WithAlpha(baseColor, baseColor.A * keyAlpha)));
         }
     }
 
@@ -473,6 +490,7 @@ internal sealed class ProviderKeysRowInfoEngine
 /// </summary>
 internal sealed class ProviderKeysStatusEngine
 {
+    public bool Example { get; set; }
     private readonly ProviderKeysIconCache _icons;
     private string _kind = "unset";
     private ProviderKeysTextSwap _statusSwap;
@@ -483,6 +501,7 @@ internal sealed class ProviderKeysStatusEngine
     private bool _isPlaceholder;
     private float _shimmerPhase;
 
+    public bool SeparateMeta { get; set; }
     private CachedTextLayout _statusLayout;
     private CachedTextLayout _metaLayout;
 
@@ -598,10 +617,22 @@ internal sealed class ProviderKeysStatusEngine
         var (iconColor, textColor) = ProviderKeysTokens.ResolveStatusColors(tokens, _kind);
         var (statusText, statusAlpha, statusOffsetY) = _statusSwap.Sample(motionLevel);
 
-        float iconSize = ProviderKeysTokens.StatusGlyphSize;
-        float iconY = 3f + statusOffsetY;
-        var iconCenter = new Point(iconSize * 0.5f, iconY + iconSize * 0.5f);
+        float iconSize = Example ? 12f : ProviderKeysTokens.StatusGlyphSize;
+        float inset = 0f;
+        float iconY = (Example ? 5f : 3f) + statusOffsetY;
+        if (Example && ctx.TextEngine is { } engine && !string.IsNullOrEmpty(statusText))
+        {
+            var title = _statusLayout.Get(engine, statusText, 12f, FontWeight.Medium, w - 26);
+            textColor = _kind == "unset" ? tokens.TextSecondary : iconColor;
+            float pillWidth = MathF.Min(w - 1, title.Width + 34);
+            if (SeparateMeta) inset = w - pillWidth - 1;
+            var pill = new RoundRect(new Rect(inset + .5f, .5f + statusOffsetY, pillWidth, 21), 11);
+            dc.FillRoundRect(pill, ArcSpecialAiParts.WithAlpha(textColor, .065f * statusAlpha));
+            dc.StrokeRoundRect(pill, ArcSpecialAiParts.WithAlpha(textColor, .14f * statusAlpha), new Stroke(1));
+        }
 
+        float iconX = Example ? inset + 9f : 0f;
+        var iconCenter = new Point(iconX + iconSize * 0.5f, iconY + iconSize * 0.5f);
         if (string.Equals(_kind, "testing", StringComparison.Ordinal))
         {
             ProviderKeysVectorPainter.DrawSpinner(dc, iconCenter, iconSize, 1.75f, _spinnerAngle, iconColor);
@@ -614,29 +645,38 @@ internal sealed class ProviderKeysStatusEngine
         {
             SvgDocument doc = _kind switch
             {
-                "connected" => ArcIcons.CircleCheck,
+                "connected" => Example ? ArcIcons.Check : ArcIcons.CircleCheck,
                 "invalid" => ArcIcons.CircleAlert,
                 _ => ProviderKeysTokens.CircleDashed,
             };
-            _icons.Draw(dc, doc, new Rect(0f, iconY, iconSize, iconSize), ArcSpecialAiParts.WithAlpha(iconColor, iconColor.A * statusAlpha));
+            _icons.Draw(dc, doc, new Rect(iconX, iconY, iconSize, iconSize), ArcSpecialAiParts.WithAlpha(iconColor, iconColor.A * statusAlpha));
         }
 
         if (ctx.TextEngine is not { } textEngine) return;
 
-        float textX = iconSize + ProviderKeysTokens.StatusGap;
+        float textX = Example ? inset + 25f : iconSize + ProviderKeysTokens.StatusGap;
         float textAvail = MathF.Max(16f, w - textX);
         if (!string.IsNullOrEmpty(statusText) && statusAlpha > 0.01f)
         {
-            var sl = _statusLayout.Get(textEngine, statusText, ProviderKeysTokens.StatusFontSize, FontWeight.Medium, textAvail);
-            sl.Paint(dc, new Point(textX, 1f + statusOffsetY), new Paint(ArcSpecialAiParts.WithAlpha(textColor, textColor.A * statusAlpha)));
+            var sl = _statusLayout.Get(textEngine, statusText, Example ? 12f : ProviderKeysTokens.StatusFontSize, FontWeight.Medium, Example ? w - 26 : textAvail);
+            sl.Paint(dc, new Point(textX, (Example ? 3f : 1f) + statusOffsetY), new Paint(ArcSpecialAiParts.WithAlpha(textColor, textColor.A * statusAlpha)));
         }
 
+        if (!SeparateMeta) PaintMeta(ctx, tokens, motionLevel);
+    }
+
+    public void PaintMeta(DrawingSurfacePaintContext ctx, ArcDesignTokens tokens, ArcMotionLevel motionLevel)
+    {
+        if (_isPlaceholder || ctx.TextEngine is not { } textEngine) return;
+        float w = ctx.ContentBox.Width;
+        if (w <= 1) return;
         var (metaText, metaAlpha, metaOffsetY) = _metaSwap.Sample(motionLevel);
         if (!string.IsNullOrEmpty(metaText) && metaAlpha > 0.01f)
         {
             var ml = _metaLayout.Get(textEngine, metaText, ProviderKeysTokens.MetaFontSize, FontWeight.Normal, w);
-            Color metaColor = string.Equals(_kind, "invalid", StringComparison.Ordinal) ? tokens.Danger : tokens.TextMuted;
-            ml.Paint(dc, new Point(0f, 21f + metaOffsetY), new Paint(ArcSpecialAiParts.WithAlpha(metaColor, metaColor.A * metaAlpha)));
+            Color metaColor = !Example && string.Equals(_kind, "invalid", StringComparison.Ordinal) ? tokens.Danger : tokens.TextMuted;
+            float y = SeparateMeta ? (ctx.ContentBox.Height - ml.Height) / 2f : Example ? 24f : 21f;
+            ml.Paint(ctx.DrawingContext, new Point(0f, y + metaOffsetY), new Paint(ArcSpecialAiParts.WithAlpha(metaColor, metaColor.A * metaAlpha)));
         }
     }
 }
@@ -819,14 +859,16 @@ internal sealed class ProviderKeysUndoEngine
 internal sealed class ProviderKeysSaveButtonEngine
 {
     private string _label = "Save";
+    private bool _saved;
     private bool _isLoading;
     private float _spinnerAngle;
     private CachedTextLayout _textLayout;
 
     public bool IsAnimating(ArcMotionLevel motion) => _isLoading && motion != ArcMotionLevel.Off;
 
-    public void Update(string label, bool isLoading)
+    public void Update(string label, bool isLoading, bool saved)
     {
+        _saved = saved;
         _label = label;
         _isLoading = isLoading;
     }
@@ -843,7 +885,7 @@ internal sealed class ProviderKeysSaveButtonEngine
 
     public Size Measure() => new(64f, 20f);
 
-    public void Paint(DrawingSurfacePaintContext ctx, ArcDesignTokens tokens)
+    public void Paint(DrawingSurfacePaintContext ctx, ArcDesignTokens tokens, ProviderKeysIconCache? icons)
     {
         var dc = ctx.DrawingContext;
         float w = ctx.ContentBox.Width;
@@ -851,6 +893,22 @@ internal sealed class ProviderKeysSaveButtonEngine
         if (w <= 1f || h <= 1f) return;
 
         Color fg = tokens.AccentForeground;
+        if (icons is not null && ctx.TextEngine is { } engine)
+        {
+            var label = _textLayout.Get(engine, _label, 13f, FontWeight.Medium, w);
+            bool mark = (_isLoading || _saved) && w >= label.Width + 18;
+            float x = (w - label.Width - (mark ? 18 : 0)) * .5f;
+            if (mark)
+            {
+                if (_isLoading)
+                    ProviderKeysVectorPainter.DrawSpinner(dc, new Point(x + 6, h * .5f), 12f, 1.4f, _spinnerAngle, fg);
+                else
+                    icons.Draw(dc, ArcIcons.Check, new Rect(x, h * .5f - 6, 12, 12), fg);
+                x += 18;
+            }
+            label.Paint(dc, new Point(x, (h - label.Height) * .5f), new Paint(fg));
+            return;
+        }
         if (_isLoading)
         {
             ProviderKeysVectorPainter.DrawSpinner(dc, new Point(w * 0.5f, h * 0.5f), 14f, 1.75f, _spinnerAngle, fg);
@@ -872,6 +930,7 @@ internal sealed class ProviderKeysSaveButtonEngine
 /// </summary>
 internal sealed class ProviderKeysHelperEngine
 {
+    public bool Example { get; set; }
     private readonly ProviderKeysIconCache _icons;
     private string _kind = "hint";
     private ProviderKeysTextSwap _textSwap;
@@ -981,7 +1040,7 @@ internal sealed class ProviderKeysHelperEngine
         }
         else if (_kind is "connected" or "valid" or "invalid")
         {
-            SvgDocument doc = _kind == "invalid" ? ArcIcons.CircleAlert : ArcIcons.CircleCheck;
+            SvgDocument doc = _kind == "invalid" ? ArcIcons.CircleAlert : Example ? ArcIcons.Check : ArcIcons.CircleCheck;
             _icons.Draw(dc, doc, new Rect(0f, iconY, iconSize, iconSize), ArcSpecialAiParts.WithAlpha(iconColor, iconColor.A * alpha));
             x = iconSize + ProviderKeysTokens.HelperGap;
         }

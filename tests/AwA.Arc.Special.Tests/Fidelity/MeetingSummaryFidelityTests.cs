@@ -334,7 +334,10 @@ public sealed partial class MeetingSummaryFidelityTests
         Assert.Null(card.ExpandedQuoteId);
 
         // Copy → Check morph holds 1.5 s then returns and stops animation loop
+        var clipboard = new AiTestClipboard();
+        host.Root.Input.Clipboard = clipboard;
         card.CopyNotes();
+        Assert.Equal(copiedPayload, clipboard.Text);
         Assert.True(card.IsCopiedVisual);
         Assert.NotNull(copiedPayload);
         Assert.Contains("Q3 Design System & SDK Sync", copiedPayload);
@@ -346,6 +349,151 @@ public sealed partial class MeetingSummaryFidelityTests
 
         // Strictly 0 DOM rebuilds!
         Assert.Equal(initialBuilds, card.BuildCount);
+    }
+
+    [Theory]
+    [InlineData(336)]
+    [InlineData(720)]
+    public void AnnualReview_Quotes_Hover_Pin_Flip_And_Close_Without_Moving_The_Tasks(int width)
+    {
+        using var pair = MountCard(width: width, setup: c =>
+        {
+            c.Simulation = MeetingSummarySimulation.CreateAnnualReview();
+            c.Compact = true;
+        });
+        var (host, card) = pair;
+        var buttons = host.FindAllBySlot("arc-meeting-summary-quote");
+        Assert.Equal(4, buttons.Count);
+        var root = host.FindBySlot("arc-meeting-summary")!;
+        var action = host.FindBySlot("arc-meeting-summary-action-toggle")!;
+        var before = action.GetBoundingClientRect();
+        var cardSize = root.GetBoundingClientRect();
+        int builds = card.BuildCount;
+        host.MoveTo(buttons[0]);
+        host.AdvanceClock(160);
+        Assert.Null(card.ExpandedQuoteId);
+        host.AdvanceClock(80);
+        Assert.Equal("conversion", card.ExpandedQuoteId);
+        var tooltip = host.FindById(buttons[0].GetAttribute("aria-describedby")!);
+        Assert.NotNull(tooltip);
+        Assert.Equal("bottom", tooltip.GetAttribute("data-side"));
+        Assert.Equal("true", buttons[0].GetAttribute("aria-expanded"));
+        Assert.True(tooltip.GetBoundingClientRect().Width <= 440);
+        Assert.Equal(before, action.GetBoundingClientRect());
+        host.MoveTo(buttons[1]);
+        Assert.Equal("rollout", card.ExpandedQuoteId);
+        host.Click(buttons[1]);
+        host.MoveTo(new Point(1, 1));
+        host.AdvanceClock(200);
+        Assert.Equal("rollout", card.ExpandedQuoteId);
+        host.Click(buttons[3]);
+        host.Frame();
+        Assert.Equal("toggle", card.ExpandedQuoteId);
+        var last = host.FindById(buttons[3].GetAttribute("aria-describedby")!);
+        Assert.NotNull(last);
+        Assert.Equal("top", last.GetAttribute("data-side"));
+        Assert.True(last.GetBoundingClientRect().Bottom <= buttons[3].GetBoundingClientRect().Top);
+        Assert.Equal(cardSize, root.GetBoundingClientRect());
+        host.KeyDown(buttons[3], "Escape");
+        Assert.Null(card.ExpandedQuoteId);
+        Assert.Null(buttons[3].GetAttribute("aria-describedby"));
+        buttons[0].Focus();
+        host.Frame();
+        Assert.Equal("conversion", card.ExpandedQuoteId);
+        host.PointerDown(new Point(1, 1));
+        host.PointerUp(new Point(1, 1));
+        Assert.Null(card.ExpandedQuoteId);
+        Assert.Equal(builds, card.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData(336, ArcMotionLevel.Full)]
+    [InlineData(720, ArcMotionLevel.Full)]
+    [InlineData(336, ArcMotionLevel.Reduced)]
+    [InlineData(720, ArcMotionLevel.Off)]
+    public void AnnualReview_Regeneration_Springs_Around_The_Stream_Without_Rebuilding(float width, ArcMotionLevel level)
+    {
+        using var pair = MountCard(width: width, level: level, setup: c =>
+        {
+            c.Simulation = MeetingSummarySimulation.CreateAnnualReview();
+            c.Compact = true;
+        });
+        var (host, card) = pair;
+        var panel = host.FindBySlot("arc-meeting-summary-body")!;
+        var attendees = host.FindBySlot("arc-meeting-summary-attendees")!;
+        Assert.Equal(7, card.EffectiveMeeting.Attendees.Count);
+        Assert.True(attendees.GetBoundingClientRect().Height > 0);
+        Assert.Contains(host.FindAll(e => e.IsTabStop), e =>
+            e.GetAttribute("aria-label")?.Contains(card.EffectiveMeeting.Attendees[0].Name, StringComparison.Ordinal) == true);
+        float ready = panel.GetBoundingClientRect().Height;
+        int builds = card.BuildCount;
+        card.Regenerate();
+        host.Frame();
+        for (int i = 0; i < 6; i++) host.AdvanceClock(16);
+        Assert.Equal(MeetingSummaryStatus.Summarizing, card.EffectiveStatus);
+        float shrinking = panel.GetBoundingClientRect().Height;
+        if (level == ArcMotionLevel.Full)
+            Assert.InRange(shrinking, 60f, ready - 1f);
+        else
+            Assert.Equal(58f, shrinking);
+        for (int i = 0; i < 13; i++) host.AdvanceClock(16);
+        Assert.Equal(MeetingSummaryStatus.Ready, card.EffectiveStatus);
+        if (level == ArcMotionLevel.Full)
+        {
+            Assert.NotEmpty(card.GetRowShownText(0));
+            Assert.Empty(card.GetRowShownText(3));
+            Assert.True(panel.GetBoundingClientRect().Height < ready);
+        }
+        else
+        {
+            Assert.NotEmpty(card.GetRowShownText(3));
+            Assert.Equal(ready, panel.GetBoundingClientRect().Height);
+        }
+        for (int i = 0; i < 80; i++) host.AdvanceClock(16);
+        Assert.Equal(ready, panel.GetBoundingClientRect().Height);
+        Assert.Equal(builds, card.BuildCount);
+        Assert.False(card.HasActiveTimers);
+        Assert.False(card.HasActiveAnimationLoop);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void AnnualReview_CollapsesTranscriptAndKeepsTaskChangesAcrossRegeneration()
+    {
+        using var pair = MountCard(setup: c =>
+        {
+            c.Simulation = MeetingSummarySimulation.CreateAnnualReview();
+            c.ModelName = "Claude Sonnet 5.5";
+            c.Compact = true;
+            c.PreserveCheckedItems = true;
+            c.SendTargets = [new("linear", "Linear"), new("notion", "Notion")];
+        });
+        var (host, card) = pair;
+        Assert.Equal("Annual plan review", card.EffectiveMeeting.Title);
+        Assert.Equal(2, card.EffectiveMeeting.ActionItems.Count);
+        Assert.Null(card.ExpandedQuoteId);
+        var quote = host.FindBySlot("arc-meeting-summary-quote-card")!;
+        Assert.Equal(0, quote.GetBoundingClientRect().Height);
+        card.ToggleQuote("conversion");
+        host.AdvanceClock(220);
+        Assert.True(quote.GetBoundingClientRect().Height > 0);
+        card.ToggleQuote("toggle");
+        host.AdvanceClock(220);
+        Assert.Equal(0, quote.GetBoundingClientRect().Height);
+        Assert.Equal("toggle", card.ExpandedQuoteId);
+        card.ToggleActionItem("label");
+        card.SendActionItem("label", "linear");
+        host.AdvanceClock(1600);
+        Assert.Equal("PRC-141", card.GetSendReference("label", "linear"));
+        Assert.True(host.FindBySlot("arc-meeting-summary-send")!.GetBoundingClientRect().Width > 80);
+        card.Regenerate();
+        Assert.Null(card.ExpandedQuoteId);
+        host.AdvanceClock(5000);
+        Assert.True(card.IsDone("label"));
+        Assert.Equal(1, card.DoneCount);
+        Assert.Null(card.GetSendReference("label", "linear"));
+        Assert.False(card.HasActiveAnimationLoop);
     }
 
     // ---- 7. Error, Empty & Regenerate ----

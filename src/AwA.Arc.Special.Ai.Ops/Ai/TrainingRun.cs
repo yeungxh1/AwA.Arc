@@ -180,10 +180,12 @@ public sealed partial class TrainingRun : Component
     // Player & runtime state
     private TrainingRunPlayer? _player;
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
     private bool _isNarrow;
+    private bool _tight;
     private bool _shown;
     private bool _readyFired;
     private int _buildCount;
@@ -931,6 +933,9 @@ public sealed partial class TrainingRun : Component
     internal int BuildCount => _buildCount;
     internal bool HasActiveTimer => _timer is not null;
     internal bool IsSimulated => _status is null && EffectiveSimulation is not null && _curveProp is null && _imperativeLoss.Count == 0;
+    private bool Triage => IsSimulated && EffectiveSimulation!.SupportTriage;
+    private double _replayDelay;
+
     internal TrainingRunPlayer Player => _player ??= new TrainingRunPlayer(_scenario, EffectiveSimulation);
     internal TrainingRunChartEngine ChartEngine => _chart;
     internal TrainingRunHeaderEngine HeaderEngine => _header;
@@ -978,7 +983,7 @@ public sealed partial class TrainingRun : Component
         }
     }
 
-    internal int EffectiveTotalSteps => IsSimulated ? TrainingRunPlayer.TotalSteps : Math.Max(1, _totalSteps);
+    internal int EffectiveTotalSteps => IsSimulated ? Triage ? TrainingRunPlayer.TriageTotal : TrainingRunPlayer.TotalSteps : Math.Max(1, _totalSteps);
     internal int EffectiveEpochs => IsSimulated ? TrainingRunPlayer.Epochs : Math.Max(1, _epochs);
     internal IReadOnlyList<TrainingRunLossPoint> EffectiveLoss => IsSimulated ? Player.Loss : (_curveProp ?? _imperativeLoss);
     internal IReadOnlyList<TrainingRunEvent> EffectiveEvents => IsSimulated ? Player.Events : (_eventsProp ?? _imperativeEvents);
@@ -1014,6 +1019,7 @@ public sealed partial class TrainingRun : Component
         TrainingRunStatus.Queued => EffectiveLabels.Queued,
         TrainingRunStatus.Running => IsStartingUp ? EffectiveLabels.Starting : EffectiveLabels.Training,
         TrainingRunStatus.Paused => EffectiveLabels.Paused,
+        TrainingRunStatus.Completed when Triage && _deployState == DeployState.Deployed => EffectiveLabels.Deployed,
         TrainingRunStatus.Completed => EffectiveLabels.Completed,
         TrainingRunStatus.Failed => EffectiveLabels.Failed,
         _ => EffectiveLabels.Cancelled,
@@ -1076,7 +1082,7 @@ public sealed partial class TrainingRun : Component
         }
 
         // 2. Active simulation content (runs at all motion levels when AutoPlay is enabled, 1:1 TKCode.Arc)
-        if (IsSimulated && _autoPlay && Player.IsMoving)
+        if (IsSimulated && _autoPlay && (Player.IsMoving || CanReplayTriage))
         {
             return true;
         }
@@ -1103,6 +1109,7 @@ public sealed partial class TrainingRun : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1116,6 +1123,17 @@ public sealed partial class TrainingRun : Component
             _hasClock = false;
             return;
         }
+        if (!DemoViewport.Enabled && IsSimulated && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
+
+        // Fixed examples animate their spinner even without a simulation. Real
+        // status updates and deployment callbacks arrive outside this paint loop.
+        if (DemoViewport.Enabled &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
         _lastClock = clock.Now;
@@ -1136,11 +1154,26 @@ public sealed partial class TrainingRun : Component
         }
     }
 
+    private bool CanReplayTriage => Triage && _autoPlay && EffectiveMotionLevel == ArcMotionLevel.Full
+        && Player.Status == TrainingRunStatus.Completed && _deployState == DeployState.Idle;
+
     internal void AdvanceFrame(double dt)
     {
         var motion = EffectiveMotionLevel;
 
         // 1. Advance simulation content if active
+        if (CanReplayTriage && !_isPaused)
+        {
+            _replayDelay += dt;
+            if (_replayDelay >= 9.0)
+            {
+                _replayDelay = 0;
+                Player.Restart();
+                OnStatusChanged?.Invoke(Player.Status);
+                SyncAll(instant: false);
+            }
+        }
+        else _replayDelay = 0;
         if (IsSimulated && _autoPlay && !_isPaused && Player.IsMoving)
         {
             var prevStatus = Player.Status;
@@ -1191,6 +1224,10 @@ public sealed partial class TrainingRun : Component
         var model = DisplayModel;
         var details = DisplayDetails;
         string subtitle = BuildSubtitle(model, details);
+        bool triage = Triage;
+        _header.Triage = _chart.Triage = _stats.Triage = _eventList.Triage = _footerInfo.Triage = triage;
+        _footerInfo.Narrow = _isNarrow;
+        _header.Deployed = _deployState == DeployState.Deployed;
         _header.Sync(DisplayName, subtitle, model, status, StatusText, motion, instant || !_shown);
 
         // Live-region announcements on status change (Starting is part of Training)
@@ -1265,7 +1302,7 @@ public sealed partial class TrainingRun : Component
         }
         else if (DisplayDataset is { } ds)
         {
-            string? countText = ds.Examples is { } n ? "· " + labels.Examples(n) : null;
+            string? countText = ds.Examples is { } n ? (Triage ? "" : "· ") + labels.Examples(n) : null;
             string key = "dataset:" + ds.Name + "|" + ds.Examples + "|" + (ds.Mark is null ? "" : "m");
             _footerInfo.Sync(TrainingRunFooterInfoEngine.Mode.Dataset, key, ds.Name, countText, ds.Mark, motion, instant);
         }
@@ -1277,6 +1314,16 @@ public sealed partial class TrainingRun : Component
 
     internal IReadOnlyList<TrainingRunMetric> ComputeDefaultMetrics(TrainingRunLabels labels)
     {
+        if (Triage)
+        {
+            return
+            [
+                new("Validation loss", "0.474", "from 1.92"),
+                new("Eval accuracy", "0.86", "from 0.58"),
+                new("Train loss", "0.262", "smoothed"),
+                new("Cost", "$9.70", "Sample"),
+            ];
+        }
         var loss = EffectiveLoss;
         double? firstTrain = null;
         double? lastTrain = null;
@@ -1356,6 +1403,7 @@ public sealed partial class TrainingRun : Component
             rootEl.SetAttributeOverride("data-inspecting", _chart.InspectedIndex.HasValue ? "true" : "false");
             rootEl.SetAttributeOverride("data-simulated", IsSimulated ? "true" : "false");
         }
+        _headSurfaceRef.Current?.SetAttributeOverride("aria-label", DisplayName + ", " + StatusText);
         if (_chartSurfaceRef.Current is { } chartEl)
         {
             chartEl.SetAttributeOverride("aria-label", _chart.AccessibleChartName);
@@ -1719,9 +1767,11 @@ public sealed partial class TrainingRun : Component
     private void UpdateNarrow(float cardWidth)
     {
         if (cardWidth <= 0f) return;
-        bool narrow = cardWidth < TrainingRunTokens.NarrowBreakpoint;
-        if (_isNarrow == narrow) return;
+        bool narrow = Triage ? cardWidth <= TrainingRunTokens.TriageNarrowWidth : cardWidth < TrainingRunTokens.NarrowBreakpoint;
+        bool tight = Triage && cardWidth <= TrainingRunTokens.TriageTightWidth;
+        if (_isNarrow == narrow && _tight == tight) return;
         _isNarrow = narrow;
+        _tight = tight;
         if (IsMounted)
         {
             SyncAll(instant: true);
@@ -1775,7 +1825,9 @@ public sealed partial class TrainingRun : Component
 
         if (_containerWidthOverride is > 0)
         {
-            _isNarrow = _containerWidthOverride.Value < TrainingRunTokens.NarrowBreakpoint;
+            _isNarrow = Triage ? _containerWidthOverride.Value <= TrainingRunTokens.TriageNarrowWidth
+                : _containerWidthOverride.Value < TrainingRunTokens.NarrowBreakpoint;
+            _tight = Triage && _containerWidthOverride.Value <= TrainingRunTokens.TriageTightWidth;
         }
 
         SyncAll(instant: !_shown);
@@ -1796,7 +1848,8 @@ public sealed partial class TrainingRun : Component
             OnContentBoxChanged = (box, _) =>
             {
                 if (_containerWidthOverride is > 0) return;
-                float pad = _isNarrow ? TrainingRunTokens.CardPaddingNarrow * 2f : TrainingRunTokens.CardPadding * 2f;
+                float pad = Triage ? (_tight ? 26f : 42f)
+                    : _isNarrow ? TrainingRunTokens.CardPaddingNarrow * 2f : TrainingRunTokens.CardPadding * 2f;
                 float cardW = _rootRef.Current is { } r && r.BoundingRect.IsFinite && r.BoundingRect.Width > 0f
                     ? r.BoundingRect.Width
                     : box.Width + pad;
@@ -1870,15 +1923,22 @@ public sealed partial class TrainingRun : Component
             Ref = _rootRef,
             Role = Role.Region,
             AriaLabel = DisplayName,
-            Children =
+            Children = Triage ?
             [
-                headSurface,
-                chartSurface,
-                statsSurface,
-                eventsSurface,
+                new Div
+                {
+                    Class = _tight ? "flex w-full flex-col gap-3 p-3" : "flex w-full flex-col gap-4 px-5 pt-5 pb-4",
+                    Children = [headSurface, chartSurface, statsSurface],
+                },
+                new Div
+                {
+                    Class = "flex w-full flex-col border-t border-border-subtle pt-1.5 " + (_tight ? "px-3" : "px-5"),
+                    Style = _tight ? "height:111px" : "height:115px",
+                    Children = [eventsSurface],
+                },
                 footerNode,
                 announcer,
-            ],
+            ] : [headSurface, chartSurface, statsSurface, eventsSurface, footerNode, announcer],
         };
 
         if (_containerWidthOverride is > 0)
@@ -1894,7 +1954,8 @@ public sealed partial class TrainingRun : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-training-run",
-            ArcSpecialAiParts.Cn(
+            Triage ? "flex w-full max-w-[640px] flex-col rounded-[20px] border border-border bg-surface text-foreground"
+                : ArcSpecialAiParts.Cn(
                 "flex w-full max-w-[640px] flex-col gap-4 rounded-[20px] border border-border bg-surface text-foreground shadow-resting",
                 padClass),
             Class,
@@ -1942,7 +2003,8 @@ public sealed partial class TrainingRun : Component
             {
                 Key = "tr-copy-ep",
                 AriaLabel = labels.CopyEndpoint,
-                Class = "inline-flex size-7 shrink-0 items-center justify-center rounded-control border-0 bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = Triage ? "inline-flex size-6 shrink-0 items-center justify-center rounded-control text-secondary cursor-pointer hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-focus-ring"
+                    : "inline-flex size-7 shrink-0 items-center justify-center rounded-control border-0 bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = _ => TriggerCopyEndpoint(),
                 Children = [copyIcon],
             };
@@ -1953,7 +2015,8 @@ public sealed partial class TrainingRun : Component
 
         var infoRow = new Div
         {
-            Class = "flex min-w-0 flex-1 items-center gap-1.5",
+            Class = Triage && _isNarrow ? "flex w-full min-w-0 shrink-0 items-center gap-1.5"
+                : Triage && showCopyEndpoint ? "flex w-[340px] min-w-0 items-center gap-1.5" : "flex min-w-0 flex-1 items-center gap-1.5",
             Children = infoRowChildren,
         };
 
@@ -1969,8 +2032,11 @@ public sealed partial class TrainingRun : Component
             {
                 Key = "tr-cancel",
                 Class = _confirmingCancel ? dangerBtnClass : secondaryBtnClass,
+                Style = Triage && !_confirmingCancel ? "min-width:93px" : null,
                 OnClick = _ => TriggerCancel(),
-                Children = [new UIText(_confirmingCancel ? labels.ConfirmCancel : labels.Cancel)],
+                Children = Triage && !_confirmingCancel
+                    ? [ArcSpecialAiParts.Glyph(ArcIcons.X, "size-3.5"), new UIText(labels.Cancel)]
+                    : [new UIText(_confirmingCancel ? labels.ConfirmCancel : labels.Cancel)],
             };
             cancelBtn.Attributes["type"] = "button";
             cancelBtn.Attributes["data-slot"] = "arc-training-run-cancel";
@@ -1998,8 +2064,11 @@ public sealed partial class TrainingRun : Component
             {
                 Key = "tr-pause",
                 Class = secondaryBtnClass,
+                Style = Triage ? "min-width:88px" : null,
                 OnClick = _ => TriggerPause(),
-                Children = [new UIText(labels.Pause)],
+                Children = Triage
+                    ? [ArcSpecialAiParts.Glyph(ArcIcons.Pause, "size-3.5"), new UIText(labels.Pause)]
+                    : [new UIText(labels.Pause)],
             };
             pauseBtn.Attributes["type"] = "button";
             pauseBtn.Attributes["data-slot"] = "arc-training-run-pause";
@@ -2013,7 +2082,9 @@ public sealed partial class TrainingRun : Component
                 Key = "tr-resume",
                 Class = primaryBtnClass,
                 OnClick = _ => TriggerResume(),
-                Children = [new UIText(labels.Resume)],
+                Children = Triage
+                    ? [ArcSpecialAiParts.Glyph(ArcIcons.Play, "size-3.5"), new UIText(labels.Resume)]
+                    : [new UIText(labels.Resume)],
             };
             resumeBtn.Attributes["type"] = "button";
             resumeBtn.Attributes["data-slot"] = "arc-training-run-resume";
@@ -2027,7 +2098,9 @@ public sealed partial class TrainingRun : Component
                 Key = "tr-retry",
                 Class = primaryBtnClass,
                 OnClick = _ => TriggerRetry(),
-                Children = [new UIText(labels.RetryFromCheckpoint)],
+                Children = Triage
+                    ? [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5"), new UIText(labels.RetryFromCheckpoint)]
+                    : [new UIText(labels.RetryFromCheckpoint)],
             };
             retryBtn.Attributes["type"] = "button";
             retryBtn.Attributes["data-slot"] = "arc-training-run-retry";
@@ -2052,6 +2125,7 @@ public sealed partial class TrainingRun : Component
                 spinSurface.Attributes["aria-hidden"] = "true";
                 deployChildren.Add(spinSurface);
             }
+            else if (Triage) deployChildren.Add(ArcSpecialAiParts.Glyph(TrainingRunIcons.Rocket, "size-3.5"));
             deployChildren.Add(new UIText(deploying ? labels.Deploying : label));
 
             var deployBtn = new UIButton
@@ -2083,7 +2157,12 @@ public sealed partial class TrainingRun : Component
 
         var footer = new Div
         {
-            Class = _isNarrow
+            Class = Triage
+                ? _isNarrow
+                    ? _tight ? "flex flex-col gap-2 border-t border-border-subtle px-3 py-4"
+                        : "flex flex-col gap-2 border-t border-border-subtle px-5 py-4"
+                    : "flex items-center justify-between gap-3 border-t border-border-subtle px-5 py-4"
+                : _isNarrow
                 ? "flex flex-col gap-2.5 border-t border-border-subtle pt-3.5"
                 : "flex items-center justify-between gap-3 border-t border-border-subtle pt-3.5",
             Children = footerChildren,

@@ -13,18 +13,31 @@ public sealed partial class Spreadsheet
         "#FFFFFF", "#FEE2E2", "#FEF3C7", "#D1FAE5", "#DBEAFE", "#EDE9FE", "#FCE7F3", "#F1F5F9",
     ];
 
+    private readonly record struct ToolbarState(SpreadsheetCellStyle Style, bool Locked,
+        bool CanUndo, bool CanRedo, bool Merged, bool SingleCell, bool Frozen,
+        bool ForegroundOpen, bool BackgroundOpen, bool ExportOpen);
+    private ToolbarState _toolbarState;
+    private Node? _toolbar;
+
     private Node BuildToolbar(SpreadsheetWorkbook wb, SpreadsheetSheet sheet, bool fgOpen, bool bgOpen, bool exportOpen)
     {
         bool locked = ReadOnly || sheet.ReadOnly;
         SpreadsheetCellStyle curStyle = sheet.GetStyle(_selection.ActiveCell.Row, _selection.ActiveCell.Column) ?? SpreadsheetCellStyle.Default;
-        bool isMerged = sheet.GetIntersectingMerges(_selection.Range).Count > 0;
+        bool isMerged = sheet.IntersectsMerge(_selection.Range);
         bool isFrozen = sheet.FrozenRows > 0 || sheet.FrozenColumns > 0;
+
+        // Scrolling or moving within a run of equally formatted cells leaves
+        // the entire toolbar unchanged. Commands read the current selection
+        // when invoked. Only the menu closures capture state from this build.
+        var state = new ToolbarState(curStyle, locked, wb.History.CanUndo, wb.History.CanRedo, isMerged,
+            _selection.Range.IsSingleCell, isFrozen, fgOpen, bgOpen, exportOpen);
+        if (_toolbar is not null && _toolbarState == state) return _toolbar;
 
         var items = new NodeList();
 
         // Undo / Redo
-        items.Add(MakeToolBtn(ArcIcons.Undo2, "Undo (" + ArcPlatformShortcuts.FormatPrimaryShortcut("Z") + ")", () => Undo(), disabled: locked || !wb.History.CanUndo));
-        items.Add(MakeToolBtn(ArcIcons.Redo2, "Redo (" + ArcPlatformShortcuts.FormatPrimaryShortcut("Y") + ")", () => Redo(), disabled: locked || !wb.History.CanRedo));
+        items.Add(MakeToolBtn(ArcIcons.Undo2, "Undo (" + ArcPlatformShortcuts.FormatPrimaryShortcut("Z") + ")", () => Undo(), disabled: locked || !state.CanUndo));
+        items.Add(MakeToolBtn(ArcIcons.Redo2, "Redo (" + ArcPlatformShortcuts.FormatPrimaryShortcut("Y") + ")", () => Redo(), disabled: locked || !state.CanRedo));
         items.Add(ToolbarDivider());
 
         // Cut / Copy / Paste
@@ -81,7 +94,7 @@ public sealed partial class Spreadsheet
 
         // Merge & Freeze
         items.Add(MakeToolBtn(ArcSpreadsheetIcons.MergeCells, isMerged ? "Unmerge cells" : "Merge cells", () => ToggleMerge(),
-            active: isMerged, disabled: locked || (!isMerged && _selection.Range.IsSingleCell)));
+            active: isMerged, disabled: locked || (!isMerged && state.SingleCell)));
         items.Add(MakeToolBtn(ArcSpreadsheetIcons.FreezePane, isFrozen ? "Unfreeze panes" : "Freeze panes at active cell", ToggleFreezeAtActive,
             active: isFrozen));
 
@@ -149,6 +162,8 @@ public sealed partial class Spreadsheet
         toolbar.Attributes["role"] = "toolbar";
         toolbar.Attributes["aria-label"] = "Spreadsheet formatting toolbar";
         toolbar.Attributes["data-slot"] = "arc-spreadsheet-toolbar";
+        _toolbarState = state;
+        _toolbar = toolbar;
         return toolbar;
     }
 

@@ -20,7 +20,7 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal sealed class AskYourDataRevealEngine
 {
-    private static readonly string[] s_monoFonts = ["JetBrains Mono", "SF Mono", "Menlo", "Consolas", "monospace"];
+    private static readonly string[] s_monoFonts = ["Geist Mono", "JetBrains Mono", "SF Mono", "Menlo", "Consolas", "monospace"];
     private static readonly string[] s_bodyFonts = ["Inter", "SF Pro Text", "Segoe UI", "system-ui", "sans-serif"];
 
     private sealed class RevealLine
@@ -29,6 +29,7 @@ internal sealed class AskYourDataRevealEngine
         public int Length;
         public AskYourDataSqlSpan[]? Spans;
         public TextLayout? Layout;
+        public TextLayout? Number;
         public float LayoutWidth = float.NaN;
         public uint PaletteStamp;
         public float Top;
@@ -38,6 +39,7 @@ internal sealed class AskYourDataRevealEngine
     private readonly record struct ChunkFade(int Start, int End, double Born);
 
     private readonly bool _isSql;
+    internal bool Analytics { get; set; }
     private readonly List<RevealLine> _lines = new(16);
     private readonly List<ChunkFade> _fades = new(16);
     private readonly List<Rect> _rectsScratch = new(8);
@@ -145,6 +147,25 @@ internal sealed class AskYourDataRevealEngine
         {
             float h = MathF.Max(AskYourDataToken.InsightHeight, _contentHeight);
             return new Size(avail, h);
+        }
+    }
+
+    // The entire line index is visible from the first token. Its column is outside
+    // the horizontal viewport so scrolling code leaves the numbers in place.
+    public Size MeasureGutter(TextEngine engine, ArcDesignTokens tokens)
+    {
+        EnsureLayout(engine, tokens, 0f);
+        float numberWidth = _lines.Count > 0 ? _lines[^1].Number?.Width ?? 0f : 0f;
+        return new Size(AskYourDataToken.SqlPaddingX + numberWidth, _contentHeight + AskYourDataToken.SqlPaddingY * 2);
+    }
+
+    public void PaintGutter(DrawingContext dc, Rect box, TextEngine engine, ArcDesignTokens tokens)
+    {
+        EnsureLayout(engine, tokens, 0f);
+        foreach (var line in _lines)
+        {
+            if (line.Number is not { } number) continue;
+            number.Paint(dc, new Point(box.Right - number.Width, box.Y + AskYourDataToken.SqlPaddingY + line.Top));
         }
     }
 
@@ -314,7 +335,7 @@ internal sealed class AskYourDataRevealEngine
             var baseStyle = new TextStyle
             {
                 FontFamilies = s_monoFonts,
-                FontSize = AskYourDataToken.SqlFontSize,
+                FontSize = Analytics ? 12f : AskYourDataToken.SqlFontSize,
                 FontWeight = FontWeight.Normal,
                 Color = palette.Plain,
                 LineHeight = new LineHeight(new PixelLineHeight(AskYourDataToken.SqlLineHeight)),
@@ -325,9 +346,23 @@ internal sealed class AskYourDataRevealEngine
                 WhiteSpace = WhiteSpace.Pre,
             };
 
+            var numberStyle = Analytics ? new ParagraphStyle
+            {
+                TextStyle = new TextStyle
+                {
+                    FontFamilies = s_monoFonts, FontSize = 12f, Color = tokens.TextMuted,
+                    LineHeight = baseStyle.LineHeight,
+                },
+            } : null;
+
             for (int i = 0; i < _lines.Count; i++)
             {
                 var line = _lines[i];
+                if (numberStyle is not null && (line.Number is null || paletteChanged))
+                {
+                    string number = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    line.Number = engine.CreateLayout(number, numberStyle, float.PositiveInfinity);
+                }
                 if (line.Length > 0 && (line.Layout is null || line.PaletteStamp != stamp || paletteChanged))
                 {
                     string slice = _text.Substring(line.Start, line.Length);
@@ -350,7 +385,8 @@ internal sealed class AskYourDataRevealEngine
             var baseStyle = new TextStyle
             {
                 FontFamilies = s_bodyFonts,
-                FontSize = AskYourDataToken.InsightFontSize,
+                FontSize = Analytics ? 12f : AskYourDataToken.InsightFontSize,
+                LetterSpacing = Analytics ? .18f : 0,
                 FontWeight = FontWeight.Normal,
                 Color = tokens.TextSecondary,
                 LineHeight = new LineHeight(new PixelLineHeight(AskYourDataToken.InsightLineHeight)),
@@ -375,7 +411,7 @@ internal sealed class AskYourDataRevealEngine
         _contentHeight = top;
     }
 
-    private static TextLayout BuildSqlLineLayout(
+    private TextLayout BuildSqlLineLayout(
         TextEngine engine,
         string slice,
         AskYourDataSqlSpan[] spans,
@@ -407,7 +443,7 @@ internal sealed class AskYourDataRevealEngine
                     st = new TextStyle
                     {
                         FontFamilies = s_monoFonts,
-                        FontSize = AskYourDataToken.SqlFontSize,
+                        FontSize = Analytics ? 12f : AskYourDataToken.SqlFontSize,
                         FontWeight = sp.Kind == AskYourDataSqlTokenKind.Keyword ? FontWeight.Medium : FontWeight.Normal,
                         Color = AskYourDataSqlHighlighter.ColorFor(sp.Kind, palette),
                         LineHeight = new LineHeight(new PixelLineHeight(AskYourDataToken.SqlLineHeight)),

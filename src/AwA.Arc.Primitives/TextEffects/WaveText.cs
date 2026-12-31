@@ -31,6 +31,7 @@ public sealed partial class WaveText : Component
     private Ref<Element> _surfaceRef => field ??= new();
 
     private IDisposable? _loopTimer;
+    private DemoViewport? _viewport;
     private Action? _frameTick;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
@@ -588,6 +589,7 @@ public sealed partial class WaveText : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
         _hasLastTickTime = false;
@@ -615,6 +617,10 @@ public sealed partial class WaveText : Component
         _hasLastTickTime = true;
         if (dt <= 0.0001) dt = 1.0 / 60.0;
         else if (dt > WaveTextEngine.MaxFrameDt) dt = WaveTextEngine.MaxFrameDt;
+
+        if (DemoViewport.Enabled && Continuous && _hovered < 0 &&
+            (_viewport ??= new(_rootRef, EnsureLoop)).WaitIfHidden(Root))
+            return;
 
         bool ambient = IsAmbientRunning(motion);
         bool busy = _engine.Step(dt, Variant, ResolveAmplitudeEm(), ambient);

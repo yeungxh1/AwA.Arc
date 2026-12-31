@@ -174,6 +174,13 @@ public static partial class PiiRedactor
 
         var entities = new List<PiiEntity>(ordered.Count);
         var tokens = new Dictionary<(PiiType, string), string>();
+        HashSet<string>? reserved = null;
+        if (text.Contains('['))
+        {
+            foreach (Match match in PlaceholderPattern().Matches(text))
+                (reserved ??= new(StringComparer.OrdinalIgnoreCase)).Add(match.Groups["token"].Value);
+        }
+
         var counters = new int[TypeCount];
         var prompt = new StringBuilder(text.Length + ordered.Count * 8);
         int copied = 0;
@@ -191,7 +198,11 @@ public static partial class PiiRedactor
             if (!tokens.TryGetValue(key, out string? token))
             {
                 int slot = Math.Clamp((int)match.Type, 0, TypeCount - 1);
-                token = FormattableString.Invariant($"{TokenName(match.Type)}_{++counters[slot]}");
+                do
+                {
+                    token = FormattableString.Invariant($"{TokenName(match.Type)}_{++counters[slot]}");
+                }
+                while (reserved?.Contains(token) == true);
                 tokens[key] = token;
             }
 

@@ -16,7 +16,6 @@
     <RootNamespace>AwA.Arc.Gallery.NetWasm</RootNamespace>
     <NetWasmJavaScriptHosts>page</NetWasmJavaScriptHosts>
     <NetWasmTypeNames>None</NetWasmTypeNames>
-    <NetWasmOptimization Condition="'$(Configuration)' == 'Release' and '$(NetWasmOptimization)' == ''">O2</NetWasmOptimization>
     <AwAUIUseMarkup>false</AwAUIUseMarkup>
     <InvariantGlobalization>true</InvariantGlobalization>
     <InvariantTimezone>true</InvariantTimezone>
@@ -25,13 +24,51 @@
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
 
+  <!-- Size-oriented inlining keeps the shared UI engine small in each bundle.
+       Preserve vectorization and bulk copies in rendering loops. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <NetWasmOptimization Condition="'$(NetWasmOptimization)' == ''">Oz</NetWasmOptimization>
+    <NetWasmOptimizerLowMemoryUnused Condition="'$(NetWasmOptimizerLowMemoryUnused)' == ''">true</NetWasmOptimizerLowMemoryUnused>
+    <!-- Large galleries otherwise get many copies of the same render and
+         binding methods, specialized for each argument or each caller.
+         Keep loop inlining and the vector fast paths. Explicit SDK overrides win. -->
+    <NetWasmManagedKnownArgumentSpecialization Condition="'$(NetWasmManagedKnownArgumentSpecialization)' == ''">Disabled</NetWasmManagedKnownArgumentSpecialization>
+    <NetWasmManagedBranchPrefixDuplication Condition="'$(NetWasmManagedBranchPrefixDuplication)' == ''">Disabled</NetWasmManagedBranchPrefixDuplication>
+    <NetWasmManagedInliningHints Condition="'$(NetWasmManagedInliningHints)' == ''">IgnoreAggressive</NetWasmManagedInliningHints>
+    <NetWasmOptimizerMergeSimilarFunctions Condition="'$(NetWasmOptimizerMergeSimilarFunctions)' == ''">true</NetWasmOptimizerMergeSimilarFunctions>
+    <!-- Shorter pauses while continuously scrolling large grids, at the cost
+         of a larger heap. Keep the SDK default for the other bundles. -->
+    <NetWasmGarbageCollector Condition="'$(NetWasmGarbageCollector)' == '' and '$(ArcGalleryBundle)' == 'Office'">NetWasm</NetWasmGarbageCollector>
+    <NetWasmManagedArrayLoopIdioms Condition="'$(NetWasmManagedArrayLoopIdioms)' == ''">Enabled</NetWasmManagedArrayLoopIdioms>
+    <NetWasmManagedLoopVectorization Condition="'$(NetWasmManagedLoopVectorization)' == ''">Enabled</NetWasmManagedLoopVectorization>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Release'">
+    <RuntimeHostConfigurationOption Include="AwAUI.UI.HotReload.Enabled" Value="false" Trim="true" />
+    <RuntimeHostConfigurationOption Include="AwAUI.UI.DesignMode" Value="false" Trim="true" />
+    <RuntimeHostConfigurationOption Include="AwAUI.Render.AllowForcedSimdTier" Value="false" Trim="true" />
+    <!-- NetWasm 浏览器宿主只在单线程上光栅化，不保留桌面渲染工作线程。 -->
+    <RuntimeHostConfigurationOption Include="AwAUI.Render.ParallelRasterization" Value="false" Trim="true" />
+  </ItemGroup>
+
+  <!-- Only the browser showcase opts in. Apps embedding the controls keep their normal clocks. -->
+  <ItemGroup Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Ai' or '$(ArcGalleryBundle)' == 'Core' or '$(ArcGalleryBundle)' == 'Blocks' or '$(ArcGalleryBundle)' == 'Studio'">
+    <RuntimeHostConfigurationOption Include="AwA.Arc.PauseOffscreenDemos" Value="true" Trim="true" />
+  </ItemGroup>
+
   <!-- 页面宿主没有 wasi:sockets：裁掉 StreamMark 图片下载的 SocketsHttpHandler 分支，否则 markdown bundle 无法启动 -->
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="AwA.Arc.StreamMark.UseSocketsHttpHandler" Value="false" Trim="true" />
   </ItemGroup>
 
+  <!-- NuGet adds transitive references at build time. All paths to the font
+       projects must select the same browser binaries. -->
+  <ItemDefinitionGroup>
+    <ProjectReference>
+      <AdditionalProperties>ArcGalleryBundle=$(ArcGalleryBundle);ArcGallerySharedFonts=true</AdditionalProperties>
+    </ProjectReference>
+  </ItemDefinitionGroup>
   <ItemGroup>
-    <ProjectReference Include="../AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" AdditionalProperties="ArcGalleryBundle=$(ArcGalleryBundle)" />
+    <ProjectReference Include="../AwA.Arc.Gallery/AwA.Arc.Gallery.csproj" />
     <PackageReference Include="AwAUI.Platform" />
     <PackageReference Include="AwAUI.Render" />
     <PackageReference Include="AwAUI.Text" />
@@ -49,10 +86,14 @@
              Link="Linked/AwAUI.Rhi.WebGL/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
-  <!-- 随附内嵌字体（WebAssembly 无法枚举操作系统字体目录） -->
+  <!-- One copy of each typeface for the entire site. No system fonts in WebAssembly. -->
   <ItemGroup>
-    <EmbeddedResource Include="$(AwAUIRoot)tests/TestFiles/Fonts/NotoSans-Regular.ttf"
-                      LogicalName="AwA.Arc.Gallery.NetWasm.NotoSans-Regular.ttf" />
+    <Content Include="$(AwAUIRoot)tests/TestFiles/Fonts/NotoSans-Regular.ttf;$(AwAUIRoot)tests/TestFiles/Fonts/NotoSans-OFL.txt"
+             Link="Assets/Fonts/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../src/AwA.Arc.Fonts/Assets/*/*.ttf;../../src/AwA.Arc.Fonts.Pixel/Assets/*/*.ttf;../../src/AwA.Arc.Fonts.Pixel/Assets/*-OFL.txt"
+             Link="Assets/Fonts/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../AwA.Arc.Gallery/Assets/Fonts/OFL-NotoSansSC.txt" Link="Assets/Fonts/OFL-NotoSansSC.txt" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../src/AwA.Arc.Fonts/Assets/OFL.txt" Link="Assets/Fonts/Geist-OFL.txt" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- NetWasm 静态声明的 JS 互操作模块（发布时自动打包并压缩，复用 $(AwAUIRoot) 下的原始 JS 胶水） -->
@@ -89,6 +130,8 @@
   <ItemGroup>
     <Content Include="wwwroot/index.html" Link="index.html" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="wwwroot/main.mjs" Link="main.mjs" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="wwwroot/reader.mjs;wwwroot/reader.css"
+             Link="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../AwA.Arc.Gallery/Assets/Graphics3D/Dafeiyu.glb" Link="Assets/Graphics3D/Dafeiyu.glb" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../AwA.Arc.Gallery/Assets/Fonts/NotoSansSC-Subset.otf" Link="Assets/Fonts/NotoSansSC-Subset.otf" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../AwA.Arc.Gallery/Docs/**/*.md" Link="gallery-docs/%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />

@@ -244,6 +244,50 @@ internal static class ToneTunerText
         return match;
     }
 
+    // The mail view compares words independently of whitespace, capitalization
+    // and final punctuation. Keep offsets into the original string for painting.
+    public static (List<(int Start, int Length)> Ranges, int Words) MailChanges(string original, string text)
+    {
+        var before = MailWords(original, null);
+        var offsets = new List<(int Start, int Length)>();
+        var after = MailWords(text, offsets);
+        if ((long)before.Count * after.Count > 500_000)
+            return Inserted(original, text);
+
+        var matches = Match(before, after);
+        var ranges = new List<(int Start, int Length)>();
+        int changed = 0;
+        for (int i = 0; i < matches.Length; i++)
+        {
+            if (matches[i] >= 0) continue;
+            changed++;
+            var (start, length) = offsets[i];
+            if (i > 0 && matches[i - 1] < 0 && ranges[^1].Start + ranges[^1].Length == start - 1 && text[start - 1] == ' ')
+                ranges[^1] = (ranges[^1].Start, start + length - ranges[^1].Start);
+            else
+                ranges.Add((start, length));
+        }
+        return (ranges, changed);
+    }
+
+    internal static List<string> MailWords(string text, List<(int Start, int Length)>? positions)
+    {
+        var result = new List<string>();
+        for (int i = 0; i < text.Length;)
+        {
+            if (char.IsWhiteSpace(text[i]))
+            {
+                i++;
+                continue;
+            }
+            int start = i;
+            while (i < text.Length && !char.IsWhiteSpace(text[i])) i++;
+            result.Add(text[start..i].TrimEnd('.', ',', '!', '?', ':', ';').ToLowerInvariant());
+            positions?.Add((start, i - start));
+        }
+        return result;
+    }
+
     /// <summary>
     /// The ranges of <paramref name="text"/> that are new against <paramref name="original"/> (word level, whitespace at
     /// either end left out) and the number of new words.

@@ -10,6 +10,67 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 public sealed class ConnectorSetupSimulation
 {
+    internal bool Workspace { get; private init; }
+
+    /// <summary>Eight offline workspace connectors. GitHub and Google Drive start connected.</summary>
+    public static ConnectorSetupSimulation CreateWorkspace() => new()
+    {
+        Workspace = true,
+        AssistantName = "Claude",
+        Connected = ["github", "drive"],
+        Apps =
+        [
+            new("slack", "Slack", "Search threads", ConnectorMarkKind.Chat, "northwind.slack.com",
+                ["Read messages in public channels", "Search message history", "Post replies as Claude"])
+            {
+                Glyph = AiMarks.Slack, Host = "slack.com", SyncCount = 1204, SyncNoun = "messages",
+                Keywords = ["channels", "chat", "messages"],
+            },
+            new("github", "GitHub", "Read code", ConnectorMarkKind.Code, "northwind-labs",
+                ["Read code in 12 repositories", "Read and write issues", "Comment on pull requests"])
+            {
+                Glyph = AiMarks.GitHub, Host = "github.com", SyncCount = 342, SyncNoun = "pull requests",
+                Keywords = ["git", "repositories", "code", "pull requests"],
+            },
+            new("notion", "Notion", "Find pages", ConnectorMarkKind.Docs, "Northwind HQ",
+                ["Read pages shared with Claude", "Search workspace content", "Create pages in Drafts"])
+            {
+                Glyph = AiMarks.Notion, Host = "notion.so", SyncCount = 2318, SyncNoun = "pages",
+                Keywords = ["docs", "wiki", "notes"],
+            },
+            new("drive", "Google Drive", "Find docs", ConnectorMarkKind.Drive, "maya@northwind.co",
+                ["View files you open or share", "Search file names and content", "Export files to PDF"])
+            {
+                Glyph = AiMarks.Drive, Host = "accounts.google.com", SyncCount = 5612, SyncNoun = "files",
+                Keywords = ["docs", "sheets", "slides", "storage", "files"],
+            },
+            new("linear", "Linear", "Manage issues", ConnectorMarkKind.Issues, "Northwind · NOR",
+                ["Read issues and projects", "Create and update issues", "Comment on issues"])
+            {
+                Glyph = AiMarks.LinearMono, Host = "linear.app", SyncCount = 864, SyncNoun = "issues",
+                Keywords = ["projects", "tasks", "tickets"],
+            },
+            new("jira", "Jira", "Track tickets", ConnectorMarkKind.Issues, "northwind.atlassian.net",
+                ["Read issues in 4 projects", "Transition issue status", "Add comments and worklogs"])
+            {
+                Glyph = AiMarks.Jira, Host = "atlassian.com", SyncCount = 1977, SyncNoun = "issues",
+                Keywords = ["atlassian", "issues", "tasks"],
+            },
+            new("salesforce", "Salesforce", "Find accounts", ConnectorMarkKind.Crm, "Northwind Traders",
+                ["Read accounts and contacts", "Read opportunities", "Log activity on records"])
+            {
+                Glyph = AiMarks.Salesforce, Host = "salesforce.com", SyncCount = 428, SyncNoun = "opportunities",
+                Keywords = ["crm", "contacts", "opportunities"],
+            },
+            new("hubspot", "HubSpot", "View contacts", ConnectorMarkKind.Crm, "Portal 24019837",
+                ["Read contacts and companies", "Read deals and pipelines", "Create notes on records"])
+            {
+                Glyph = AiMarks.HubSpot, Host = "hubspot.com", SyncCount = 3140, SyncNoun = "contacts",
+                Keywords = ["crm", "deals", "sales"],
+            },
+        ],
+    };
+
     /// <summary>The assistant's name in the texts (the card's own <see cref="ConnectorSetup.AssistantName"/> wins).</summary>
     public string? AssistantName { get; set; }
 

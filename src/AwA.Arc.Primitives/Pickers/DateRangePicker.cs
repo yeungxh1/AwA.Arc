@@ -210,6 +210,14 @@ public sealed partial class DateRangePicker : Component
         bool controlled = IsControlled ?? (_selectedRangeAssigned || _selectedRange.HasValue || _selected.IsControlled);
         var applied = _selected.Sync(controlled, _selectedRange, DefaultRange, SelectedRangeChanged);
         bool isOpen = !Disabled && _open.Value;
+        UseEffect(() =>
+        {
+            if (Disabled && _open.Peek())
+            {
+                ClosePanel();
+            }
+            return null;
+        }, Disabled);
         var today = DateOnly.FromDateTime(DateTime.Today);
         var presets = Presets ?? DateRangePresets.Default;
         int monthCount = MonthCount == DateRangePickerMonths.One ? 1 : 2;
@@ -395,7 +403,11 @@ public sealed partial class DateRangePicker : Component
             var r = DateRange.Ordered(draftStart.Value, draftEnd.Value);
             string daysLabel = r.Days == 1 ? "1 day" : r.Days.ToString(CultureInfo.InvariantCulture) + " days";
             statusText = FormatRange(r, Format) + " · " + daysLabel;
-            if (MaxRangeDays is int maxDays and > 0 && r.Days > maxDays)
+            if (r.Start < MinDate || r.End > MaxDate)
+            {
+                validationWarning = "Range is outside the allowed dates";
+            }
+            else if (MaxRangeDays is int maxDays and > 0 && r.Days > maxDays)
             {
                 validationWarning = "Maximum range is " + maxDays.ToString(CultureInfo.InvariantCulture) + " days";
             }
@@ -715,10 +727,9 @@ public sealed partial class DateRangePicker : Component
 
     private DateRange ClampRange(DateRange range)
     {
-        var s = range.Start;
-        var e = range.End;
-        if (MinDate.HasValue && s < MinDate.Value) s = MinDate.Value;
-        if (MaxDate.HasValue && e > MaxDate.Value) e = MaxDate.Value;
+        DateOnly Clamp(DateOnly date) => date < MinDate ? MinDate.Value : date > MaxDate ? MaxDate.Value : date;
+        var s = Clamp(range.Start);
+        var e = Clamp(range.End);
         if (MaxRangeDays is int maxDays and > 0 && e.DayNumber - s.DayNumber + 1 > maxDays)
         {
             e = s.AddDays(maxDays - 1);

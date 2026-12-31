@@ -230,6 +230,7 @@ internal static class ProviderStatusRingPainter
 /// </summary>
 internal sealed class ProviderStatusHeaderEngine
 {
+    internal bool Dashboard { get; set; }
     private const double SpinnerRadPerSec = Math.PI * 2.25;
     private const double ShimmerPeriod = 1.4;
 
@@ -357,7 +358,7 @@ internal sealed class ProviderStatusHeaderEngine
     public Size Measure(float availableWidth)
     {
         float w = float.IsFinite(availableWidth) && availableWidth > 0f ? availableWidth : 480f;
-        float h = ProviderStatusTokens.TitleLineHeight + 2f + ProviderStatusTokens.MetaLineHeight;
+        float h = Dashboard ? _isNarrow ? 54f : 37f : ProviderStatusTokens.TitleLineHeight + 2f + ProviderStatusTokens.MetaLineHeight;
         return new Size(w, h);
     }
 
@@ -376,7 +377,7 @@ internal sealed class ProviderStatusHeaderEngine
 
         float rightReserved = 0f;
         bool showStatusRight = _canRefresh && (_isChecking || _hasInterval);
-        float cy = size.Height * 0.5f;
+        float cy = Dashboard && _isNarrow ? 20f : size.Height * 0.5f;
 
         if (showStatusRight)
         {
@@ -384,21 +385,21 @@ internal sealed class ProviderStatusHeaderEngine
             bool showIndicator = _isChecking ? motionLevel == ArcMotionLevel.Full : _hasInterval;
             float textW = 0f;
             TextLayout? rightLayout = null;
-            if (!string.IsNullOrEmpty(rightText))
+            if (!string.IsNullOrEmpty(rightText) && (!Dashboard || size.Width >= 158f))
             {
                 rightLayout = _isChecking
-                    ? _checkingLayout.Get(textEngine, rightText, ProviderStatusTokens.MetaFontSize, FontWeight.Normal, 180f, tabular: false)
-                    : _countdownLayout.Get(textEngine, rightText, ProviderStatusTokens.MetaFontSize, FontWeight.Normal, 180f, tabular: true);
+                    ? _checkingLayout.Get(textEngine, rightText, Dashboard ? 12f : ProviderStatusTokens.MetaFontSize, FontWeight.Normal, 180f, tabular: false)
+                    : _countdownLayout.Get(textEngine, rightText, Dashboard ? 12f : ProviderStatusTokens.MetaFontSize, FontWeight.Normal, 180f, tabular: true);
                 textW = rightLayout.Width;
             }
 
             float clusterW = textW + (showIndicator ? ProviderStatusTokens.RingSize + 8f : 0f);
-            float clusterX = MathF.Max(0f, size.Width - clusterW - 6f);
-            rightReserved = clusterW + 18f;
+            float clusterX = MathF.Max(0f, size.Width - clusterW - (Dashboard ? 0f : 6f));
+            rightReserved = clusterW + (Dashboard ? 8f : 18f);
 
             if (showIndicator)
             {
-                var ringCenter = new Point(clusterX + ProviderStatusTokens.RingSize * 0.5f, cy);
+                var ringCenter = new Point(clusterX + (Dashboard ? textW + 8f : 0f) + ProviderStatusTokens.RingSize * 0.5f, cy);
                 if (_isChecking)
                 {
                     ProviderStatusRingPainter.DrawSpinner(
@@ -425,7 +426,7 @@ internal sealed class ProviderStatusHeaderEngine
 
             if (rightLayout is not null)
             {
-                float tx = clusterX + (showIndicator ? ProviderStatusTokens.RingSize + 8f : 0f);
+                float tx = clusterX + (showIndicator && !Dashboard ? ProviderStatusTokens.RingSize + 8f : 0f);
                 float ty = cy - rightLayout.Height * 0.5f;
                 Color textColor;
                 if (_isChecking)
@@ -450,14 +451,14 @@ internal sealed class ProviderStatusHeaderEngine
 
         // Left block: pulsing overall health beacon + title on row 1; crossfading summary/error on row 2
         float leftMaxW = MathF.Max(48f, size.Width - rightReserved);
-        float titleCenterY = ProviderStatusTokens.TitleLineHeight * 0.5f;
+        float titleCenterY = Dashboard ? _isNarrow ? 20f : 10f : ProviderStatusTokens.TitleLineHeight * 0.5f;
 
         Color beaconColor = ProviderStatusTokens.ResolveOverallBeaconColor(
             tokens, _operational, _degraded, _outage, _hasError, _isLoading, _isEmpty);
         float beaconR = ProviderStatusTokens.BeaconSize * 0.5f;
         var beaconCenter = new Point(beaconR + 1f, titleCenterY);
 
-        if (ShouldPulseBeacon(motionLevel) && _beaconPhase < ProviderStatusTokens.BeaconPulsePeriod * ProviderStatusTokens.BeaconPulseShare)
+        if (!Dashboard && ShouldPulseBeacon(motionLevel) && _beaconPhase < ProviderStatusTokens.BeaconPulsePeriod * ProviderStatusTokens.BeaconPulseShare)
         {
             double t = _beaconPhase / (ProviderStatusTokens.BeaconPulsePeriod * ProviderStatusTokens.BeaconPulseShare);
             double inv = 1.0 - t;
@@ -469,16 +470,16 @@ internal sealed class ProviderStatusHeaderEngine
                 dc.FillCircle(beaconCenter, reach, ArcSpecialAiParts.WithAlpha(beaconColor, beaconColor.A * alpha));
             }
         }
-        dc.FillCircle(beaconCenter, beaconR, beaconColor);
+        if (!Dashboard) dc.FillCircle(beaconCenter, beaconR, beaconColor);
 
-        float titleX = ProviderStatusTokens.BeaconSize + ProviderStatusTokens.BeaconGap + 1f;
+        float titleX = Dashboard ? 0f : ProviderStatusTokens.BeaconSize + ProviderStatusTokens.BeaconGap + 1f;
         float titleMaxW = MathF.Max(32f, leftMaxW - titleX);
-        var titleLayout = _titleLayout.Get(textEngine, _title, ProviderStatusTokens.TitleFontSize, FontWeight.Medium, titleMaxW);
+        var titleLayout = _titleLayout.Get(textEngine, _title, Dashboard ? 14f : ProviderStatusTokens.TitleFontSize, FontWeight.Medium, titleMaxW);
         titleLayout.Paint(dc, new Point(titleX, titleCenterY - titleLayout.Height * 0.5f), new Paint(tokens.Foreground));
 
         // Summary / Error line
         float metaTop = ProviderStatusTokens.TitleLineHeight + 2f;
-        float metaCenterY = metaTop + ProviderStatusTokens.MetaLineHeight * 0.5f;
+        float metaCenterY = Dashboard ? _isNarrow ? 47f : 30f : metaTop + ProviderStatusTokens.MetaLineHeight * 0.5f;
         var (summaryText, opacity, offsetY) = _summarySwap.Sample();
         if (!string.IsNullOrEmpty(summaryText) && opacity > 0.01f)
         {
@@ -487,15 +488,25 @@ internal sealed class ProviderStatusHeaderEngine
             float effOpacity = _isLoading && !_hasError ? opacity * 0.8f : opacity;
             Color paintInk = ArcSpecialAiParts.WithAlpha(ink, ink.A * effOpacity);
 
-            if (_hasError)
+            if (Dashboard)
+            {
+                var icon = _hasError ? ArcIcons.CircleAlert : _outage > 0 ? ArcIcons.CircleX
+                    : _degraded > 0 ? ArcIcons.TriangleAlert : ArcIcons.Check;
+                icons.Draw(dc, icon, new Rect(0f, metaCenterY - 7f + offsetY, 14f, 14f),
+                    ArcSpecialAiParts.WithAlpha(beaconColor, effOpacity));
+                sx = 20f;
+            }
+            else if (_hasError)
             {
                 const float iconSize = 14f;
                 icons.Draw(dc, ArcIcons.CircleAlert, new Rect(0f, metaCenterY - iconSize * 0.5f + offsetY, iconSize, iconSize), paintInk);
                 sx = iconSize + 6f;
             }
 
-            float sumMaxW = MathF.Max(32f, leftMaxW - sx);
-            var sumLayout = _summaryLayout.Get(textEngine, summaryText, ProviderStatusTokens.MetaFontSize, FontWeight.Normal, sumMaxW);
+            float sumMaxW = MathF.Max(32f, (Dashboard && _isNarrow ? size.Width : leftMaxW) - sx);
+            if (Dashboard && _isNarrow && _hasError && sumMaxW < 330f)
+                summaryText = sumMaxW < 188f ? "Refresh failed" : "Refresh failed. Last results shown.";
+            var sumLayout = _summaryLayout.Get(textEngine, summaryText, Dashboard ? 12f : ProviderStatusTokens.MetaFontSize, FontWeight.Normal, sumMaxW);
             sumLayout.Paint(dc, new Point(sx, metaCenterY - sumLayout.Height * 0.5f + offsetY), new Paint(paintInk));
         }
     }
@@ -561,6 +572,7 @@ internal sealed class ProviderStatusRefreshIconEngine
 /// </summary>
 internal sealed class ProviderStatusColumnHeaderEngine
 {
+    internal bool Dashboard { get; set; }
     private bool _isNarrow;
     private int _historyDays = ProviderStatusFormat.WindowDays;
     private ProviderStatusLabels _labels = ProviderStatusLabels.Default;
@@ -584,7 +596,7 @@ internal sealed class ProviderStatusColumnHeaderEngine
     public Size Measure(float availableWidth)
     {
         float w = float.IsFinite(availableWidth) && availableWidth > 0f ? availableWidth : 640f;
-        return new Size(w, _isNarrow ? 0f : ProviderStatusTokens.ColumnHeaderHeight);
+        return new Size(w, _isNarrow ? 0f : Dashboard ? 20f : ProviderStatusTokens.ColumnHeaderHeight);
     }
 
     public void Paint(DrawingContext dc, TextEngine textEngine, Size size, ArcDesignTokens tokens)
@@ -593,16 +605,16 @@ internal sealed class ProviderStatusColumnHeaderEngine
         {
             return;
         }
-        var cells = ProviderStatusRowLayout.ComputeWide(size.Width, size.Height);
+        var cells = Dashboard ? ProviderStatusRowLayout.Dashboard(size.Width, false, size.Height) : ProviderStatusRowLayout.ComputeWide(size.Width, size.Height);
         _lastCells = cells;
         var paint = new Paint(tokens.TextMuted);
         float cy = size.Height * 0.5f;
 
-        PaintLabel(dc, textEngine, ref _providerLayout, _labels.ProviderColumn, cells.Name, cy, rightAlign: false, paint);
+        PaintLabel(dc, textEngine, ref _providerLayout, _labels.ProviderColumn, Dashboard ? new Rect(cells.Mark.X, 0f, cells.Name.Right - cells.Mark.X, size.Height) : cells.Name, cy, rightAlign: false, paint);
         PaintLabel(dc, textEngine, ref _statusLayout, _labels.StatusColumn, cells.Health, cy, rightAlign: false, paint);
         PaintLabel(dc, textEngine, ref _latencyLayout, _labels.LatencyColumn, cells.Latency, cy, rightAlign: true, paint);
         PaintLabel(dc, textEngine, ref _historyLayout, _labels.ResolveHistoryColumn(_historyDays), cells.Bar, cy, rightAlign: false, paint);
-        PaintLabel(dc, textEngine, ref _uptimeLayout, _labels.UptimeColumn, cells.Uptime, cy, rightAlign: true, paint);
+        if (!Dashboard) PaintLabel(dc, textEngine, ref _uptimeLayout, _labels.UptimeColumn, cells.Uptime, cy, rightAlign: true, paint);
     }
 
     private static void PaintLabel(
@@ -741,6 +753,7 @@ internal sealed class ProviderStatusSkeletonEngine
 /// </summary>
 internal sealed class ProviderStatusRowHeadEngine
 {
+    internal bool Dashboard { get; set; }
     private static readonly SpringSpec s_chevronSpring = SpringSpec.FromVisual(0.28, 0.0);
     private const double HoverDuration = 0.16;
 
@@ -817,7 +830,7 @@ internal sealed class ProviderStatusRowHeadEngine
         _isExpanded = isExpanded && item.Incident is not null;
         _isResolved = item.Incident is not null && ProviderStatusFormat.IsResolved(item.Incident);
 
-        string detail = item.Incident?.Title ?? item.Detail ?? string.Empty;
+        string detail = (Dashboard ? null : item.Incident?.Title) ?? item.Detail ?? string.Empty;
         _detailSwap.Set(detail, motionLevel, first);
 
         string healthText = _labels.HealthText(item.Health);
@@ -829,7 +842,7 @@ internal sealed class ProviderStatusRowHeadEngine
         }
 
         string latency = ProviderStatusFormat.Latency(item.LatencyMs, _labels);
-        if (isNarrow && item.LatencyMs is not null)
+        if (!Dashboard && isNarrow && item.LatencyMs is not null)
         {
             latency = _labels.LatencyNarrow(latency);
         }
@@ -942,7 +955,7 @@ internal sealed class ProviderStatusRowHeadEngine
     public Size Measure(float availableWidth)
     {
         float w = float.IsFinite(availableWidth) && availableWidth > 0f ? availableWidth : 640f;
-        var cells = ProviderStatusRowLayout.Compute(w, _isNarrow);
+        var cells = Dashboard ? ProviderStatusRowLayout.Dashboard(w, _isNarrow) : ProviderStatusRowLayout.Compute(w, _isNarrow);
         return new Size(w, cells.TotalHeight);
     }
 
@@ -958,13 +971,21 @@ internal sealed class ProviderStatusRowHeadEngine
             return;
         }
 
-        var cells = ProviderStatusRowLayout.Compute(size.Width, _isNarrow, _isNarrow ? null : size.Height);
+        var cells = Dashboard ? ProviderStatusRowLayout.Dashboard(size.Width, _isNarrow, size.Height) : ProviderStatusRowLayout.Compute(size.Width, _isNarrow, _isNarrow ? null : size.Height);
         _lastCells = cells;
 
         bool hasIncident = item.Incident is not null;
 
         // 1. Hover background (SurfaceMuted @ 60%)
-        if (hasIncident && _hoverProgress > 0.005)
+        if (Dashboard && hasIncident && (_isExpanded || _hoverProgress > .005))
+        {
+            var fill = ArcSpecialAiParts.WithAlpha(tokens.SurfaceMuted, _isExpanded ? 1f : (float)_hoverProgress);
+            dc.Save();
+            dc.ClipRect(new Rect(0f, 0f, size.Width, size.Height));
+            dc.FillRoundRect(new RoundRect(new Rect(8f, 0f, size.Width - 16f, size.Height + (_isExpanded ? 14f : 0f)), 14f), fill);
+            dc.Restore();
+        }
+        else if (hasIncident && _hoverProgress > 0.005)
         {
             Color hoverFill = ProviderStatusTokens.ResolveHoverFill(tokens, (float)_hoverProgress);
             dc.FillRect(new Rect(0f, 0f, size.Width, size.Height), hoverFill);
@@ -1001,7 +1022,7 @@ internal sealed class ProviderStatusRowHeadEngine
         // 4. Name (+ Detail in wide mode)
         if (_isNarrow)
         {
-            var nameLayout = _nameLayout.Get(textEngine, item.Name, ProviderStatusTokens.NameFontSize, FontWeight.Medium, cells.Name.Width);
+            var nameLayout = _nameLayout.Get(textEngine, item.Name, Dashboard ? 13f : ProviderStatusTokens.NameFontSize, FontWeight.Medium, cells.Name.Width);
             nameLayout.Paint(dc, new Point(cells.Name.X, cells.Name.Y + (cells.Name.Height - nameLayout.Height) * 0.5f), new Paint(tokens.Foreground));
 
             // Narrow latency under name
@@ -1010,7 +1031,7 @@ internal sealed class ProviderStatusRowHeadEngine
             {
                 var latLayout = _latencyLayout.Get(textEngine, latText, ProviderStatusTokens.DetailFontSize, FontWeight.Normal, cells.Latency.Width, tabular: true);
                 Color latInk = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * latOp);
-                latLayout.Paint(dc, new Point(cells.Latency.X, cells.Latency.Y + (cells.Latency.Height - latLayout.Height) * 0.5f + latY), new Paint(latInk));
+                latLayout.Paint(dc, new Point(Dashboard ? cells.Latency.Right - latLayout.Width : cells.Latency.X, cells.Latency.Y + (cells.Latency.Height - latLayout.Height) * 0.5f + latY), new Paint(latInk));
             }
         }
         else
@@ -1020,13 +1041,13 @@ internal sealed class ProviderStatusRowHeadEngine
             float stackH = hasDetail ? ProviderStatusTokens.NameLineHeight + ProviderStatusTokens.DetailLineHeight : ProviderStatusTokens.NameLineHeight;
             float stackTop = cells.Name.Y + (cells.Name.Height - stackH) * 0.5f;
 
-            var nameLayout = _nameLayout.Get(textEngine, item.Name, ProviderStatusTokens.NameFontSize, FontWeight.Medium, cells.Name.Width);
+            var nameLayout = _nameLayout.Get(textEngine, item.Name, Dashboard ? 13f : ProviderStatusTokens.NameFontSize, FontWeight.Medium, cells.Name.Width);
             nameLayout.Paint(dc, new Point(cells.Name.X, stackTop + (ProviderStatusTokens.NameLineHeight - nameLayout.Height) * 0.5f), new Paint(tokens.Foreground));
 
             if (hasDetail && detOp > 0.01f)
             {
                 Color detColor = tokens.TextMuted;
-                if (hasIncident)
+                if (hasIncident && !Dashboard)
                 {
                     if (_isResolved) detColor = tokens.Success;
                     else if (item.Health == ProviderStatusHealth.Outage) detColor = tokens.Danger;
@@ -1043,7 +1064,7 @@ internal sealed class ProviderStatusRowHeadEngine
             var (latText, latOp, latY) = _latencySwap.Sample();
             if (!string.IsNullOrEmpty(latText) && latOp > 0.01f)
             {
-                var latLayout = _latencyLayout.Get(textEngine, latText, ProviderStatusTokens.NameFontSize, FontWeight.Normal, cells.Latency.Width, tabular: true);
+                var latLayout = _latencyLayout.Get(textEngine, latText, Dashboard ? 12f : ProviderStatusTokens.NameFontSize, FontWeight.Normal, cells.Latency.Width, tabular: true);
                 Color latInk = ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, tokens.TextSecondary.A * latOp);
                 latLayout.Paint(
                     dc,
@@ -1062,17 +1083,17 @@ internal sealed class ProviderStatusRowHeadEngine
                     : _currentHealth;
                 Color healthInk = ProviderStatusTokens.ResolveHealthColor(tokens, shownHealth);
                 Color iconColor = ArcSpecialAiParts.WithAlpha(healthInk, healthInk.A * hOp);
-                Color textColor = ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * hOp);
+                Color textColor = Dashboard ? iconColor : ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * hOp);
 
-                float iconSize = ProviderStatusTokens.HealthIconSize;
+                float iconSize = Dashboard ? 14f : ProviderStatusTokens.HealthIconSize;
                 float textMaxW = MathF.Max(16f, cells.Health.Width - iconSize - ProviderStatusTokens.HealthGap);
-                var hLayout = _healthLayout.Get(textEngine, hText, ProviderStatusTokens.NameFontSize, FontWeight.Normal, textMaxW);
+                var hLayout = _healthLayout.Get(textEngine, hText, Dashboard ? 12f : ProviderStatusTokens.NameFontSize, FontWeight.Normal, textMaxW);
 
                 float contentW = iconSize + ProviderStatusTokens.HealthGap + hLayout.Width;
-                float startX = _isNarrow ? MathF.Max(cells.Health.X, cells.Health.Right - contentW) : cells.Health.X;
+                float startX = _isNarrow && !Dashboard ? MathF.Max(cells.Health.X, cells.Health.Right - contentW) : cells.Health.X;
                 float hCy = cells.Health.Y + cells.Health.Height * 0.5f + hY;
 
-                icons.Draw(dc, ProviderStatusTokens.IconOf(shownHealth), new Rect(startX, hCy - iconSize * 0.5f, iconSize, iconSize), iconColor);
+                icons.Draw(dc, Dashboard && shownHealth == ProviderStatusHealth.Operational ? ArcIcons.Check : ProviderStatusTokens.IconOf(shownHealth), new Rect(startX, hCy - iconSize * 0.5f, iconSize, iconSize), iconColor);
                 hLayout.Paint(dc, new Point(startX + iconSize + ProviderStatusTokens.HealthGap, hCy - hLayout.Height * 0.5f), new Paint(textColor));
             }
         }
@@ -1082,7 +1103,7 @@ internal sealed class ProviderStatusRowHeadEngine
             var (upText, upOp, upY) = _uptimeSwap.Sample();
             if (!string.IsNullOrEmpty(upText) && upOp > 0.01f)
             {
-                var upLayout = _uptimeLayout.Get(textEngine, upText, ProviderStatusTokens.NameFontSize, FontWeight.Normal, cells.Uptime.Width, tabular: true, ellipsis: false);
+                var upLayout = _uptimeLayout.Get(textEngine, upText, Dashboard ? 12f : ProviderStatusTokens.NameFontSize, FontWeight.Normal, cells.Uptime.Width, tabular: true, ellipsis: false);
                 Color upInk = ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, tokens.TextSecondary.A * upOp);
                 upLayout.Paint(
                     dc,
@@ -1118,6 +1139,7 @@ internal sealed class ProviderStatusRowHeadEngine
 /// </summary>
 internal sealed class ProviderStatusIncidentEngine
 {
+    internal bool Dashboard { get; set; }
     internal static readonly SpringSpec PanelSpring = SpringSpec.FromVisual(0.28, 0.0);
     private const double UpdateFadeDuration = 0.16;
 
@@ -1141,6 +1163,8 @@ internal sealed class ProviderStatusIncidentEngine
     private readonly List<UpdateEntry> _entries = new(4);
     private readonly List<string> _regions = new(4);
     private readonly List<CachedTextLayout> _regionLayouts = new(4);
+    private string _incidentTimes = string.Empty;
+    private CachedTextLayout _incidentTimesLayout;
     private TextEngine? _titleEngine;
     private string? _titleCachedText;
     private float _titleCachedWidth;
@@ -1222,6 +1246,13 @@ internal sealed class ProviderStatusIncidentEngine
             }
 
             var newest = ProviderStatusFormat.Newest(incident);
+            if (Dashboard && newest.Count > 0)
+            {
+                _incidentTimes = "Started " + ProviderStatusFormat.TimeOf(newest[^1], labels);
+                if (newest.Count > 1)
+                    _incidentTimes += (newest[0].Stage == ProviderStatusStage.Resolved ? " · Resolved " : " · Updated ")
+                        + ProviderStatusFormat.TimeOf(newest[0], labels);
+            }
             bool fadeNew = !instant && _isExpanded && motionLevel == ArcMotionLevel.Full;
             var kept = new List<UpdateEntry>(newest.Count);
             for (int i = 0; i < newest.Count; i++)
@@ -1408,9 +1439,9 @@ internal sealed class ProviderStatusIncidentEngine
             return;
         }
 
-        float padL = _isNarrow ? ProviderStatusTokens.NarrowRowPadLeft : ProviderStatusTokens.PanelPadLeft;
-        float padR = _isNarrow ? ProviderStatusTokens.NarrowRowPadRight : ProviderStatusTokens.PanelPadRight;
-        float padT = _isNarrow ? 4f : 2f;
+        float padL = Dashboard ? 48f : _isNarrow ? ProviderStatusTokens.NarrowRowPadLeft : ProviderStatusTokens.PanelPadLeft;
+        float padR = _isNarrow && !Dashboard ? ProviderStatusTokens.NarrowRowPadRight : ProviderStatusTokens.PanelPadRight;
+        float padT = _isNarrow && !Dashboard ? 4f : 2f;
         float contentW = MathF.Max(80f, size.Width - padL - padR);
 
         float alpha = _measuredContentHeight > 1f
@@ -1421,14 +1452,24 @@ internal sealed class ProviderStatusIncidentEngine
         dc.Save();
         dc.ClipRect(new Rect(0f, 0f, size.Width, size.Height));
 
+        if (Dashboard)
+        {
+            var background = new RoundRect(new Rect(8f, -14f, size.Width - 16f, size.Height + 14f), 14f);
+            dc.FillRoundRect(background, ArcSpecialAiParts.WithAlpha(tokens.SurfaceMuted, alpha));
+        }
         float y = padT;
 
         // 1. Incident title
         if (!string.IsNullOrEmpty(_title))
         {
-            var titleLayout = GetTitleLayout(textEngine, contentW);
+            var titleLayout = GetTitleLayout(textEngine, Dashboard && !_isNarrow ? MathF.Max(72f, contentW - 128f) : contentW);
             titleLayout.Paint(dc, new Point(padL, y), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * alpha)));
-            y += titleLayout.Height + (_regions.Count > 0 ? 8f : 12f);
+            if (Dashboard)
+            {
+                var times = _incidentTimesLayout.Get(textEngine, _incidentTimes, 12f, FontWeight.Normal, contentW);
+                times.Paint(dc, new Point(padL, y + titleLayout.Height), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha)));
+            }
+            y += titleLayout.Height + (Dashboard ? 28f : _regions.Count > 0 ? 8f : 12f);
         }
 
         // 2. Optional affected region pills
@@ -1461,8 +1502,8 @@ internal sealed class ProviderStatusIncidentEngine
         }
 
         // 3. Updates timeline with rail dots and hairline
-        float textX = padL + ProviderStatusTokens.RailWidth;
-        float textW = MathF.Max(60f, contentW - ProviderStatusTokens.RailWidth);
+        float textX = padL + (Dashboard ? 20f : ProviderStatusTokens.RailWidth);
+        float textW = MathF.Max(60f, contentW - (Dashboard ? 20f : ProviderStatusTokens.RailWidth));
         float dotX = padL;
         float lineX = padL + (ProviderStatusTokens.DotSize - 1f) * 0.5f;
         Color railColor = ArcSpecialAiParts.WithAlpha(tokens.Border, tokens.Border.A * alpha);
@@ -1475,15 +1516,15 @@ internal sealed class ProviderStatusIncidentEngine
             bool first = i == 0;
             bool last = i == count - 1;
 
-            var stageLayout = entry.StageLayout.Get(textEngine, entry.StageText, ProviderStatusTokens.UpdateFontSize, FontWeight.Medium, MathF.Max(20f, textW));
+            var stageLayout = entry.StageLayout.Get(textEngine, entry.StageText, Dashboard ? 12f : ProviderStatusTokens.UpdateFontSize, FontWeight.Medium, MathF.Max(20f, textW));
             TextLayout? timeLayout = !string.IsNullOrEmpty(entry.TimeText)
                 ? entry.TimeLayout.Get(textEngine, entry.TimeText, 12f, FontWeight.Normal, MathF.Max(20f, textW), tabular: true)
                 : null;
             var msgLayout = GetMessageLayout(entry, textEngine, textW);
 
-            float headH = MathF.Max(ProviderStatusTokens.UpdateLineHeight, stageLayout.Height);
+            float headH = MathF.Max(Dashboard ? 20f : ProviderStatusTokens.UpdateLineHeight, stageLayout.Height);
             float blockH = headH + 2f + msgLayout.Height;
-            float rowSpan = blockH + (last ? 0f : ProviderStatusTokens.UpdateGap);
+            float rowSpan = blockH + (last ? 0f : Dashboard ? 12f : ProviderStatusTokens.UpdateGap);
 
             // Rail hairline (hidden if single entry; runs from first dot center to last dot center)
             if (!(first && last))
@@ -1498,8 +1539,8 @@ internal sealed class ProviderStatusIncidentEngine
             }
 
             // Stage dot
-            Color dotColor = ProviderStatusTokens.ResolveStageColor(tokens, entry.Stage);
-            float dotR = ProviderStatusTokens.DotSize * 0.5f;
+            Color dotColor = Dashboard ? first ? tokens.Foreground : tokens.Border : ProviderStatusTokens.ResolveStageColor(tokens, entry.Stage);
+            float dotR = Dashboard ? 3.5f : ProviderStatusTokens.DotSize * 0.5f;
             dc.FillCircle(
                 new Point(dotX + dotR, y + ProviderStatusTokens.DotTop + dotR),
                 dotR,
@@ -1532,17 +1573,17 @@ internal sealed class ProviderStatusIncidentEngine
 
     private float ComputeContentHeight(TextEngine textEngine, float width)
     {
-        float padL = _isNarrow ? ProviderStatusTokens.NarrowRowPadLeft : ProviderStatusTokens.PanelPadLeft;
-        float padR = _isNarrow ? ProviderStatusTokens.NarrowRowPadRight : ProviderStatusTokens.PanelPadRight;
-        float padT = _isNarrow ? 4f : 2f;
-        float padB = _isNarrow ? 8f : 12f;
+        float padL = Dashboard ? 48f : _isNarrow ? ProviderStatusTokens.NarrowRowPadLeft : ProviderStatusTokens.PanelPadLeft;
+        float padR = _isNarrow && !Dashboard ? ProviderStatusTokens.NarrowRowPadRight : ProviderStatusTokens.PanelPadRight;
+        float padT = _isNarrow && !Dashboard ? 4f : 2f;
+        float padB = Dashboard ? _isNarrow ? 63f : 16f : _isNarrow ? 8f : 12f;
         float contentW = MathF.Max(80f, width - padL - padR);
 
         float y = padT;
         if (!string.IsNullOrEmpty(_title))
         {
-            var titleLayout = GetTitleLayout(textEngine, contentW);
-            y += titleLayout.Height + (_regions.Count > 0 ? 8f : 12f);
+            var titleLayout = GetTitleLayout(textEngine, Dashboard && !_isNarrow ? MathF.Max(72f, contentW - 128f) : contentW);
+            y += titleLayout.Height + (Dashboard ? 28f : _regions.Count > 0 ? 8f : 12f);
         }
 
         if (_regions.Count > 0)
@@ -1564,15 +1605,15 @@ internal sealed class ProviderStatusIncidentEngine
             y += pillH + 12f;
         }
 
-        float textW = MathF.Max(60f, contentW - ProviderStatusTokens.RailWidth);
+        float textW = MathF.Max(60f, contentW - (Dashboard ? 20f : ProviderStatusTokens.RailWidth));
         int count = _entries.Count;
         for (int i = 0; i < count; i++)
         {
             var entry = _entries[i];
-            var stageLayout = entry.StageLayout.Get(textEngine, entry.StageText, ProviderStatusTokens.UpdateFontSize, FontWeight.Medium, MathF.Max(20f, textW));
+            var stageLayout = entry.StageLayout.Get(textEngine, entry.StageText, Dashboard ? 12f : ProviderStatusTokens.UpdateFontSize, FontWeight.Medium, MathF.Max(20f, textW));
             var msgLayout = GetMessageLayout(entry, textEngine, textW);
-            float headH = MathF.Max(ProviderStatusTokens.UpdateLineHeight, stageLayout.Height);
-            y += headH + 2f + msgLayout.Height + (i == count - 1 ? 0f : ProviderStatusTokens.UpdateGap);
+            float headH = MathF.Max(Dashboard ? 20f : ProviderStatusTokens.UpdateLineHeight, stageLayout.Height);
+            y += headH + 2f + msgLayout.Height + (i == count - 1 ? 0f : Dashboard ? 12f : ProviderStatusTokens.UpdateGap);
         }
 
         return y + padB;
@@ -1588,7 +1629,7 @@ internal sealed class ProviderStatusIncidentEngine
         {
             return _titleCachedLayout;
         }
-        _titleCachedLayout = CreateWrapped(engine, _title, ProviderStatusTokens.NameFontSize, FontWeight.Medium, qw);
+        _titleCachedLayout = CreateWrapped(engine, _title, Dashboard ? 13f : ProviderStatusTokens.NameFontSize, FontWeight.Medium, qw);
         _titleEngine = engine;
         _titleCachedText = _title;
         _titleCachedWidth = qw;
@@ -1607,7 +1648,7 @@ internal sealed class ProviderStatusIncidentEngine
         return layout;
     }
 
-    private static TextLayout GetMessageLayout(UpdateEntry entry, TextEngine engine, float textW)
+    private TextLayout GetMessageLayout(UpdateEntry entry, TextEngine engine, float textW)
     {
         float qw = MathF.Max(40f, textW);
         if (entry.MsgLayout is not null
@@ -1617,7 +1658,7 @@ internal sealed class ProviderStatusIncidentEngine
         {
             return entry.MsgLayout;
         }
-        entry.MsgLayout = CreateWrapped(engine, entry.Message, ProviderStatusTokens.UpdateFontSize, FontWeight.Normal, qw);
+        entry.MsgLayout = CreateWrapped(engine, entry.Message, Dashboard ? 12f : ProviderStatusTokens.UpdateFontSize, FontWeight.Normal, qw);
         entry.MsgEngine = engine;
         entry.MsgText = entry.Message;
         entry.MsgWidth = qw;
@@ -1641,7 +1682,7 @@ internal sealed class ProviderStatusIncidentEngine
     private static bool SameUpdate(ProviderStatusUpdate a, ProviderStatusUpdate b) =>
         ReferenceEquals(a, b) || (a.Stage == b.Stage && a.At == b.At && a.AtText == b.AtText && a.Message == b.Message);
 
-    private static TextLayout CreateWrapped(TextEngine engine, string text, float fontSize, FontWeight weight, float maxWidth)
+    private TextLayout CreateWrapped(TextEngine engine, string text, float fontSize, FontWeight weight, float maxWidth)
     {
         var style = new TextStyle
         {
@@ -1649,6 +1690,8 @@ internal sealed class ProviderStatusIncidentEngine
             FontSize = fontSize,
             FontWeight = weight,
             Color = Color.Black,
+            LetterSpacing = Dashboard ? .12f : 0f,
+            LineHeight = Dashboard ? new LineHeight(new PixelLineHeight(20f)) : null,
         };
         return engine.CreateLayout(text, new ParagraphStyle { TextStyle = style }, MathF.Max(40f, maxWidth));
     }
@@ -1677,6 +1720,7 @@ internal sealed class ProviderStatusIncidentEngine
 /// </summary>
 internal sealed class ProviderStatusTooltipEngine
 {
+    internal bool Dashboard { get; set; }
     private const double EnterDuration = 0.14;
     private const float EnterOffsetPx = 3f;
     private const float EnterMinScale = 0.97f;
@@ -1717,7 +1761,7 @@ internal sealed class ProviderStatusTooltipEngine
         _anchorInCard = anchorInCard;
 
         _dateText = cell.FormatDate(isToday, labels);
-        _healthText = cell.Health is { } h ? labels.HealthText(h) : labels.NoData;
+        _healthText = Dashboard && cell.Health == ProviderStatusHealth.Operational ? "No incidents" : cell.Health is { } h ? labels.HealthText(h) : labels.NoData;
         _uptimeText = cell.Uptime is { } u ? labels.DayUptime(labels.Percent(u)) : null;
         string inc = labels.DayIncidents(cell.IncidentCount, cell.IncidentDuration);
         _incidentText = string.IsNullOrWhiteSpace(inc) ? null : inc;
@@ -1789,6 +1833,11 @@ internal sealed class ProviderStatusTooltipEngine
         if (incidentLayout is not null) innerH += ProviderStatusTokens.TipGap + 1f + incidentLayout.Height;
         if (noteLayout is not null) innerH += ProviderStatusTokens.TipGap + 1f + noteLayout.Height;
 
+        if (Dashboard)
+        {
+            innerW = MathF.Min(maxInnerW, MathF.Max(158f, noteLayout?.Width ?? 0f));
+            innerH = 35f + (noteLayout?.Height ?? 0f);
+        }
         float tipW = innerW + padX * 2f;
         float tipH = innerH + padY * 2f;
 
@@ -1809,11 +1858,11 @@ internal sealed class ProviderStatusTooltipEngine
         var tipRect = new Rect(tipX, tipY + offsetY, tipW, tipH);
         _lastPaintedRect = tipRect;
 
-        Color bg = ArcSpecialAiParts.WithAlpha(ProviderStatusTokens.ResolveTooltipBackground(tokens), alpha);
-        Color fg = ArcSpecialAiParts.WithAlpha(tokens.Background, alpha);
-        Color fgMuted = ArcSpecialAiParts.WithAlpha(tokens.Background, 0.72f * alpha);
+        Color bg = ArcSpecialAiParts.WithAlpha(Dashboard ? tokens.Surface : ProviderStatusTokens.ResolveTooltipBackground(tokens), alpha);
+        Color fg = ArcSpecialAiParts.WithAlpha(Dashboard ? tokens.Foreground : tokens.Background, alpha);
+        Color fgMuted = ArcSpecialAiParts.WithAlpha(Dashboard ? tokens.TextSecondary : tokens.Background, Dashboard ? alpha : 0.72f * alpha);
         Color fgMeta = ArcSpecialAiParts.WithAlpha(tokens.Background, 0.84f * alpha);
-        Color border = ArcSpecialAiParts.WithAlpha(ProviderStatusTokens.ResolveTooltipBorder(tokens), alpha);
+        Color border = ArcSpecialAiParts.WithAlpha(Dashboard ? tokens.BorderSubtle : ProviderStatusTokens.ResolveTooltipBorder(tokens), alpha);
 
         dc.Save();
         if (scale < 0.999f)
@@ -1840,13 +1889,15 @@ internal sealed class ProviderStatusTooltipEngine
         Color iconColor = _cell.Health is { } h
             ? ArcSpecialAiParts.WithAlpha(ProviderStatusTokens.ResolveHealthColor(tokens, h), alpha)
             : fg;
-        icons.Draw(dc, ProviderStatusTokens.IconOf(_cell.Health), new Rect(x, y + (row2H - iconSize) * 0.5f, iconSize, iconSize), iconColor);
+        icons.Draw(dc, Dashboard && _cell.Health == ProviderStatusHealth.Operational ? ArcIcons.Check : ProviderStatusTokens.IconOf(_cell.Health), new Rect(x, y + (row2H - iconSize) * 0.5f, iconSize, iconSize), iconColor);
 
         float hx = x + iconSize + 6f;
-        healthLayout.Paint(dc, new Point(hx, y + (row2H - healthLayout.Height) * 0.5f), new Paint(fg));
+        healthLayout.Paint(dc, new Point(hx, y + (row2H - healthLayout.Height) * 0.5f), new Paint(Dashboard ? iconColor : fg));
         if (uptimeLayout is not null)
         {
-            uptimeLayout.Paint(dc, new Point(hx + healthLayout.Width + 6f, y + (row2H - uptimeLayout.Height) * 0.5f), new Paint(fgMuted));
+            var at = Dashboard ? new Point(tipRect.Right - padX - uptimeLayout.Width, tipRect.Y + padY)
+                : new Point(hx + healthLayout.Width + 6f, y + (row2H - uptimeLayout.Height) * .5f);
+            uptimeLayout.Paint(dc, at, new Paint(fgMuted));
         }
         y += row2H;
 

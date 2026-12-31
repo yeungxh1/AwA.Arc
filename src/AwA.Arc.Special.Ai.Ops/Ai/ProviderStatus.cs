@@ -42,7 +42,7 @@ public sealed partial class ProviderStatus : Component
         public required ProviderStatusUptimeBarEngine BarEngine { get; init; }
         public required ProviderStatusIncidentEngine IncidentEngine { get; init; }
 
-        public readonly Ref<Element> RowHeadRef = new();
+        public readonly AiTabStop RowHeadRef = new();
         public readonly Ref<Element> HeadSurfaceRef = new();
         public readonly Ref<Element> BarSurfaceRef = new();
         public readonly Ref<Element> IncidentContainerRef = new();
@@ -177,6 +177,7 @@ public sealed partial class ProviderStatus : Component
     private CancellationTokenSource? _checkCts;
     private IDisposable? _checkDelayTimer;
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -747,7 +748,20 @@ public sealed partial class ProviderStatus : Component
     {
         try
         {
-            sim.AdvanceStep();
+            var next = sim.AdvanceStep();
+            if (sim.IsCloudFeed && (_expandedId is not null || sim.Check % 12 == 0))
+            {
+                // Follow the active incident as incidents resolve and leave the feed.
+                // Keep an explicit collapse until the next tour.
+                string? fallback = null;
+                foreach (var item in next)
+                {
+                    if (item.Incident is null) continue;
+                    fallback ??= item.Id;
+                    if (item.Id == _expandedId) { fallback = item.Id; break; }
+                }
+                _expandedId = fallback;
+            }
             _refreshError = null;
             FinishCheck(cts, error: null, announceSummary: true);
         }
@@ -948,7 +962,8 @@ public sealed partial class ProviderStatus : Component
 
         var headerRow = new Div
         {
-            Class = "flex w-full items-center gap-1.5 pl-5 pr-3.5 pt-4 pb-3.5",
+            Class = CloudDashboard ? "flex w-full items-center gap-1 pl-5 pr-3.5 py-4"
+                : "flex w-full items-center gap-1.5 pl-5 pr-3.5 pt-4 pb-3.5",
             Children = headerChildren,
         };
 
@@ -981,7 +996,7 @@ public sealed partial class ProviderStatus : Component
         else
         {
             var rowNodes = new NodeList(_orderedIds.Count);
-            var previewCells = ProviderStatusRowLayout.Compute(_lastCardWidth, _isNarrow);
+            var previewCells = RowCells(_lastCardWidth);
 
             for (int i = 0; i < _orderedIds.Count; i++)
             {
@@ -1021,7 +1036,7 @@ public sealed partial class ProviderStatus : Component
             };
             var footnoteBox = new Div
             {
-                Class = "border-t border-border-subtle pl-5 pr-3.5 pt-3 pb-3.5",
+                Class = CloudDashboard ? "flex h-10 items-center px-5" : "border-t border-border-subtle pl-5 pr-3.5 pt-3 pb-3.5",
                 Children = [footnoteContent],
             };
             footnoteBox.Attributes["data-slot"] = "arc-provider-status-footnote";
@@ -1068,7 +1083,8 @@ public sealed partial class ProviderStatus : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-provider-status",
-            "relative flex w-full max-w-[760px] flex-col rounded-[20px] border border-border bg-surface text-foreground shadow-resting",
+            CloudDashboard ? "relative flex w-full max-w-[760px] flex-col rounded-[20px] border border-border bg-surface text-foreground"
+                : "relative flex w-full max-w-[760px] flex-col rounded-[20px] border border-border bg-surface text-foreground shadow-resting",
             Class,
             Rest);
     }
@@ -1133,36 +1149,38 @@ public sealed partial class ProviderStatus : Component
             ? labels.IncidentRow(item.Name, labels.HealthText(item.Health), item.Incident!.Title)
             : item.Name + ", " + labels.HealthText(item.Health);
 
-        var rowHead = new Div
+        var rowHead = row.RowHeadRef.Render("provider", hasIncident, enabled =>
         {
-            Ref = row.RowHeadRef,
-            Role = hasIncident ? Role.Button : Role.ListItem,
-            TabIndex = hasIncident ? 0 : -1,
-            AriaLabel = rowAria,
-            Class = ArcSpecialAiParts.Cn(
-                "relative w-full outline-none",
-                hasIncident ? "cursor-pointer" : "cursor-default"),
-            OnClick = _ => OnRowToggle(row),
-            OnKeyDown = e =>
+            var inner = new Div
             {
-                if (!hasIncident) return;
-                if (string.Equals(e.Key, "Enter", StringComparison.Ordinal) || string.Equals(e.Key, " ", StringComparison.Ordinal))
+                Role = enabled ? Role.Button : Role.ListItem,
+                AriaLabel = rowAria,
+                Class = ArcSpecialAiParts.Cn(
+                    "relative w-full outline-none",
+                    enabled ? "cursor-pointer" : "cursor-default"),
+                OnClick = _ => OnRowToggle(row),
+                OnKeyDown = e =>
                 {
-                    e.PreventDefault();
-                    e.StopPropagation();
-                    OnRowToggle(row);
-                }
-            },
-            OnPointerEnter = _ => OnRowPointerHover(row, true),
-            OnPointerLeave = _ => OnRowPointerHover(row, false),
-            OnFocus = _ => OnRowFocusChanged(row, true),
-            OnBlur = _ => OnRowFocusChanged(row, false),
-            Children = [headSurface, barSurface],
-        };
-        rowHead.Attributes["data-slot"] = "arc-provider-status-row";
-        rowHead.Attributes["data-provider-id"] = row.Id;
-        rowHead.Attributes["data-incident"] = hasIncident ? "true" : "false";
-        rowHead.Attributes["aria-expanded"] = hasIncident ? (isExpanded ? "true" : "false") : "false";
+                    if (row.Item.Incident is null) return;
+                    if (string.Equals(e.Key, "Enter", StringComparison.Ordinal) || string.Equals(e.Key, " ", StringComparison.Ordinal))
+                    {
+                        e.PreventDefault();
+                        e.StopPropagation();
+                        OnRowToggle(row);
+                    }
+                },
+                OnPointerEnter = _ => OnRowPointerHover(row, true),
+                OnPointerLeave = _ => OnRowPointerHover(row, false),
+                OnFocus = e => OnRowFocusChanged(row, e.Origin == FocusOrigin.Keyboard),
+                OnBlur = _ => OnRowFocusChanged(row, false),
+                Children = [headSurface, barSurface],
+            };
+            inner.Attributes["data-slot"] = "arc-provider-status-row";
+            inner.Attributes["data-provider-id"] = row.Id;
+            inner.Attributes["data-incident"] = enabled ? "true" : "false";
+            inner.Attributes["aria-expanded"] = enabled ? (isExpanded ? "true" : "false") : "false";
+            return inner;
+        });
 
         // Expandable incident & region drawer (always mounted for 0-DOM-rebuild spring animation; measures 0 when collapsed)
         var incidentSurface = new DrawingSurface(row.PaintIncident!)
@@ -1177,7 +1195,8 @@ public sealed partial class ProviderStatus : Component
         {
             Ref = row.LinkButtonRef,
             AriaLabel = labels.StatusPage,
-            Class = "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-pill px-2.5 -ml-2.5 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = CloudDashboard ? "inline-flex h-8 cursor-pointer items-center gap-2 rounded-[13px] px-3 text-[13px] font-medium text-secondary transition-colors hover:bg-surface focus-visible:ring-2 focus-visible:ring-focus-ring"
+                : "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-pill px-2.5 -ml-2.5 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = e =>
             {
                 e.StopPropagation();
@@ -1186,7 +1205,7 @@ public sealed partial class ProviderStatus : Component
             Children =
             [
                 new UIText(labels.StatusPage),
-                ArcSpecialAiParts.Glyph(ArcIcons.ExternalLink, "size-3.5 shrink-0 pointer-events-none"),
+                ArcSpecialAiParts.Glyph(CloudDashboard ? ArcIcons.ArrowUpRight : ArcIcons.ExternalLink, "size-3.5 shrink-0 pointer-events-none"),
             ],
         };
         linkBtn.Attributes["type"] = "button";
@@ -1197,14 +1216,14 @@ public sealed partial class ProviderStatus : Component
         {
             Ref = row.LinkRowRef,
             Style = isExpanded && showsLink ? "display:flex;" : "display:none;",
-            Class = ArcSpecialAiParts.Cn("w-full items-center", linkRowPad),
+            Class = CloudDashboard ? "absolute right-4 top-0 items-center" : ArcSpecialAiParts.Cn("w-full items-center", linkRowPad),
             Children = [linkBtn],
         };
 
         var incidentContainer = new Div
         {
             Ref = row.IncidentContainerRef,
-            Class = "flex w-full flex-col overflow-hidden",
+            Class = "relative flex w-full flex-col overflow-hidden",
             Children = [incidentSurface, linkRow],
         };
         incidentContainer.Attributes["data-slot"] = "arc-provider-status-incident";
@@ -1215,7 +1234,7 @@ public sealed partial class ProviderStatus : Component
         return new Div
         {
             Key = "row-" + row.Id,
-            Class = "flex w-full flex-col border-t border-border-subtle",
+            Class = CloudDashboard ? "flex w-full flex-col" : "flex w-full flex-col border-t border-border-subtle",
             Children = [rowHead, incidentContainer],
         };
     }
@@ -1286,6 +1305,8 @@ public sealed partial class ProviderStatus : Component
         var motion = EffectiveMotionLevel;
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
 
+        bool dashboard = CloudDashboard;
+        _headerEngine.Dashboard = _columnsEngine.Dashboard = _tooltipEngine.Dashboard = dashboard;
         var nextOrder = new List<string>(providers.Count);
         var seen = new HashSet<string>(providers.Count, StringComparer.Ordinal);
         bool orderChanged = false;
@@ -1313,6 +1334,7 @@ public sealed partial class ProviderStatus : Component
                 row.Window = window;
             }
 
+            row.HeadEngine.Dashboard = row.BarEngine.Dashboard = row.IncidentEngine.Dashboard = dashboard;
             row.BarEngine.IsNarrow = _isNarrow;
             row.BarEngine.SetDays(window, tokens, motion, IsMounted);
             row.HeadEngine.Apply(item, avg, labels, _isNarrow, isExpanded, motion, instant);
@@ -1405,7 +1427,9 @@ public sealed partial class ProviderStatus : Component
             headEl.SetAttributeOverride("aria-label", rowAria);
             headEl.SetAttributeOverride("aria-expanded", hasIncident && isExpanded ? "true" : "false");
             headEl.SetAttributeOverride("data-incident", hasIncident ? "true" : "false");
-            headEl.SetAttributeOverride("tabindex", hasIncident ? "0" : "-1");
+            headEl.SetAttributeOverride("role", hasIncident ? "button" : "listitem");
+            headEl.SetStyleOverride("cursor", hasIncident ? "pointer" : "default");
+            row.RowHeadRef.SetTabStop(hasIncident);
         }
 
         if (row.BarSurfaceRef.Current is { } barEl)
@@ -1423,6 +1447,7 @@ public sealed partial class ProviderStatus : Component
 
         if (row.LinkRowRef.Current is { } linkRowEl)
         {
+            PositionIncidentLink(linkRowEl);
             linkRowEl.SetStyleOverride("display", isExpanded && showsLink ? "flex" : "none");
         }
 
@@ -1586,6 +1611,7 @@ public sealed partial class ProviderStatus : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1595,6 +1621,17 @@ public sealed partial class ProviderStatus : Component
     {
         _timer = null;
         if (!IsMounted)
+        {
+            _hasClock = false;
+            return;
+        }
+        if (DemoViewport.Enabled && _onRefresh is null && (UsesSample || !_countdownActive) &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+        {
+            _hasClock = false;
+            return;
+        }
+        if (!DemoViewport.Enabled && UsesSample && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
         {
             _hasClock = false;
             return;
@@ -1724,6 +1761,18 @@ public sealed partial class ProviderStatus : Component
             return;
         }
         _isNarrow = nextNarrow;
+        if (CloudDashboard)
+        {
+            if (_refreshButtonRef.Current is { } refresh)
+            {
+                // Keep the larger touch target centered on the title without moving the summary.
+                refresh.SetStyleOverride("width", _isNarrow ? "44px" : null);
+                refresh.SetStyleOverride("height", _isNarrow ? "44px" : null);
+                refresh.SetStyleOverride("margin-top", _isNarrow ? "-2px" : null);
+                refresh.SetStyleOverride("margin-bottom", _isNarrow ? "12px" : null);
+            }
+            (_headerSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
+        }
         HideTip();
         _shownSeconds = -1;
         _columnsEngine.Sync(EffectiveLabels, _isNarrow, _historyDays);
@@ -1738,6 +1787,7 @@ public sealed partial class ProviderStatus : Component
             row.BarEngine.IsNarrow = _isNarrow;
             row.HeadEngine.Apply(row.Item, avg, labels, _isNarrow, isExpanded, motion, instant: true);
             row.IncidentEngine.Sync(row.Item, labels, isExpanded, _isNarrow, motion, instant: true);
+            if (row.LinkRowRef.Current is { } link) PositionIncidentLink(link);
             PositionBarSurface(row, width);
             (row.HeadSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
             (row.BarSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
@@ -1751,10 +1801,22 @@ public sealed partial class ProviderStatus : Component
         InvalidateAllSurfaces(relayoutIncident: true);
     }
 
+    private void PositionIncidentLink(Element link)
+    {
+        if (!CloudDashboard) return;
+        link.SetStyleOverride("top", _isNarrow ? "auto" : "0px");
+        link.SetStyleOverride("bottom", _isNarrow ? "18px" : "auto");
+        link.SetStyleOverride("left", _isNarrow ? "40px" : "auto");
+        link.SetStyleOverride("right", _isNarrow ? "auto" : "16px");
+    }
+
+    private ProviderStatusRowCells RowCells(float width)
+        => CloudDashboard ? ProviderStatusRowLayout.Dashboard(width, _isNarrow) : ProviderStatusRowLayout.Compute(width, _isNarrow);
+
     private void PositionBarSurface(RowState row, float rowWidth)
     {
         if (row.BarSurfaceRef.Current is not { } barEl) return;
-        var cells = ProviderStatusRowLayout.Compute(rowWidth, _isNarrow);
+        var cells = RowCells(rowWidth);
         var b = cells.Bar;
         if (MathF.Abs(b.X - row.LastBarLeft) < 0.25f
             && MathF.Abs(b.Y - row.LastBarTop) < 0.25f

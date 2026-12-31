@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using AwA.Arc.Gallery.Catalog;
@@ -36,12 +37,12 @@ public static partial class GenerationStatsDemo
             new SpecialDemoItem(
                 "GenerationStats",
                 "1:1 Arc live LLM generation telemetry strip: 0.8 s quarter-arc spinner & self-drawing check, 100 ms linear-gliding tabular numbers, EMA-smoothed sparkline, latency bar + token/rate/cost breakdown table, inline variant, and 0 per-frame DOM rebuilds.",
-                static () => new GenerationStats()));
+                static () => GenerationStats.CreateExample()));
     }
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "GenerationStats",
             [
                 new PlaygroundKnob(
@@ -105,19 +106,12 @@ public static partial class GenerationStatsDemo
                 var motion = ParseMotion(KnobString(values, "Motion", "Full"));
                 bool paused = KnobBool(values, "IsPaused", false);
 
-                double? widthOverride = widthKey switch
-                {
-                    "Narrow" => 520.0,
-                    "Compact" => 400.0,
-                    _ => null,
-                };
-
                 var stats = new GenerationStats
                 {
                     Key = FormattableString.Invariant($"gs-pg-{variant}-{stateKey}-{widthKey}-{expanded}-{withPricing}-{motion}"),
                     Variant = variant,
                     IsExpanded = expanded,
-                    ContainerWidthOverride = widthOverride,
+                    ContainerWidthOverride = WidthOverride(widthKey),
                     MotionLevelOverride = motion,
                     IsPaused = paused,
                 };
@@ -133,26 +127,7 @@ public static partial class GenerationStatsDemo
             values =>
             {
                 string variant = KnobString(values, "Variant", "Card");
-                string stateKey = KnobString(values, "State", "Simulated");
-                bool expanded = KnobBool(values, "IsExpanded", false);
-                string motion = KnobString(values, "Motion", "Full");
-                bool paused = KnobBool(values, "IsPaused", false);
-
-                var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
-                sb.Append("<GenerationStats");
-                if (variant != "Card") sb.Append($" Variant=\"GenerationStatsVariant.{variant}\"");
-                if (stateKey != "Simulated") sb.Append($" Status=\"GenerationStatus.{stateKey}\"");
-                if (expanded) sb.Append(" IsExpanded=\"true\"");
-                if (motion != "Full") sb.Append($" MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
-                if (paused) sb.Append(" IsPaused=\"true\"");
-                sb.Append(" />");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string variant = KnobString(values, "Variant", "Card");
+                string widthKey = KnobString(values, "Width", "Wide");
                 string stateKey = KnobString(values, "State", "Simulated");
                 bool expanded = KnobBool(values, "IsExpanded", false);
                 bool withPricing = KnobBool(values, "WithPricing", true);
@@ -163,15 +138,35 @@ public static partial class GenerationStatsDemo
                 sb.AppendLine("new GenerationStats");
                 sb.AppendLine("{");
                 if (variant != "Card") sb.AppendLine($"    Variant = GenerationStatsVariant.{variant},");
+                if (WidthOverride(widthKey) is { } width) sb.AppendLine($"    ContainerWidthOverride = {width},");
                 if (stateKey == "Simulated")
                 {
-                    sb.AppendLine("    Simulation = GenerationStatsSimulation.CreateDefault(),");
+                    sb.AppendLine($"    Simulation = {Simulation(withPricing).Code},");
                 }
                 else
                 {
-                    sb.AppendLine($"    Status = GenerationStatus.{stateKey},");
+                    var sample = new GenerationStats();
+                    ApplyStatePreset(sample, stateKey, withPricing);
+                    sb.AppendLine("    Simulation = null,");
+                    sb.AppendLine($"    Status = GenerationStatus.{sample.Status},");
                     sb.AppendLine("    Model = new GenerationModel(\"Atlas 3 Pro\", \"anthropic\", \"atlas-3-pro\"),");
                     if (withPricing) sb.AppendLine("    Pricing = new GenerationPricing(3.0, 15.0, 0.3),");
+                    if (StartOffset(stateKey) is { } delay)
+                        sb.AppendLine($"    StartedAt = DateTimeOffset.UtcNow.AddMilliseconds(-{delay}),");
+                    var usage = sample.Usage!;
+                    sb.AppendLine("    Usage = new GenerationUsage");
+                    sb.AppendLine("    {");
+                    if (usage.InputTokens is { } input) sb.AppendLine($"        InputTokens = {input},");
+                    if (usage.CachedTokens is { } cached) sb.AppendLine($"        CachedTokens = {cached},");
+                    if (usage.OutputTokens is { } output) sb.AppendLine($"        OutputTokens = {output},");
+                    if (usage.Ttft is { } ttft) sb.AppendLine(CultureInfo.InvariantCulture, $"        Ttft = TimeSpan.FromMilliseconds({ttft.TotalMilliseconds}),");
+                    if (usage.Duration is { } duration) sb.AppendLine(CultureInfo.InvariantCulture, $"        Duration = TimeSpan.FromMilliseconds({duration.TotalMilliseconds}),");
+                    if (usage.TokensPerSecond is { } speed) sb.AppendLine(CultureInfo.InvariantCulture, $"        TokensPerSecond = {speed},");
+                    if (usage.CostUsd is { } cost) sb.AppendLine(CultureInfo.InvariantCulture, $"        CostUsd = {cost},");
+                    sb.AppendLine("    },");
+                    if (sample.SpeedSamples is { } speeds)
+                        sb.AppendLine($"    SpeedSamples = [{string.Join(", ", speeds.Select(s => s.ToString(CultureInfo.InvariantCulture)))}],");
+                    if (sample.ErrorText is { } error) sb.AppendLine($"    ErrorText = {AiPreview.Quote(error)},");
                 }
                 if (expanded) sb.AppendLine("    IsExpanded = true,");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
@@ -184,17 +179,10 @@ public static partial class GenerationStatsDemo
             [
                 new ComponentDemoSection(
                     "Live simulated generation telemetry",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: plays four deterministic runs (cached prompt, reasoning tokens, fast mini burst, and a transient provider error that recovers on retry) with 100 ms linear-gliding tabular numbers, EMA-smoothed sparkline, and 0.8 s quarter-arc spinner. Open Details to hold the settled run and inspect latency + token costs.",
-                    _ => new Div
-                    {
-                        Class = "mx-auto w-full max-w-2xl py-2",
-                        Children = [new GenerationStats()],
-                    },
+                    "Watch the first token, speed, output and cost change over four simulated model responses. Open Details to hold a run or retry a failed stream.",
+                    _ => GenerationStats.CreateExample(),
                     """
-                    new GenerationStats
-                    {
-                        Simulation = GenerationStatsSimulation.CreateDefault(),
-                    };
+                    GenerationStats.CreateExample();
                     """,
                     IsHero: true,
                     Playground: playground),
@@ -337,13 +325,17 @@ public static partial class GenerationStatsDemo
                         ],
                     },
                     """
-                    new GenerationStats
+                    Node BuildExample()
                     {
-                        Status = GenerationStatus.Error,
-                        Model = new GenerationModel("Atlas Vision"),
-                        ErrorText = "The provider closed the stream.",
-                        OnRetry = () => RestartRequest(),
-                    };
+                        var stats = new GenerationStats
+                        {
+                            Status = GenerationStatus.Error,
+                            Model = new GenerationModel("Atlas Vision"),
+                            ErrorText = "The provider closed the stream.",
+                        };
+                        stats.OnRetry = () => stats.Status = GenerationStatus.Waiting;
+                        return stats;
+                    }
                     """),
 
                 new ComponentDemoSection(
@@ -419,18 +411,40 @@ public static partial class GenerationStatsDemo
             ]);
     }
 
+    private static int? WidthOverride(string key) => key switch
+    {
+        "Narrow" => 520,
+        "Compact" => 400,
+        _ => null,
+    };
+
+    private static int? StartOffset(string state) => state switch
+    {
+        "Waiting" => 320,
+        "Streaming" => 2100,
+        _ => null,
+    };
+
+    private static AiPreview.Example<GenerationStatsSimulation> Simulation(bool withPricing) => withPricing
+        ? AiPreview.Capture(GenerationStatsSimulation.CreateDefault())
+        : AiPreview.Capture(new GenerationStatsSimulation
+        {
+            Runs = [.. GenerationStatsSimulation.DefaultRuns.Select(run => run with { Pricing = null })],
+        });
+
     private static void ApplyStatePreset(GenerationStats stats, string stateKey, bool withPricing)
     {
         if (stateKey == "Simulated")
         {
             stats.Status = null;
-            stats.Simulation = GenerationStatsSimulation.CreateDefault();
+            stats.Simulation = Simulation(withPricing).Value;
             return;
         }
 
         stats.Simulation = null;
         stats.Model = s_atlasPro;
         stats.Pricing = withPricing ? s_proPricing : null;
+        if (StartOffset(stateKey) is { } delay) stats.StartedAt = DateTimeOffset.UtcNow.AddMilliseconds(-delay);
 
         switch (stateKey)
         {
@@ -440,13 +454,11 @@ public static partial class GenerationStatsDemo
                 break;
 
             case "Waiting":
-                stats.StartedAt = DateTimeOffset.UtcNow.AddMilliseconds(-320);
                 stats.Status = GenerationStatus.Waiting;
                 stats.Usage = new GenerationUsage { InputTokens = 3_682, CachedTokens = 2_816 };
                 break;
 
             case "Streaming":
-                stats.StartedAt = DateTimeOffset.UtcNow.AddMilliseconds(-2_100);
                 stats.Status = GenerationStatus.Streaming;
                 stats.Usage = new GenerationUsage
                 {

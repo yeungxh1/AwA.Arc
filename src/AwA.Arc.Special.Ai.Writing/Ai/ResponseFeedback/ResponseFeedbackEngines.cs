@@ -138,6 +138,7 @@ internal sealed class ResponseFeedbackPressSpring
 /// </summary>
 internal sealed class ResponseFeedbackThumbEngine
 {
+    internal bool Accented { get; set; }
     private readonly SvgDocument _outlineDoc;
     private readonly SvgDocument _filledDoc;
     private readonly ResponseFeedbackPressSpring _press = new();
@@ -284,7 +285,10 @@ internal sealed class ResponseFeedbackThumbEngine
 
         // Foreground blends TextSecondary -> Foreground on hover or checked
         float fgBlend = MathF.Max((float)_hoverAmount, (float)_fillAmount);
-        Color fg = LerpColor(tokens.TextSecondary, tokens.Foreground, fgBlend);
+        if (Accented && _fillAmount > .01)
+            dc.FillRoundRect(new RoundRect(bounds, 12f), ArcSpecialAiParts.WithAlpha(tokens.Accent, .08f * (float)_fillAmount));
+        Color ink = Accented && _checked ? tokens.Accent : tokens.Foreground;
+        Color fg = LerpColor(tokens.TextSecondary, ink, fgBlend);
         fg = ArcSpecialAiParts.WithAlpha(fg, fg.A * alphaMul);
 
         float gSize = ResponseFeedbackToken.GlyphSize;
@@ -295,7 +299,7 @@ internal sealed class ResponseFeedbackThumbEngine
         float fill = (float)Math.Clamp(_fillAmount, 0.0, 1.0);
         if (fill > 0.01f)
         {
-            Color filledCol = ArcSpecialAiParts.WithAlpha(tokens.Foreground, fill * alphaMul);
+            Color filledCol = ArcSpecialAiParts.WithAlpha(ink, fill * alphaMul);
             glyphs.Draw(dc, _filledDoc, glyphRect, filledCol);
         }
 
@@ -698,6 +702,7 @@ internal sealed class ResponseFeedbackSubmitSpinnerEngine
 /// </summary>
 internal sealed class ResponseFeedbackThanksTickEngine
 {
+    internal bool Compact { get; set; }
     private double _elapsed;
     private double _progress;
     private bool _playing;
@@ -757,14 +762,13 @@ internal sealed class ResponseFeedbackThanksTickEngine
         float cy = bounds.Height * 0.5f;
         float r = MathF.Min(bounds.Width, bounds.Height) * 0.5f;
 
-        // Round SuccessSubtle badge
-        ArcSpecialAiParts.DrawCircle(dc, cx, cy, r, tokens.SuccessSubtle);
+        if (!Compact) ArcSpecialAiParts.DrawCircle(dc, cx, cy, r, tokens.SuccessSubtle);
 
         float p = (float)Math.Clamp(_progress, 0.0, 1.0);
         if (p <= 0.005f) return;
 
         // 14px check glyph mapped from Lucide "M20 6 9 17l-5-5" centered in badge
-        float scale = ResponseFeedbackToken.ThanksGlyphSize / 24f;
+        float scale = (Compact ? 16f : ResponseFeedbackToken.ThanksGlyphSize) / 24f;
         float ox = cx - 12f * scale;
         float oy = cy - 12f * scale;
 
@@ -798,7 +802,7 @@ internal sealed class ResponseFeedbackThanksTickEngine
 
 /// <summary>
 /// Critically damped spring height &amp; opacity controller for the expandable feedback drawer
-/// (1:1 port of <c>AiHeightBox.PanelSpring</c>: bounce-free 0.26 s settle spring in <c>Full</c> motion,
+/// (1:1 port of <c>AiHeightBox.PanelSpring</c>: bounce-free 0.24 s settle spring in <c>Full</c> motion,
 /// calm opacity fade in <c>Reduced</c>, instant snap in <c>Off</c>).
 /// </summary>
 internal sealed class ResponseFeedbackPanelSpring

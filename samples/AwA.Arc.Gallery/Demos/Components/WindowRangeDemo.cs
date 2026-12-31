@@ -128,6 +128,8 @@ public sealed partial class WindowRangeReportView : Component
     private readonly State<(int Start, int End, int LiveRev)> _window;
     private WindowRange? _range;
     private IDisposable? _liveTimer;
+    private Ref<Element>? _demoRoot;
+    private DemoViewport? _viewport;
 
     public bool EnableLiveUpdates { get; set; } = true;
 
@@ -151,6 +153,7 @@ public sealed partial class WindowRangeReportView : Component
 
     protected override void OnUnmount()
     {
+        _viewport?.Cancel();
         _liveTimer?.Dispose();
         _liveTimer = null;
         _total.Dispose();
@@ -172,6 +175,10 @@ public sealed partial class WindowRangeReportView : Component
         {
             return;
         }
+
+        if (DemoViewport.Enabled && _demoRoot is not null &&
+            (_viewport ??= new(_demoRoot, ScheduleLiveTick)).WaitIfHidden(Root))
+            return;
 
         _sessions[^1] += _random.Next(4, 46);
         _range?.SetData((double[])_sessions.Clone());
@@ -329,6 +336,7 @@ public sealed partial class WindowRangeReportView : Component
 
         var card = new Div
         {
+            Ref = DemoViewport.Enabled ? _demoRoot ??= new() : null,
             Class = "flex w-full flex-col border border-border bg-surface",
             Style = "max-width:744px;padding:20px 18px 18px 18px;border-radius:24px;gap:18px;",
             Children = [header, range],

@@ -164,6 +164,7 @@ public partial class Illustration : Component
     private Vector2 _stageOffset;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastTickClock;
     private bool _hasLastTickClock;
     private Action? _frameTickAction;
@@ -1346,6 +1347,7 @@ public partial class Illustration : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasLastTickClock = false;
@@ -1384,6 +1386,12 @@ public partial class Illustration : Component
             _hasLastTickClock = false;
             return;
         }
+
+        // The gallery pause switch passes Paused=false while a demo runs.
+        // Respect its value above and keep external playback clocks independent.
+        if (DemoViewport.Enabled && IsPlaying is null && IsPlayingChanged is null && OnStepChanged is null &&
+            (_viewport ??= new(RootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasLastTickClock
             ? Math.Clamp((clock.Now - _lastTickClock).TotalSeconds, 0.001, 0.1)

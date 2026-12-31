@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using AwA.Arc;
 using AwA.Arc.Special.Ai;
@@ -120,6 +121,193 @@ public sealed partial class AskYourDataFidelityTests
     }
 
     // ---- 2. Simulation Lifecycle, Auto-Fold, Stop, Empty, Error & Retry ----
+
+    private static void SetupWeeklyQuestion(AskYourData card)
+    {
+        card.Simulation = AskYourDataSimulation.CreateWeeklySignups();
+        card.AutoRun = true;
+    }
+
+    [Theory]
+    [InlineData(304, 556)]
+    [InlineData(372, 556)]
+    [InlineData(522, 556)]
+    [InlineData(523, 508)]
+    [InlineData(599, 508)]
+    public void Analytics_WritesAndFoldsSqlBeforeCountingWithoutMovingTheResult(int width, int height)
+    {
+        using var pair = MountCard(width: width + 32, height: 1200, setup: SetupWeeklyQuestion);
+        var (host, card) = pair;
+        var surface = host.FindBySlot("arc-ask-your-data")!;
+        var toggle = host.FindBySlot("arc-ask-your-data-sql-toggle")!;
+        for (int tick = 1; tick <= 235; tick++)
+        {
+            host.AdvanceClock(16);
+            if (tick == 30)
+            {
+                Assert.Equal(AskYourDataStage.Writing, card.Stage);
+                Assert.False(card.IsSqlOpen);
+                Assert.Equal(height, surface.GetBoundingClientRect().Height);
+            }
+            if (tick == 70)
+            {
+                Assert.True(card.IsSqlOpen);
+                Assert.Equal("true", toggle.GetAttribute("aria-expanded"));
+                Assert.Equal("true", surface.GetAttribute("data-sql-open"));
+                Assert.InRange(card.SqlRevealedLength, 1, card.Sql.Length - 1);
+                Assert.Equal(height + 274, surface.GetBoundingClientRect().Height);
+            }
+            if (tick == 127)
+            {
+                Assert.Equal(AskYourDataStage.Running, card.Stage);
+                Assert.False(card.IsSqlOpen);
+                Assert.True(card.RowsScanned > 1000);
+                Assert.Equal(height, surface.GetBoundingClientRect().Height);
+                Assert.Contains("12 lines", card.SqlMetaText);
+            }
+        }
+
+        Assert.Equal(AskYourDataStage.Done, card.Stage);
+        Assert.Equal(height, surface.GetBoundingClientRect().Height);
+        Assert.Contains("PostgreSQL · 48 rows · 214ms", toggle.GetAttribute("aria-label"));
+        Assert.Equal(width <= 522 ? "48 rows" : "PostgreSQL · 48 rows · 214ms", card.SqlMetaText);
+        Assert.Equal(width <= 522, card.IsCompact);
+        Assert.False(card.HasActiveTimer);
+        Assert.Equal(1, card.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData(336, "-compact")]
+    [InlineData(631, "")]
+    public void Analytics_ChartSelectionUsesOneTabStopAndMovesFocusWithTheResult(int width, string suffix)
+    {
+        using var pair = MountCard(width: width, height: 1160, setup: SetupWeeklyQuestion);
+        var (host, card) = pair;
+        for (int tick = 0; tick < 236; tick++) host.AdvanceClock(16);
+        var tabs = new[] { "bar", "line", "table" }
+            .Select(mode => host.FindBySlot("arc-ask-your-data-" + mode + suffix)!).ToArray();
+        Assert.Same(tabs[0], Assert.Single(tabs, tab => tab.IsTabStop));
+        tabs[0].Focus();
+        foreach (var (key, view) in new[]
+        {
+            ("ArrowRight", AskYourDataChartKind.Line), ("ArrowDown", AskYourDataChartKind.Table),
+            ("ArrowRight", AskYourDataChartKind.Bar), ("End", AskYourDataChartKind.Table),
+            ("ArrowUp", AskYourDataChartKind.Line), ("Home", AskYourDataChartKind.Bar),
+        })
+        {
+            host.KeyDown(null, key);
+            Assert.Equal(view, card.DisplayedChart);
+            var tab = Assert.Single(tabs, tab => tab.IsTabStop);
+            Assert.Same(tabs[(int)view], tab);
+            Assert.Equal("true", tab.GetAttribute("aria-pressed"));
+            Assert.True(tab.IsFocused);
+        }
+        Assert.Equal(1, card.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Analytics_CompactTableAndSqlCanScrollAllTheWayToTheRight()
+    {
+        using var pair = MountCard(width: 336, height: 1160, setup: SetupWeeklyQuestion);
+        var (host, card) = pair;
+        for (int i = 0; i < 230; i++) host.AdvanceClock(16);
+        host.Click(host.FindBySlot("arc-ask-your-data-table-compact")!);
+        host.Click(host.FindBySlot("arc-ask-your-data-sql-toggle")!);
+        for (int i = 0; i < 40; i++) host.AdvanceClock(16);
+        var numbers = host.FindBySlot("arc-ask-your-data-sql-numbers")!;
+        var gutter = numbers.GetBoundingClientRect();
+        Assert.InRange(gutter.Width, 24, 40);
+        Assert.Equal(260, gutter.Height);
+        Assert.Equal(gutter.Right, host.FindBySlot("arc-ask-your-data-sql-viewport")!.GetBoundingClientRect().Left);
+        foreach (var part in new[] { "table", "sql" })
+        {
+            var clip = host.FindBySlot("arc-ask-your-data-" + part + "-viewport")!;
+            var content = host.FindBySlot("arc-ask-your-data-" + part + "-view")!;
+            var start = content.GetBoundingClientRect();
+            Assert.True(start.Width > clip.GetBoundingClientRect().Width);
+            for (int i = 0; i < 20; i++) host.KeyDown(clip, "ArrowRight");
+            for (int i = 0; i < 30; i++) host.AdvanceClock(16);
+            var end = content.GetBoundingClientRect();
+            Assert.True(clip.IsFocused, part);
+            Assert.True(end.Left < start.Left);
+            Assert.Equal(clip.ScrollController.MaxOffset.X, clip.ScrollController.OffsetX);
+            Assert.Equal(gutter, numbers.GetBoundingClientRect());
+            Assert.True(end.Right <= clip.GetBoundingClientRect().Right + 1);
+        }
+        Assert.True(card.IsSqlOpen);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Analytics_Uses_The_Same_Series_For_The_Chart_Table_And_Weekly_Totals()
+    {
+        using var pair = MountCard(width: 631, setup: c =>
+        {
+            c.Simulation = AskYourDataSimulation.CreateWeeklySignups();
+            c.AutoRun = true;
+        });
+        var (host, card) = pair;
+        Assert.False(card.IsSqlOpen);
+        for (int i = 0; i < 240; i++) host.AdvanceClock(16);
+        Assert.Equal(AskYourDataStage.Done, card.Stage);
+        var result = Assert.IsType<AskYourDataResult>(card.Result);
+        Assert.Equal(12, result.Categories.Count);
+        Assert.Equal(48L, result.RowCount);
+        Assert.Equal(1284L, card.RowsScanned);
+        Assert.Equal(85d, AskYourDataFormat.TotalAt(result, 4));
+        double[] counts = [701, 378, 165, 40];
+        Assert.Equal(4, result.Series.Count);
+        for (int i = 0; i < counts.Length; i++)
+            Assert.Equal(counts[i], AskYourDataFormat.LegendNumber(result, result.Series[i]));
+        Assert.False(card.HasActiveTimer);
+        host.Click(host.FindBySlot("arc-ask-your-data-line")!);
+        Assert.Equal(AskYourDataChartKind.Line, card.DisplayedChart);
+        host.Click(host.FindBySlot("arc-ask-your-data-table")!);
+        Assert.Equal(AskYourDataChartKind.Table, card.DisplayedChart);
+        host.Click(host.FindBySlot("arc-ask-your-data-sql-toggle")!);
+        Assert.True(card.IsSqlOpen);
+        card.Ask("Monthly expansion MRR by region");
+        for (int i = 0; i < 230; i++) host.AdvanceClock(16);
+        Assert.True(card.IsSqlOpen);
+        Assert.Equal(18402L, card.RowsScanned);
+        Assert.Equal(475d, AskYourDataFormat.TotalAt(card.Result!, 8));
+        Assert.Equal(AskYourDataChartKind.Line, card.DisplayedChart);
+        Assert.Equal(1, card.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Analytics_UnknownQuery_Offers_Three_Suggestions_And_Stopped_Run_Can_Restart()
+    {
+        using var pair = MountCard(width: 392, setup: c =>
+        {
+            c.Simulation = AskYourDataSimulation.CreateWeeklySignups();
+            c.Question = "What is the weather?";
+            c.AutoRun = true;
+        });
+        var (host, card) = pair;
+        for (int i = 0; i < 60; i++) host.AdvanceClock(16);
+        Assert.Equal(AskYourDataStage.Error, card.Stage);
+        Assert.Contains("No matching data", card.Announcement);
+        var suggestions = host.FindAllBySlot("arc-ask-your-data-suggestion");
+        Assert.Equal(3, suggestions.Count);
+        host.Click(suggestions[2]);
+        Assert.Equal(AskYourDataStage.Writing, card.Stage);
+        Assert.Equal("Monthly churn rate by plan since May", card.EffectiveQuestion);
+        card.Stop();
+        Assert.Equal(AskYourDataStage.Stopped, card.Stage);
+        for (int i = 0; i < 22; i++) host.AdvanceClock(16);
+        host.Click(host.FindBySlot("arc-ask-your-data-retry")!);
+        Assert.Equal(AskYourDataStage.Writing, card.Stage);
+        for (int i = 0; i < 250; i++) host.AdvanceClock(16);
+        Assert.Equal("Monthly churn rate by plan", card.Result?.Title);
+        Assert.False(card.Result!.Stacked);
+        Assert.Equal(3912L, card.RowsScanned);
+        Assert.False(card.HasActiveTimer);
+        Assert.Equal(1, card.BuildCount);
+    }
 
     [Fact]
     public void Simulation_Lifecycle_Runs_Writing_Running_Done_With_Zero_Dom_Rebuilds_And_Zero_Idle_Timers()
@@ -296,7 +484,10 @@ public sealed partial class AskYourDataFidelityTests
         // Toggle SQL open & Copy SQL -> Check morph (1.9s hold)
         host.Click(host.FindBySlot("arc-ask-your-data-sql-toggle")!);
         Assert.True(card.IsSqlOpen);
+        var clipboard = new AiTestClipboard();
+        host.Root.Input.Clipboard = clipboard;
         host.Click(host.FindBySlot("arc-ask-your-data-sql-copy")!);
+        Assert.Equal(copiedSql, clipboard.Text);
         Assert.NotNull(copiedSql);
         Assert.True(card.IsCopyConfirmed);
 

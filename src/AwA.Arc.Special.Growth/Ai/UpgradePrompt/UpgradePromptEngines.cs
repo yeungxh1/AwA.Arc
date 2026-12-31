@@ -324,6 +324,7 @@ internal enum UpgradePromptToneKind : byte
 /// </summary>
 internal sealed class UpgradePromptHeaderEngine
 {
+    public bool Compact { get; set; }
     private UpgradePromptTextSwap _title;
     private UpgradePromptTextSwap _description;
     private SvgDocument _glyph = ArcIcons.Zap;
@@ -420,6 +421,12 @@ internal sealed class UpgradePromptHeaderEngine
         var engine = ctx.TextEngine;
 
         // 1. 36x36 tinted badge tile (10px radius)
+        if (Compact)
+        {
+            _title.Paint(dc, engine, 0, -1, w, 15, 17, FontWeight.Medium, tokens.Foreground);
+            _description.Paint(dc, engine, 0, 22, w, 13, 20, FontWeight.Normal, tokens.TextSecondary);
+            return;
+        }
         var (fill, ink) = ResolveTone(tokens, _tone);
         var badgeRect = new Rect(0f, 0f, UpgradePromptTokens.BadgeSize, UpgradePromptTokens.BadgeSize);
         dc.FillRoundRect(new RoundRect(badgeRect, UpgradePromptTokens.BadgeRadius), fill);
@@ -476,8 +483,15 @@ internal sealed class UpgradePromptHeaderEngine
 /// </summary>
 internal sealed class UpgradePromptMeterEngine
 {
+    public bool Compact { get; set; }
     private UpgradePromptTextSwap _label;
     private UpgradePromptTextSwap _count;
+    private static readonly ParagraphStyle s_badgeStyle = new()
+    {
+        TextStyle = new TextStyle { FontFamilies = UpgradePromptTokens.UiFonts, FontSize = 12, FontWeight = FontWeight.Normal },
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
     private UpgradePromptTextSwap _statusText;
     private UpgradePromptTextSwap _note;
     private UpgradePromptSpringScalar _fill;
@@ -580,6 +594,24 @@ internal sealed class UpgradePromptMeterEngine
         var engine = ctx.TextEngine;
 
         // Row 1: label (left) + tabular count (right)
+        if (Compact)
+        {
+            _count.Paint(dc, engine, 0, 4, w, 13, 20, FontWeight.Normal, tokens.TextSecondary, rightAlign: true, tabular: true);
+            bool success = _tone == UpgradePromptToneKind.Success;
+            var badgeInk = success ? tokens.Success : tokens.Warning;
+            float labelWidth = engine.CreateLayout(StatusText, s_badgeStyle, w).Width;
+            var statusBadge = new RoundRect(new Rect(.5f, .5f, labelWidth + 36, 21), 11);
+            dc.FillRoundRect(statusBadge, ArcSpecialAiParts.WithAlpha(badgeInk, .06f));
+            dc.StrokeRoundRect(statusBadge, ArcSpecialAiParts.WithAlpha(badgeInk, .18f), new Stroke(1));
+            icons.Draw(dc, success ? ArcIcons.Check : _statusGlyph, new Rect(9, 4, 14, 14), badgeInk);
+            _statusText.Paint(dc, engine, 28, 3, w - 105, 12, 16, FontWeight.Normal, badgeInk);
+            dc.FillRoundRect(new RoundRect(new Rect(0, 31, w, 6), 3), ArcSpecialAiParts.WithAlpha(tokens.Foreground, .08f));
+            float width = Math.Clamp((float)_fill.Value, 0, 1) * w;
+            if (width > 0)
+                dc.FillRoundRect(new RoundRect(new Rect(0, 31, width, 6), 3), tokens.Accent);
+            return;
+        }
+
         float countW = MathF.Min(140f, w * 0.45f);
         float labelW = MathF.Max(1f, w - countW - 12f);
         _label.Paint(
@@ -662,12 +694,13 @@ internal sealed class UpgradePromptMeterEngine
 }
 
 /// <summary>
-/// Retained rolling price odometer engine (1:1 <c>RollingDigits</c> with <c>PriceRoll = Spring(0.28s, bounce 0)</c>):
+/// Retained rolling price odometer engine (1:1 <c>RollingDigits</c> with <c>PriceRoll = Spring(0.30s, bounce 0)</c>):
 /// draws plan name, 32 px display rolling digits with tabular numerals and per-digit clipped vertical reel motion,
 /// plus <c>/ month</c> period suffix. Zero per-frame DOM rebuilds and cached digit layouts.
 /// </summary>
 internal sealed class UpgradePromptPriceEngine
 {
+    public bool Compact { get; set; }
     private static readonly FontFeature[] s_tnum = [new FontFeature("tnum", 1)];
 
     private string _planName = string.Empty;
@@ -675,7 +708,9 @@ internal sealed class UpgradePromptPriceEngine
     private string _period = "/ month";
     private int _decimals;
     private UpgradePromptSpringScalar _value;
-    private int _rollDirection = 1;
+    // Wheel zero is the least significant displayed digit. Each column has its
+    // own spring so a mid-roll reversal starts at that glyph's current velocity.
+    private UpgradePromptSpringScalar[] _reels = [];
 
     // Cached digit layouts
     private TextEngine? _cachedEngine;
@@ -686,7 +721,18 @@ internal sealed class UpgradePromptPriceEngine
 
     public double TargetValue => _value.Target;
     public double DisplayedValue => _value.Value;
-    public bool IsRolling => _value.IsAnimating;
+    public bool IsRolling
+    {
+        get
+        {
+            if (_value.IsAnimating) return true;
+            foreach (ref readonly var reel in _reels.AsSpan())
+                if (reel.IsAnimating) return true;
+            return false;
+        }
+    }
+
+    internal double ReelPosition(int place) => _reels[place].Value;
     public string DisplayText => _prefix + UpgradePromptFormat.FormatNumber(_value.Value, _decimals);
 
     public bool Update(
@@ -714,23 +760,30 @@ internal sealed class UpgradePromptPriceEngine
             _period = period;
             dirty = true;
         }
-        if (_decimals != decimals)
-        {
-            _decimals = decimals;
-            dirty = true;
-        }
-
+        bool precisionChanged = _decimals != decimals;
+        _decimals = decimals;
         double target = (double)price;
-        bool shouldRoll = animate && motion == ArcMotionLevel.Full;
-        if (Math.Abs(_value.Target - target) > 0.0005 || (!_value.IsAnimating && Math.Abs(_value.Value - target) > 0.0005))
+        bool shouldRoll = animate && !precisionChanged && motion == ArcMotionLevel.Full;
+        if (_reels.Length == 0 || precisionChanged || Math.Abs(_value.Target - target) > 0.0005)
         {
-            _rollDirection = target >= _value.Value ? 1 : -1;
-            _value.AnimateTo(target, UpgradePromptTokens.PriceRollSpring, shouldRoll, restDelta: 0.005);
+            // Every column rolls at the same time. From $16 to $20 the tens
+            // wheel moves from 1 to 2 while the units wheel moves from 16 to 20.
+            double scaled = Math.Round(Math.Abs(target) * Math.Pow(10, decimals), MidpointRounding.AwayFromZero);
+            int digits = Math.Max(decimals + 1, (int)Math.Log10(Math.Max(1, scaled)) + 1);
+            if (_reels.Length < digits) Array.Resize(ref _reels, digits);
+            if (shouldRoll) _value.AnimateTo(target, UpgradePromptTokens.PriceRollSpring, true, restDelta: 0.005);
+            else _value.Jump(target);
+            foreach (ref var reel in _reels.AsSpan())
+            {
+                if (shouldRoll) reel.AnimateTo(scaled, UpgradePromptTokens.PriceRollSpring, true, restDelta: 0.005);
+                else reel.Jump(scaled);
+                scaled = Math.Floor(scaled / 10);
+            }
             dirty = true;
         }
-        else if (!shouldRoll && _value.IsAnimating)
+        else if (!shouldRoll && IsRolling)
         {
-            _value.Jump(target);
+            Snap();
             dirty = true;
         }
         return dirty;
@@ -738,19 +791,23 @@ internal sealed class UpgradePromptPriceEngine
 
     public bool Step(double dt, ArcMotionLevel motion)
     {
-        if (!_value.IsAnimating)
-        {
-            return false;
-        }
+        if (!IsRolling) return false;
         if (motion != ArcMotionLevel.Full)
         {
-            _value.Jump(_value.Target);
+            Snap();
             return true;
         }
-        return _value.Step(dt, restDelta: 0.005, restVelocity: 0.02);
+        bool changed = _value.Step(dt, restDelta: 0.005, restVelocity: 0.02);
+        foreach (ref var reel in _reels.AsSpan())
+            changed |= reel.Step(dt, restDelta: 0.005, restVelocity: 0.02);
+        return changed;
     }
 
-    public void Snap() => _value.Jump(_value.Target);
+    public void Snap()
+    {
+        _value.Jump(_value.Target);
+        foreach (ref var reel in _reels.AsSpan()) reel.Jump(reel.Target);
+    }
 
     public void Paint(DrawingSurfacePaintContext ctx, ArcDesignTokens tokens)
     {
@@ -763,7 +820,7 @@ internal sealed class UpgradePromptPriceEngine
         EnsureCache(engine);
 
         // 1. Plan name (14/20 medium secondary)
-        if (!string.IsNullOrEmpty(_planName))
+        if (!Compact && !string.IsNullOrEmpty(_planName))
         {
             UpgradePromptTextSwap.DrawText(
                 dc, engine, _planName,
@@ -774,35 +831,40 @@ internal sealed class UpgradePromptPriceEngine
         }
 
         // 2. 32px rolling price on 40px line
-        float priceTop = UpgradePromptTokens.BodyLineHeight + 2f;
-        float digitY = priceTop + MathF.Max(0f, (UpgradePromptTokens.PriceHeight - _lineHeight) * 0.5f);
+        float priceTop = Compact ? 0 : UpgradePromptTokens.BodyLineHeight + 2f;
+        float digitY = priceTop + MathF.Max(0f, ((Compact ? 22 : UpgradePromptTokens.PriceHeight) - _lineHeight) * 0.5f);
         string text = DisplayText;
         float cursorX = 0f;
 
-        // Compute subtle fractional reel offset while rolling
-        double frac = Math.Abs(_value.Target - _value.Value);
-        float reelOffset = _value.IsAnimating
-            ? (float)(Math.Min(1.0, frac * 0.35) * _lineHeight * 0.24 * _rollDirection)
-            : 0f;
-
+        int places = 0;
+        for (int i = _prefix.Length; i < text.Length; i++)
+            if (char.IsAsciiDigit(text[i])) places++;
         var fgPaint = new Paint(tokens.Foreground);
         for (int i = 0; i < text.Length; i++)
         {
             char ch = text[i];
-            if (ch is >= '0' and <= '9')
+            if (i >= _prefix.Length && char.IsAsciiDigit(ch))
             {
-                var layout = _digitLayouts[ch - '0']!;
-                float dx = cursorX + (_digitWidth - layout.Width) * 0.5f;
-                if (_value.IsAnimating && MathF.Abs(reelOffset) > 0.2f)
+                int place = --places;
+                if (place < _reels.Length && _reels[place].IsAnimating)
                 {
+                    double position = _reels[place].Value;
+                    double whole = Math.Floor(position);
+                    int digit = ((int)(whole % 10) + 10) % 10;
+                    float pitch = Compact ? 15f : UpgradePromptTokens.PriceFontSize;
+                    float offset = (float)(position - whole) * pitch;
                     dc.Save();
-                    dc.ClipRect(new Rect(cursorX - 0.5f, digitY, _digitWidth + 1f, _lineHeight));
-                    layout.Paint(dc, new Point(dx, digitY + reelOffset), fgPaint);
+                    dc.ClipRect(new Rect(cursorX - 0.5f, digitY + (_lineHeight - pitch) / 2, _digitWidth + 1, pitch));
+                    var current = _digitLayouts[digit]!;
+                    var next = _digitLayouts[(digit + 1) % 10]!;
+                    current.Paint(dc, new Point(cursorX + (_digitWidth - current.Width) / 2, digitY - offset), fgPaint);
+                    next.Paint(dc, new Point(cursorX + (_digitWidth - next.Width) / 2, digitY + pitch - offset), fgPaint);
                     dc.Restore();
                 }
                 else
                 {
-                    layout.Paint(dc, new Point(dx, digitY), fgPaint);
+                    var layout = _digitLayouts[ch - '0']!;
+                    layout.Paint(dc, new Point(cursorX + (_digitWidth - layout.Width) / 2, digitY), fgPaint);
                 }
                 cursorX += _digitWidth;
             }
@@ -819,11 +881,11 @@ internal sealed class UpgradePromptPriceEngine
         {
             float periodX = cursorX + UpgradePromptTokens.PeriodGap;
             float periodW = MathF.Max(1f, w - periodX);
-            float periodY = priceTop + UpgradePromptTokens.PriceHeight - UpgradePromptTokens.BodyLineHeight - 4f;
+            float periodY = Compact ? 3 : priceTop + UpgradePromptTokens.PriceHeight - UpgradePromptTokens.BodyLineHeight - 4f;
             UpgradePromptTextSwap.DrawText(
                 dc, engine, _period,
                 periodX, periodY, periodW,
-                UpgradePromptTokens.BodyFontSize, UpgradePromptTokens.BodyLineHeight,
+                Compact ? 13 : UpgradePromptTokens.BodyFontSize, UpgradePromptTokens.BodyLineHeight,
                 FontWeight.Normal, tokens.TextMuted,
                 maxLines: 1);
         }
@@ -840,8 +902,8 @@ internal sealed class UpgradePromptPriceEngine
         var style = new TextStyle
         {
             FontFamilies = UpgradePromptTokens.DisplayFonts,
-            FontSize = UpgradePromptTokens.PriceFontSize,
-            FontWeight = FontWeight.SemiBold,
+            FontSize = Compact ? 15 : UpgradePromptTokens.PriceFontSize,
+            FontWeight = Compact ? FontWeight.Medium : FontWeight.SemiBold,
             Features = s_tnum,
         };
         var para = new ParagraphStyle
@@ -859,8 +921,8 @@ internal sealed class UpgradePromptPriceEngine
             if (layout.Width > maxW) maxW = layout.Width;
             if (layout.Height > maxH) maxH = layout.Height;
         }
-        _digitWidth = MathF.Max(14f, maxW);
-        _lineHeight = MathF.Max(UpgradePromptTokens.PriceFontSize, maxH);
+        _digitWidth = Compact ? maxW : MathF.Max(14f, maxW);
+        _lineHeight = MathF.Max(Compact ? 15 : UpgradePromptTokens.PriceFontSize, maxH);
     }
 
     private TextLayout GetMiscLayout(TextEngine engine, string text)
@@ -872,8 +934,8 @@ internal sealed class UpgradePromptPriceEngine
         var style = new TextStyle
         {
             FontFamilies = UpgradePromptTokens.DisplayFonts,
-            FontSize = UpgradePromptTokens.PriceFontSize,
-            FontWeight = FontWeight.SemiBold,
+            FontSize = Compact ? 15 : UpgradePromptTokens.PriceFontSize,
+            FontWeight = Compact ? FontWeight.Medium : FontWeight.SemiBold,
             Features = s_tnum,
         };
         var para = new ParagraphStyle
@@ -904,6 +966,7 @@ internal sealed class UpgradePromptPriceEngine
 /// </summary>
 internal sealed class UpgradePromptTogglePillEngine
 {
+    public bool Compact { get; set; }
     private UpgradePromptSpringScalar _x;
     private UpgradePromptSpringScalar _w;
     private double _normalized = 1.0; // 0 = Monthly, 1 = Yearly
@@ -974,9 +1037,9 @@ internal sealed class UpgradePromptTogglePillEngine
         if (w <= 2f || h <= 2f) return;
 
         var dc = ctx.DrawingContext;
-        float pad = UpgradePromptTokens.TogglePadding;
+        float pad = Compact ? 4 : UpgradePromptTokens.TogglePadding;
         float innerH = MathF.Max(2f, h - pad * 2f);
-        float radius = innerH * 0.5f;
+        float radius = Compact ? 10 : innerH * 0.5f;
 
         float pillX;
         float pillW;

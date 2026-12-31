@@ -60,6 +60,7 @@ public sealed partial class Lookup : Component
     private State<bool> _loading => field ??= new(false);
     private State<string?> _loadError => field ??= new((string?)null);
     private State<string> _announcement => field ??= new("");
+    private State<long> _refreshRevision => field ??= new(0);
 
     private Ref<Element> _searchRef => field ??= new();
     private Ref<Element> _triggerRef => field ??= new();
@@ -68,6 +69,11 @@ public sealed partial class Lookup : Component
     private IDisposable? _debounceTimer;
     private CancellationTokenSource? _loadCts;
     private long _requestVersion;
+    private IReadOnlyDictionary<string, string?> _appliedContext = LookupContextUtility.Empty;
+    private bool _contextInitialized;
+    private long _contextGeneration;
+    private long _handledContextGeneration;
+    private long _remoteDataContextGeneration;
     private string _lastSingle = "";
     private IReadOnlyList<string> _lastMulti = Array.Empty<string>();
     private IReadOnlyList<string> _lastRecent = Array.Empty<string>();
@@ -86,6 +92,15 @@ public sealed partial class Lookup : Component
 
     /// <summary>Optional async remote page loader with debounce and <see cref="CancellationToken"/> support.</summary>
     public LookupAsyncLoader? LoadAsync { get; set; }
+
+    /// <summary>Optional contextual filter key/value pairs passed to <see cref="LoadAsync"/> and <see cref="ContextFilter"/>.</summary>
+    public IReadOnlyDictionary<string, string?>? QueryContext { get; set; }
+
+    /// <summary>Optional local contextual filter predicate evaluated against the active <see cref="QueryContext"/> snapshot.</summary>
+    public Func<LookupItem, IReadOnlyDictionary<string, string?>, bool>? ContextFilter { get; set; }
+
+    /// <summary>Policy governing existing selections and modal drafts when <see cref="QueryContext"/> changes (default <see cref="LookupContextChangePolicy.Keep"/>).</summary>
+    public LookupContextChangePolicy ContextChangePolicy { get; set; } = LookupContextChangePolicy.Keep;
 
     /// <summary>Optional custom mnemonic/pinyin-initials match callback (OR'd with default code/name/mnemonic match).</summary>
     public Func<LookupItem, string, bool>? MnemonicMatcher { get; set; }
@@ -199,6 +214,13 @@ public sealed partial class Lookup : Component
     public void Open(LookupMode? surface = null)
     {
         if (Disabled) return;
+        bool contextChanged = SyncContextSnapshot();
+        if (contextChanged)
+        {
+            _handledContextGeneration = _contextGeneration;
+            InvalidateRemoteResults();
+            ApplyContextChangePolicy(Items ?? Array.Empty<LookupItem>(), _appliedContext);
+        }
         var targetSurface = surface ?? Mode;
         _activeSurface.Value = targetSurface;
         _modalDraftSingle.Value = _lastSingle;
@@ -225,6 +247,38 @@ public sealed partial class Lookup : Component
         _pageIndex.Value = 0;
     }
 
+    /// <summary>
+    /// Cancels any in-flight remote query, invalidates stale remote results, resets paging to page 0,
+    /// and triggers an immediate reload if the picker is open (or reloads on next open if closed).
+    /// </summary>
+    public void Reload()
+    {
+        bool contextChanged = SyncContextSnapshot();
+        if (contextChanged)
+        {
+            _handledContextGeneration = _contextGeneration;
+        }
+
+        CancelPendingLoad();
+        InvalidateRemoteResults();
+        ResetPagingState();
+
+        if (contextChanged)
+        {
+            ApplyContextChangePolicy(Items ?? Array.Empty<LookupItem>(), _appliedContext);
+        }
+
+        _refreshRevision.Value = _refreshRevision.Peek() + 1;
+
+        if (!Disabled && _open.Peek() && LoadAsync is not null && _filterTab.Peek() == LookupFilterTab.All)
+        {
+            ScheduleRemoteQuery(_query.Peek(), 0, immediate: true);
+        }
+    }
+
+    /// <summary>Refreshes lookup results (alias for <see cref="Reload"/>).</summary>
+    public void Refresh() => Reload();
+
     protected override void OnUnmount()
     {
         CancelPendingLoad();
@@ -237,19 +291,42 @@ public sealed partial class Lookup : Component
     protected override Node Build()
     {
         _buildCount++;
+        _ = _refreshRevision.Value;
+
         var localItems = Items ?? Array.Empty<LookupItem>();
         IndexKnownItems(localItems);
-        var remoteItems = _remoteItems.Value;
-        IndexKnownItems(remoteItems);
+
+        SyncContextSnapshot();
+        var activeContext = _appliedContext;
+        long contextGeneration = _contextGeneration;
+        bool hasPendingContextChange = _handledContextGeneration != contextGeneration;
+
+        var rawRemoteItems = _remoteItems.Value;
+        int rawRemoteTotal = _remoteTotal.Value;
+        bool remoteDataStale = _remoteDataContextGeneration != contextGeneration;
+        var remoteItems = remoteDataStale ? Array.Empty<LookupItem>() : rawRemoteItems;
+        int remoteTotal = remoteDataStale ? 0 : rawRemoteTotal;
+        if (!remoteDataStale)
+        {
+            IndexKnownItems(remoteItems);
+        }
 
         var columns = Columns is { Count: > 0 } cols ? cols : s_defaultColumns;
         bool isMultiple = SelectionMode == LookupSelectionMode.Multiple;
         bool open = !Disabled && _open.Value;
+        UseEffect(() =>
+        {
+            if (Disabled && _open.Peek())
+            {
+                Close();
+            }
+            return null;
+        }, Disabled);
         var surface = _activeSurface.Value;
         string query = _query.Value;
         string trimmed = query.Trim();
         var tab = _filterTab.Value;
-        int pageIndex = Math.Max(0, _pageIndex.Value);
+        int pageIndex = hasPendingContextChange ? 0 : Math.Max(0, _pageIndex.Value);
         int pageSize = PageSize;
         bool isRemote = LoadAsync is not null && tab == LookupFilterTab.All;
 
@@ -262,6 +339,15 @@ public sealed partial class Lookup : Component
         _lastRecent = recentKeys;
         _lastFavorites = favoriteKeys;
         var favSet = new HashSet<string>(favoriteKeys, StringComparer.Ordinal);
+
+        UseEffect(() =>
+        {
+            if (_handledContextGeneration != _contextGeneration)
+            {
+                HandleQueryContextChanged();
+            }
+            return null;
+        }, contextGeneration);
 
         UseEffect(() =>
         {
@@ -285,14 +371,19 @@ public sealed partial class Lookup : Component
             return trigger;
         }
 
+        bool isLoading = _loading.Value || (isRemote && hasPendingContextChange);
+        string? rawLoadError = _loadError.Value;
+        string? loadError = remoteDataStale ? null : rawLoadError;
+
         var (pageItems, totalCount, totalPages, clampedPage) = ResolveCurrentPage(
             localItems,
             remoteItems,
-            _remoteTotal.Value,
+            remoteTotal,
             isRemote,
             tab,
             recentKeys,
             favSet,
+            activeContext,
             trimmed,
             pageIndex,
             pageSize);
@@ -308,6 +399,8 @@ public sealed partial class Lookup : Component
             query,
             tab,
             isRemote,
+            isLoading,
+            loadError,
             isMultiple,
             surface,
             singleSelected,
@@ -575,6 +668,8 @@ public sealed partial class Lookup : Component
         string query,
         LookupFilterTab tab,
         bool isRemote,
+        bool isLoading,
+        string? loadError,
         bool isMultiple,
         LookupMode surface,
         string singleSelected,
@@ -612,7 +707,7 @@ public sealed partial class Lookup : Component
             ArcParts.Glyph(ArcIcons.Search, "size-4 shrink-0 text-muted pointer-events-none"),
             searchInput,
         };
-        if (_loading.Value)
+        if (isLoading)
         {
             searchChildren.Add(new ArcSpinner
             {
@@ -707,8 +802,7 @@ public sealed partial class Lookup : Component
         headerRow.Attributes["data-slot"] = "arc-lookup-header";
         gridChildren.Add(headerRow);
 
-        string? loadErr = _loadError.Value;
-        if (!string.IsNullOrEmpty(loadErr))
+        if (!string.IsNullOrEmpty(loadError))
         {
             var retryBtn = new UIButton
             {
@@ -728,7 +822,7 @@ public sealed partial class Lookup : Component
                     new Div
                     {
                         Class = "flex items-center gap-2 min-w-0",
-                        Children = [ArcParts.Glyph(ArcIcons.CircleAlert, "size-4 shrink-0 pointer-events-none"), new UIText(loadErr) { Class = "truncate" }],
+                        Children = [ArcParts.Glyph(ArcIcons.CircleAlert, "size-4 shrink-0 pointer-events-none"), new UIText(loadError) { Class = "truncate" }],
                     },
                     retryBtn,
                 ],
@@ -741,7 +835,7 @@ public sealed partial class Lookup : Component
             var empty = new Div
             {
                 Class = "py-8 text-center text-sm text-muted",
-                Children = [new UIText(_loading.Value ? "Loading..." : EmptyText)],
+                Children = [new UIText(isLoading ? "Loading..." : EmptyText)],
             };
             empty.Attributes["data-slot"] = "arc-lookup-empty";
             gridChildren.Add(empty);
@@ -1227,11 +1321,19 @@ public sealed partial class Lookup : Component
 
     private void StartRemoteLoad(LookupAsyncLoader loader, string trimmed, int pageIndex, long version)
     {
+        if (!_contextInitialized)
+        {
+            _appliedContext = LookupContextUtility.Snapshot(QueryContext);
+            _contextInitialized = true;
+        }
+
+        var contextSnapshot = _appliedContext;
+        long contextGeneration = _contextGeneration;
         var cts = new CancellationTokenSource();
         _loadCts = cts;
         _loading.Value = true;
         _loadError.Value = null;
-        _ = ExecuteRemoteLoadAsync(loader, trimmed, pageIndex, version, cts);
+        _ = ExecuteRemoteLoadAsync(loader, trimmed, pageIndex, version, contextGeneration, contextSnapshot, cts);
     }
 
     private async Task ExecuteRemoteLoadAsync(
@@ -1239,26 +1341,36 @@ public sealed partial class Lookup : Component
         string trimmed,
         int pageIndex,
         long version,
+        long contextGeneration,
+        IReadOnlyDictionary<string, string?> contextSnapshot,
         CancellationTokenSource cts)
     {
+        var token = cts.Token;
         try
         {
-            var result = await loader(new LookupQuery(trimmed, pageIndex, Math.Max(0, PageSize)), cts.Token).ConfigureAwait(true);
-            if (!IsMounted || _requestVersion != version || cts.IsCancellationRequested) return;
-            IndexKnownItems(result.Items);
-            _remoteItems.Value = result.Items;
+            var query = new LookupQuery(trimmed, pageIndex, Math.Max(0, PageSize), contextSnapshot);
+            var result = await loader(query, token).ConfigureAwait(true);
+            if (!IsMounted || _requestVersion != version || _contextGeneration != contextGeneration || token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var items = result.Items ?? Array.Empty<LookupItem>();
+            IndexKnownItems(items);
+            _remoteDataContextGeneration = contextGeneration;
+            _remoteItems.Value = items;
             _remoteTotal.Value = Math.Max(0, result.TotalCount);
             _loading.Value = false;
             _loadError.Value = null;
-            _announcement.Value = result.TotalCount.ToString(CultureInfo.InvariantCulture) + " results loaded.";
-        }
-        catch (OperationCanceledException)
-        {
-            // Superseded or closed — intentionally silent.
+            _announcement.Value = Math.Max(0, result.TotalCount).ToString(CultureInfo.InvariantCulture) + " results loaded.";
         }
         catch (Exception ex)
         {
-            if (!IsMounted || _requestVersion != version) return;
+            if (!IsMounted || _requestVersion != version || _contextGeneration != contextGeneration || token.IsCancellationRequested)
+            {
+                return;
+            }
+
             _loading.Value = false;
             _loadError.Value = ex.Message;
             _announcement.Value = "Failed to load records: " + ex.Message;
@@ -1288,6 +1400,193 @@ public sealed partial class Lookup : Component
         if (_loading.Peek()) _loading.Value = false;
     }
 
+    private bool SyncContextSnapshot()
+    {
+        if (!_contextInitialized)
+        {
+            _appliedContext = LookupContextUtility.Snapshot(QueryContext);
+            _contextInitialized = true;
+            return false;
+        }
+
+        if (LookupContextUtility.AreEqual(_appliedContext, QueryContext))
+        {
+            return false;
+        }
+
+        _appliedContext = LookupContextUtility.Snapshot(QueryContext);
+        _contextGeneration++;
+        return true;
+    }
+
+    private void HandleQueryContextChanged()
+    {
+        _handledContextGeneration = _contextGeneration;
+        CancelPendingLoad();
+        InvalidateRemoteResults();
+        ResetPagingState();
+        ApplyContextChangePolicy(Items ?? Array.Empty<LookupItem>(), _appliedContext);
+
+        if (!Disabled && _open.Peek() && LoadAsync is not null && _filterTab.Peek() == LookupFilterTab.All)
+        {
+            ScheduleRemoteQuery(_query.Peek(), 0, immediate: true);
+        }
+    }
+
+    private void InvalidateRemoteResults()
+    {
+        _remoteDataContextGeneration = _contextGeneration;
+        if (_remoteItems.Peek().Count > 0)
+        {
+            _remoteItems.Value = Array.Empty<LookupItem>();
+        }
+        if (_remoteTotal.Peek() != 0)
+        {
+            _remoteTotal.Value = 0;
+        }
+        if (_loadError.Peek() is not null)
+        {
+            _loadError.Value = null;
+        }
+    }
+
+    private void ResetPagingState()
+    {
+        if (_pageIndex.Peek() != 0)
+        {
+            _pageIndex.Value = 0;
+        }
+        if (_activeRowIndex.Peek() != 0)
+        {
+            _activeRowIndex.Value = 0;
+        }
+    }
+
+    private void ApplyContextChangePolicy(
+        IReadOnlyList<LookupItem> localItems,
+        IReadOnlyDictionary<string, string?> activeContext)
+    {
+        var policy = ContextChangePolicy;
+        if (policy == LookupContextChangePolicy.Keep)
+        {
+            return;
+        }
+
+        bool clearAll = policy == LookupContextChangePolicy.ClearAll;
+
+        string currentSingle = _lastSingle;
+        if (SelectionMode == LookupSelectionMode.Single && currentSingle.Length > 0)
+        {
+            if (clearAll || !IsKeyValidForContext(currentSingle, localItems, activeContext))
+            {
+                _lastSingle = "";
+                _singleValue.Set("");
+                ItemSelected?.Invoke(null);
+            }
+        }
+
+        string draftSingle = _modalDraftSingle.Peek();
+        if (draftSingle.Length > 0 && (clearAll || !IsKeyValidForContext(draftSingle, localItems, activeContext)))
+        {
+            _modalDraftSingle.Value = "";
+        }
+
+        var currentMulti = _lastMulti;
+        if (SelectionMode == LookupSelectionMode.Multiple && currentMulti.Count > 0)
+        {
+            if (clearAll)
+            {
+                _lastMulti = Array.Empty<string>();
+                _multiValues.Set(Array.Empty<string>());
+            }
+            else
+            {
+                List<string>? retained = null;
+                for (int i = 0; i < currentMulti.Count; i++)
+                {
+                    string key = currentMulti[i];
+                    if (IsKeyValidForContext(key, localItems, activeContext))
+                    {
+                        retained?.Add(key);
+                    }
+                    else if (retained is null)
+                    {
+                        retained = new List<string>(currentMulti.Count - 1);
+                        for (int j = 0; j < i; j++) retained.Add(currentMulti[j]);
+                    }
+                }
+
+                if (retained is not null)
+                {
+                    var next = retained.Count == 0 ? Array.Empty<string>() : retained.ToArray();
+                    _lastMulti = next;
+                    _multiValues.Set(next);
+                }
+            }
+        }
+
+        var draftMulti = _modalDraftMulti.Peek();
+        if (draftMulti.Count > 0)
+        {
+            if (clearAll)
+            {
+                _modalDraftMulti.Value = new List<string>();
+            }
+            else
+            {
+                List<string>? retainedDraft = null;
+                for (int i = 0; i < draftMulti.Count; i++)
+                {
+                    string key = draftMulti[i];
+                    if (IsKeyValidForContext(key, localItems, activeContext))
+                    {
+                        retainedDraft?.Add(key);
+                    }
+                    else if (retainedDraft is null)
+                    {
+                        retainedDraft = new List<string>(draftMulti.Count - 1);
+                        for (int j = 0; j < i; j++) retainedDraft.Add(draftMulti[j]);
+                    }
+                }
+
+                if (retainedDraft is not null)
+                {
+                    _modalDraftMulti.Value = retainedDraft;
+                }
+            }
+        }
+    }
+
+    private bool IsKeyValidForContext(
+        string key,
+        IReadOnlyList<LookupItem> localItems,
+        IReadOnlyDictionary<string, string?> activeContext)
+    {
+        if (string.IsNullOrEmpty(key)) return false;
+
+        if (LoadAsync is null)
+        {
+            for (int i = 0; i < localItems.Count; i++)
+            {
+                if (string.Equals(localItems[i].Key, key, StringComparison.Ordinal))
+                {
+                    return MatchesContext(localItems[i], activeContext);
+                }
+            }
+            return false;
+        }
+
+        if (ContextFilter is not null && _knownItems.TryGetValue(key, out var known))
+        {
+            return ContextFilter(known, activeContext);
+        }
+
+        return false;
+    }
+
+    private bool MatchesContext(LookupItem item, IReadOnlyDictionary<string, string?> activeContext)
+        => ContextFilter is null || ContextFilter(item, activeContext);
+
     private void IndexKnownItems(IReadOnlyList<LookupItem> items)
     {
         for (int i = 0; i < items.Count; i++)
@@ -1304,6 +1603,7 @@ public sealed partial class Lookup : Component
         LookupFilterTab tab,
         IReadOnlyList<string> recentKeys,
         HashSet<string> favSet,
+        IReadOnlyDictionary<string, string?> activeContext,
         string trimmedQuery,
         int pageIndex,
         int pageSize)
@@ -1320,7 +1620,9 @@ public sealed partial class Lookup : Component
         {
             for (int i = 0; i < recentKeys.Count; i++)
             {
-                if (_knownItems.TryGetValue(recentKeys[i], out var item) && MatchesQuery(item, trimmedQuery))
+                if (_knownItems.TryGetValue(recentKeys[i], out var item)
+                    && MatchesContext(item, activeContext)
+                    && MatchesQuery(item, trimmedQuery))
                 {
                     source.Add(item);
                 }
@@ -1330,7 +1632,9 @@ public sealed partial class Lookup : Component
         {
             foreach (var key in favSet)
             {
-                if (_knownItems.TryGetValue(key, out var item) && MatchesQuery(item, trimmedQuery))
+                if (_knownItems.TryGetValue(key, out var item)
+                    && MatchesContext(item, activeContext)
+                    && MatchesQuery(item, trimmedQuery))
                 {
                     source.Add(item);
                 }
@@ -1340,7 +1644,10 @@ public sealed partial class Lookup : Component
         {
             for (int i = 0; i < localItems.Count; i++)
             {
-                if (MatchesQuery(localItems[i], trimmedQuery)) source.Add(localItems[i]);
+                if (MatchesContext(localItems[i], activeContext) && MatchesQuery(localItems[i], trimmedQuery))
+                {
+                    source.Add(localItems[i]);
+                }
             }
         }
 

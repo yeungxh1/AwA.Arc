@@ -10,19 +10,23 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal static class ContextWindowTokens
 {
-    // Breakpoints (content width = card width - 48px padding)
+    // Measure the header's content box, which remains visible when the grid wraps.
     public const double StackWidth = 640.0;
     public const double HeaderStackWidth = 420.0;
+    public const float TightActionsWidth = 290f;
+    public const float CompactActionsWidth = 330f;
+    // Explicit width overrides retain their original 24 px inset on each side.
+    public const float OverrideInset = 48f;
 
     // Card frame
-    public const float CardPadding = 24f;
-    public const float SectionGap = 24f;
+    public const float CardPadding = 20f;
+    public const float SectionGap = 20f;
     public const float CardMaxWidth = 744f;
 
     // Readout
-    public const float ReadoutNumberSize = 36f;
-    public const float ReadoutNumberLineHeight = 39.6f;
-    public const float ReadoutNumberLetterSpacing = -1.08f;
+    public const float ReadoutNumberSize = 24f;
+    public const float ReadoutNumberLineHeight = 26.4f;
+    public const float ReadoutNumberLetterSpacing = -0.72f;
     public const float ReadoutLineGap = 4f;
     public const float ReadoutNumberGap = 8f;
     public const float ReadoutPartGap = 6f;
@@ -33,11 +37,11 @@ internal static class ContextWindowTokens
     public const float BudgetBarGapTop = 10f;
 
     // Typography
-    public const float BodyFontSize = 14f;
-    public const float BodyLineHeight = 19.6f;
-    public const float BodyLetterSpacing = -0.14f;
+    public const float BodyFontSize = 13f;
+    public const float BodyLineHeight = 18.85f;
+    public const float BodyLetterSpacing = -0.13f;
     public const float SmallFontSize = 12f;
-    public const float SmallLineHeight = 16.8f;
+    public const float SmallLineHeight = 17.4f;
     public const float SmallLetterSpacing = -0.12f;
 
     // Grid & caption
@@ -47,29 +51,29 @@ internal static class ContextWindowTokens
     public const float StackedCellRadius = 2f;
     public const float ThresholdRowHeight = 5f;
     public const float GridCaptionGap = 12f;
-    public const float CaptionColumnGap = 16f;
+    public const float CaptionColumnGap = 10f;
     public const float CaptionRowGap = 6f;
 
     // Legend
     public const float LegendWidth = 260f;
-    public const float BodyGap = 32f;
-    public const float StackedBodyGap = 20f;
+    public const float BodyGap = 24f;
+    public const float StackedBodyGap = 18f;
     public const float LegendRowHeight = 34f;
     public const float LegendColumnGap = 10f;
-    public const float PercentColumnWidth = 47.6f;
+    public const float PercentColumnWidth = 44f;
     public const float SwatchSize = 10f;
     public const float SwatchRadius = 3f;
 
     // Footer & status
-    public const float FooterPadTop = 20f;
-    public const float FooterGap = 12f;
+    public const float FooterPadTop = 18f;
+    public const float FooterGap = 11f;
     public const float ActionGap = 8f;
     public const float StatusIconSize = 15f;
     public const float StatusGap = 8f;
     public const float StatusEnterOffset = 3f;
 
     // Model pill
-    public const float PillHeight = 36f;
+    public const float PillHeight = 32f;
     public const float PillPadLeft = 12f;
     public const float PillPadRight = 10f;
     public const float PillGap = 8f;

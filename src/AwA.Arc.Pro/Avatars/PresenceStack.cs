@@ -84,6 +84,7 @@ public sealed partial class PresenceStack : Component
     private readonly List<string> _visibleIds = new(8);
 
     private IDisposable? _animTimer;
+    private DemoViewport? _viewport;
     private Action? _onAnimFrameDelegate;
     private TimeSpan _lastAnimClock;
     private bool _hasLastAnimClock;
@@ -1301,6 +1302,7 @@ public sealed partial class PresenceStack : Component
 
     private void StopAnimTimer()
     {
+        _viewport?.Cancel();
         _animTimer?.Dispose();
         _animTimer = null;
         _hasLastAnimClock = false;
@@ -1313,6 +1315,9 @@ public sealed partial class PresenceStack : Component
         {
             return;
         }
+
+        if (DemoViewport.Enabled && (_viewport ??= new(_rootRef, EnsureAnimLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasLastAnimClock ? (clock.Now - _lastAnimClock).TotalSeconds : 0.016;
         _lastAnimClock = clock.Now;

@@ -556,6 +556,7 @@ public sealed class DockWorkspace
 
         using (BeginBatch())
         {
+            RestoreIfMaximized(sourceGroup);
             sourceGroup.ClearPanesInternal();
             DockGroup destination;
             if (zone is DockDropZone.RootLeft or DockDropZone.RootRight or DockDropZone.RootTop or DockDropZone.RootBottom)
@@ -755,6 +756,7 @@ public sealed class DockWorkspace
         DockFloat dockFloat;
         using (BeginBatch())
         {
+            RestoreIfMaximized(group);
             group.ClearPanesInternal();
             var floatGroup = new DockGroup(DockGroupKind.Tool);
             for (int i = 0; i < panes.Count; i++)
@@ -1104,6 +1106,14 @@ public sealed class DockWorkspace
             return true;
         }
         return MaximizePane(paneId);
+    }
+
+    private void RestoreIfMaximized(DockGroup group)
+    {
+        if (_maximizedGroupId == group.Id || (_maximizedPaneId is not null && group.FindPane(_maximizedPaneId) is not null))
+        {
+            RestoreMaximized();
+        }
     }
 
     /// <summary>Restores any maximized pane or group back to the normal layout.</summary>

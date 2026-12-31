@@ -22,6 +22,108 @@ public sealed class GalleryScrollFidelityTests
         new ArcGalleryApp().Initialize();
     }
 
+    [Fact]
+    public void GalleryShell_PlaygroundKeepsLongChoicesInsideTheCard()
+    {
+        using var host = new ArcTestHost(width: 1552, height: 856);
+        host.Mount(new GalleryShell { InitialPage = "agent-timeline" });
+        host.AdvanceClock(150);
+        var playgroundButton = host.FindAll(e => e.Tag == "button" && e.GetAttribute("aria-label") == "Playground").FirstOrDefault();
+        if (playgroundButton is not null)
+        {
+            host.Click(playgroundButton);
+            host.AdvanceClock(800);
+        }
+        var panel = host.FindBySlot("gallery-playground-panel");
+        Assert.NotNull(panel);
+        var trigger = Assert.Single(host.FindAllBySlot("arc-select-trigger"),
+            e => e.GetAttribute("aria-label") == "Scenario");
+        Assert.Contains("Incident triage", trigger.TextContent);
+        Assert.True(trigger.BoundingRect.Right <= panel.BoundingRect.Right);
+        Assert.Contains(host.FindAllBySlot("arc-segmented-control"),
+            e => e.TextContent.Contains("1x", StringComparison.Ordinal) && e.TextContent.Contains("4x", StringComparison.Ordinal));
+
+        host.KeyDown(trigger, "ArrowDown");
+        host.AdvanceClock(300);
+        var list = host.FindBySlot("arc-select-list");
+        Assert.NotNull(list);
+        host.KeyDown(list, "ArrowDown");
+        host.KeyDown(list, "Enter");
+        host.AdvanceClock(300);
+        var changed = Assert.Single(host.FindAllBySlot("arc-select-trigger"),
+            e => e.GetAttribute("aria-label") == "Scenario");
+        Assert.Contains("Refund summary", changed.TextContent);
+        Assert.Empty(host.Diagnostics);
+    }
+
+
+    [Fact]
+    public void GalleryShell_NavigationExposesOneAccessibleNamePerButton()
+    {
+        using var host = new ArcTestHost(width: 1552, height: 856);
+        host.Mount(new GalleryShell { InitialPage = "button" });
+        host.AdvanceClock(500);
+        var tree = host.Root.Accessibility;
+        var gettingStarted = Assert.Single(tree.Nodes, n => n.Role == "button" && n.Name == "Getting started");
+        Assert.Empty(gettingStarted.Children);
+        var usage = Assert.Single(tree.Nodes, n => n.Role == "button" && n.Name == "Usage");
+        Assert.Empty(usage.Children);
+        var docs = Assert.Single(tree.Nodes, n => n.Role == "button" && n.Name == "Docs 5");
+        Assert.True(docs.Expanded);
+        Assert.Empty(docs.Children);
+        host.Click(docs.Element);
+        host.AdvanceClock(2000);
+        Assert.False(Assert.Single(tree.Nodes, n => n.Element == docs.Element).Expanded);
+        Assert.DoesNotContain(tree.Nodes, n => n.Role == "button" && n.Name == "Getting started");
+        host.Click(docs.Element);
+        host.AdvanceClock(850);
+        Assert.True(Assert.Single(tree.Nodes, n => n.Element == docs.Element).Expanded);
+        Assert.Contains(tree.Nodes, n => n.Role == "button" && n.Name == "Getting started");
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void GalleryShell_HistoryCanRestoreHomeAndTheInitialPage()
+    {
+        using var host = new ArcTestHost(width: 1552, height: 856);
+        var shell = new GalleryShell { InitialPage = "agent-run" };
+        host.Mount(shell);
+        host.AdvanceClock(500);
+        int RetryButtons() => host.FindAll(e => e.Tag == "button" && e.TextContent == "Retry").Count();
+        Assert.Equal(1, RetryButtons());
+        shell.RestorePage(null);
+        host.AdvanceClock(500);
+        Assert.Equal(0, RetryButtons());
+        shell.RestorePage("agent-run");
+        host.AdvanceClock(500);
+        Assert.Equal(1, RetryButtons());
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void GalleryShell_AgentRun_TocFollowsScrollWithoutReplacingThePreview()
+    {
+        using var host = new ArcTestHost(width: 1552, height: 856);
+        host.Mount(new GalleryShell { InitialPage = "agent-run" });
+        host.AdvanceClock(500);
+        Element Current() => Assert.Single(host.FindAll(e => e.Tag == "button" && e.GetAttribute("aria-current") == "location"));
+        var preview = Current();
+        Assert.Equal("Preview", preview.TextContent);
+        var usage = Assert.Single(host.FindAll(e => e.Tag == "button" && e.TextContent == "Usage"));
+        var retry = Assert.Single(host.FindAll(e => e.Tag == "button" && e.TextContent == "Retry"));
+        var start = retry.GetBoundingClientRect().Top;
+        host.Click(usage);
+        host.AdvanceClock(500);
+        Assert.Equal("Usage", Current().TextContent);
+        Assert.Same(retry, Assert.Single(host.FindAll(e => e.Tag == "button" && e.TextContent == "Retry")));
+        Assert.True(retry.GetBoundingClientRect().Top < start);
+        host.Click(Assert.Single(host.FindAll(e => e.Tag == "button" && e.TextContent == "Back to top")));
+        host.AdvanceClock(500);
+        Assert.Equal("Preview", Current().TextContent);
+        Assert.Equal(start, retry.GetBoundingClientRect().Top, 1);
+        Assert.Empty(host.Diagnostics);
+    }
+
     [Theory]
     [InlineData(1380)]
     [InlineData(1100)]

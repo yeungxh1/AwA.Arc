@@ -112,6 +112,7 @@ public sealed partial class CodeMagicMove : Component
 
     // Unified motion & frame loop state
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
     private Action? _onFrameTickDelegate;
@@ -618,6 +619,7 @@ public sealed partial class CodeMagicMove : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasLastTickTime = false;
@@ -636,6 +638,10 @@ public sealed partial class CodeMagicMove : Component
         {
             return;
         }
+        if (DemoViewport.Enabled && !_dragging && IsPlaying &&
+            (_viewport ??= new(_surfaceRef, EnsureLoopState)).WaitIfHidden(Root))
+            return;
+
         TimeSpan now = clock.Now;
         double dt = _hasLastTickTime ? (now - _lastTickTime).TotalSeconds : 0.016;
         _lastTickTime = now;

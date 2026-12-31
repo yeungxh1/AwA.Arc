@@ -96,6 +96,8 @@ public sealed partial class SpeechPlayer : Component
     private readonly Ref<Element> _playBtnRef = new();
     private readonly Ref<Element> _readAloudBtnRef = new();
     private readonly Ref<Element> _voiceBtnRef = new();
+    private readonly Ref<Element> _selectedVoiceRef = new();
+    private readonly Ref<Element> _voiceMenuRef = new();
 
     // Per-voice prepared cache & active synthesis request
     private readonly Dictionary<string, Prepared> _cache = new(StringComparer.Ordinal);
@@ -149,6 +151,7 @@ public sealed partial class SpeechPlayer : Component
 
     // Single unified UIClock loop
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _inTick;
@@ -534,6 +537,10 @@ public sealed partial class SpeechPlayer : Component
 
     // ---- Internal inspection surface for 1:1 Fidelity Tests ----
 
+    private bool FlightExample => PlaysSimulation && _simulation!.FlightExample;
+    private float ButtonSize => _isTouch ? SpeechPlayerTokens.IconButtonTouchSize
+        : FlightExample ? 32f : SpeechPlayerTokens.IconButtonSize;
+
     internal bool PlaysSimulation => (!_textExplicit || _text is null) && _simulation is not null;
     internal string EffectiveText => _textExplicit
         ? (_text ?? _simulation?.Text ?? string.Empty)
@@ -825,6 +832,15 @@ public sealed partial class SpeechPlayer : Component
             return null;
         }, _isOpen, _pendingFocus);
 
+        UseEffect(() =>
+        {
+            if (!_voiceMenuOpen || Root is not { } root) return null;
+            PlaceVoiceMenu(root);
+            root.LayoutCompleted += PlaceVoiceMenu;
+            _selectedVoiceRef.Current?.Focus();
+            return () => root.LayoutCompleted -= PlaceVoiceMenu;
+        }, _voiceMenuOpen);
+
         _transcriptMeasureDelegate ??= MeasureTranscriptSurface;
         _transcriptPaintDelegate ??= PaintTranscriptSurface;
         _scrubberMeasureDelegate ??= MeasureScrubberSurface;
@@ -901,9 +917,9 @@ public sealed partial class SpeechPlayer : Component
         var dockContent = _isOpen ? BuildPlayerControls(labels) : BuildActionRow(labels);
         var dock = new Div
         {
-            Style = FormattableString.Invariant(
-                $"min-height: {dockH:0}px; margin-left: {SpeechPlayerTokens.DockMarginLeft:0}px; margin-top: {SpeechPlayerTokens.DockMarginTop:0}px;"),
-            Class = "relative flex w-full items-center",
+            Style = FlightExample ? FormattableString.Invariant($"min-height:{dockH:0}px; margin:12px -8px 0;")
+                : FormattableString.Invariant($"min-height: {dockH:0}px; margin-left: {(Variant == SpeechPlayerVariant.Plain ? 0 : SpeechPlayerTokens.DockMarginLeft):0}px; margin-top: {SpeechPlayerTokens.DockMarginTop:0}px;"),
+            Class = FlightExample ? "relative flex self-stretch items-center" : "relative flex w-full items-center",
             Children = [dockContent],
         };
         dock.Attributes["data-slot"] = "arc-speech-player-dock";
@@ -953,7 +969,7 @@ public sealed partial class SpeechPlayer : Component
 
     private Node BuildActionRow(SpeechPlayerLabels labels)
     {
-        float btnSize = _isTouch ? SpeechPlayerTokens.IconButtonTouchSize : SpeechPlayerTokens.IconButtonSize;
+        float btnSize = ButtonSize;
         bool hasWords = _document.Words.Count > 0;
 
         var readAloud = new UIButton
@@ -1064,7 +1080,7 @@ public sealed partial class SpeechPlayer : Component
 
     private Node BuildPlayerControls(SpeechPlayerLabels labels)
     {
-        float btnSize = _isTouch ? SpeechPlayerTokens.IconButtonTouchSize : SpeechPlayerTokens.IconButtonSize;
+        float btnSize = ButtonSize;
         string sizeStyle = FormattableString.Invariant($"width: {btnSize:0}px; height: {btnSize:0}px;");
 
         // 1. Circular Play / Pause / Replay / Retry / Preparing button (retained DrawingSurface)
@@ -1093,7 +1109,7 @@ public sealed partial class SpeechPlayer : Component
             Key = "ctrl-play",
             Ref = _playBtnRef,
             AriaLabel = playName,
-            Style = FormattableString.Invariant($"width: {btnSize:0}px; height: {btnSize:0}px; margin-left: 6px; margin-right: 4px;"),
+            Style = FormattableString.Invariant($"width: {btnSize:0}px; height: {btnSize:0}px; margin-left: {(FlightExample ? 8 : 6)}px; margin-right: 4px;"),
             Class = "relative inline-flex shrink-0 items-center justify-center rounded-pill border-0 bg-transparent p-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2",
             OnClick = _ =>
             {
@@ -1201,8 +1217,8 @@ public sealed partial class SpeechPlayer : Component
         };
         scrubberSurface.Attributes["data-slot"] = "arc-speech-player-waveform";
         scrubberSurface.Attributes["aria-valuemin"] = "0";
-        scrubberSurface.Attributes["aria-valuemax"] = Math.Max(0, (int)Math.Round(_duration)).ToString(CultureInfo.InvariantCulture);
-        scrubberSurface.Attributes["aria-valuenow"] = Math.Max(0, (int)Math.Round(_time)).ToString(CultureInfo.InvariantCulture);
+        scrubberSurface.Attributes["aria-valuemax"] = WholeSeconds(_duration).ToString(CultureInfo.InvariantCulture);
+        scrubberSurface.Attributes["aria-valuenow"] = WholeSeconds(_time).ToString(CultureInfo.InvariantCulture);
         scrubberSurface.Attributes["aria-valuetext"] = labels.PositionOf(_scrubber.ElapsedText, _scrubber.TotalText);
         controlsChildren.Add(scrubberSurface);
 
@@ -1213,7 +1229,7 @@ public sealed partial class SpeechPlayer : Component
         {
             Key = "ctrl-speed",
             AriaLabel = speedAria,
-            Style = FormattableString.Invariant($"height: {btnSize:0}px; width: 56px; font-size: {SpeechPlayerTokens.DockFontSize:0}px;"),
+            Style = FormattableString.Invariant($"height: {btnSize:0}px; width: {(FlightExample ? 48 : 56)}px; font-size: {SpeechPlayerTokens.DockFontSize:0}px;"),
             Class = "inline-flex shrink-0 items-center justify-center rounded-control border-0 bg-transparent px-1 font-medium tabular-nums text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = _ =>
             {
@@ -1239,7 +1255,9 @@ public sealed partial class SpeechPlayer : Component
             Ref = _voiceBtnRef,
             AriaLabel = voiceAria,
             Style = FormattableString.Invariant($"height: {btnSize:0}px; font-size: {SpeechPlayerTokens.DockFontSize:0}px;"),
-            Class = "inline-flex shrink-0 items-center gap-1 rounded-control border-0 bg-transparent px-2 font-medium text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = ArcSpecialAiParts.Cn(
+                "inline-flex shrink-0 items-center gap-1.5 rounded-control border-0 px-2 font-medium hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                _voiceMenuOpen ? "bg-surface-muted text-foreground" : "bg-transparent text-secondary"),
             OnClick = _ =>
             {
                 _interacted = true;
@@ -1260,7 +1278,7 @@ public sealed partial class SpeechPlayer : Component
             Children =
             [
                 new UIText(selectedVoice.Name),
-                ArcSpecialAiParts.Glyph(ArcIcons.ChevronDown, "size-[14px] shrink-0 pointer-events-none"),
+                ArcSpecialAiParts.Glyph(_voiceMenuOpen ? ArcIcons.ChevronUp : ArcIcons.ChevronDown, "size-[14px] shrink-0 pointer-events-none"),
             ],
         };
         voiceTrigger.Attributes["type"] = "button";
@@ -1279,6 +1297,14 @@ public sealed partial class SpeechPlayer : Component
         {
             Key = "ctrl-voice-wrap",
             Class = "relative inline-flex shrink-0 items-center",
+            OnFocusOut = e =>
+            {
+                if (_voiceMenuOpen && e.CurrentTarget?.IsInclusiveAncestorOf(e.RelatedTarget) != true)
+                {
+                    _voiceMenuOpen = false;
+                    Invalidate();
+                }
+            },
             Children = voiceWrapChildren,
         };
         voiceWrap.Attributes["data-slot"] = "arc-speech-player-voices";
@@ -1317,48 +1343,88 @@ public sealed partial class SpeechPlayer : Component
         return controls;
     }
 
+    private static readonly SvgDocument s_voiceGlyph = SvgDocument.Parse(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2.5" y="2.5" width="19" height="19" rx="5"/><path d="M6 11v2 M9 10v4 M12 8v8 M15 10v4 M18 11v2"/></svg>""");
+
+    private void PlaceVoiceMenu(UIRoot root)
+    {
+        if (_voiceMenuRef.Current is not { } menu || _voiceBtnRef.Current is not { } button) return;
+        var anchor = button.GetBoundingClientRect();
+        var viewport = root.ViewportSize;
+        if (anchor.Width <= 0 || viewport.Width <= 0 || viewport.Height <= 0) return;
+
+        // Reserve 8px for both the trigger gap and the window edge. Scroll long voice lists.
+        float above = anchor.Top - 16;
+        float below = viewport.Height - anchor.Bottom - 16;
+        float height = 14 + (EffectiveSimulated ? 35 : 0);
+        var voices = EffectiveVoices;
+        if (voices.Count == 0) height += 34;
+        for (int i = 0; i < voices.Count; i++)
+            height += string.IsNullOrEmpty(voices[i].Description) ? 34 : 50;
+        bool flip = above < height && below > above;
+        float width = Math.Clamp(viewport.Width - 16, 1, 240);
+        float right = Math.Clamp(anchor.Right, width + 8, Math.Max(width + 8, viewport.Width - 8));
+
+        menu.SetAttributeOverride("data-side", flip ? "bottom" : "top");
+        menu.SetStyleOverride("bottom", flip ? "auto" : "calc(100% + 8px)");
+        menu.SetStyleOverride("top", flip ? "calc(100% + 8px)" : "auto");
+        menu.SetStyleOverride("width", FormattableString.Invariant($"{width:0.##}px"));
+        menu.SetStyleOverride("right", FormattableString.Invariant($"{anchor.Right - right:0.##}px"));
+        menu.SetStyleOverride("max-height", FormattableString.Invariant($"{Math.Max(48, flip ? below : above):0.##}px"));
+    }
+
     private Node BuildVoicePopover(IReadOnlyList<SpeechVoice> voices, SpeechVoice selected, SpeechPlayerLabels labels)
     {
         var items = new NodeList();
         var list = voices.Count > 0 ? voices : [selected];
+        var stops = new Ref<Element>[list.Count];
 
         for (int i = 0; i < list.Count; i++)
         {
+            int index = i;
             var voice = list[i];
             bool isSelected = string.Equals(voice.Id, selected.Id, StringComparison.Ordinal);
             var labelChildren = new NodeList
             {
-                new UIText(voice.Name) { Class = "text-[13px] font-medium text-foreground leading-tight" },
+                new UIText(voice.Name) { Class = "text-[13px] font-medium text-foreground leading-[20px]" },
             };
             if (!string.IsNullOrEmpty(voice.Description))
             {
-                labelChildren.Add(new UIText(voice.Description) { Class = "text-[11px] text-muted leading-tight" });
+                labelChildren.Add(new UIText(voice.Description) { Class = "text-[12px] text-muted leading-[16px]" });
             }
 
             var itemBtn = new UIButton
             {
                 Key = "voice-item-" + (string.IsNullOrEmpty(voice.Id) ? i.ToString(CultureInfo.InvariantCulture) : voice.Id),
+                Ref = stops[i] = isSelected ? _selectedVoiceRef : new Ref<Element>(),
                 Role = Role.MenuItem,
                 AriaLabel = string.IsNullOrEmpty(voice.Description) ? voice.Name : voice.Name + ", " + voice.Description,
-                Class = ArcSpecialAiParts.Cn(
-                    "flex w-full items-center justify-between gap-3 rounded-control border-0 px-2.5 py-1.5 text-left transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    isSelected ? "bg-surface-muted" : "bg-transparent hover:bg-surface-muted/70"),
+                Class = "flex w-full shrink-0 items-center gap-3 rounded-[13px] border-0 bg-transparent px-2.5 py-[7px] text-left hover:bg-surface-muted transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                OnKeyDown = e =>
+                {
+                    if (e.PhysicalKey is not (PhysicalKey.ArrowUp or PhysicalKey.ArrowDown)) return;
+                    int target = AiTabStop.Move(e, index, stops.Length);
+                    if (target >= 0) stops[target].Current?.Focus(new FocusOptions { Origin = FocusOrigin.Keyboard });
+                },
                 OnClick = _ =>
                 {
                     _interacted = true;
                     _voiceMenuOpen = false;
+                    _voiceBtnRef.Current?.Focus();
                     ApplySelectedVoiceId(voice.Id);
                     Invalidate();
                 },
                 Children =
                 [
-                    new Div { Class = "flex flex-col gap-0.5 min-w-0", Children = labelChildren },
+                    ArcSpecialAiParts.Glyph(s_voiceGlyph, "size-4 shrink-0 text-secondary pointer-events-none"),
+                    new Div { Class = "flex flex-1 flex-col min-w-0", Children = labelChildren },
                     isSelected
-                        ? ArcSpecialAiParts.Glyph(ArcIcons.Check, "size-[14px] shrink-0 text-accent pointer-events-none")
-                        : new Div { Class = "size-[14px] shrink-0" },
+                        ? ArcSpecialAiParts.Glyph(ArcIcons.Check, "size-4 shrink-0 text-foreground pointer-events-none")
+                        : new Div { Class = "size-4 shrink-0" },
                 ],
             };
             itemBtn.Attributes["type"] = "button";
+            itemBtn.Attributes["role"] = "menuitemradio";
             itemBtn.Attributes["aria-checked"] = isSelected ? "true" : "false";
             itemBtn.Attributes["data-slot"] = "arc-speech-player-voice-option";
             itemBtn.Attributes["data-voice-id"] = voice.Id;
@@ -1367,11 +1433,11 @@ public sealed partial class SpeechPlayer : Component
 
         if (EffectiveSimulated)
         {
-            items.Add(new Div { Key = "voice-sep", Class = "my-1 h-px w-full bg-border-subtle" });
+            items.Add(new Div { Key = "voice-sep", Class = "mt-1.5 h-px w-full shrink-0 bg-border-subtle" });
             var note = new Div
             {
                 Key = "voice-sim-note",
-                Class = "px-2.5 py-1 text-[11px] text-muted",
+                Class = "shrink-0 px-2.5 py-1.5 text-[12px] leading-[16px] text-muted",
                 Children = [new UIText(labels.SimulatedNote)],
             };
             note.Attributes["data-slot"] = "arc-speech-player-simulated-note";
@@ -1381,10 +1447,11 @@ public sealed partial class SpeechPlayer : Component
         var menu = new Div
         {
             Key = "voice-menu",
+            Ref = _voiceMenuRef,
             Role = Role.Menu,
             AriaLabel = labels.VoiceButton(selected.Name),
-            Style = "bottom: calc(100% + 6px); right: 0px; min-width: 210px;",
-            Class = "absolute z-50 flex flex-col rounded-panel border border-border bg-surface-raised p-1 shadow-floating",
+            Style = "bottom: calc(100% + 8px); right: 0px; width: 240px;",
+            Class = "absolute z-50 flex flex-col overflow-y-auto rounded-[20px] border border-border bg-surface-raised p-1.5 shadow-floating",
             OnKeyDown = e =>
             {
                 if (e.PhysicalKey == PhysicalKey.Escape)
@@ -1426,10 +1493,7 @@ public sealed partial class SpeechPlayer : Component
         {
             if (SimulationDelay <= TimeSpan.Zero)
             {
-                var audio = new SpeechAudio { Timings = SpeechSimulation.EstimateTimings(_document.Spoken, SpeechSimulation.PaceOf(voice)) };
-                var prepared = BuildPrepared(audio, voice);
-                _cache[voice.Id] = prepared;
-                ApplyPrepared(prepared);
+                CompleteSimulatedRequest(voice);
                 return;
             }
 
@@ -1520,6 +1584,19 @@ public sealed partial class SpeechPlayer : Component
         ApplyPrepared(prepared);
     }
 
+    private void CompleteSimulatedRequest(SpeechVoice voice)
+    {
+        if (PlaysSimulation && _simulation is { FailNextRequest: true } simulation)
+        {
+            simulation.FailNextRequest = false;
+            ShowSynthesisFailure(EffectiveLabels.Timeout(voice.Name));
+            return;
+        }
+        var prepared = BuildPrepared(new SpeechAudio(), voice);
+        _cache[voice.Id] = prepared;
+        ApplyPrepared(prepared);
+    }
+
     private void HandleSynthesizeError(CancellationTokenSource cts, Exception ex)
     {
         if (cts.IsCancellationRequested || !ReferenceEquals(_request, cts) || _unmounting)
@@ -1527,7 +1604,12 @@ public sealed partial class SpeechPlayer : Component
             return;
         }
         _request = null;
-        _error = ex is OperationCanceledException ? null : ex.Message;
+        ShowSynthesisFailure(ex is OperationCanceledException ? null : ex.Message);
+    }
+
+    private void ShowSynthesisFailure(string? message)
+    {
+        _error = message;
         SetState(SpeechPlayerState.Failed);
         SyncEngines(animateWords: false);
         var labels = EffectiveLabels;
@@ -1825,6 +1907,7 @@ public sealed partial class SpeechPlayer : Component
         _interacted = true;
         StopSimulationLoop();
         string spoken = _document.Spoken;
+        if (Root?.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(spoken);
         OnCopy?.Invoke(spoken);
         _copiedFeedback = true;
         _copiedRemaining = 1.6;
@@ -2134,7 +2217,7 @@ public sealed partial class SpeechPlayer : Component
 
     private void PaintPlaySurface(DrawingSurfacePaintContext ctx)
     {
-        _playBtn.Paint(ctx.DrawingContext, ctx.ContentBox, _tokens, _sTokens, _effectiveMotionLevel);
+        _playBtn.Paint(ctx.DrawingContext, ctx.ContentBox, _tokens, _sTokens, _effectiveMotionLevel, FlightExample);
     }
 
     private void InvalidateTranscriptPaint()
@@ -2143,8 +2226,29 @@ public sealed partial class SpeechPlayer : Component
         (_transcriptSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
+    private static long WholeSeconds(double time) => Math.Max(0, (long)Math.Floor(time + 1e-6));
+
+    private string? _announcedElapsed;
+    private string? _announcedTotal;
+
+    private void SyncScrubberValue()
+    {
+        // Match the displayed time. The engine caches both strings between
+        // whole seconds, so normal animation frames need no formatting.
+        var elapsed = _scrubber.ElapsedText;
+        var total = _scrubber.TotalText;
+        if ((_announcedElapsed == elapsed && _announcedTotal == total) ||
+            _scrubberSurfaceRef.Current is not { } scrubber) return;
+        _announcedElapsed = elapsed;
+        _announcedTotal = total;
+        scrubber.SetAttributeOverride("aria-valuemax", WholeSeconds(_duration).ToString(CultureInfo.InvariantCulture));
+        scrubber.SetAttributeOverride("aria-valuenow", WholeSeconds(_time).ToString(CultureInfo.InvariantCulture));
+        scrubber.SetAttributeOverride("aria-valuetext", EffectiveLabels.PositionOf(elapsed, total));
+    }
+
     private void InvalidateScrubberPaint()
     {
+        SyncScrubberValue();
         _scrubberPaintVersion++;
         (_scrubberSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
@@ -2203,6 +2307,7 @@ public sealed partial class SpeechPlayer : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -2216,6 +2321,11 @@ public sealed partial class SpeechPlayer : Component
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled && EffectiveAutoPlay && EffectiveSimulated && _synthesize is null &&
+            _prepared?.Audio is null && !ManualClock && !_interacted && !_scrubber.IsDragging && !_copiedFeedback &&
+            (_viewport ??= new(_rootRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         // Responsive narrow breakpoint check
         double measuredW = ContainerWidthOverride
@@ -2260,10 +2370,7 @@ public sealed partial class SpeechPlayer : Component
                 _simPrepActive = false;
                 var voice = _simPrepVoice ?? EffectiveVoice;
                 _simPrepVoice = null;
-                var audio = new SpeechAudio { Timings = SpeechSimulation.EstimateTimings(_document.Spoken, SpeechSimulation.PaceOf(voice)) };
-                var prepared = BuildPrepared(audio, voice);
-                _cache[voice.Id] = prepared;
-                ApplyPrepared(prepared);
+                CompleteSimulatedRequest(voice);
             }
         }
 
@@ -2355,7 +2462,7 @@ public sealed partial class SpeechPlayer : Component
         }
         _lastEffectiveText = effText;
         _document = SpeechPlayerText.Parse(effText);
-        _transcript.SetDocument(_document);
+        _transcript.SetDocument(_document, FlightExample ? 26f : SpeechPlayerTokens.ReplyLineHeight);
         _scrubber.SeedWaveform(_document.Spoken);
         _transcriptLayoutVersion++;
         (_transcriptSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();

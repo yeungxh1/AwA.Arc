@@ -5,7 +5,7 @@ using AwAUI.Graphics;
 namespace AwA.Arc.Special.Ai;
 
 /// <summary>
-/// One tapered ray of <see cref="AiSpark"/>, pointing up (<c>-Y</c>) from the origin: a sharp tip at <c>-length</c>,
+/// One tapered ray of <see cref="AiSpark"/>, pointing up (<c>-Y</c>) from the origin: a rounded tip at <c>-length</c>,
 /// convex quadratic sides that meet a round semicircular base of radius <c>halfWidth</c> centered at <c>-start</c>.
 /// <para>
 /// Reuses a single internal <see cref="PathBuilder"/> buffer and only rebuilds when any dimension moves by at least
@@ -92,14 +92,15 @@ public sealed class AiSparkRay
             return;
         }
 
-        float shoulder = -(start + (length - start) * 0.5f);
+        float tip = MathF.Min(hw * 0.36f, 1.65f);
         float baseY = -start;
         float k = hw * CircleKappa;
 
-        // Sharp tip at (0, -length), convex quadratic right side to (hw, -start),
-        // clockwise semicircular base around (0, -start) to (-hw, -start), convex left side back to tip.
-        _builder.MoveTo(0f, -length);
-        _builder.QuadTo(new Point(hw, shoulder), new Point(hw, baseY));
+        // Join a small rounded tip to a wide semicircular base with straight sides.
+        _builder.MoveTo(-tip, -length + tip);
+        _builder.CubicTo(new Point(-tip, -length - tip / 3), new Point(tip, -length - tip / 3),
+            new Point(tip, -length + tip));
+        _builder.LineTo(hw, baseY);
         _builder.CubicTo(
             new Point(hw, baseY + k),
             new Point(k, baseY + hw),
@@ -108,7 +109,7 @@ public sealed class AiSparkRay
             new Point(-k, baseY + hw),
             new Point(-hw, baseY + k),
             new Point(-hw, baseY));
-        _builder.QuadTo(new Point(-hw, shoulder), new Point(0f, -length));
+        _builder.LineTo(-tip, -length + tip);
         _builder.Close();
     }
 }

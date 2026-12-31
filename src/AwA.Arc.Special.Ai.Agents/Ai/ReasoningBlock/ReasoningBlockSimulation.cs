@@ -39,6 +39,110 @@ public sealed class ReasoningBlockSimulation
     public static ReasoningBlockSimulation CreateDefault(string? reasoning = null)
         => new(reasoning ?? ReasoningBlockText.DefaultReasoning);
 
+    /// <summary>Concise webhook example with four milestones and a three-second live run.</summary>
+    public const string WebhookSummary =
+        "**Reading the webhook handler**\n\nEach delivery runs the order handler again.\n\n" +
+        "**Checking retries**\n\nA slow receipt delays the response and triggers a retry.\n\n" +
+        "**Tracing the second charge**\n\nAll 37 duplicate charges followed retries with new keys.\n\n" +
+        "**Choosing a fix**\n\nReuse the invoice ID and queue the receipt.";
+
+    /// <summary>Creates a live, completed or interrupted example for the same webhook.</summary>
+    public static ReasoningBlock CreateWebhookExample(ReasoningStatus status, Action? retry = null)
+    {
+        var block = new ReasoningBlock
+        {
+            Class = "max-w-[460px] rounded-[14px]",
+            Mark = AiMarks.Claude,
+            ShowStepStatus = true,
+            Labels = new ReasoningBlockLabels
+            {
+                Interrupted = "Interrupted",
+                Stopped = "Stopped thinking",
+                StoppedStatus = "Stopped before finishing",
+                ErrorFallback = "Connection lost. Try again.",
+            },
+            IsExpanded = status == ReasoningStatus.Done,
+            OnRetry = retry,
+        };
+        if (status == ReasoningStatus.Thinking)
+        {
+            block.Simulation = new ReasoningBlockSimulation(WebhookSummary) { _example = 0 };
+        }
+        else
+        {
+            block.Status = status;
+            block.Reasoning = status == ReasoningStatus.Error
+                ? WebhookSummary[..WebhookSummary.IndexOf("**Tracing", StringComparison.Ordinal)].TrimEnd()
+                : WebhookSummary;
+            block.ElapsedSeconds = 7;
+        }
+        return block;
+    }
+
+    /// <summary>
+    /// Cycles through three narrated, simulated examples. Opening the panel manually
+    /// leaves it under user control for the rest of that run.
+    /// </summary>
+    public static ReasoningBlock CreateLiveTour()
+    {
+        var block = CreateWebhookExample(ReasoningStatus.Thinking);
+        block.Simulation!.CycleExamples = true;
+        return block;
+    }
+
+    private static readonly (string Model, string Text)[] s_examples =
+    [
+        ("Claude Opus 5.5", WebhookSummary),
+        ("Claude Sonnet 5.5",
+            "**Checking calendars**\n\nEleven of 14 people are free on Nov 12.\n\n" +
+            "**Comparing venue options**\n\nKraftwerk can reserve the room until Friday.\n\n" +
+            "**Comparing dates**\n\nAll 14 can make Nov 19 and the price stays the same.\n\n" +
+            "**Drafting the answer**\n\nConfirm Nov 19 with the guests and venue."),
+        ("Claude Fable 5.1",
+            "**Splitting churn by plan**\n\nTeam churn grew from 2.1% to 3.4% in September.\n\n" +
+            "**Comparing release dates**\n\nPer-seat pricing cost more for 44 of 61 lost accounts.\n\n" +
+            "**Reading exit surveys**\n\nEighteen customers cited unused seats.\n\n" +
+            "**Forming the answer**\n\nOffer a seat review to all 112 at-risk accounts."),
+    ];
+
+    private int _example = -1;
+    private (double At, string Text)[] _cues = [];
+
+    internal bool CycleExamples { get; private set; }
+    internal string? ExampleModel => _example < 0 ? null : s_examples[_example].Model;
+    internal long DisplayedSeconds => _example < 0
+        ? ReasoningBlockText.WholeSecondsFloor(Elapsed)
+        : Math.Max(0, (_shown - 1) / 2);
+
+    internal void NextExample()
+    {
+        _example = (_example + 1) % s_examples.Length;
+        Reasoning = s_examples[_example].Text;
+        Restart();
+    }
+
+    // Reveal each heading together with the first phrase. The four short bursts
+    // arrive independently of the length of the text or the frame rate.
+    private static (double At, string Text)[] BuildCues(string text)
+    {
+        var steps = ReasoningBlockText.Parse(text);
+        var cues = new (double, string)[steps.Count * 2];
+        string prefix = string.Empty;
+        for (int i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i];
+            if (i > 0) prefix += "\n\n";
+            if (step.Heading is { Length: > 0 }) prefix += $"**{step.Heading}**\n\n";
+            string body = step.Text ?? string.Empty;
+            string[] words = body.Split(' ');
+            double at = .86 + i * .82;
+            cues[2 * i] = (at, prefix + string.Join(' ', words, 0, Math.Min(3, words.Length)));
+            prefix += body;
+            cues[2 * i + 1] = (at + .065, prefix);
+        }
+        return cues;
+    }
+
     /// <summary>
     /// The whole reasoning to stream, formatted as <see cref="ReasoningBlock.Reasoning"/> reads it
     /// (blank lines split paragraphs, <c>**Heading**</c> or <c>## Heading</c> starts a step).
@@ -70,7 +174,14 @@ public sealed class ReasoningBlockSimulation
     /// <summary>Starts over: status becomes Thinking, text clears, and words stream from the beginning.</summary>
     public void Restart()
     {
-        _words = string.IsNullOrEmpty(Reasoning) ? [] : Reasoning.Split(' ');
+        if (_example >= 0)
+        {
+            _cues = BuildCues(Reasoning ?? string.Empty);
+        }
+        else
+        {
+            _words = string.IsNullOrEmpty(Reasoning) ? [] : Reasoning.Split(' ');
+        }
         _shown = 0;
         _sinceTick = 0.0;
         _elapsed = 0.0;
@@ -101,6 +212,22 @@ public sealed class ReasoningBlockSimulation
         {
             return false;
         }
+        if (_example >= 0)
+        {
+            double finish = _cues.Length == 0 ? 0 : _cues[^1].At + .075;
+            _elapsed = Math.Min(finish, _elapsed + time.TotalSeconds);
+            int previous = _shown;
+            while (_shown < _cues.Length && _elapsed >= _cues[_shown].At)
+            {
+                _text = _cues[_shown++].Text;
+            }
+            if (_elapsed >= finish) _status = ReasoningStatus.Done;
+            if (previous == _shown && IsPlaying) return false;
+            Changed?.Invoke(this, EventArgs.Empty);
+            if (!IsPlaying) Finished?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
+
         long second = (long)_elapsed;
         double remaining = time.TotalSeconds;
         bool changed = false;

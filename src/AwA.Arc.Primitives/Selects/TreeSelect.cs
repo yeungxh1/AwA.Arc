@@ -165,7 +165,9 @@ public sealed partial class TreeSelect : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
-    protected override void OnUnmount()
+    protected override void OnUnmount() => CancelLoads();
+
+    private void CancelLoads()
     {
         foreach (var kv in _loadCts)
         {
@@ -185,6 +187,17 @@ public sealed partial class TreeSelect : Component
         var roots = Nodes ?? Array.Empty<TreeSelectNode>();
         bool isMultiple = SelectionMode == TreeSelectMode.Multiple;
         bool open = !Disabled && _open.Value;
+        UseEffect(() =>
+        {
+            if (Disabled && _open.Peek())
+            {
+                _open.Value = false;
+                _query.Value = "";
+                CancelLoads();
+                if (_loadingNodes.Peek().Count > 0) _loadingNodes.Value = new(StringComparer.Ordinal);
+            }
+            return null;
+        }, Disabled);
         string query = _query.Value;
         string trimmed = query.Trim();
 
@@ -941,13 +954,9 @@ public sealed partial class TreeSelect : Component
             loading.Remove(node.Value);
             _loadingNodes.Value = loading;
         }
-        catch (OperationCanceledException)
-        {
-            // Ignored on collapse/unmount.
-        }
         catch (Exception ex)
         {
-            if (!IsMounted) return;
+            if (!IsMounted || cts.IsCancellationRequested) return;
             var loading = new HashSet<string>(_loadingNodes.Peek(), StringComparer.Ordinal);
             loading.Remove(node.Value);
             _loadingNodes.Value = loading;

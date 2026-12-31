@@ -16,6 +16,23 @@ namespace AwA.Arc.BlocksAndMobile.Tests;
 public sealed class CrmContactsTests
 {
     [Theory]
+    [InlineData(null)]
+    [InlineData("en-US")]
+    [InlineData("en-us")]
+    [InlineData("invalid!locale")]
+    public void Amounts_UseDefaultGroupingEvenWithoutNamedCultures(string? locale)
+    {
+        Assert.Equal("-$12,345", CrmFormatting.FormatMoney(-12345m, "USD", locale));
+    }
+
+    [Fact]
+    public void Amounts_RespectAnAvailableLocale()
+    {
+        var culture = ArcCulture.Get("de-DE");
+        Assert.Equal("€" + 12345m.ToString("N0", culture), CrmFormatting.FormatMoney(12345m, "EUR", "de-DE"));
+    }
+
+    [Theory]
     [InlineData(1440f, 900f, false)]
     [InlineData(1440f, 900f, true)]
     [InlineData(960f, 800f, false)]

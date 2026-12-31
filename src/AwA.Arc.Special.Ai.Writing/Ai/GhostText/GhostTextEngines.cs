@@ -724,11 +724,9 @@ internal sealed class GhostTextEditorEngine
             && !_cachedWasPlaceholder
             && MathF.Abs(_cachedWrapWidth - wrapWidth) <= 0.5f;
 
-        var built = pb.Build(canReuse ? _cachedLayout : null, out bool recolored);
-        if (!recolored)
-        {
-            built.Layout(wrapWidth);
-        }
+        // Recolouring shares shaped text, but the new paragraph still needs line breaks.
+        var built = pb.Build(canReuse ? _cachedLayout : null);
+        built.Layout(wrapWidth);
 
         _cachedEngine = engine;
         _cachedLayout = built;
@@ -1042,8 +1040,11 @@ internal sealed class GhostTextChipEngine
         // 12px model mark
         var markDoc = _customMark ?? ArcIcons.Sparkles;
         Color markColor = _customMarkColor ?? tokens.TextSecondary;
-        icons.Draw(dc, markDoc, new Rect(x, cy - GhostTextTokens.MarkSize * 0.5f, GhostTextTokens.MarkSize, GhostTextTokens.MarkSize),
-            ArcSpecialAiParts.WithAlpha(markColor, markColor.A * alpha));
+        // Fixed-colour brand artwork ignores SVG currentColor. Fade the composed mark as well.
+        var markBox = new Rect(x, cy - GhostTextTokens.MarkSize * 0.5f, GhostTextTokens.MarkSize, GhostTextTokens.MarkSize);
+        if (alpha < 1f) dc.PushLayer(new LayerOptions(alpha, BlendMode.SrcOver, markBox));
+        icons.Draw(dc, markDoc, markBox, markColor);
+        if (alpha < 1f) dc.PopLayer();
         x += GhostTextTokens.MarkSize + GhostTextTokens.ChipGap;
 
         switch (state)
@@ -1340,6 +1341,16 @@ internal sealed class GhostTextHintsEngine
             VectorPath.FromRoundRect(new RoundRect(new Rect(x + 0.5f, y + 0.5f, width - 1f, h - 1f), GhostTextTokens.KeyRadius)),
             ArcSpecialAiParts.WithAlpha(border, border.A * alpha),
             s_keyCapStroke);
+
+        if (text == "⌘ →")
+        {
+            var options = new SvgRenderOptions { CurrentColor = ArcSpecialAiParts.WithAlpha(fg, fg.A * alpha) };
+            float mid = x + width * .5f;
+            ArcIcons.Command.Draw(dc, new Rect(mid - 11.5f, centerY - 5f, 10, 10), options);
+            ArcIcons.ArrowRight.Draw(dc, new Rect(mid + .5f, centerY - 5.5f, 11, 11), options);
+            dc.Restore();
+            return;
+        }
 
         float tw = GhostTextChipEngine.MeasureLabel(engine, text, GhostTextTokens.KeyFontSize, FontWeight.Medium);
         float tx = x + (width - tw) * 0.5f;

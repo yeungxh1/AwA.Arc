@@ -31,7 +31,7 @@ public static partial class AskYourDataDemo
                 "1:1 Arc natural-language-to-SQL analytics card: question input with source badge, collapsible OKLCH syntax-highlighted streaming SQL drawer with Copy → Check morph, rolling rows-scanned odometer over a 12-bar breathing skeleton, switchable Bar / Line / Table views with hover spotlight & auto-flipping tooltip, and streaming AI narrative insight.",
                 static () => new AskYourData
                 {
-                    Simulation = AskYourDataSimulation.CreateDefault(),
+                    Simulation = AskYourDataSimulation.CreateWeeklySignups(),
                     AutoRun = true,
                 }));
     }
@@ -93,6 +93,7 @@ public static partial class AskYourDataDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<AskYourData");
@@ -127,32 +128,17 @@ public static partial class AskYourDataDemo
             [
                 new ComponentDemoSection(
                     "Interactive Ask-Your-Data analytics card",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: natural-language query bar with source badge, collapsible OKLCH syntax-highlighted streaming SQL panel (140 ms per-chunk fades) + Copy → Check morph, rolling tabular rows-scanned odometer over a 12-bar breathing skeleton, switchable Bar / Line / Table views with hover spotlight, crosshair & auto-flipping floating tooltip, and streaming AI narrative insight.",
-                    _ => new Div
+                    "Watch a read-only query run on sample data. Inspect the SQL, explore the chart or compare weekly totals in the table.",
+                    _ => new AskYourData
                     {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "w-full max-w-[680px]",
-                                Children =
-                                [
-                                    new AskYourData
-                                    {
-                                        Simulation = AskYourDataSimulation.CreateDefault(),
-                                        AutoRun = true,
-                                    },
-                                ],
-                            },
-                        ],
+                        Simulation = AskYourDataSimulation.CreateWeeklySignups(),
+                        AutoRun = true,
                     },
                     """
                     new AskYourData
                     {
-                        Simulation = AskYourDataSimulation.CreateDefault(),
+                        Simulation = AskYourDataSimulation.CreateWeeklySignups(),
                         AutoRun = true,
-                        OnResultReady = res => Console.WriteLine($"{res.Title}: {res.Series.Count} series"),
                     };
                     """,
                     IsHero: true,

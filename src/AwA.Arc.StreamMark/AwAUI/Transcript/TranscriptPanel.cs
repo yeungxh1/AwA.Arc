@@ -53,6 +53,7 @@ public sealed class TranscriptPanel : ISelectionHost
     private bool _rowsDirty = true;
     private bool _topsDirty = true;
     private bool _pinned = true;
+    private bool _selectionDragging;
     private double _viewportY;
     private double _viewportHeight = 640;
     private double _totalHeight;
@@ -60,6 +61,7 @@ public sealed class TranscriptPanel : ISelectionHost
     private TextSegmentView? _tail;
 
     private ScrollController? _scroll;
+    private SelectionDragAutoScroll? _selectionAutoScroll;
     private Element? _hostElement;
     private UIRoot? _root;
     private MarkdownServices _services = MarkdownServices.Default;
@@ -101,6 +103,8 @@ public sealed class TranscriptPanel : ISelectionHost
     {
         if (_scroll is not null) _scroll.Scrolled -= OnScrolled;
         if (_root is not null) _root.LayoutCompleted -= OnLayoutCompleted;
+        _selection.EndDrag();
+        _selectionAutoScroll = null;
         _scroll = null;
         _hostElement = null;
         _root = null;
@@ -294,7 +298,7 @@ public sealed class TranscriptPanel : ISelectionHost
             _topsDirty = true;
             EnsureTops();
         }
-        if (_pinned && _scroll is not null)
+        if (_pinned && !_selectionDragging && _scroll is not null)
         {
             var maxY = Math.Max(0, _scroll.ContentSize.Height - _scroll.ViewportSize.Height);
             if (maxY > _scroll.OffsetY + 1)
@@ -624,6 +628,23 @@ public sealed class TranscriptPanel : ISelectionHost
         if (_tail is not null) _tail.IsDocumentTail = false;
         _tail = nextTail;
         if (_tail is not null) _tail.IsDocumentTail = true;
+    }
+
+    void ISelectionHost.OnSelectionDrag(Point clientPoint)
+    {
+        if (_root is not { } root) return;
+        _selectionDragging = true;
+        _selectionAutoScroll ??= new SelectionDragAutoScroll(
+            root,
+            () => _scroll ?? _hostElement?.GetScrollContainer(),
+            _selection.ExtendToClientPoint);
+        _selectionAutoScroll.Update(clientPoint);
+    }
+
+    void ISelectionHost.OnSelectionDragEnd()
+    {
+        _selectionDragging = false;
+        _selectionAutoScroll?.Stop();
     }
 
     Element? ISelectionHost.HostElement => _hostElement;

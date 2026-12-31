@@ -49,6 +49,49 @@ public sealed partial class ToolCallFidelityTests
         return (host, mounted!);
     }
 
+    [Fact]
+    public void ReleaseReviewStartsWithTheSettledThreeCallHeader()
+    {
+        using var simulation = ToolCallSimulation.CreateRelease();
+        var (host, group) = MountGroup(setup: g => g.Simulation = simulation);
+        using (host)
+        {
+            Assert.Equal("Used 3 tools", group.LabelEngine.CurrentText);
+            Assert.Equal("1 failed", group.MetaEngine.CurrentText);
+            Assert.Equal(1, group.LabelEngine.DrawnCount);
+            Assert.Equal(1, group.MetaEngine.DrawnCount);
+        }
+    }
+
+    [Fact]
+    public void ReleaseReview_Expansion_Retry_And_Approval_Keep_Rows_And_Labels_In_Sync()
+    {
+        using var simulation = ToolCallSimulation.CreateRelease();
+        var (host, _) = MountGroup(level: ArcMotionLevel.Off, width: 631, setup: g => g.Simulation = simulation);
+        using (host)
+        {
+            host.Click(host.FindAllBySlot("arc-tool-call-header")[0]);
+            host.AdvanceClock(16);
+            var input = host.FindBySlot("arc-tool-call-input")!.GetBoundingClientRect();
+            var output = host.FindBySlot("arc-tool-call-output")!.GetBoundingClientRect();
+            var body = host.FindBySlot("arc-tool-call-body")!.GetBoundingClientRect();
+            Assert.Equal(8, output.Top - input.Bottom);
+            Assert.Equal(10, body.Bottom - output.Bottom);
+            host.Click(host.FindBySlot("arc-tool-call-retry")!);
+            for (int i = 0; i < 60; i++) host.AdvanceClock(16);
+            Assert.Equal(ToolCallSimulationState.WaitingForApproval, simulation.State);
+            var headers = host.FindAllBySlot("arc-tool-call-header");
+            Assert.Equal(4, headers.Count);
+            Assert.Contains("Checked migrations", headers[2].GetAttribute("aria-label"));
+            Assert.Equal(body.Height, host.FindBySlot("arc-tool-call-body")!.GetBoundingClientRect().Height);
+            host.Click(host.FindBySlot("arc-tool-call-approve")!);
+            for (int i = 0; i < 60; i++) host.AdvanceClock(16);
+            Assert.Equal(ToolCallSimulationState.Finished, simulation.State);
+            Assert.False(simulation.WasDenied);
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
     private static (SpecialTestHost Host, ToolCallGroup Group) MountGroup(
         ArcMotionLevel level = ArcMotionLevel.Full,
         ArcAppearance appearance = ArcAppearance.Light,
@@ -87,6 +130,31 @@ public sealed partial class ToolCallFidelityTests
     public void FormatDuration_Matches_Official_TKCode_Rules(double ms, string expected)
     {
         Assert.Equal(expected, ToolCallFormat.FormatDuration(TimeSpan.FromMilliseconds(ms)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Release_Turn_Waits_For_Retry_Then_Simulates_The_Slack_Decision(bool allow)
+    {
+        var clock = new ToolCallManualScheduler();
+        using var simulation = new ToolCallSimulation(ToolCallSimulation.CreateRelease().Script, clock);
+        simulation.Start();
+        clock.Advance(TimeSpan.Zero);
+        Assert.Equal(ToolCallSimulationState.WaitingForRetry, simulation.State);
+        Assert.Equal(3, simulation.Items.Count);
+        Assert.IsType<ToolCallListOutput>(simulation.Items[0].StructuredOutput);
+        Assert.IsType<ToolCallJsonOutput>(simulation.Items[1].StructuredOutput);
+        Assert.True(simulation.Retry(simulation.Items[2]));
+        clock.Advance(TimeSpan.FromMilliseconds(645));
+        Assert.Equal(ToolCallSimulationState.WaitingForApproval, simulation.State);
+        Assert.IsType<ToolCallTableOutput>(simulation.Items[2].StructuredOutput);
+        Assert.Equal("Slack", simulation.Items[3].ToolName);
+        Assert.True(allow ? simulation.Approve(simulation.Items[3]) : simulation.Deny(simulation.Items[3]));
+        clock.Advance(TimeSpan.FromMilliseconds(610));
+        Assert.Equal(ToolCallSimulationState.Finished, simulation.State);
+        Assert.Equal(!allow, simulation.WasDenied);
+        Assert.Equal(0, clock.PendingCount);
     }
 
     [Fact]

@@ -251,6 +251,10 @@ public sealed class WorkflowHistory
         WorkflowNode Node,
         string Title,
         string? Subtitle,
+        string? Kind,
+        string? Category,
+        string? IconKey,
+        AwAUI.Svg.SvgDocument? Icon,
         double X,
         double Y,
         double Width,
@@ -297,6 +301,10 @@ public sealed class WorkflowHistory
                     n,
                     n.Title,
                     n.Subtitle,
+                    n.Kind,
+                    n.Category,
+                    n.IconKey,
+                    n.Icon,
                     n.X,
                     n.Y,
                     n.Width,
@@ -338,6 +346,8 @@ public sealed class WorkflowHistory
                 if (!ReferenceEquals(a.Node, b.Node)
                     || !string.Equals(a.Title, b.Title, StringComparison.Ordinal)
                     || !string.Equals(a.Subtitle, b.Subtitle, StringComparison.Ordinal)
+                    || a.Kind != b.Kind || a.Category != b.Category || a.IconKey != b.IconKey
+                    || !ReferenceEquals(a.Icon, b.Icon)
                     || !SameDouble(a.X, b.X)
                     || !SameDouble(a.Y, b.Y)
                     || !SameDouble(a.Width, b.Width)
@@ -377,6 +387,10 @@ public sealed class WorkflowHistory
                 var s = _nodes[i];
                 s.Node.Title = s.Title;
                 s.Node.Subtitle = s.Subtitle;
+                s.Node.Kind = s.Kind;
+                s.Node.Category = s.Category;
+                s.Node.IconKey = s.IconKey;
+                s.Node.Icon = s.Icon;
                 s.Node.X = s.X;
                 s.Node.Y = s.Y;
                 s.Node.Width = s.Width;

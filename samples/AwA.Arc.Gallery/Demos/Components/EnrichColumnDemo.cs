@@ -28,11 +28,17 @@ public static partial class EnrichColumnDemo
             new SpecialDemoItem(
                 "EnrichColumn",
                 "1:1 Arc AI spreadsheet column enrichment table: staggered concurrent workers (140 ms), 16 px multi-glyph status icons (dashed idle, clock queued, 800 ms spinner, 240 ms stroke-drawn check, circle-alert failed), shimmering activity labels, source citations, fold-down column editor, 2 px progress hairline, and rolling tabular counter with 0 per-frame DOM rebuilds.",
-                static () => new EnrichColumn
-                {
-                    Simulation = EnrichColumnSimulation.CreateDefault(),
-                    AutoRun = true,
-                }));
+                static () => new AccountSources()));
+    }
+
+    private sealed partial class AccountSources : Component
+    {
+        protected override Node Build() => new EnrichColumn
+        {
+            Simulation = EnrichColumnSimulation.CreateAccounts(),
+            AutoRun = false,
+            OnSourceRequested = (_, source) => AiPreview.OpenSource(Platform, source.Href),
+        };
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -66,10 +72,11 @@ public static partial class EnrichColumnDemo
                 new PlaygroundKnob(
                     "Density",
                     PlaygroundKnobKind.Choice,
-                    "Regular",
+                    "Auto",
                     Group: "Layout",
                     Choices:
                     [
+                        new("Auto", "Auto"),
                         new("Regular", "Regular (≥560 px)"),
                         new("Compact", "Compact (<560 px)"),
                         new("Narrow", "Narrow (<440 px)"),
@@ -92,7 +99,7 @@ public static partial class EnrichColumnDemo
                 int concurrency = int.TryParse(KnobString(values, "Concurrency", "2"), out int c) ? c : 2;
                 bool autoRun = KnobBool(values, "AutoRun", true);
                 bool editable = KnobBool(values, "IsEditable", true);
-                var density = ParseDensity(KnobString(values, "Density", "Regular"));
+                var density = ParseDensity(KnobString(values, "Density", "Auto"));
                 var motion = ParseMotion(KnobString(values, "Motion", "Full"));
 
                 var sim = string.Equals(preset, "Enterprise", StringComparison.OrdinalIgnoreCase)
@@ -116,13 +123,14 @@ public static partial class EnrichColumnDemo
                 string concurrency = KnobString(values, "Concurrency", "2");
                 bool autoRun = KnobBool(values, "AutoRun", true);
                 bool editable = KnobBool(values, "IsEditable", true);
-                string density = KnobString(values, "Density", "Regular");
+                string density = KnobString(values, "Density", "Auto");
                 string motion = KnobString(values, "Motion", "Full");
                 string simCall = preset == "Enterprise"
                     ? "EnrichColumnSimulation.CreateEnterpriseLeads()"
                     : "EnrichColumnSimulation.CreateDefault()";
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<EnrichColumn");
@@ -130,7 +138,7 @@ public static partial class EnrichColumnDemo
                 if (concurrency != "2") sb.AppendLine($"    Concurrency=\"{concurrency}\"");
                 if (!autoRun) sb.AppendLine("    AutoRun=\"false\"");
                 if (!editable) sb.AppendLine("    IsEditable=\"false\"");
-                if (density != "Regular") sb.AppendLine($"    DensityOverride=\"EnrichColumnDensity.{density}\"");
+                if (density != "Auto") sb.AppendLine($"    DensityOverride=\"EnrichColumnDensity.{density}\"");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
                 sb.Append("/>");
                 return sb.ToString();
@@ -141,7 +149,7 @@ public static partial class EnrichColumnDemo
                 string concurrency = KnobString(values, "Concurrency", "2");
                 bool autoRun = KnobBool(values, "AutoRun", true);
                 bool editable = KnobBool(values, "IsEditable", true);
-                string density = KnobString(values, "Density", "Regular");
+                string density = KnobString(values, "Density", "Auto");
                 string motion = KnobString(values, "Motion", "Full");
                 string simCall = preset == "Enterprise"
                     ? "EnrichColumnSimulation.CreateEnterpriseLeads()"
@@ -154,7 +162,7 @@ public static partial class EnrichColumnDemo
                 if (concurrency != "2") sb.AppendLine($"    Concurrency = {concurrency},");
                 if (!autoRun) sb.AppendLine("    AutoRun = false,");
                 if (!editable) sb.AppendLine("    IsEditable = false,");
-                if (density != "Regular") sb.AppendLine($"    DensityOverride = EnrichColumnDensity.{density},");
+                if (density != "Auto") sb.AppendLine($"    DensityOverride = EnrichColumnDensity.{density},");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
                 sb.Append("};");
                 return sb.ToString();
@@ -164,24 +172,13 @@ public static partial class EnrichColumnDemo
             [
                 new ComponentDemoSection(
                     "AI spreadsheet column enrichment",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with strictly 0 per-frame DOM rebuilds: concurrent workers staggered 140 ms apart fill the column top-to-bottom with 800 ms spinners, 1.6 s shimmering activity labels, 240 ms stroke-drawn checks, clickable source citations, Retry failed / Reset controls, and an inline fold-down column editor.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new EnrichColumn
-                            {
-                                Simulation = EnrichColumnSimulation.CreateDefault(),
-                                AutoRun = true,
-                            },
-                        ],
-                    },
+                    "Run the column to research five accounts. Retry a missing source or edit the prompt and run all rows again.",
+                    _ => new AccountSources(),
                     """
                     new EnrichColumn
                     {
-                        Simulation = EnrichColumnSimulation.CreateDefault(),
-                        AutoRun = true,
+                        Simulation = EnrichColumnSimulation.CreateAccounts(),
+                        AutoRun = false,
                     };
                     """,
                     IsHero: true,
@@ -278,8 +275,9 @@ public static partial class EnrichColumnDemo
         _ => ArcMotionLevel.Full,
     };
 
-    private static EnrichColumnDensity ParseDensity(string value) => value switch
+    private static EnrichColumnDensity? ParseDensity(string value) => value switch
     {
+        "Auto" => null,
         "Compact" => EnrichColumnDensity.Compact,
         "Narrow" => EnrichColumnDensity.Narrow,
         _ => EnrichColumnDensity.Regular,

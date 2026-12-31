@@ -151,6 +151,8 @@ internal sealed class MeetingSummaryLineEngine
         _boldAction = isActionItem;
     }
 
+    public bool Compact { get; init; }
+
     public string ShownText => _fullShown;
     public double StrikeProgress => _strike;
     public double MutedProgress => _muted;
@@ -409,7 +411,8 @@ internal sealed class MeetingSummaryLineEngine
         FontFamilies = MeetingSummaryTokens.UiFonts,
         FontSize = MeetingSummaryTokens.LineFontSize,
         LineHeight = new LineHeight(new PixelLineHeight(MeetingSummaryTokens.LineLineHeight)),
-        FontWeight = _boldAction ? FontWeight.Medium : FontWeight.Normal,
+        FontWeight = _boldAction && !Compact ? FontWeight.Medium : FontWeight.Normal,
+        LetterSpacing = Compact ? -.13f : 0f,
         Color = color,
     };
 
@@ -609,6 +612,7 @@ internal sealed class MeetingSummaryCounterEngine
     private bool _rolling;
     private int _direction = 1;
 
+    public bool Compact { get; set; }
     public int DoneCount => _done;
     public int TotalCount => _total;
     public bool IsAnimating(ArcMotionLevel level) => level == ArcMotionLevel.Full && _rolling;
@@ -655,7 +659,7 @@ internal sealed class MeetingSummaryCounterEngine
 
     public Size Measure(TextEngine? engine)
     {
-        string text = FormattableString.Invariant($"{Math.Max(_done, _total)}/{_total} done");
+        string text = FormattableString.Invariant($"{Math.Max(_done, _total)} of {_total} done");
         if (engine is null) return new Size(72f, 16f);
         var layout = engine.CreateLayout(text, MakePara(Color.Black), float.PositiveInfinity);
         return new Size(MathF.Ceiling(layout.Width) + 4f, 16f);
@@ -665,7 +669,7 @@ internal sealed class MeetingSummaryCounterEngine
     {
         if (engine is null || bounds.Width <= 1f || bounds.Height <= 1f) return;
 
-        string suffix = FormattableString.Invariant($"/{_total} done");
+        string suffix = FormattableString.Invariant($"of {_total} done");
         string curNum = _done.ToString(CultureInfo.InvariantCulture);
 
         Color textColor = _done == _total && _total > 0 ? tokens.Success : tokens.TextMuted;
@@ -674,14 +678,14 @@ internal sealed class MeetingSummaryCounterEngine
         var suffixLayout = engine.CreateLayout(suffix, para, float.PositiveInfinity);
         var curLayout = engine.CreateLayout(curNum, para, float.PositiveInfinity);
 
-        float totalW = curLayout.Width + suffixLayout.Width;
+        float totalW = curLayout.Width + 3f + suffixLayout.Width;
         float startX = MathF.Max(0f, bounds.Width - totalW);
         float cy = (bounds.Height - suffixLayout.Height) * 0.5f;
 
         if (!_rolling)
         {
             curLayout.Paint(dc, new Point(startX, cy), new Paint(textColor));
-            suffixLayout.Paint(dc, new Point(startX + curLayout.Width, cy), new Paint(textColor));
+            suffixLayout.Paint(dc, new Point(startX + curLayout.Width + 3f, cy), new Paint(textColor));
             return;
         }
 
@@ -704,16 +708,16 @@ internal sealed class MeetingSummaryCounterEngine
 
         dc.Restore();
 
-        suffixLayout.Paint(dc, new Point(startX + curLayout.Width, cy), new Paint(textColor));
+        suffixLayout.Paint(dc, new Point(startX + curLayout.Width + 3f, cy), new Paint(textColor));
     }
 
-    private static ParagraphStyle MakePara(Color color) => new()
+    private ParagraphStyle MakePara(Color color) => new()
     {
         TextStyle = new TextStyle
         {
             FontFamilies = MeetingSummaryTokens.UiFonts,
-            FontSize = 11f,
-            FontWeight = FontWeight.Medium,
+            FontSize = Compact ? 12f : 11f,
+            FontWeight = Compact ? FontWeight.Normal : FontWeight.Medium,
             Color = color,
             Features = s_tabular,
         },
@@ -728,6 +732,27 @@ internal sealed class MeetingSummaryCounterEngine
 /// </summary>
 internal sealed class MeetingSummarySendEngine
 {
+    internal static void PaintSpinner(DrawingContext dc, ArcDesignTokens tokens, float cx, float cy, float alpha, Color color, float startAngle)
+    {
+        const float r = 5.5f;
+        Color track = ArcSpecialAiParts.WithAlpha(tokens.BorderStrong, 0.35f * alpha);
+        ArcSpecialAiParts.StrokeCircle(dc, cx, cy, r, track, s_spinnerStroke);
+
+        const float sweep = MathF.PI * 1.15f;
+        var pb = new PathBuilder();
+        const int segs = 12;
+        for (int i = 0; i <= segs; i++)
+        {
+            float a = startAngle + sweep * (i / (float)segs);
+            float px = cx + MathF.Cos(a) * r;
+            float py = cy + MathF.Sin(a) * r;
+            if (i == 0) pb.MoveTo(px, py);
+            else pb.LineTo(px, py);
+        }
+        dc.StrokePath(pb.ToPath(), ArcSpecialAiParts.WithAlpha(color, color.A * alpha), s_spinnerStroke);
+    }
+
+    public bool Compact { get; init; }
     private static readonly Stroke s_spinnerStroke = new(1.5f, StrokeCap.Round, StrokeJoin.Round);
 
     private MeetingSummarySendState _state = MeetingSummarySendState.Idle;
@@ -810,6 +835,13 @@ internal sealed class MeetingSummarySendEngine
         return dirty;
     }
 
+    private float RevealWidth(float target)
+    {
+        if (!_fading) return target;
+        double t = Math.Clamp(_fadeElapsed / MeetingSummaryTokens.SendCrossfadeSeconds, 0, 1);
+        return MeetingSummaryTokens.SendHeight + (target - MeetingSummaryTokens.SendHeight) * (float)MeetingSummaryEasing.EaseOut(t);
+    }
+
     public Size Measure(TextEngine? engine)
     {
         const float h = MeetingSummaryTokens.SendHeight;
@@ -826,10 +858,10 @@ internal sealed class MeetingSummarySendEngine
         if (_state == MeetingSummarySendState.Sent)
         {
             // 7 pad + 13 mark + 4 gap + text + 4 gap + 12 check + 8 pad
-            return new Size(7f + 13f + 4f + textW + 4f + 12f + 8f, h);
+            return new Size(RevealWidth(7f + 13f + 4f + textW + 4f + 12f + 8f), h);
         }
         // Failed: 7 pad + 13 alert + 4 gap + text + 8 pad
-        return new Size(7f + 13f + 4f + textW + 8f, h);
+        return new Size(RevealWidth(7f + 13f + 4f + textW + 8f), h);
     }
 
     public void Paint(DrawingContext dc, TextEngine? engine, Size bounds, ArcDesignTokens tokens, ArcMotionLevel level, MeetingSummaryIconCache iconCache)
@@ -854,32 +886,16 @@ internal sealed class MeetingSummarySendEngine
             }
             case MeetingSummarySendState.Sending:
             {
-                float cx = bounds.Width * 0.5f;
-                float cy = bounds.Height * 0.5f;
-                float r = 5.5f;
-                Color track = ArcSpecialAiParts.WithAlpha(tokens.BorderStrong, 0.35f * alpha);
-                ArcSpecialAiParts.StrokeCircle(dc, cx, cy, r, track, s_spinnerStroke);
-
-                float startAngle = level == ArcMotionLevel.Full ? (float)_spinPhase : 0f;
-                const float sweep = MathF.PI * 1.15f;
-                var pb = new PathBuilder();
-                const int segs = 12;
-                for (int i = 0; i <= segs; i++)
-                {
-                    float a = startAngle + sweep * (i / (float)segs);
-                    float px = cx + MathF.Cos(a) * r;
-                    float py = cy + MathF.Sin(a) * r;
-                    if (i == 0) pb.MoveTo(px, py);
-                    else pb.LineTo(px, py);
-                }
-                dc.StrokePath(pb.ToPath(), ArcSpecialAiParts.WithAlpha(tokens.Accent, tokens.Accent.A * alpha), s_spinnerStroke);
+                PaintSpinner(dc, tokens, bounds.Width * 0.5f, bounds.Height * 0.5f, alpha, tokens.Accent,
+                    level == ArcMotionLevel.Full ? (float)_spinPhase : 0f);
                 break;
             }
             case MeetingSummarySendState.Sent:
             {
                 float x = 7f;
                 float gy = (bounds.Height - 13f) * 0.5f;
-                Color fg = ArcSpecialAiParts.WithAlpha(tokens.Success, tokens.Success.A * alpha);
+                Color success = ArcSpecialAiParts.WithAlpha(tokens.Success, tokens.Success.A * alpha);
+                Color fg = Compact ? ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * alpha) : success;
                 iconCache.Draw(dc, mark, new Rect(x, gy, 13f, 13f), fg);
                 x += 17f;
                 if (engine is not null && !string.IsNullOrEmpty(_label))
@@ -890,7 +906,7 @@ internal sealed class MeetingSummarySendEngine
                     x += layout.Width + 4f;
                 }
                 float cy = (bounds.Height - 12f) * 0.5f;
-                iconCache.Draw(dc, ArcIcons.Check, new Rect(x, cy, 12f, 12f), fg);
+                iconCache.Draw(dc, ArcIcons.Check, new Rect(x, cy, 12f, 12f), success);
                 break;
             }
             case MeetingSummarySendState.Failed:
@@ -911,13 +927,13 @@ internal sealed class MeetingSummarySendEngine
         }
     }
 
-    private static ParagraphStyle MakePara(Color color) => new()
+    private ParagraphStyle MakePara(Color color) => new()
     {
         TextStyle = new TextStyle
         {
             FontFamilies = MeetingSummaryTokens.UiFonts,
-            FontSize = MeetingSummaryTokens.SendFontSize,
-            FontWeight = FontWeight.Medium,
+            FontSize = Compact ? 12f : MeetingSummaryTokens.SendFontSize,
+            FontWeight = Compact ? FontWeight.Normal : FontWeight.Medium,
             Color = color,
         },
         MaxLines = 1,
@@ -1081,6 +1097,7 @@ internal sealed class MeetingSummaryLoadingEngine
     private int[]? _charBreaks;
     private int[]? _charLabels;
 
+    public bool Compact { get; set; }
     public string Label { get; set; } = MeetingSummaryLabels.Default.Summarizing;
     public double Phase => _phase;
 
@@ -1097,8 +1114,15 @@ internal sealed class MeetingSummaryLoadingEngine
     {
         if (bounds.Width <= 1f || bounds.Height <= 1f) return;
 
-        // Top row: Sparkles (16px) + Shimmering label
-        iconCache.Draw(dc, ArcIcons.Sparkles, new Rect(0f, 2f, 16f, 16f), tokens.Accent);
+        if (Compact)
+        {
+            MeetingSummarySendEngine.PaintSpinner(dc, tokens, 7f, 13f, .8f, tokens.TextSecondary, (float)(_phase * Math.PI * 4));
+        }
+        else
+        {
+            iconCache.Draw(dc, ArcIcons.Sparkles, new Rect(0f, 2f, 16f, 16f), tokens.Accent);
+        }
+        var origin = Compact ? new Point(24f, 3f) : new Point(24f, 0f);
 
         if (engine is not null && !string.IsNullOrEmpty(Label))
         {
@@ -1132,7 +1156,6 @@ internal sealed class MeetingSummaryLoadingEngine
                 // Per-character bell shimmer sweep matching ToolCallText with zero per-frame TextLayout allocations
                 int len = Label.Length;
                 double center = -0.2 + _phase * 1.4;
-                var origin = new Point(24f, 0f);
                 var breaks = _charBreaks!;
                 var labels = _charLabels!;
                 for (int i = 0; i < len; i++)
@@ -1146,9 +1169,11 @@ internal sealed class MeetingSummaryLoadingEngine
             }
             else
             {
-                _cachedLayout.Paint(dc, new Point(24f, 0f), new Paint(tokens.TextSecondary));
+                _cachedLayout.Paint(dc, origin, new Paint(tokens.TextSecondary));
             }
         }
+
+        if (Compact) return;
 
         // 3 pill skeleton bars (margins right: 48, 112, 180) with subtle phase-offset pulse
         float y = 34f;

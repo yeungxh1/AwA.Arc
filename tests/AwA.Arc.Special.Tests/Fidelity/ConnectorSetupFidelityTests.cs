@@ -25,6 +25,124 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed partial class ConnectorSetupFidelityTests
 {
+    [Fact]
+    public void Workspace_ConsentBeforeSync_CancelAndComplete()
+    {
+        using var host = new SpecialTestHost(width: 599, height: 900);
+        var card = ConnectorSetup.CreateWorkspace();
+        host.Mount(card);
+        Assert.Equal(8, card.Rows.Count);
+        Assert.Equal(["github", "drive"], card.CurrentConnectedIds());
+        Assert.Equal("northwind-labs · 342 pull requests", card.Find("github")!.StatusText);
+        var slack = card.Find("slack")!;
+        host.Click(slack.ConnectBtnRef.Current!);
+        host.AdvanceClock(450);
+        Assert.Equal(ConnectorPhase.Idle, slack.Phase);
+        host.Click(Assert.Single(host.FindAllBySlot("arc-connector-setup-continue")));
+        host.AdvanceClock(200);
+        Assert.Equal(ConnectorPhase.Redirecting, slack.Phase);
+        host.Click(Assert.Single(host.FindAllBySlot("arc-connector-setup-dismiss")));
+        host.AdvanceClock(500);
+        Assert.Equal(ConnectorPhase.Idle, slack.Phase);
+        host.Click(slack.ConnectBtnRef.Current!);
+        host.AdvanceClock(450);
+        host.Click(Assert.Single(host.FindAllBySlot("arc-connector-setup-continue")));
+        for (int i = 0; i < 93; i++) host.AdvanceClock(40);
+        Assert.Equal(ConnectorPhase.Connected, slack.Phase);
+        Assert.Equal("northwind.slack.com · 1,204 messages", slack.StatusText);
+        Assert.True(card.IsAccessOpen("slack"));
+        Assert.Equal(3, card.CurrentConnectedIds().Count);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Workspace_ResizingChangesTheHeadingAndConnectionLabelsWithoutHidingAccounts()
+    {
+        using var host = new SpecialTestHost(width: 599, height: 1040);
+        var card = ConnectorSetup.CreateWorkspace();
+        host.Mount(card);
+        var git = card.Find("github")!;
+        foreach (int width in new[] { 599, 459, 458, 304, 372, 599 })
+        {
+            host.Layout(width, 1040);
+            bool narrow = width <= 458;
+            var root = host.FindBySlot("arc-connector-setup")!.GetBoundingClientRect();
+            var count = host.FindBySlot("arc-connector-setup-count")!.GetBoundingClientRect();
+            var badge = git.ConnectedBtnRef.Current!.GetBoundingClientRect();
+            Assert.Equal(narrow, card.CompactWorkspace);
+            Assert.Equal(narrow ? 631 : 618, root.Height);
+            Assert.Equal(narrow ? 24 : 30, count.Height);
+            Assert.Equal(narrow, badge.Width < 60);
+            Assert.True(git.StatusSurfaceRef.Current!.GetBoundingClientRect().Width > 150);
+            Assert.Equal("northwind-labs · 342 pull requests", git.StatusText);
+        }
+        Assert.Equal(1, card.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData(390)]
+    [InlineData(599)]
+    public void Workspace_OnlyOneDrawer_DisconnectNeedsConsent_AndKeepRestoresFocus(int width)
+    {
+        using var host = new SpecialTestHost(width: width, height: 980);
+        var card = ConnectorSetup.CreateWorkspace();
+        host.Mount(card);
+        var git = card.Find("github")!;
+        var drive = card.Find("drive")!;
+        host.Click(drive.ConnectedBtnRef.Current!);
+        host.AdvanceClock(400);
+        host.Click(git.ConnectedBtnRef.Current!);
+        for (int i = 0; i < 35; ++i) host.AdvanceClock(16);
+        Assert.False(drive.IsExpanded);
+        Assert.True(git.IsExpanded);
+
+        host.Click(git.DisconnectBtnRef.Current!);
+        host.AdvanceClock(400);
+        var prompt = Assert.Single(host.FindAllBySlot("arc-connector-setup-dialog"));
+        Assert.Equal(Math.Min(width - 24, 400), MathF.Round(prompt.GetBoundingClientRect().Width));
+        var keep = Assert.Single(host.FindAllBySlot("arc-connector-setup-confirm-cancel"));
+        Assert.Same(keep, host.Focused);
+        host.Click(keep);
+        host.AdvanceClock(400);
+        Assert.Equal(ConnectorPhase.Connected, git.Phase);
+        Assert.True(git.IsExpanded);
+        Assert.Same(git.DisconnectBtnRef.Current, host.Focused);
+
+        host.Click(git.DisconnectBtnRef.Current!);
+        host.AdvanceClock(400);
+        host.Click(Assert.Single(host.FindAllBySlot("arc-connector-setup-confirm-disconnect")));
+        host.AdvanceClock(360);
+        Assert.Equal(ConnectorPhase.Disconnecting, git.Phase);
+        Assert.NotNull(host.FindBySlot("arc-spinner"));
+        host.AdvanceClock(140);
+        Assert.Equal(ConnectorPhase.Idle, git.Phase);
+        for (int i = 0; i < 36; ++i) host.AdvanceClock(16);
+        Assert.Null(host.FindBySlot("arc-connector-setup-dialog"));
+        Assert.Same(git.ConnectBtnRef.Current, host.Focused);
+        Assert.Equal(["drive"], card.CurrentConnectedIds());
+        Assert.False(card.IsAnimationLoopActive);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Workspace_SalesforceRequiresApprovalBeforeRetry()
+    {
+        using var host = new SpecialTestHost(width: 360, height: 1120);
+        var card = ConnectorSetup.CreateWorkspace();
+        host.Mount(card);
+        card.StartConnect("salesforce");
+        for (int i = 0; i < 30; i++) host.AdvanceClock(40);
+        Assert.Equal(ConnectorPhase.Failed, card.GetPhase("salesforce"));
+        Assert.Equal("Needs admin approval", card.Find("salesforce")!.Error);
+        card.StartConnect("salesforce");
+        for (int i = 0; i < 78; i++) host.AdvanceClock(40);
+        Assert.Equal(ConnectorPhase.Connected, card.GetPhase("salesforce"));
+        Assert.Equal("Northwind Traders · 428 opportunities", card.Find("salesforce")!.StatusText);
+        Assert.False(card.IsAnimationLoopActive);
+        Assert.Empty(host.Diagnostics);
+    }
+
     private static (SpecialTestHost Host, ConnectorSetup Card) MountCard(
         ArcMotionLevel level = ArcMotionLevel.Full,
         ArcAppearance appearance = ArcAppearance.Light,
@@ -70,6 +188,8 @@ public sealed partial class ConnectorSetupFidelityTests
         public CancellationToken Token;
         public Exception? Failure;
         public int Calls;
+        public volatile bool AuthorizingReported;
+        public volatile bool SyncingReported;
 
         public async Task<ConnectorConnectResult?> Run(ConnectorApp app, ConnectorConnectContext context)
         {
@@ -77,12 +197,14 @@ public sealed partial class ConnectorSetupFidelityTests
             Token = context.CancellationToken;
             await Authorize.Task.WaitAsync(Token);
             context.ReportAuthorizing();
+            AuthorizingReported = true;
             await Sync.Task.WaitAsync(Token);
             if (Failure is not null)
             {
                 throw Failure;
             }
             context.ReportSyncing(120, 1240);
+            SyncingReported = true;
             await Finish.Task.WaitAsync(Token);
             return new ConnectorConnectResult { Account = "maya@tailspin.dev", Synced = 1240 };
         }
@@ -172,7 +294,7 @@ public sealed partial class ConnectorSetupFidelityTests
             c.OnAppConnected = (app, res) =>
             {
                 connectedApp = app;
-                connectedResult = res;
+                Volatile.Write(ref connectedResult, res);
             };
             c.OnConnectedIdsChanged = ids => latestIds = ids;
         }));
@@ -193,14 +315,16 @@ public sealed partial class ConnectorSetupFidelityTests
 
         // Authorizing
         handler.Authorize.SetResult();
-        SpinWaitUntil(() => row.Phase == ConnectorPhase.Authorizing);
+        SpinWaitUntil(() => handler.AuthorizingReported);
+        Assert.Equal(ConnectorPhase.Authorizing, row.Phase);
         pair.Host.Frame();
         Assert.Equal("Waiting for you to approve in Chat…", row.StatusText);
         Assert.Equal(0.3, row.Hairline.Target, 3);
 
         // Syncing
         handler.Sync.SetResult();
-        SpinWaitUntil(() => row.Phase == ConnectorPhase.Syncing);
+        SpinWaitUntil(() => handler.SyncingReported);
+        Assert.Equal(ConnectorPhase.Syncing, row.Phase);
         pair.Host.Frame();
         Assert.Equal(120, row.Synced);
         Assert.Equal("Syncing 120 messages", row.StatusText);
@@ -208,7 +332,9 @@ public sealed partial class ConnectorSetupFidelityTests
 
         // Connected
         handler.Finish.SetResult();
-        SpinWaitUntil(() => row.Phase == ConnectorPhase.Connected);
+        // SetConnected writes the phase before the announcement and callbacks.
+        SpinWaitUntil(() => Volatile.Read(ref connectedResult) is not null);
+        Assert.Equal(ConnectorPhase.Connected, row.Phase);
         pair.Host.Frame();
         Assert.Equal("maya@tailspin.dev · 1,240 messages synced", row.StatusText);
         Assert.NotNull(connectedApp);
@@ -237,7 +363,8 @@ public sealed partial class ConnectorSetupFidelityTests
         card.StartConnect("crm");
         handler.Authorize.SetResult();
         handler.Sync.SetResult();
-        SpinWaitUntil(() => row.Phase == ConnectorPhase.Failed);
+        SpinWaitUntil(() => card.LastAnnouncement?.StartsWith("CRM failed", StringComparison.Ordinal) == true);
+        Assert.Equal(ConnectorPhase.Failed, row.Phase);
         pair.Host.Frame();
 
         Assert.Equal("Needs admin approval", row.Error);
@@ -249,7 +376,8 @@ public sealed partial class ConnectorSetupFidelityTests
         var retryBtn = pair.Host.FindBySlot("arc-connector-setup-retry");
         Assert.NotNull(retryBtn);
         pair.Host.Click(retryBtn!);
-        SpinWaitUntil(() => row.Phase == ConnectorPhase.Syncing);
+        SpinWaitUntil(() => handler.SyncingReported);
+        Assert.Equal(ConnectorPhase.Syncing, row.Phase);
         Assert.Equal(2, handler.Calls);
         Assert.Null(row.Error);
         Assert.Empty(pair.Host.Diagnostics);

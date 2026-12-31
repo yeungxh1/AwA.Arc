@@ -15,6 +15,8 @@ public sealed partial class ReplyDraft
     private ReplyDraftMode _lastMode;
     private string? _failure;
     private string? _readyFailure;
+    private bool _failedWithDraft;
+    private bool _simulateTimeout;
     private string _rewritePreviousText = string.Empty;
 
     // Deterministic UIClock-driven stream state (used for built-in default / DraftBuilder / ReplyDraftSimulation)
@@ -73,7 +75,7 @@ public sealed partial class ReplyDraft
     /// </summary>
     public async Task Insert()
     {
-        if (_status != ReplyDraftStatus.Ready || string.IsNullOrWhiteSpace(_draft))
+        if (_status != ReplyDraftStatus.Ready || _failedWithDraft || string.IsNullOrWhiteSpace(_draft))
         {
             return;
         }
@@ -122,6 +124,7 @@ public sealed partial class ReplyDraft
         }
         _copyEngine.TriggerCopied(EffectiveMotionLevel);
         InvalidateSurface(_copySurfaceRef);
+        if (Root?.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(_draft);
         OnCopy?.Invoke(_draft);
         UpdateClock();
     }
@@ -203,6 +206,9 @@ public sealed partial class ReplyDraft
 
         CancelRun();
         StopTourTimer();
+        _failedWithDraft = false;
+        _simulateTimeout = PlayingSimulation?.FailNextRequest == true;
+        if (_simulateTimeout && previous is not null) mode = ReplyDraftMode.Rewrite;
         _started = true;
         _failure = null;
         _readyFailure = null;
@@ -248,6 +254,7 @@ public sealed partial class ReplyDraft
 
         // Otherwise drive deterministic chunked streaming on our single UIClock loop (zero background threads).
         string targetText = ResolveBuiltInReply(request);
+        if (motion != ArcMotionLevel.Full && SimulateTimeout(request)) return;
         if (motion != ArcMotionLevel.Full)
         {
             // Reduced / Off motion: deliver whole text cleanly with no streaming shimmer.
@@ -310,6 +317,7 @@ public sealed partial class ReplyDraft
                 return;
             }
             _clockStreamWaitReading = false;
+            if (SimulateTimeout(request)) return;
             if (request.Mode == ReplyDraftMode.Rewrite)
             {
                 FlushClockStream(request);
@@ -443,6 +451,21 @@ public sealed partial class ReplyDraft
         ScheduleTour();
         SyncDraftVisuals();
         UpdateClock();
+    }
+
+    private bool SimulateTimeout(ReplyDraftRequest request)
+    {
+        if (!_simulateTimeout || PlayingSimulation is not { } simulation) return false;
+        _clockStreamActive = false;
+        _clockStreamRequest = null;
+        _clockStreamChunks = null;
+        _simulateTimeout = false;
+        _failedWithDraft = request.Mode == ReplyDraftMode.Rewrite;
+        simulation.FailNextRequest = false;
+        StopTour();
+        Fail(request, EffectiveLabels.FailedMessage);
+        simulation.OnFailure?.Invoke();
+        return true;
     }
 
     private void Fail(ReplyDraftRequest request, string? message)

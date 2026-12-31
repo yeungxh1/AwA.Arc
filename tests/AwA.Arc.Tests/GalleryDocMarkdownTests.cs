@@ -6,6 +6,7 @@ using Xunit;
 
 namespace AwA.Arc.Tests;
 
+[Collection("ArcTheme")]
 public sealed class GalleryDocMarkdownTests
 {
     private static ArcTestHost MountBlocks(params GalleryDocBlock[] blocks)

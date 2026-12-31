@@ -278,4 +278,82 @@ public sealed class LookupAndTreeSelectTests
         host.Click(host.FindBySlot("arc-tree-select-match-next")!);
         Assert.Equal("2/2", host.FindBySlot("arc-tree-select-match-count")!.TextContent);
     }
+
+    [Fact]
+    public void Lookup_LoaderCancellationAllowsRetry()
+    {
+        using var host = new ArcTestHost();
+        int calls = 0;
+        var lookup = new Lookup
+        {
+            DebounceMs = 0,
+            LoadAsync = (_, _) => ++calls == 1 ? throw new OperationCanceledException() : Task.FromResult(new LookupPageResult(SampleItems(1), 1)),
+        };
+        host.Mount(lookup);
+        host.Click(host.FindBySlot("arc-lookup-trigger")!);
+        host.AdvanceClock(500);
+        Assert.False(lookup.IsLoading);
+        host.Click(host.FindBySlot("arc-lookup-retry")!);
+        host.AdvanceClock(500);
+        Assert.Equal(2, calls);
+        Assert.Null(host.FindBySlot("arc-lookup-retry"));
+    }
+
+    [Fact]
+    public void TreeSelect_LoaderCancellationAllowsRetry()
+    {
+        using var host = new ArcTestHost();
+        int calls = 0;
+        host.Mount(new TreeSelect
+        {
+            ExpandDepth = 0,
+            Nodes = [new("A", "A") { HasChildren = true }],
+            LoadChildrenAsync = (_, _) => ++calls == 1
+                ? Task.FromCanceled<IReadOnlyList<TreeSelectNode>>(new CancellationToken(true))
+                : Task.FromResult<IReadOnlyList<TreeSelectNode>>([new("B", "B")]),
+        });
+        host.Click(host.FindBySlot("arc-tree-select-trigger")!);
+        host.Click(host.FindBySlot("arc-tree-select-toggle")!);
+        host.AdvanceClock(500);
+        Assert.Null(host.FindBySlot("arc-tree-select-loading"));
+        host.Click(host.FindBySlot("arc-tree-select-retry")!);
+        Assert.Equal(2, calls);
+        Assert.Null(host.FindBySlot("arc-tree-select-retry"));
+    }
+
+    [Theory]
+    [InlineData("date-picker")]
+    [InlineData("date-range-picker")]
+    [InlineData("time-picker")]
+    [InlineData("date-period-picker")]
+    [InlineData("lookup")]
+    [InlineData("tree-select")]
+    [InlineData("multi-select")]
+    [InlineData("cascader")]
+    public void DisablingOpenPopup_DoesNotReopenOnEnable(string control)
+    {
+        using var host = new ArcTestHost();
+        var disabled = new State<bool>(false);
+        host.Mount(() => control switch
+        {
+            "date-picker" => new DatePicker { Disabled = disabled.Value },
+            "date-range-picker" => new DateRangePicker { Disabled = disabled.Value },
+            "time-picker" => new TimePicker { Disabled = disabled.Value },
+            "date-period-picker" => new DatePeriodPicker { Disabled = disabled.Value },
+            "lookup" => new Lookup { Disabled = disabled.Value },
+            "tree-select" => new TreeSelect { Disabled = disabled.Value },
+            "multi-select" => new MultiSelect { Disabled = disabled.Value },
+            _ => new Cascader { Disabled = disabled.Value },
+        });
+        host.Click(host.FindBySlot($"arc-{control}-trigger")!);
+        string contentSlot = control == "date-picker" ? "arc-popover-content" : $"arc-{control}-content";
+        Assert.NotNull(host.FindBySlot(contentSlot));
+        foreach (bool value in new[] { true, false })
+        {
+            disabled.Value = value;
+            host.Frame();
+            host.AdvanceClock(500);
+            Assert.Null(host.FindBySlot(contentSlot));
+        }
+    }
 }

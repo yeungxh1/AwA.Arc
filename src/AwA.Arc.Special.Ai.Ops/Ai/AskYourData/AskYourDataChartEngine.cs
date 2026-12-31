@@ -28,8 +28,9 @@ internal sealed class AskYourDataChartEngine
     private const float BottomPad = 22f;
     private const float GutterGap = 8f;
     private const float TipPad = 10f;
-    private const float TipRow = 18f;
-    private const float LabelFontSize = 11f;
+    internal bool Analytics { get; set; }
+    private float TipRow => Analytics ? 23f : 18f;
+    private float LabelFontSize => Analytics ? 12f : 11f;
 
     private readonly List<(TextLayout Layout, float Y)> _ticks = new(8);
     private readonly List<(TextLayout Layout, float X)> _xLabels = new(16);
@@ -210,7 +211,7 @@ internal sealed class AskYourDataChartEngine
         {
             var (layout, x) = _xLabels[i];
             float left = Math.Clamp(x - layout.Width * 0.5f, 0f, MathF.Max(0f, w - layout.Width));
-            layout.Paint(dc, new Point(left, _plot.Bottom + 6f));
+            layout.Paint(dc, new Point(left, _plot.Bottom + (Analytics ? 2f : 6f)));
         }
 
         // Bars or Lines
@@ -275,12 +276,13 @@ internal sealed class AskYourDataChartEngine
                 float barH = (float)Math.Clamp(val / _top, 0.0, 1.0) * _plot.Height * eased;
                 if (barH <= 0.1f) continue;
 
-                var color = _seriesColors[s];
+                var color = Analytics && _active is { } index && index != i
+                    ? ArcSpecialAiParts.WithAlpha(_seriesColors[s], .48f) : _seriesColors[s];
                 if (stacked)
                 {
                     float seam = barH > 3f && baseY < _plot.Bottom ? 1f : 0f;
                     dc.FillRoundRect(
-                        new RoundRect(new Rect(left, baseY - barH, barWidth, MathF.Max(0f, barH - seam)), 2f),
+                        new RoundRect(new Rect(left, baseY - barH, barWidth, MathF.Max(0f, barH - seam)), Analytics ? (s + 1 == seriesCount ? 3f : 0f) : 2f),
                         color);
                     baseY -= barH;
                 }
@@ -413,11 +415,12 @@ internal sealed class AskYourDataChartEngine
             tickTemp.Add((tl, v));
         }
 
+        if (Analytics) gutter = MathF.Max(36f, gutter);
         _plot = new Rect(
             gutter + GutterGap,
             TopPad,
-            MathF.Max(1f, w - gutter - GutterGap - 2f),
-            MathF.Max(1f, h - TopPad - BottomPad));
+            MathF.Max(1f, w - gutter - GutterGap - (Analytics ? 0f : 2f)),
+            MathF.Max(1f, h - TopPad - (Analytics ? 20f : BottomPad)));
 
         for (int i = 0; i < tickTemp.Count; i++)
         {
@@ -529,7 +532,7 @@ internal sealed class AskYourDataChartEngine
             maxW = MathF.Max(maxW, 14f + lbl.Width + 16f + val.Width);
         }
 
-        _tipSize = new Size(maxW + TipPad * 2f, TipPad * 2f + TipRow * (_tipRows.Count + 1));
+        _tipSize = new Size(Analytics ? MathF.Min(_layoutW, 188f) : maxW + TipPad * 2f, TipPad * 2f + TipRow * (_tipRows.Count + 1));
     }
 
     private void ClearTooltip()

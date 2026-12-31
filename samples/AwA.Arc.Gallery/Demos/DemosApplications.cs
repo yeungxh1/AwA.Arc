@@ -1341,7 +1341,8 @@ internal sealed partial class WorkflowGalleryDemo : Component
                 },
                 new Div
                 {
-                    Class = "relative h-[460px] w-full overflow-hidden rounded-panel border border-border bg-surface shadow-resting",
+                    // WorkflowCanvas clips the graph to its own rounded viewport.
+                    Class = "relative h-[460px] w-full rounded-panel border border-border bg-surface shadow-resting",
                     Children = [canvas],
                 },
                 new UIText(_status.Value) { Class = "text-xs text-muted" },
@@ -2731,7 +2732,9 @@ internal sealed partial class RawViewport3DGalleryDemo : Component
                             Orbit = _orbit,
                             Wireframe = wire,
                             Shadows = true,
-                            RenderMode = spin ? Viewport3DRenderMode.Continuous : Viewport3DRenderMode.OnDemand,
+                            // OnFrameRendering requests the next spin frame. Start a fresh
+                            // frame when toggled, without a second continuous host clock.
+                            RenderVersion = spin ? 1 : 0,
                             OnFrameRendering = OnFrameRendering,
                             Width = 660f,
                             Height = 320f,

@@ -22,6 +22,7 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal sealed class ToneTunerMessageEngine
 {
+    public bool Mail { get; set; }
     private const int AlphaSteps = 32;
 
     private enum CrossfadePhase
@@ -71,6 +72,10 @@ internal sealed class ToneTunerMessageEngine
     private double _changesElapsed = ToneTunerToken.ChangesFadeSeconds;
 
     // Height spring state
+    private float LinePixels => Mail ? 24f : ToneTunerToken.MessageLineHeight;
+    private float ParagraphPixels => Mail ? 12f : ToneTunerToken.ParagraphGap;
+    private float OutsetY => Mail ? -.5f : ToneTunerToken.HighlightOutsetY;
+
     private double _displayedHeight = ToneTunerToken.MessageLineHeight * 3.0;
     private double _heightVelocity;
     private double _naturalHeight = ToneTunerToken.MessageLineHeight * 3.0;
@@ -343,7 +348,7 @@ internal sealed class ToneTunerMessageEngine
             }
         }
 
-        natural = Math.Max(ToneTunerToken.MessageLineHeight, natural);
+        natural = Math.Max(LinePixels, natural);
 
         bool passiveResize = !float.IsNaN(_lastMeasureWidth) && MathF.Abs(safeW - _lastMeasureWidth) > 0.5f;
         _lastMeasureWidth = safeW;
@@ -384,18 +389,18 @@ internal sealed class ToneTunerMessageEngine
         float w = MathF.Max(40f, bounds.Width);
         _lastPaintWidth = w;
         Color fg = tokens.Foreground;
-        Color hiBase = tokens.AccentSubtle;
+        Color hiBase = Mail ? ArcSpecialAiParts.WithAlpha(tokens.Foreground, .14f) : tokens.AccentSubtle;
         Measure(w, textEngine, tokens, level);
 
         dc.Save();
-        dc.ClipRect(new Rect(-ToneTunerToken.HighlightOutsetX - 2f, -ToneTunerToken.HighlightOutsetY - 2f,
+        dc.ClipRect(new Rect(-ToneTunerToken.HighlightOutsetX - 2f, -OutsetY - 2f,
             bounds.Width + (ToneTunerToken.HighlightOutsetX + 2f) * 2f,
-            bounds.Height + (ToneTunerToken.HighlightOutsetY + 2f) * 2f));
+            bounds.Height + (OutsetY + 2f) * 2f));
 
         float y = 0f;
         for (int i = 0; i < _paragraphs.Count; i++)
         {
-            if (i > 0) y += ToneTunerToken.ParagraphGap;
+            if (i > 0) y += ParagraphPixels;
             var paragraph = _paragraphs[i];
             EnsureParagraphLayout(paragraph, textEngine, fg, w);
             var layout = paragraph.Layout;
@@ -423,10 +428,10 @@ internal sealed class ToneTunerMessageEngine
                             if (rc.Width <= 0.5f || rc.Height <= 0.5f) continue;
                             var pill = new Rect(
                                 rc.X - ToneTunerToken.HighlightOutsetX,
-                                y + rc.Y - ToneTunerToken.HighlightOutsetY,
+                                y + rc.Y - OutsetY,
                                 rc.Width + ToneTunerToken.HighlightOutsetX * 2f,
-                                rc.Height + ToneTunerToken.HighlightOutsetY * 2f);
-                            dc.FillRoundRect(new RoundRect(pill, ToneTunerToken.HighlightCornerRadius), fill);
+                                rc.Height + OutsetY * 2f);
+                            dc.FillRoundRect(new RoundRect(pill, Mail ? 9 : ToneTunerToken.HighlightCornerRadius), fill);
                         }
                     }
                 }
@@ -674,16 +679,16 @@ internal sealed class ToneTunerMessageEngine
 
     private double MeasureCurrentHeight(float width, TextEngine? engine, Color fg)
     {
-        if (_paragraphs.Count == 0) return ToneTunerToken.MessageLineHeight;
+        if (_paragraphs.Count == 0) return LinePixels;
         engine ??= _engine;
         double h = 0.0;
         for (int i = 0; i < _paragraphs.Count; i++)
         {
-            if (i > 0) h += ToneTunerToken.ParagraphGap;
+            if (i > 0) h += ParagraphPixels;
             if (engine is not null)
             {
                 EnsureParagraphLayout(_paragraphs[i], engine, fg, width);
-                h += _paragraphs[i].Layout?.Height ?? ToneTunerToken.MessageLineHeight;
+                h += _paragraphs[i].Layout?.Height ?? LinePixels;
             }
             else
             {
@@ -723,7 +728,7 @@ internal sealed class ToneTunerMessageEngine
             {
                 if (start >= 0)
                 {
-                    if (paraCount > 0) height += ToneTunerToken.ParagraphGap;
+                    if (paraCount > 0) height += ParagraphPixels;
                     height += MeasureParagraphSpanHeight(text, start, end - start, width, engine, fg);
                     paraCount++;
                     start = -1;
@@ -739,7 +744,7 @@ internal sealed class ToneTunerMessageEngine
         }
         if (start >= 0)
         {
-            if (paraCount > 0) height += ToneTunerToken.ParagraphGap;
+            if (paraCount > 0) height += ParagraphPixels;
             height += MeasureParagraphSpanHeight(text, start, end - start, width, engine, fg);
         }
 
@@ -764,7 +769,7 @@ internal sealed class ToneTunerMessageEngine
         return EstimateParagraphHeight(text.AsSpan(start, length), width);
     }
 
-    private static double EstimateParagraphHeight(ReadOnlySpan<char> text, float width)
+    private double EstimateParagraphHeight(ReadOnlySpan<char> text, float width)
     {
         int charsPerLine = Math.Max(18, (int)(width / 7.6f));
         int lines = 0;
@@ -777,7 +782,7 @@ internal sealed class ToneTunerMessageEngine
             if (nl < 0) break;
             start += nl + 1;
         }
-        return Math.Max(1, lines) * ToneTunerToken.MessageLineHeight;
+        return Math.Max(1, lines) * LinePixels;
     }
 
     private void EnsureStyleCache(Color fg)
@@ -797,9 +802,9 @@ internal sealed class ToneTunerMessageEngine
         return _alphaStyles[step] ??= new TextStyle
         {
             FontFamilies = ToneTunerToken.UiFonts,
-            FontSize = ToneTunerToken.MessageFontSize,
+            FontSize = Mail ? 15 : ToneTunerToken.MessageFontSize,
             FontWeight = FontWeight.Normal,
-            LineHeight = new LineHeight(new PixelLineHeight(ToneTunerToken.MessageLineHeight)),
+            LineHeight = new LineHeight(new PixelLineHeight(LinePixels)),
             Color = ArcSpecialAiParts.WithAlpha(_cachedFg, step / (float)AlphaSteps),
         };
     }
@@ -862,6 +867,64 @@ internal sealed class ToneTunerMessageEngine
 /// </summary>
 internal sealed class ToneTunerSliderEngine
 {
+    public IReadOnlyList<string>? Stops { get; set; }
+    private readonly TextLayout?[] _marks = new TextLayout?[3];
+    private readonly string?[] _stops = new string?[3];
+    private static readonly ParagraphStyle s_markStyle = new()
+    {
+        TextStyle = new TextStyle { FontFamilies = ToneTunerToken.UiFonts, FontSize = 12, Color = Color.Black },
+        MaxLines = 1,
+    };
+    private static readonly ParagraphStyle s_heading = new()
+    {
+        TextStyle = new TextStyle { FontFamilies = ToneTunerToken.UiFonts, FontSize = 13, FontWeight = FontWeight.Medium, Color = Color.Black },
+        MaxLines = 1,
+    };
+
+    private void PaintStops(DrawingContext dc, float width, ArcDesignTokens tokens, TextEngine? engine, IReadOnlyList<string> stops)
+    {
+        const float trackY = 38f;
+        const float inset = 11f;
+        float length = MathF.Max(1, width - inset * 2);
+        float mid = width * .5f;
+        float thumb = inset + (float)Math.Clamp(_position, 0, 2) * length * .5f;
+        bool night = tokens.IsDark && !tokens.IsHighContrast;
+        dc.FillRoundRect(new RoundRect(new Rect(inset, trackY - 3, length, 6), 3), night
+            ? Color.FromRgb(53, 53, 53) : ArcSpecialAiParts.WithAlpha(tokens.Foreground, .135f));
+        if (thumb > inset)
+            dc.FillRoundRect(new RoundRect(new Rect(inset, trackY - 3, thumb - inset, 6), 3), night ? Color.FromRgb(134, 134, 134) : ArcSpecialAiParts.WithAlpha(tokens.Foreground, .93f));
+        ArcSpecialAiParts.DrawCircle(dc, mid, trackY, 2, mid < thumb
+            ? ArcSpecialAiParts.WithAlpha(tokens.Surface, .6f)
+            : ArcSpecialAiParts.WithAlpha(tokens.Foreground, .3f));
+        float radius = 11f + (_dragging ? 1 : _hovered ? .5f : 0);
+        ArcSpecialAiParts.DrawCircle(dc, thumb, trackY + 2, radius, ArcSpecialAiParts.WithAlpha(tokens.Foreground, .05f));
+        ArcSpecialAiParts.DrawCircle(dc, thumb, trackY, radius, tokens.ControlThumb);
+        ArcSpecialAiParts.StrokeCircle(dc, thumb, trackY, radius, night ? tokens.ControlThumb : tokens.Border, new Stroke(1));
+        if (engine is null) return;
+
+        bool resized = engine != _cachedEngine || MathF.Abs(_cachedLeftWidth - width) >= .5f;
+        if (_leftLayout is null || resized || _label != _cachedLeftText)
+        {
+            _cachedEngine = engine;
+            _leftLayout = engine.CreateLayout(_label, s_heading, width);
+            _cachedLeftText = _label;
+            _cachedLeftWidth = width;
+        }
+        _leftLayout.Paint(dc, new Point(0, 9 - _leftLayout.Height * .5f), new Paint(tokens.Foreground));
+        for (int i = 0; i < 3; i++)
+        {
+            string name = i < stops.Count ? stops[i] : string.Empty;
+            if (_marks[i] is null || resized || name != _stops[i])
+            {
+                _marks[i] = engine.CreateLayout(name, s_markStyle, width / 3);
+                _stops[i] = name;
+            }
+            var layout = _marks[i]!;
+            layout.Paint(dc, new Point((width - layout.Width) * i * .5f, 62 - layout.Height * .5f),
+                new Paint(_target == i ? tokens.TextSecondary : tokens.TextMuted));
+        }
+    }
+
     private static readonly Stroke s_thumbStroke = new(1.8f);
     private static readonly ParagraphStyle s_labelParaStyle = new()
     {
@@ -950,6 +1013,11 @@ internal sealed class ToneTunerSliderEngine
         if (bounds.Width <= 4f || bounds.Height <= 4f) return;
 
         float opacity = _enabled ? 1f : 0.45f;
+        if (Stops is { } stops)
+        {
+            PaintStops(dc, bounds.Width, tokens, textEngine, stops);
+            return;
+        }
         float padX = ToneTunerToken.SliderPadX;
         float trackLeft = padX;
         float trackRight = MathF.Max(trackLeft + 4f, bounds.Width - padX);
@@ -1023,6 +1091,7 @@ internal sealed class ToneTunerSliderEngine
 /// </summary>
 internal sealed class ToneTunerStatusEngine
 {
+    public bool Mail { get; set; }
     private static readonly Stroke s_strokeMain = new(1.45f);
     private static readonly Stroke s_strokeThin = new(1.1f);
     private static readonly ParagraphStyle s_statusParaStyle = new()
@@ -1043,6 +1112,7 @@ internal sealed class ToneTunerStatusEngine
     private string _label = "Original draft";
     private string? _leavingLabel;
     private string _settings = string.Empty;
+    private AiGlyphCache? _glyphs;
     private double _fadeElapsed = ToneTunerToken.StatusFadeSeconds;
     private double _shimmerClock;
 
@@ -1122,7 +1192,10 @@ internal sealed class ToneTunerStatusEngine
             ToneTunerStatus.Failed => tokens.Danger,
             _ => tokens.TextMuted,
         };
-        DrawStatusGlyph(dc, _status, cx, cy, glyphSize, glyphColor);
+        if (Mail && _status == ToneTunerStatus.Rewriting)
+            (_glyphs ??= new AiGlyphCache()).Draw(dc, AiMarks.Claude, new Rect(0, cy - 7, 14, 14), tokens.Foreground);
+        else
+            DrawStatusGlyph(dc, _status, cx, cy, glyphSize, glyphColor);
 
         if (textEngine is null) return;
 
@@ -1229,6 +1302,19 @@ internal sealed class ToneTunerStatusEngine
 /// </summary>
 internal sealed class ToneTunerCountEngine
 {
+    public bool Mail { get; set; }
+    public string? Changed { get; set; }
+    internal static readonly ParagraphStyle s_wordStyle = new()
+    {
+        TextStyle = new TextStyle { FontFamilies = ToneTunerToken.UiFonts, FontSize = 13, Color = Color.Black },
+        MaxLines = 1,
+    };
+    private static readonly ParagraphStyle s_changeStyle = new()
+    {
+        TextStyle = new TextStyle { FontFamilies = ["Geist Mono", "Menlo", "monospace"], FontSize = 13, Color = Color.Black },
+        MaxLines = 1,
+    };
+
     private static readonly ParagraphStyle s_countParaStyle = new()
     {
         TextStyle = new TextStyle
@@ -1258,6 +1344,23 @@ internal sealed class ToneTunerCountEngine
         PaintCount++;
         if (_text.Length == 0 || textEngine is null || bounds.Width <= 4f || bounds.Height <= 4f) return;
 
+        if (Mail)
+        {
+            var count = textEngine.CreateLayout(_text, s_wordStyle, bounds.Width);
+            float right = bounds.Width - count.Width;
+            float middle = bounds.Height / 2;
+            count.Paint(dc, new Point(right, middle - count.Height / 2), new Paint(tokens.TextMuted));
+            if (Changed is not null)
+            {
+                var changes = textEngine.CreateLayout(Changed, s_changeStyle, MathF.Max(1, right - 25));
+                float left = right - 12 - changes.Width;
+                changes.Paint(dc, new Point(left, middle - changes.Height / 2), new Paint(tokens.TextMuted));
+                ArcSpecialAiParts.DrawCircle(dc, left - 11, middle, 4.5f, ArcSpecialAiParts.WithAlpha(tokens.Foreground, .14f));
+                ArcSpecialAiParts.StrokeCircle(dc, left - 11, middle, 4.5f, tokens.BorderStrong, new Stroke(1));
+            }
+            return;
+        }
+
         float avail = MathF.Max(10f, bounds.Width - ToneTunerToken.CountPaddingX * 2f);
         if (!ReferenceEquals(_cachedEngine, textEngine) || _cachedLayout is null || !string.Equals(_cachedText, _text, StringComparison.Ordinal) || MathF.Abs(_cachedAvail - avail) > 0.5f)
         {
@@ -1283,6 +1386,7 @@ internal sealed class ToneTunerCountEngine
 /// </summary>
 internal sealed class ToneTunerSwitchEngine
 {
+    public bool Mail { get; set; }
     private static readonly ParagraphStyle s_switchParaStyle = new()
     {
         TextStyle = new TextStyle
@@ -1350,34 +1454,34 @@ internal sealed class ToneTunerSwitchEngine
         if (bounds.Width <= 4f || bounds.Height <= 4f) return;
 
         float opacity = _enabled ? 1f : 0.45f;
-        float tw = ToneTunerToken.SwitchTrackWidth;
-        float th = ToneTunerToken.SwitchTrackHeight;
+        float tw = Mail ? 42 : ToneTunerToken.SwitchTrackWidth;
+        float th = Mail ? 24 : ToneTunerToken.SwitchTrackHeight;
         float ty = (bounds.Height - th) * 0.5f;
         float t = (float)Math.Clamp(_pos, 0.0, 1.0);
 
-        Color trackCol = ToneTunerToken.LerpColor(tokens.Border, tokens.Accent, t);
+        Color trackCol = ToneTunerToken.LerpColor(tokens.Border, Mail ? tokens.Foreground : tokens.Accent, t);
         dc.FillRoundRect(new RoundRect(new Rect(0f, ty, tw, th), th * 0.5f), ArcSpecialAiParts.WithAlpha(trackCol, opacity));
 
-        float pad = 2.5f;
-        float r = ToneTunerToken.SwitchThumbRadius;
+        float pad = Mail ? 3 : 2.5f;
+        float r = Mail ? 9 : ToneTunerToken.SwitchThumbRadius;
         float thumbX = pad + r + (tw - (pad + r) * 2f) * t;
         ArcSpecialAiParts.DrawCircle(dc, thumbX, ty + th * 0.5f, r, ArcSpecialAiParts.WithAlpha(tokens.Surface, opacity));
 
         if (textEngine is not null && _label.Length > 0)
         {
-            float lx = tw + 7f;
+            float lx = tw + (Mail ? 12f : 7f);
             float avail = bounds.Width - lx;
             if (avail > 8f)
             {
                 if (!ReferenceEquals(_cachedEngine, textEngine) || _cachedLayout is null || !string.Equals(_cachedText, _label, StringComparison.Ordinal) || MathF.Abs(_cachedAvail - avail) > 0.5f)
                 {
                     _cachedEngine = textEngine;
-                    _cachedLayout = textEngine.CreateLayout(_label, s_switchParaStyle, avail);
+                    _cachedLayout = textEngine.CreateLayout(_label, Mail ? ToneTunerCountEngine.s_wordStyle : s_switchParaStyle, avail);
                     _cachedText = _label;
                     _cachedAvail = avail;
                 }
                 _cachedLayout.Paint(dc, new Point(lx, (bounds.Height - _cachedLayout.Height) * 0.5f),
-                    new Paint(ArcSpecialAiParts.WithAlpha(_checked ? tokens.Foreground : tokens.TextSecondary, opacity)));
+                    new Paint(ArcSpecialAiParts.WithAlpha(_checked && !Mail ? tokens.Foreground : tokens.TextSecondary, opacity)));
             }
         }
     }
@@ -1389,6 +1493,7 @@ internal sealed class ToneTunerSwitchEngine
 /// </summary>
 internal sealed class ToneTunerCopyEngine
 {
+    public bool Mail { get; set; }
     private static readonly Stroke s_copyStroke = new(1.35f);
     private static readonly Stroke s_checkStroke = new(1.65f);
     private static readonly ParagraphStyle s_copyParaStyle = new()
@@ -1491,7 +1596,7 @@ internal sealed class ToneTunerCopyEngine
 
         float cy = bounds.Height * 0.5f;
         float m = (float)Math.Clamp(_morph, 0.0, 1.0);
-        float iconCx = _iconOnly ? bounds.Width * 0.5f : 12f;
+        float iconCx = _iconOnly ? bounds.Width * 0.5f : Mail ? 10 : 12f;
 
         // Copy icon fades & scales out
         float copyAlpha = Math.Clamp(1f - m * 1.45f, 0f, 1f);
@@ -1532,12 +1637,12 @@ internal sealed class ToneTunerCopyEngine
         {
             string label = m >= 0.5f ? _copiedLabel : _copyLabel;
             Color col = ToneTunerToken.LerpColor(tokens.Foreground, tokens.Success, m);
-            float lx = iconCx + 10f;
+            float lx = iconCx + (Mail ? 16 : 10f);
             float avail = MathF.Max(8f, bounds.Width - lx - 4f);
             if (!ReferenceEquals(_cachedEngine, textEngine) || _cachedLayout is null || !string.Equals(_cachedText, label, StringComparison.Ordinal) || MathF.Abs(_cachedAvail - avail) > 0.5f)
             {
                 _cachedEngine = textEngine;
-                _cachedLayout = textEngine.CreateLayout(label, s_copyParaStyle, avail);
+                _cachedLayout = textEngine.CreateLayout(label, Mail ? ToneTunerCountEngine.s_wordStyle : s_copyParaStyle, avail);
                 _cachedText = label;
                 _cachedAvail = avail;
             }

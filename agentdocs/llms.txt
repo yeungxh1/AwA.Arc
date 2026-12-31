@@ -3,7 +3,7 @@
 > AwA.Arc is a Native AOT-safe C#/.NET port and extension of the Arc design system for AwAUI. It provides components, blocks, screens, mobile controls, special AI/motion widgets, .awaui markup support, and gallery-verified examples. This documentation is for coding agents generating correct AwAUI/C# UI, not React.
 
 Base URL: https://awaui.com/arc/
-Version: 0.3.11
+Version: 0.4.0
 
 ## Non-negotiable rules for agents
 
@@ -94,6 +94,7 @@ Version: 0.3.11
   - [Lookup](https://awaui.com/arc/components/lookup.md): Multi-column dropdown and modal table picker with code/name/mnemonic search, pagination, recent items, favorites and quick-create.
 - **Toggles**
   - [Switch](https://awaui.com/arc/components/switch.md): Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch.
+  - [Eclipse toggle](https://awaui.com/arc/components/eclipse-toggle.md): Cinematic solar-eclipse dark/light toggle with a 3D cratered moon sphere, recessed porcelain track, volumetric corona, and bidirectional swirling spiral particle vortex.
   - [Checkbox](https://awaui.com/arc/components/checkbox.md): Rounded checkbox supporting checked, unchecked and indeterminate mixed states.
   - [Radio group](https://awaui.com/arc/components/radio-group.md): Mutually exclusive option list with crisp accent indicator dots.
   - [Radio cards](https://awaui.com/arc/components/radio-cards.md): Rich selectable option cards with titles, descriptions, badges and active accent rings.

@@ -58,6 +58,21 @@ public sealed class SpeechSimulation
     /// <summary>The voices the picker offers while the simulation plays (unless the player has its own <see cref="SpeechPlayer.Voices"/>); the loop alternates the first two.</summary>
     public IReadOnlyList<SpeechVoice> Voices { get; set; } = [];
 
+    /// <summary>Fail the next uncached simulated voice request. A retry will then succeed.</summary>
+    public bool FailNextRequest { get; set; }
+
+    internal bool FlightExample { get; init; }
+
+    /// <summary>A two-paragraph read-aloud example with flight and calendar details.</summary>
+    public static SpeechSimulation CreateFlight() => new()
+    {
+        FlightExample = true,
+        Text = "Your flight to Lisbon leaves Thursday at 7:40 from Zurich, gate A54. Check-in closes at 7:00.\n\n" +
+            "I added your flight and hotel confirmation to the calendar.",
+        AuthorName = "Claude Sonnet 5.5",
+        Voices = [DefaultVoices[0], DefaultVoices[1], new("maya", "Maya", "Bright and quick"), new("noah", "Noah", "Steady narrator")],
+    };
+
     /// <summary>Creates a fresh default Lisbon travel sample simulation.</summary>
     public static SpeechSimulation CreateDefaultSample() => new()
     {

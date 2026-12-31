@@ -2,6 +2,45 @@
 
 本文件记录 AwA.Arc 的已发布版本变更。版本号遵循语义化版本。
 
+## [Unreleased]
+
+## [0.4.0] - 2026-12-31
+
+**AwA.Arc 0.4.0 正式版**，全面升级至 **`AwAUI 0.4.0`**；新增独立组件包 **`AwA.Arc.EclipseToggle`**；完成全部 51 个 AI 与 Growth 特殊组件的对标打磨与可见性运动控制；落地基于 `DemoViewport` 的视口外演示时钟挂起及 NetWasm Gallery 裁剪、分包、双语路由索引与离线文档能力；整合大量生产力套件、表格、终端、Markdown 拖选自动滚动与基础控件修复；同步重新生成全量 547 份 `agentdocs/` 至 `0.4.0`。
+
+### 依赖
+
+- 全部 20 个 `AwAUI.*` 依赖由 `0.3.25` 升级至 **`0.4.0`**，`.github/workflows/ci.yml` 的 NetWasm 检出标签同步更新至 `v0.4.0`。
+- 为 `samples/AwA.Arc.Gallery.NetWasm` 补齐 `AwAUI 0.4.0` 新增的 `BrowserInterop.StorageFolderChildren` 桥接声明。
+- 同步更新 `Directory.Build.props` 版本号及全量 **547** 份 `agentdocs/`（383 组件、143 区块、16 页面、5 指南）至 **`0.4.0`**。
+
+### 新特性
+
+- **全新日蚀主题切换组件包（`AwA.Arc.EclipseToggle` / NuGet `AwAUI.Arc.EclipseToggle`）**：新增日蚀光晕与月面渲染主题切换控件、Gallery 演示页面与独立测试套件，支持月面图集坐标预计算、粒子路径复用与视口外星空暂停。
+- **全量 51 个 AI 与 Growth 组件对标刷新（`AwA.Arc.Special.Ai.*`、`AwA.Arc.Special.Growth`）**：系统性完善全部 51 个 AI 与 Growth 组件的布局、视觉令牌、动效节奏与交互剧本；引入 `AiVisibleTimer` 按可见时间计量演示定时器，新增 `AiAvatar` 与 `ImageRevealSampler`；更新 Gallery AI 预览（附 Inter 4.1 示例字体及许可声明）、[docs/ai-gallery-parity.md](docs/ai-gallery-parity.md) 对照记录与大规模保真度及可见性测试。
+- **NetWasm Gallery 路由与离线文档能力（#122）**：生成双语直链路由索引，支持在浏览器缺乏 Wasm 特性时直接提供文档阅读并保持离线导航，支持带版本修订的按需分包暂存与跨包跳转恢复。
+
+### 性能
+
+- **离屏演示时钟挂起（`DemoViewport` / `AwA.Arc.PauseOffscreenDemos`）**：支持在 NetWasm Gallery 等场景下于视口外自动挂起自主演示时钟并在滚回时无缝续播（真实音频、外部输入与用户显式操作不受阻塞），覆盖 Special AI/Growth、动效、图表、3D、`EclipseToggle` 等组件，同时缓存稳态文件夹绘制。
+- **组件与浏览器端加载优化**：`Spreadsheet` 复用可见行并在 overscan 范围内延迟视口平移；`Graphics3D` 复用索引投影并精简纹理采样；Gallery 在滚动与文档切换期间保留已挂载预览；NetWasm Gallery 裁剪各分包体积并仅加载一次共享字体。
+
+### 修复与改进
+
+- **Markdown 与会话面板拖选边缘自动滚动（#79）**：`MarkdownView` 与 `TranscriptView` 在按住指针拖选到滚动容器边缘或容器外时按帧平稳自动滚动并继续扩展选区，保持单一拖动所有者并在抬起或取消时可靠停止。
+- **终端与电子表格**：`Terminal` 在视口宽度变更时支持回滚区文本重排（reflow）与图形重映射，并按顺序导航搜索匹配；`Spreadsheet` 保护合并与重做期间的只读单元格内容、正确处理重置尺寸失效与合并/跨表区域导航，并修复 XLSX 尺寸往返。
+- **编辑器与富文本**：`RichTextEditor` 将剪贴板编辑限定在当前活动表格单元格内；修复编辑器空格键误触发外层页面滚动；保持 Markdown 字面量往返一致。
+- **基础控件、表格与生产力套件（#119 等）**：
+  - `SegmentedControl` 支持双轴滑块定位以适配换行选项轨道；`ResizablePanels` 保持分隔柄居中并在受控释放时清理 `data-dragging`；受控选择控件与数值输入支持显式 `null` 清空，选择器遵循边界约束并在禁用时重置浮层，加载器取消后可正常恢复并正确聚焦字段编辑器。
+  - `DataGrid` 与 `TreeTable` 在列拖拽时保持表头稳定、对齐固定列、尊重筛选值并刷新懒加载与已编辑树行。
+  - `DockLayout` 恢复移动后的停靠分组并加强挂载态拖拽交互测试；`Ribbon` 共享切换状态；`Planning` 在甘特图排程与关键路径中遵守日班次，日历循环事件按窗口定位并支持移动系列覆盖；`Reporting` 修正交叉表汇总与多页布局；`Workflow` 修复历史记录与导入校验；`A2UI` 保持写入、模板索引与数值校验一致。
+  - `Audio` / `Video` / `Pdf`：清理空字幕轨、校验 WAV 块并支持 PDF 视图旋转；`Blocks` 在 `InvariantGlobalization` 模式下正确格式化展示块与 CRM 数值。
+- **测试与 CI（#68、#121）**：CI 全量测试改为在 Release 优化构建下运行并在 Linux 环境中安装 Noto CJK 字体以覆盖中日韩文本塑形测试；串行化会重置主题的 `GalleryDocMarkdownTests` 避免并发主题污染。
+
+### 验证范围
+
+- 在 macOS（Apple Silicon）上完成 `AwA.Arc.slnx` 双目标（`net10.0` + `net11.0`）Release 构建（0 警告、0 错误）、`AwA.Arc.Gallery.NetWasm` Release 构建（0 错误），全部 12 组单元测试 **4,251 / 4,251 通过**，并完成全量 547 份 `agentdocs/` 生成与校验。Windows / Linux 构建与 NuGet 打包发布由 CI 与发布流水线验证。
+
 ## [0.3.11] - 2026-12-27
 
 **AwA.Arc 0.3.11 补丁版**，将全部 `AwAUI` 依赖升级至 **`0.3.25`**、NetWasm 示例升级至 **`NetWasm.Sdk 0.18.1`**；一次性解决 16 个社区议题（`#42`、`#50`、`#54`、`#57`–`#60`、`#66`–`#67`、`#69`–`#75`），涵盖 ERP 核心扩展能力（可编辑 `TreeTable`、独立 `QueryBuilder`、可视化 `FormDesigner` / `FormSchemaRenderer`、`PivotGrid` 自定义聚合、`Reporting` 图表与自定义元素、`WorkflowCanvas` 自定义边渲染）、原生 OS 浮动停靠窗口宿主、主题化滚动条与变高虚拟列表、PDF 框选标注、全 30 个本地化包的俄语（`ru`）词典，以及终端 VT/Unicode 与多项基础控件缺陷修复；同步更新 `agentdocs/` 至 `0.3.11`。没有破坏性公开 API 变更。

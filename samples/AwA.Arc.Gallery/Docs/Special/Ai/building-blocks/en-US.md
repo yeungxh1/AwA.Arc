@@ -7,7 +7,7 @@ summary: "An animated generative-UI assembly illustration: six rounded UI blocks
 
 ## When to use
 
-`BuildingBlocks` provides an animated loading and onboarding illustration tailored for AI app, page, and dashboard builders. Six rounded UI modules—a navigation bar, a hero card with a generated gradient photo, a sparkline chart, an avatar row with generated portraits, a settings row with a sliding switch, and a pill CTA button—fly into dashed slots on a critically damped spring (`0.52 s`, `40 ms` stagger), crossfade from tinted placeholders into neutral content as bars and chart lines draw in, and finish with a semantic styling pass while the status line advances through `Laying out`, `Adding components`, `Styling`, and `Ready`.
+`BuildingBlocks` provides an animated loading and onboarding illustration tailored for AI app, page, and dashboard builders. Six rounded UI modules—a navigation bar, a hero card with a product photo, a sparkline chart, an avatar row with generated portraits, a settings row with a sliding switch, and a pill CTA button—fly into dashed slots on a critically damped spring (`0.52 s`, `40 ms` stagger), crossfade from tinted placeholders into neutral content as bars and chart lines draw in, and finish with a semantic styling pass while the status line advances through `Laying out`, `Adding components`, `Styling`, and `Ready`.
 
 - **Generative UI loading states**: Show an application, page, or dashboard taking shape while generated code or layout streams from the model.
 - **Assistant replies returning live UI**: Give users a calm, structured visual inside the reply bubble before the interactive UI mounts.
@@ -69,7 +69,7 @@ Leave `Status` `null` to run the built-in simulated build (which loops after a 1
 ### Anatomy
 
 1. **Miniature app frame**: Muted canvas holding dashed target slots for all six blocks, scaling proportionally across `Small` (`280 px`), `Medium` (`400 px`), `Large` (`560 px`), or any explicit `StageWidth` without overflowing its parent container.
-2. **Six animated blocks**: Navigation bar, hero card with gradient photo, sparkline chart, avatar row with portraits, settings row with sliding toggle, and pill CTA button.
+2. **Six animated blocks**: Navigation bar, hero card with product photo, sparkline chart, avatar row with portraits, settings row with sliding toggle, and pill CTA button.
 3. **Status line (`IsLabelVisible`)**: Fixed-height footer beneath the frame pairing a 4-block running mark (or check mark on `Ready`), crossfading phase label (`Laying out` → `Adding components` → `Styling` → `Ready`), and optional `Replay` button.
 
 ### Preset sizes & proportional scaling
@@ -142,6 +142,8 @@ Public properties and callbacks on `BuildingBlocks`:
 | `Size` | `BuildingBlocksSize` | `Medium` | Preset width (`Small` 280 px, `Medium` 400 px, `Large` 560 px), clamped to container width. |
 | `StageWidth` | `float?` | `null` | Explicit stage width in logical pixels overriding `Size` when positive and finite. |
 | `Status` | `BuildingBlocksStatus?` | `null` | Lifecycle state (`Idle`, `Building`, `Done`), or `null` for the built-in simulated loop. |
+| `ProductImage` | `Bitmap?` | `null` | Product photo shown during styling. The caller owns the bitmap. |
+| `Portraits` | `IReadOnlyList<Bitmap>?` | `null` | Up to three caller-owned portraits for the avatar row and header. |
 | `Tint` | `Color?` | `null` | Explicit brand/product tint color overriding `Tone`. |
 | `Tone` | `BuildingBlocksTone` | `Accent` | Tint source when `Tint` is unset (`Accent`, `Neutral`, or `Monochrome`). |
 | `OnPhaseChanged` | `Action<BuildingBlocksPhase>?` | `null` | Raised whenever the visible `Phase` changes. |
@@ -188,7 +190,7 @@ Public properties and callbacks on `BuildingBlocks`:
 | `Idle` | `0` | Empty frame displaying dashed slots and `Labels.Idle`. |
 | `Layout` | `1` | Blocks fly in on a 0.52 s spring and land as tinted placeholders. |
 | `Components` | `2` | Placeholders fill with neutral UI content while bars and chart lines draw in. |
-| `Styling` | `3` | Brand tint, gradient photos, portraits, and sliding toggle appear. |
+| `Styling` | `3` | Brand tint, product photos, portraits, and sliding toggle appear. |
 | `Ready` | `4` | Build complete; check mark and optional `Replay` button appear. |
 
 ### `BuildingBlocksSize` (enum)

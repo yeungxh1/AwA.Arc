@@ -136,6 +136,7 @@ public sealed partial class SemanticZoom : Component
     private Action<DrawingSurfacePaintContext>? _stagePaintDelegate;
     private Action<DrawingSurfacePaintContext>? _minimapPaintDelegate;
     private IDisposable? _frameSchedule;
+    private DemoViewport? _viewport;
     private Action? _tickAction;
     private bool _readyFired;
 
@@ -438,6 +439,7 @@ public sealed partial class SemanticZoom : Component
 
     private void StopAnimationLoop()
     {
+        _viewport?.Cancel();
         _frameSchedule?.Dispose();
         _frameSchedule = null;
     }
@@ -446,6 +448,10 @@ public sealed partial class SemanticZoom : Component
     {
         _frameSchedule = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && _tour.IsPlaying && !_dragging && !_minimapDragging &&
+            (_viewport ??= new(_stageRef, EnsureAnimationLoop)).WaitIfHidden(Root))
+            return;
 
         const double dt = 1.0 / 60.0;
         _camera.MotionLevel = EffectiveMotionLevel;

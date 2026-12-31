@@ -206,7 +206,7 @@ public sealed class AgentPlanLabels
     public string Suggested { get; init; } = "Suggested";
 
     /// <summary>The note of a step the agent inserted while running (<see cref="AgentPlanNoteKind.AddedByAgent"/>).</summary>
-    public string AddedByAgent { get; init; } = "Added by the agent";
+    public string AddedByAgent { get; init; } = "Added by agent";
 
     /// <summary>The word before a failed step's reason.</summary>
     public string FailedPrefix { get; init; } = "Failed";

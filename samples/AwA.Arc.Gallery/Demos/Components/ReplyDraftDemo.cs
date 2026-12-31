@@ -28,12 +28,49 @@ public static partial class ReplyDraftDemo
             new SpecialDemoItem(
                 "ReplyDraft",
                 "1:1 Arc AI email reply drafter: incoming message context, quick-reply intent chips, 3–8 word chunked streaming with 140 ms per-chunk fades, dimmed rewrite crossfade, 0.26 s settle-spring gliding tone & length pills, editable plain-text draft, and Copy → Check spring morph.",
-                static () => new ReplyDraft()));
+                static () => new RenewalExample()));
+    }
+
+    private sealed partial class RenewalExample : Component
+    {
+        private readonly ReplyDraftSimulation _renewal = ReplyDraftSimulation.CreateRenewal();
+        private readonly State<bool> _failNext = new(false);
+        private static readonly ReplyDraftLabels Labels = new()
+        {
+            Ready = "Ready",
+            Failed = "Failed",
+            FailedMessage = "The model timed out. Nothing was sent.",
+        };
+
+        protected override Node Build()
+        {
+            _renewal.OnFailure = () => _failNext.Value = false;
+            return new Div
+            {
+                Class = "flex w-full flex-col items-center gap-3",
+                Children =
+                [
+                    new ReplyDraft
+                    {
+                        Simulation = _renewal,
+                        Length = ReplyDraftLength.Short,
+                        AutoPlay = ArcThemeManager.MotionLevel == ArcMotionLevel.Full,
+                        ShowCopyButton = false,
+                        Labels = Labels,
+                    },
+                    AiPreview.Toggle("Simulate draft error", _failNext.Value, enabled =>
+                    {
+                        _renewal.FailNextRequest = enabled;
+                        _failNext.Value = enabled;
+                    }, legacy: true),
+                ],
+            };
+        }
     }
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "ReplyDraft",
             [
                 new PlaygroundKnob(
@@ -117,7 +154,7 @@ public static partial class ReplyDraftDemo
                     return new ReplyDraft
                     {
                         Key = key,
-                        Message = BuildSupportMessage(),
+                        Message = BuildSupportMessage().Value,
                         Suggestions =
                         [
                             new("investigate", "Investigating now"),
@@ -146,24 +183,20 @@ public static partial class ReplyDraftDemo
                     MotionLevelOverride = motion,
                 };
             },
-            values => BuildCode(values, includeUsing: true),
-            values => BuildCode(values, includeUsing: false));
+            BuildCode);
 
         return new ComponentPageSpec(
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Pick a quick-reply chip to stream a fresh draft with 140 ms per-chunk fades, switch Tone or Length for a dimmed crossfade rewrite with 0.26 s settle-spring gliding pills, edit inline, or Copy / Insert — all with 0 per-frame DOM rebuilds.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new ReplyDraft()],
-                    },
+                    "Choose a day or include a specialist, then adjust the tone and length. An unsuccessful rewrite keeps your previous draft available.",
+                    _ => new RenewalExample(),
                     """
                     new ReplyDraft
                     {
-                        Simulation = ReplyDraftSimulation.CreateDefault(),
-                        AutoPlay = false,
+                        Simulation = ReplyDraftSimulation.CreateRenewal(),
+                        Length = ReplyDraftLength.Short,
+                        ShowCopyButton = false,
                     };
                     """,
                     IsHero: true,
@@ -231,7 +264,8 @@ public static partial class ReplyDraftDemo
             ]);
     }
 
-    private static ReplyDraftMessage BuildSupportMessage() => new(
+    private static AiPreview.Example<ReplyDraftMessage> BuildSupportMessage() =>
+        AiPreview.Capture<ReplyDraftMessage>(new(
         "Jordan Patel",
         "Webhook retries spiking after v2.8 deploy",
         "Hi support, our EU-West billing webhooks started returning 502s around 09:40 UTC right after we rolled out v2.8.\n\nCould you check if the regional ingress edge is throttling our retry burst?",
@@ -239,7 +273,7 @@ public static partial class ReplyDraftDemo
         "09:48 UTC")
     {
         To = "Enterprise Support",
-    };
+    });
 
     private static string BuildSupportDraft(string intentId, ReplyDraftTone tone, ReplyDraftLength length)
     {
@@ -270,7 +304,7 @@ public static partial class ReplyDraftDemo
         return greeting + " " + core + extra + signoff;
     }
 
-    private static string BuildCode(IReadOnlyDictionary<string, object> values, bool includeUsing)
+    private static string BuildCode(IReadOnlyDictionary<string, object> values)
     {
         string preset = KnobString(values, "Preset", "DesignReview");
         string tone = KnobString(values, "Tone", "Friendly");
@@ -281,11 +315,6 @@ public static partial class ReplyDraftDemo
         string motion = KnobString(values, "Motion", "Full");
 
         var sb = new StringBuilder();
-        if (includeUsing)
-        {
-            sb.AppendLine("@using AwA.Arc.Special.Ai");
-            sb.AppendLine();
-        }
         sb.AppendLine("new ReplyDraft");
         sb.AppendLine("{");
         if (preset == "Simulation")
@@ -294,7 +323,8 @@ public static partial class ReplyDraftDemo
         }
         else if (preset == "CustomerSupport")
         {
-            sb.AppendLine("    Message = supportMessage,");
+            sb.AppendLine($"    Message = {BuildSupportMessage().Code},");
+            sb.AppendLine("    Suggestions = [new(\"investigate\", \"Investigating now\"), new(\"credit\", \"Apply credit\"), new(\"call\", \"Schedule call\")],");
             sb.AppendLine("    ModelName = \"Arc Support\",");
         }
         if (tone != "Friendly") sb.AppendLine($"    Tone = ReplyDraftTone.{tone},");

@@ -41,6 +41,7 @@ public sealed partial class TrialBanner : Component
     private readonly Ref<Element> _stageShellRef = new();
     private readonly Ref<Element> _bannerFaceRef = new();
     private readonly Ref<Element> _bannerRowRef = new();
+    private readonly Ref<Element> _bannerLeadRef = new();
     private readonly Ref<Element> _bannerRingRef = new();
     private readonly Ref<Element> _bannerCopyRef = new();
     private readonly Ref<Element> _bannerActionsRef = new();
@@ -134,6 +135,7 @@ public sealed partial class TrialBanner : Component
     private bool _popoverOpen;
     private bool _snoozeMenuOpen;
     private bool _isCompact;
+    private double? _measuredWidth;
     private double? _compactWidthOverride;
     private string? _lastAnnouncement;
 
@@ -322,6 +324,16 @@ public sealed partial class TrialBanner : Component
     public void SetVariant(TrialBannerVariant variant)
     {
         if (_variant == variant) return;
+        if (_workspaceExample)
+        {
+            _collapsed = false;
+            _upgraded = false;
+            _simulatedBillingActive = false;
+            _phase = TrialBillingPhase.Idle;
+            _billingCts?.Cancel();
+            ClearNoteInternal(refresh: false);
+            _lastAnnouncement = null;
+        }
         _variant = variant;
         if (variant != TrialBannerVariant.Pill)
         {
@@ -366,6 +378,14 @@ public sealed partial class TrialBanner : Component
     public void SetCompactWidth(double? width)
     {
         _compactWidthOverride = width;
+        if (_workspaceView is { } workspace)
+            workspace.Measure(0);
+        else
+            ApplyWidth(width ?? _measuredWidth);
+    }
+
+    private void ApplyWidth(double? width)
+    {
         bool nextCompact = width.HasValue && TrialBannerToken.IsCompact(width.Value);
         if (_isCompact != nextCompact)
         {
@@ -429,6 +449,7 @@ public sealed partial class TrialBanner : Component
             _phase = TrialBillingPhase.Busy;
             _simulatedBillingActive = true;
             _simulatedBillingRemaining = SimulatedBillingDuration.TotalSeconds;
+            if (_workspaceExample) Announce("Opening billing. Simulated, no card is charged.");
             Refresh(animate: true);
             EnsureAnimationLoop();
             return Task.CompletedTask;
@@ -545,7 +566,10 @@ public sealed partial class TrialBanner : Component
 
         OnSnoozed?.Invoke(new TrialSnoozedEventArgs(option, until));
         OnSnoozeDays?.Invoke(snoozeDays);
-        Announce(labels.AnnounceSnoozed(labels.Date(TrialBannerMath.LocalDate(until, clock))));
+        var date = TrialBannerMath.LocalDate(until, clock);
+        Announce(_workspaceExample && OnSnoozed is null && OnSnoozeDays is null
+            ? "Snoozed until " + date.ToString("ddd, MMM d", CultureInfo.InvariantCulture) + ". Simulated, nothing was saved."
+            : labels.AnnounceSnoozed(labels.Date(date)));
         Fold();
     }
 
@@ -649,6 +673,12 @@ public sealed partial class TrialBanner : Component
             SyncInitialProps();
         }
 
+        if (_workspaceExample)
+        {
+            Refresh(animate: false);
+            return new WorkspaceView { Owner = this };
+        }
+
         var features = Features ?? DefaultFeatures;
         var labels = EffectiveLabels;
 
@@ -721,11 +751,17 @@ public sealed partial class TrialBanner : Component
             Children = [bannerSnoozeBtn, bannerDismissBtn],
         };
 
+        var bannerLead = new Div
+        {
+            Ref = _bannerLeadRef,
+            Class = "flex min-w-0 items-center gap-3",
+            Children = [bannerRingSurface, bannerCopySurface],
+        };
         var bannerRow = new Div
         {
             Ref = _bannerRowRef,
             Class = "flex items-center gap-3 w-full",
-            Children = [bannerRingSurface, bannerCopySurface, bannerActions, bannerTools],
+            Children = [bannerLead, bannerActions, bannerTools],
         };
 
         var bannerFace = new Div
@@ -964,7 +1000,22 @@ public sealed partial class TrialBanner : Component
             Ref = _rootRef,
             Class = "relative flex flex-col items-start w-full",
             OnKeyDown = OnRootKeyDown,
-            Children = [stageShell, snoozeMenu, announcer],
+            Children =
+            [
+                stageShell,
+                snoozeMenu,
+                announcer,
+                new DrawingSurface
+                {
+                    Class = "pointer-events-none absolute inset-x-0 top-0 h-px",
+                    OnContentBoxChanged = (box, _) =>
+                    {
+                        if (box.Width <= 0) return;
+                        _measuredWidth = box.Width;
+                        if (!_compactWidthOverride.HasValue) ApplyWidth(box.Width);
+                    },
+                },
+            ],
         };
         root.Attributes["role"] = "region";
 
@@ -1140,6 +1191,12 @@ public sealed partial class TrialBanner : Component
         bool isError = _phase == TrialBillingPhase.Failed;
         bool isBusy = _phase == TrialBillingPhase.Busy;
 
+        if (_workspaceExample)
+        {
+            SyncWorkspace(days, endDate, daysText, dateText, endDay, status, empty, animate, motion);
+            return;
+        }
+
         // Banner copy
         var (bannerTitle, bannerDetail) = status switch
         {
@@ -1258,13 +1315,19 @@ public sealed partial class TrialBanner : Component
             rowEl.SetStyleOverride("flex-wrap", _isCompact ? "wrap" : "nowrap");
             rowEl.SetStyleOverride("row-gap", _isCompact ? "10px" : "0px");
         }
+        if (_bannerLeadRef.Current is { } lead)
+        {
+            lead.SetStyleOverride("width", _isCompact ? "100%" : "0px");
+            lead.SetStyleOverride("flex-grow", _isCompact ? "0" : "1");
+        }
         if (_bannerCopyRef.Current is { } bCopyEl)
         {
             bCopyEl.SetStyleOverride("height", _isCompact ? "56px" : "38px");
         }
         if (_bannerActionsRef.Current is { } bActEl)
         {
-            bActEl.SetStyleOverride("margin-left", _isCompact ? "44px" : "0px");
+            bActEl.SetStyleOverride("max-width", "100%");
+            bActEl.SetStyleOverride("flex-wrap", _isCompact ? "wrap" : "nowrap");
         }
 
         // Card features section visibility (hidden when empty)
@@ -1412,6 +1475,11 @@ public sealed partial class TrialBanner : Component
 
     private void SyncSnoozeMenuImperative()
     {
+        if (_workspaceExample)
+        {
+            _workspaceView?.Refresh();
+            return;
+        }
         if (_snoozeMenuRef.Current is not { } menuEl) return;
 
         var clock = TimeProvider ?? TimeProvider.System;
@@ -1530,7 +1598,8 @@ public sealed partial class TrialBanner : Component
         {
             var face = TargetFace();
             bool showCardInPopover = face == TrialBannerFace.Pill && _variant == TrialBannerVariant.Pill && _popoverOpen;
-            ApplyStageSurfaceImperative(face, showCardInPopover);
+            if (_workspaceExample) _workspaceView?.StepStage();
+            else ApplyStageSurfaceImperative(face, showCardInPopover);
         }
 
         // 4. Step retained DrawingSurface engines
@@ -1545,6 +1614,8 @@ public sealed partial class TrialBanner : Component
         if (_bannerPrimaryLabel.Step(dt, motion)) InvalidateSurface(_bannerPrimaryLabelRef);
         if (_cardPrimaryLabel.Step(dt, motion)) InvalidateSurface(_cardPrimaryLabelRef);
 
+        // A timer completion can synchronously call Refresh, which starts the next frame.
+        if (_animLoop is not null || _unmounted) return;
         if (NeedsAnimationLoop())
         {
             _animLoop = clock.Schedule(s_frameInterval, _stepFrameAction);

@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Agents`
 - Gallery: https://awaui.com/arc/ai/agent-plan
 - Canonical markdown: https://awaui.com/arc/components/agent-plan.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -45,6 +45,7 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 new AgentPlan
 {
+    Simulation = AgentPlanSimulation.CreateRateLimit(),
     OnApproved = steps => Console.WriteLine($"Approved {steps.Count} steps"),
     OnStatusChanged = status => Console.WriteLine($"Status: {status}"),
 };
@@ -192,7 +193,7 @@ What a step's note says about where the step came from; it decides whether the m
 | --- | --- | --- | --- |
 | `None` | `` | `0` | A plain note (Note) with no mark, or no note at all. |
 | `Suggested` | `` | `1` | A step the agent suggested while planning (Keep planning): the mark and "Suggested". |
-| `AddedByAgent` | `` | `2` | A step the agent inserted while running: the mark and "Added by the agent". |
+| `AddedByAgent` | `` | `2` | A step the agent inserted while running: the mark and "Added by agent". |
 
 ### `AgentPlanScriptedStep` (record)
 
@@ -246,7 +247,7 @@ One editable, runnable step inside an AgentPlan. Preserves 100% positional backw
 | `State` | `AgentPlanStepState` | `` | Structured data supplied by the consuming application. |
 | `Duration` | `string?` | `` | The time shown once the step is done. |
 | `Activities` | `IReadOnlyList<string>?` | `` | Short past-tense activity lines the agent reports while working on the step ("Read 5 files", "Ran 9 tests"). Shown under the active and failed step and folded away when the step is done or skipped. |
-| `Note` | `string?` | `` | Optional note under the title. Null falls back to the default text of NoteKind ("Suggested", "Added by the agent") or Detail when provided. |
+| `Note` | `string?` | `` | Optional note under the title. Null falls back to the default text of NoteKind ("Suggested", "Added by agent") or Detail when provided. |
 | `NoteKind` | `AgentPlanNoteKind` | `` | Where the step came from: agent-originated notes are led by the model's mark. |
 | `Error` | `string?` | `` | Why the step failed, shown after the word "Failed" while State is Failed. |
 | `Elapsed` | `TimeSpan?` | `` | Structured duration of a finished step (added to TotalDuration and formatted on the right). |
@@ -308,7 +309,7 @@ Global animation level for Arc components.
 
 ## Implementation notes
 
-Interactive agent plan card (1:1 fidelity rebuild of official `TKCode.Arc.AgentPlan`) built on retained DrawingSurface layers and imperative style/attribute overrides driven by a single UIClock loop with 0 per-frame DOM rebuilds and 0 idle timers: Header with model mark, `"Plan · N steps"` rolling tabular counter, crossfading model name / `"M of N"` rolling position, goal subtitle, and 2 px spring-animated bottom Accent progress hairline. Draft editing: inline title editing (Enter commits, Escape reverts, Backspace on empty or empty blur removes, Alt+Up/Down reorders), pointer drag-to-reorder with 1:1 tracking and FLIP/Drop spring settling, keyboard arrow reorder on drag handle, Add step, Remove step, and Keep planning chunked word streaming. Live run checklist: 6 distinct vector step glyphs (Pending ring, Active 450°/s quarter-arc spinner with Reduced-motion breath pulse, Paused ring+bars, Done disc + 45 ms delayed 200 ms check stroke draw-in, Failed disc+exclamation, Skipped dashed ring+bar), 1.8 s bell-band active title shimmer, 240 ms OKLab title settling, spring-animated verb-icon activity lines, mid-run agent-inserted 8% Accent wash, and inline Failure block with Retry &amp; Skip. Built-in 6-step AgentPlanSimulation with exact measured beats, Light/Dark OKLCH palette, responsive &lt; 420 px narrow layout, and Full/Reduced/Off motion compliance.
+Interactive agent plan card (1:1 fidelity rebuild of official `TKCode.Arc.AgentPlan`) built on retained DrawingSurface layers and imperative style/attribute overrides driven by a single UIClock loop with 0 per-frame DOM rebuilds and 0 idle timers: Header with model mark, `"Plan · N steps"` rolling tabular counter, crossfading model name / `"M of N"` rolling position, goal subtitle, and 2 px spring-animated bottom Accent progress hairline. Draft editing: inline title editing (Enter commits, Escape reverts, Backspace on empty or empty blur removes, Alt+Up/Down reorders), pointer drag-to-reorder with 1:1 tracking and FLIP/Drop spring settling, keyboard arrow reorder on drag handle, Add step, Remove step, and Keep planning chunked word streaming. Live run checklist: 6 distinct vector step glyphs (Pending ring, Active 450°/s quarter-arc spinner with Reduced-motion breath pulse, Paused ring+bars, Done with a 45 ms delayed 220 ms check stroke draw-in, Failed ring+exclamation, Skipped dashed ring+bar), 1.8 s bell-band active title shimmer, 240 ms OKLab title settling, spring-animated verb-icon activity lines, mid-run agent-inserted 8% Accent wash, and inline Failure block with Retry &amp; Skip. Built-in 6-step AgentPlanSimulation with exact measured beats, Light/Dark OKLCH palette, responsive &lt; 420 px narrow layout, and Full/Reduced/Off motion compliance.
 
 Use AgentPlan whenever an agent proposes a multi-step execution plan for human review before running, then transitions the same card into a live checklist with real-time progress, activity traces, failure recovery, and summary.
 
@@ -320,7 +321,7 @@ Use AgentPlan whenever an agent proposes a multi-step execution plan for human r
 
 - Interactive agent plan card (1:1 fidelity rebuild of official `TKCode.Arc.AgentPlan`) built on retained DrawingSurface layers and imperative style/attribute overrides driven by a single UIClock loop with 0 per-frame DOM rebuilds and 0 idle timers: Header with model mark, `"Plan · N steps"` rolling tabular counter, crossfading model name / `"M of N"` rolling position, goal subtitle, and 2 px spring-animated bottom Accent progress hairline.
 - Draft editing: inline title editing (Enter commits, Escape reverts, Backspace on empty or empty blur removes, Alt+Up/Down reorders), pointer drag-to-reorder with 1:1 tracking and FLIP/Drop spring settling, keyboard arrow reorder on drag handle, Add step, Remove step, and Keep planning chunked word streaming.
-- Live run checklist: 6 distinct vector step glyphs (Pending ring, Active 450°/s quarter-arc spinner with Reduced-motion breath pulse, Paused ring+bars, Done disc + 45 ms delayed 200 ms check stroke draw-in, Failed disc+exclamation, Skipped dashed ring+bar), 1.8 s bell-band active title shimmer, 240 ms OKLab title settling, spring-animated verb-icon activity lines, mid-run agent-inserted 8% Accent wash, and inline Failure block with Retry &amp; Skip.
+- Live run checklist: 6 distinct vector step glyphs (Pending ring, Active 450°/s quarter-arc spinner with Reduced-motion breath pulse, Paused ring+bars, Done with a 45 ms delayed 220 ms check stroke draw-in, Failed ring+exclamation, Skipped dashed ring+bar), 1.8 s bell-band active title shimmer, 240 ms OKLab title settling, spring-animated verb-icon activity lines, mid-run agent-inserted 8% Accent wash, and inline Failure block with Retry &amp; Skip.
 - Built-in 6-step AgentPlanSimulation with exact measured beats, Light/Dark OKLCH palette, responsive &lt; 420 px narrow layout, and Full/Reduced/Off motion compliance.
 
 ## Responsive and platform behavior
@@ -346,6 +347,7 @@ Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-fra
 ````csharp
 new AgentPlan
 {
+    Simulation = AgentPlanSimulation.CreateRateLimit(),
     OnApproved = steps => Console.WriteLine($"Approved {steps.Count} steps"),
     OnStatusChanged = status => Console.WriteLine($"Status: {status}"),
 };
@@ -356,15 +358,45 @@ new AgentPlan
 Set Status explicitly to control every transition from your own agent orchestrator. This demo wires Approve, Pause/Resume, Keep planning, Retry, Skip, and Start over with live event reporting.
 
 ````csharp
-new AgentPlan
+Node BuildExample()
 {
-    Status = currentStatus,
-    Model = new AgentPlanModel("Lumen 2 Pro", ArcIcons.Sparkles),
-    Goal = "Roll out canary inference gateway",
-    Steps = steps,
-    OnApproved = _ => StartOrchestrator(),
-    OnStepAction = action => HandleFailure(action.Kind, action.Step),
-};
+    var plan = new AgentPlan
+    {
+        Status = AgentPlanStatus.Running,
+        Model = new AgentPlanModel("Lumen 2 Pro", ArcIcons.Sparkles),
+        Goal = "Add full-text search to the help center",
+        Steps = [
+        new("inventory", "Inventory the article fields the help center stores", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(23) },
+        new("index", "Build a search index from every published article", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(46) },
+        new("rank", "Rank results by title match, then by freshness", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(26) },
+        new("tests", "Write tests for typos, stop words and empty queries", State: AgentPlanStepState.Failed)
+        {
+            Activities = ["Created search.test.ts", "Ran 14 tests"],
+            Error = "3 of 14 tests failed: typo matching skips two-letter words",
+        },
+        new("docs", "Describe the search syntax in the help center guide", State: AgentPlanStepState.Pending),
+    ],
+    };
+    plan.OnPauseChanged = paused => plan.Status = paused ? AgentPlanStatus.Paused : AgentPlanStatus.Running;
+    plan.OnStepAction = action =>
+    {
+        Console.WriteLine(action.Kind);
+        plan.Steps = [
+        new("inventory", "Inventory the article fields the help center stores", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(23) },
+        new("index", "Build a search index from every published article", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(46) },
+        new("cache", "Cache the index in object storage for ten minutes", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(35) },
+        new("fallback", "Rebuild the index from disk when the cache is empty", State: AgentPlanStepState.Done)
+        {
+            NoteKind = AgentPlanNoteKind.AddedByAgent,
+            Elapsed = TimeSpan.FromSeconds(31),
+        },
+        new("tests", "Write tests for typos, stop words and empty queries", State: AgentPlanStepState.Skipped),
+        new("docs", "Describe the search syntax in the help center guide", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(18) },
+    ];
+        plan.Status = AgentPlanStatus.Completed;
+    };
+    return plan;
+}
 ````
 
 ### Narrow responsive card (< 420 px)
@@ -384,8 +416,26 @@ new Div
 Completed runs sum only Done step durations (excluding Skipped steps) into the bold Done in prefix and stream the summary; Simulation = null renders the clean empty draft prompt.
 
 ````csharp
-new AgentPlan { Status = AgentPlanStatus.Completed, Steps = doneSteps, Summary = summary };
-new AgentPlan { Simulation = null };
+new Div
+{
+    Class = "flex w-full min-w-0 flex-col gap-4",
+    Children =
+    [
+        new AgentPlan { Status = AgentPlanStatus.Completed, Steps = [
+        new("inventory", "Inventory the article fields the help center stores", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(23) },
+        new("index", "Build a search index from every published article", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(46) },
+        new("cache", "Cache the index in object storage for ten minutes", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(35) },
+        new("fallback", "Rebuild the index from disk when the cache is empty", State: AgentPlanStepState.Done)
+        {
+            NoteKind = AgentPlanNoteKind.AddedByAgent,
+            Elapsed = TimeSpan.FromSeconds(31),
+        },
+        new("tests", "Write tests for typos, stop words and empty queries", State: AgentPlanStepState.Skipped),
+        new("docs", "Describe the search syntax in the help center guide", State: AgentPlanStepState.Done) { Elapsed = TimeSpan.FromSeconds(18) },
+    ], Summary = "Controlled run finished cleanly." },
+        new AgentPlan { Simulation = null },
+    ],
+};
 ````
 
 ## Related
@@ -402,4 +452,4 @@ new AgentPlan { Simulation = null };
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

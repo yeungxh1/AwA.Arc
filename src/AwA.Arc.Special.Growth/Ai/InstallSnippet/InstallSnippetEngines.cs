@@ -17,6 +17,7 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal sealed class InstallSnippetTabsGlideEngine
 {
+    internal bool QuickStart { get; set; }
     private double _x;
     private double _vx;
     private double _targetX;
@@ -105,10 +106,21 @@ internal sealed class InstallSnippetTabsGlideEngine
 
         float pad = _isSmall ? InstallSnippetToken.SmallTrackPadding : InstallSnippetToken.TrackPadding;
         float radius = _isSmall ? InstallSnippetToken.SmallHighlightCornerRadius : InstallSnippetToken.HighlightCornerRadius;
+        if (QuickStart)
+        {
+            pad = _isSmall ? 0 : 3;
+            radius = _isSmall ? 10 : 11;
+        }
         float h = MathF.Max(1f, bounds.Height - pad * 2f);
         float x = (float)_x;
         float w = (float)_width;
         var pill = new Rect(x, pad, w, h);
+
+        if (QuickStart && _isSmall)
+        {
+            dc.FillRoundRect(new RoundRect(pill, radius), ArcSpecialAiParts.WithAlpha(tokens.Foreground, .07f));
+            return;
+        }
 
         // Subtle resting shadow underneath raised Surface pill
         bool dark = InstallSnippetToken.IsDarkPalette(tokens);
@@ -129,6 +141,8 @@ internal sealed class InstallSnippetTabsGlideEngine
 /// </summary>
 internal sealed class InstallSnippetStepMarkerEngine
 {
+    internal bool QuickStart { get; set; }
+    internal bool HideConnector { get; set; }
     private int _number;
     private bool _isLast;
     private bool _isDone;
@@ -216,6 +230,22 @@ internal sealed class InstallSnippetStepMarkerEngine
         float cy = top + size * 0.5f;
         float r = size * 0.5f;
 
+        if (QuickStart)
+        {
+            if (!_isLast && !HideConnector)
+                dc.DrawLine(new Point(cx + .5f, 28), new Point(cx + .5f, bounds.Height + 14),
+                    tokens.Border, new Stroke(1));
+            float reveal = (float)InstallSnippetToken.StandardEase(_doneProgress);
+            if (reveal <= .005f) return;
+            var ink = ArcSpecialAiParts.WithAlpha(tokens.Success, reveal);
+            float factor = .7f + .3f * reveal;
+            var pen = new Stroke(1.2f, StrokeCap.Round, StrokeJoin.Round);
+            var middle = new Point(cx - 1.6f * factor, 10 + 3.3f * factor);
+            dc.DrawLine(new Point(cx - 4.6f * factor, 10 + .5f * factor), middle, ink, pen);
+            dc.DrawLine(middle, new Point(cx + 4.8f * factor, 10 - 3.2f * factor), ink, pen);
+            return;
+        }
+
         // Vertical rail to next step (hidden on last step)
         if (!_isLast)
         {
@@ -300,6 +330,9 @@ internal sealed class InstallSnippetStepMarkerEngine
 /// </summary>
 internal sealed class InstallSnippetCodeEngine
 {
+    internal bool QuickStart { get; set; }
+    internal bool Numbered { get; set; }
+    private float FontSize => QuickStart ? 12 : InstallSnippetToken.CodeFontSize;
     private sealed class CodeSnapshot
     {
         public string Template = string.Empty;
@@ -386,7 +419,8 @@ internal sealed class InstallSnippetCodeEngine
                 }
                 if (len > maxChars) maxChars = len;
             }
-            return MathF.Ceiling(maxChars * _charWidth + InstallSnippetToken.CodePaddingX * 2f + 16f);
+            float width = QuickStart && !_charWidthMeasured ? 7.22f : _charWidth;
+            return MathF.Ceiling(maxChars * width + InstallSnippetToken.CodePaddingX * 2f + (Numbered ? 31 : QuickStart ? 1 : 16));
         }
     }
 
@@ -571,7 +605,8 @@ internal sealed class InstallSnippetCodeEngine
             else
             {
                 _tintElapsed += dt;
-                double raw = Math.Clamp(_tintElapsed / InstallSnippetToken.TintFadeSeconds, 0.0, 1.0);
+                double hold = QuickStart && level == ArcMotionLevel.Full ? .76 : 0;
+                double raw = Math.Clamp((_tintElapsed - hold) / (QuickStart ? .18 : InstallSnippetToken.TintFadeSeconds), 0, 1);
                 _tint = 1.0 - InstallSnippetToken.StandardEase(raw);
                 if (raw >= 1.0)
                 {
@@ -609,7 +644,7 @@ internal sealed class InstallSnippetCodeEngine
 
         if (_leaving is not null && _swap < 0.999)
         {
-            float outAlpha = (float)Math.Clamp(1.0 - InstallSnippetToken.StandardEase(_swap), 0.0, 1.0);
+            float outAlpha = (float)Math.Clamp(1.0 - InstallSnippetToken.StandardEase(_swap * 1.6), 0.0, 1.0);
             if (outAlpha > 0.01f)
             {
                 PaintSnapshot(dc, _leaving, tokens, textEngine, dark, outAlpha, drawAnimatedKey: false);
@@ -619,7 +654,10 @@ internal sealed class InstallSnippetCodeEngine
         float inAlpha = _swapping ? (float)InstallSnippetToken.StandardEase(_swap) : 1f;
         if (inAlpha > 0.01f)
         {
+            dc.Save();
+            dc.Translate(0, 2 * (1 - inAlpha));
             PaintSnapshot(dc, _current, tokens, textEngine, dark, inAlpha, drawAnimatedKey: true);
+            dc.Restore();
         }
     }
 
@@ -640,6 +678,13 @@ internal sealed class InstallSnippetCodeEngine
         {
             float y = padY + i * lineH;
             float x = padX;
+            if (Numbered)
+            {
+                var number = GetPlainLayout(textEngine, (i + 1).ToString(CultureInfo.InvariantCulture),
+                    ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha));
+                number.Paint(dc, new Point(x + 15 - number.Width, y + (lineH - number.Height) * .5f));
+                x += 31;
+            }
             var segs = snap.Segments[i];
             var lineTokens = i < snap.Tokens.Length ? snap.Tokens[i] : [];
             string lineDisplay = snap.RawLines[i];
@@ -681,11 +726,20 @@ internal sealed class InstallSnippetCodeEngine
 
         if (tint > 0.005f)
         {
-            Color bg = ArcSpecialAiParts.ScaleAlpha(tokens.AccentSubtle, tint * alpha);
-            dc.FillRoundRect(new RoundRect(new Rect(x - 2f, y + 1f, width + 4f, lineH - 2f), 4f), bg);
+            if (QuickStart)
+            {
+                var ink = ArcSpecialAiParts.WithAlpha(tokens.Accent, tint * alpha * (hasKey ? .16f : .13f));
+                dc.FillRoundRect(new RoundRect(new Rect(x - 2, y - 2, width + 4, lineH + 4), 9), ink);
+            }
+            else
+            {
+                Color bg = ArcSpecialAiParts.ScaleAlpha(tokens.AccentSubtle, tint * alpha);
+                dc.FillRoundRect(new RoundRect(new Rect(x - 2f, y + 1f, width + 4f, lineH - 2f), 4f), bg);
+            }
         }
 
-        Color slotFg = tokens.AccentStrong;
+        Color slotFg = QuickStart ? tokens.Accent : tokens.AccentStrong;
+        if (QuickStart && hasKey) plainColor = InstallSnippetHighlighter.ExampleColor(InstallSnippetSyntaxKind.String, tokens);
         if (!hasKey)
         {
             var phLayout = GetPlainLayout(textEngine, snapshotPlaceholder, ArcSpecialAiParts.WithAlpha(slotFg, alpha));
@@ -715,7 +769,7 @@ internal sealed class InstallSnippetCodeEngine
             {
                 dc.Save();
                 dc.ClipRect(new Rect(x, y, leftW, lineH));
-                var keyLayout = GetPlainLayout(textEngine, targetText, ArcSpecialAiParts.WithAlpha(slotFg, alpha));
+                var keyLayout = GetPlainLayout(textEngine, targetText, ArcSpecialAiParts.WithAlpha(QuickStart ? plainColor : slotFg, alpha));
                 keyLayout.Paint(dc, new Point(x, y + (lineH - keyLayout.Height) * 0.5f));
                 dc.Restore();
             }
@@ -723,7 +777,7 @@ internal sealed class InstallSnippetCodeEngine
             return width;
         }
 
-        Color blended = InstallSnippetToken.LerpColor(plainColor, slotFg, tint);
+        Color blended = QuickStart ? plainColor : InstallSnippetToken.LerpColor(plainColor, slotFg, tint);
         var settledLayout = GetPlainLayout(textEngine, targetText, ArcSpecialAiParts.WithAlpha(blended, alpha));
         settledLayout.Paint(dc, new Point(x, y + (lineH - settledLayout.Height) * 0.5f));
         return MathF.Max(width, settledLayout.Width);
@@ -800,7 +854,7 @@ internal sealed class InstallSnippetCodeEngine
         var style = new TextStyle
         {
             FontFamilies = InstallSnippetToken.MonoFonts,
-            FontSize = InstallSnippetToken.CodeFontSize,
+            FontSize = FontSize,
             FontWeight = FontWeight.Normal,
             Color = color,
             LineHeight = new LineHeight(new PixelLineHeight(InstallSnippetToken.CodeLineHeight)),
@@ -835,13 +889,13 @@ internal sealed class InstallSnippetCodeEngine
         var baseStyle = new TextStyle
         {
             FontFamilies = InstallSnippetToken.MonoFonts,
-            FontSize = InstallSnippetToken.CodeFontSize,
+            FontSize = FontSize,
             FontWeight = FontWeight.Normal,
             Color = baseFg,
             LineHeight = new LineHeight(new PixelLineHeight(InstallSnippetToken.CodeLineHeight)),
         };
 
-        var para = new ParagraphStyle { TextStyle = baseStyle, MaxLines = 1, WhiteSpace = WhiteSpace.NoWrap };
+        var para = new ParagraphStyle { TextStyle = baseStyle, MaxLines = 1, WhiteSpace = WhiteSpace.Pre };
         if (text.Length == 0)
         {
             return engine.CreateLayout(" ", para, float.PositiveInfinity);
@@ -862,11 +916,15 @@ internal sealed class InstallSnippetCodeEngine
                 pb.AddText(text.Substring(cursor, from - cursor));
             }
 
-            Color tokColor = ArcSpecialAiParts.WithAlpha(InstallSnippetHighlighter.ColorFor(tok.Kind, tokens, dark), alpha);
+            var pigment = QuickStart ? InstallSnippetHighlighter.ExampleColor(tok.Kind, tokens)
+                : InstallSnippetHighlighter.ColorFor(tok.Kind, tokens, dark);
+            if (QuickStart && tok.Kind == InstallSnippetSyntaxKind.Keyword && _current.Language == "bash")
+                pigment = tokens.Foreground;
+            Color tokColor = ArcSpecialAiParts.WithAlpha(pigment, alpha);
             var tokStyle = new TextStyle
             {
                 FontFamilies = InstallSnippetToken.MonoFonts,
-                FontSize = InstallSnippetToken.CodeFontSize,
+                FontSize = FontSize,
                 FontWeight = FontWeight.Normal,
                 FontStyle = tok.Kind == InstallSnippetSyntaxKind.Comment ? FontStyle.Italic : FontStyle.Normal,
                 Color = tokColor,
@@ -1188,7 +1246,7 @@ internal sealed class InstallSnippetKeyStatusEngine
 
         if (_leavingText is not null && _fade < 0.999)
         {
-            float outA = (float)(1.0 - InstallSnippetToken.StandardEase(_fade));
+            float outA = (float)(1.0 - InstallSnippetToken.StandardEase(_fade * 1.6));
             if (outA > 0.01f)
             {
                 var outLayout = CreateStatusLayout(textEngine, _leavingText, ArcSpecialAiParts.WithAlpha(tokens.TextMuted, outA), room);
@@ -1203,7 +1261,7 @@ internal sealed class InstallSnippetKeyStatusEngine
             var layout = _fading
                 ? CreateStatusLayout(textEngine, _text, col, room)
                 : GetCachedStatusLayout(textEngine, _text, col, room);
-            layout.Paint(dc, new Point(textX, (h - layout.Height) * 0.5f));
+            layout.Paint(dc, new Point(textX, (h - layout.Height) * .5f + 2 * (1 - inA)));
         }
     }
 
@@ -1376,7 +1434,7 @@ internal sealed class InstallSnippetTextSwapEngine
 
         if (_leaving is not null && _fade < 0.999)
         {
-            float outA = (float)(1.0 - InstallSnippetToken.StandardEase(_fade));
+            float outA = (float)(1.0 - InstallSnippetToken.StandardEase(_fade * 1.6));
             if (outA > 0.01f)
             {
                 var outLayout = CreateLayout(textEngine, _leaving, ArcSpecialAiParts.WithAlpha(baseColor, outA), room);
@@ -1391,7 +1449,7 @@ internal sealed class InstallSnippetTextSwapEngine
             var layout = _fading
                 ? CreateLayout(textEngine, _text, col, room)
                 : GetCachedLayout(textEngine, _text, col, room);
-            layout.Paint(dc, new Point(textX, (h - layout.Height) * 0.5f));
+            layout.Paint(dc, new Point(textX, (h - layout.Height) * .5f + 2 * (1 - inA)));
         }
     }
 

@@ -65,6 +65,7 @@ public sealed partial class GhostMascot
 
     // UIClock timer (zero per-frame allocations via cached delegate).
     private IDisposable? _loopTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
     private Action? _tickDelegate;
@@ -270,6 +271,7 @@ public sealed partial class GhostMascot
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
         _hasLastTickTime = false;
@@ -282,6 +284,15 @@ public sealed partial class GhostMascot
         {
             return;
         }
+        if (!DemoViewport.Enabled && _rootRef is not null && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnAnimationTick, out _loopTimer))
+        {
+            _hasLastTickTime = false;
+            return;
+        }
+
+        if (DemoViewport.Enabled && _rootRef is { } view &&
+            (_viewport ??= new(view, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         // Re-check motion level in case it changed without a rebuild yet.
         var currentLevel = ResolveEffectiveMotionLevel();

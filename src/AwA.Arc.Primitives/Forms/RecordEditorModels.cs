@@ -184,6 +184,10 @@ public sealed class RecordFieldDefinition
     public string? Description { get; set; }
     public bool Required { get; set; }
     public bool ReadOnly { get; set; }
+    public bool Visible { get; set; } = true;
+    public bool Enabled { get; set; } = true;
+    public bool ClearWhenHidden { get; set; }
+    public IReadOnlyList<FieldConditionalRule>? Rules { get; set; }
     public int Span { get; set; } = 1;
     public IReadOnlyList<SelectOption>? Options { get; set; }
     public IReadOnlyList<LookupItem>? LookupItems { get; set; }
@@ -222,6 +226,10 @@ public sealed class RecordDetailColumnDefinition
     public bool AlignEnd { get; set; }
     public bool Required { get; set; }
     public bool ReadOnly { get; set; }
+    public bool Visible { get; set; } = true;
+    public bool Enabled { get; set; } = true;
+    public bool ClearWhenHidden { get; set; }
+    public IReadOnlyList<FieldConditionalRule>? Rules { get; set; }
     public object? DefaultValue { get; set; }
     public IReadOnlyList<SelectOption>? Options { get; set; }
     public IReadOnlyList<LookupItem>? LookupItems { get; set; }
@@ -276,7 +284,23 @@ public sealed record RecordFieldContext(
     RecordEditorMode Mode,
     bool IsReadOnly,
     string? Error,
-    Action<object?> SetValue);
+    Action<object?> SetValue)
+{
+    /// <summary>Effective field state resolved after evaluating declarative conditional rules.</summary>
+    public EffectiveFieldState FieldState { get; init; } = EffectiveFieldState.Default;
+
+    /// <summary>Structured diagnostics reported by the conditional rule engine.</summary>
+    public IReadOnlyList<FieldRuleDiagnostic> RuleDiagnostics { get; init; } = Array.Empty<FieldRuleDiagnostic>();
+
+    /// <summary>True when the field is currently visible.</summary>
+    public bool IsVisible => FieldState.Visible;
+
+    /// <summary>True when the field is currently disabled by conditional rules or base configuration.</summary>
+    public bool IsDisabled => !FieldState.Enabled;
+
+    /// <summary>True when the field is currently required.</summary>
+    public bool IsRequired => FieldState.Required;
+}
 
 /// <summary>Context passed to custom detail cell templates.</summary>
 public sealed record RecordDetailCellContext(
@@ -287,7 +311,32 @@ public sealed record RecordDetailCellContext(
     RecordEditorMode Mode,
     bool IsReadOnly,
     string? Error,
-    Action<object?> SetValue);
+    Action<object?> SetValue)
+{
+    /// <summary>Effective cell state resolved for this row and column after evaluating conditional rules.</summary>
+    public EffectiveFieldState FieldState { get; init; } = EffectiveFieldState.Default;
+
+    /// <summary>Structured diagnostics reported by the conditional rule engine.</summary>
+    public IReadOnlyList<FieldRuleDiagnostic> RuleDiagnostics { get; init; } = Array.Empty<FieldRuleDiagnostic>();
+
+    /// <summary>True when this cell is currently visible.</summary>
+    public bool IsVisible => FieldState.Visible;
+
+    /// <summary>True when this cell is currently disabled.</summary>
+    public bool IsDisabled => !FieldState.Enabled;
+
+    /// <summary>True when this cell is currently required.</summary>
+    public bool IsRequired => FieldState.Required;
+}
+
+/// <summary>Context passed to <see cref="RecordEditor.HeaderSectionTemplate"/>.</summary>
+public sealed record RecordEditorHeaderContext(
+    RecordDocument Document,
+    RecordEditorMode Mode,
+    bool IsReadOnly,
+    IReadOnlyDictionary<string, EffectiveFieldState> FieldStates,
+    IReadOnlyList<FieldRuleDiagnostic> RuleDiagnostics,
+    Action<string, object?> SetHeaderValue);
 
 /// <summary>Context passed to <see cref="RecordEditor.DetailTemplate"/>.</summary>
 public sealed record RecordEditorDetailContext(
@@ -296,7 +345,20 @@ public sealed record RecordEditorDetailContext(
     bool IsReadOnly,
     Action<int?> InsertLine,
     Action<int> DeleteLine,
-    Action<int> DuplicateLine);
+    Action<int> DuplicateLine)
+{
+    private static readonly IReadOnlyDictionary<string, EffectiveFieldState> s_emptyStates =
+        new Dictionary<string, EffectiveFieldState>(0, StringComparer.Ordinal);
+
+    /// <summary>Effective states of header fields.</summary>
+    public IReadOnlyDictionary<string, EffectiveFieldState> HeaderFieldStates { get; init; } = s_emptyStates;
+
+    /// <summary>Effective states of detail columns for each line row.</summary>
+    public IReadOnlyList<IReadOnlyDictionary<string, EffectiveFieldState>> DetailFieldStates { get; init; } = Array.Empty<IReadOnlyDictionary<string, EffectiveFieldState>>();
+
+    /// <summary>Structured diagnostics reported by the conditional rule engine.</summary>
+    public IReadOnlyList<FieldRuleDiagnostic> RuleDiagnostics { get; init; } = Array.Empty<FieldRuleDiagnostic>();
+}
 
 /// <summary>Context passed to <see cref="RecordEditor.TotalsTemplate"/>.</summary>
 public sealed record RecordEditorTotalsContext(

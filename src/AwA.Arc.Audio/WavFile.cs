@@ -12,33 +12,41 @@ public static class WavFile
     /// <summary>The playing time of a PCM WAVE file, or null when <paramref name="data"/> is not one.</summary>
     public static TimeSpan? TryGetDuration(ReadOnlySpan<byte> data)
     {
-        if (data.Length < 12 || !data[..4].SequenceEqual("RIFF"u8) || !data.Slice(8, 4).SequenceEqual("WAVE"u8))
+        return TryReadPcm(data, out var pcm, out int byteRate, out _)
+            ? TimeSpan.FromSeconds((double)pcm.Length / byteRate) : null;
+    }
+
+    private static bool TryReadPcm(ReadOnlySpan<byte> data, out ReadOnlySpan<byte> pcm, out int byteRate, out int bitsPerSample)
+    {
+        pcm = default;
+        byteRate = bitsPerSample = 0;
+        if (data.Length < 12 || !data[..4].SequenceEqual("RIFF"u8) || !data.Slice(8, 4).SequenceEqual("WAVE"u8)) return false;
+        uint riffLength = BinaryPrimitives.ReadUInt32LittleEndian(data[4..]);
+        if (riffLength < 4 || riffLength > data.Length - 8) return false;
+        var chunks = data.Slice(12, (int)riffLength - 4);
+        while (chunks.Length >= 8)
         {
-            return null;
-        }
-        var byteRate = 0;
-        var offset = 12;
-        while (offset + 8 <= data.Length)
-        {
-            var id = data.Slice(offset, 4);
-            var size = (int)Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(offset + 4, 4)), int.MaxValue);
-            var body = offset + 8;
-            if (id.SequenceEqual("fmt "u8) && body + 12 <= data.Length)
+            var id = chunks[..4];
+            uint size = BinaryPrimitives.ReadUInt32LittleEndian(chunks[4..]);
+            chunks = chunks[8..];
+            if (size > chunks.Length) return false;
+            var body = chunks[..(int)size];
+            if (id.SequenceEqual("fmt "u8))
             {
-                byteRate = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(body + 8, 4));
+                if (body.Length < 16 || BinaryPrimitives.ReadUInt16LittleEndian(body) != 1) return false;
+                byteRate = BinaryPrimitives.ReadInt32LittleEndian(body[8..]);
+                bitsPerSample = BinaryPrimitives.ReadUInt16LittleEndian(body[14..]);
             }
             else if (id.SequenceEqual("data"u8))
             {
-                if (byteRate <= 0)
-                {
-                    return null;
-                }
-                var length = Math.Min(size, data.Length - body);
-                return TimeSpan.FromSeconds((double)length / byteRate);
+                pcm = body;
+                return byteRate > 0 && bitsPerSample > 0;
             }
-            offset = body + size + (size & 1);
+            // Non-audio chunks are padded to a word boundary.
+            chunks = chunks[body.Length..];
+            if ((size & 1) != 0 && !chunks.IsEmpty) chunks = chunks[1..];
         }
-        return null;
+        return false;
     }
 
     /// <summary>Encodes samples in -1..1 (interleaved when <paramref name="channels"/> is above 1) as a 16-bit PCM WAVE file.</summary>
@@ -76,33 +84,8 @@ public static class WavFile
     /// </summary>
     public static float[]? ComputePeaks(ReadOnlySpan<byte> data, int barCount = 48)
     {
-        if (barCount <= 0 || data.Length < 44 || !data[..4].SequenceEqual("RIFF"u8) || !data.Slice(8, 4).SequenceEqual("WAVE"u8))
-        {
-            return null;
-        }
-
-        short bitsPerSample = 0;
-        int offset = 12;
-        ReadOnlySpan<byte> pcm = default;
-        while (offset + 8 <= data.Length)
-        {
-            var id = data.Slice(offset, 4);
-            int size = (int)Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(offset + 4, 4)), int.MaxValue);
-            int body = offset + 8;
-            if (id.SequenceEqual("fmt "u8) && body + 16 <= data.Length)
-            {
-                bitsPerSample = BinaryPrimitives.ReadInt16LittleEndian(data.Slice(body + 14, 2));
-            }
-            else if (id.SequenceEqual("data"u8))
-            {
-                int len = Math.Min(size, data.Length - body);
-                if (len > 0) pcm = data.Slice(body, len);
-                break;
-            }
-            offset = body + size + (size & 1);
-        }
-
-        if (bitsPerSample != 16 || pcm.Length < 2)
+        if (barCount <= 0 || !TryReadPcm(data, out var pcm, out _, out int bitsPerSample)
+            || bitsPerSample != 16 || pcm.Length < 2)
         {
             return null;
         }

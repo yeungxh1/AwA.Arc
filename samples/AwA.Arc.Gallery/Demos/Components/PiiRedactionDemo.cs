@@ -28,12 +28,20 @@ public static partial class PiiRedactionDemo
             new SpecialDemoItem(
                 "PiiRedaction",
                 "1:1 Arc AI PII guardrail & redaction workbench: zero-reflection [GeneratedRegex] detection for names, emails, phones, Luhn cards, SSNs, API keys, and IPs; toggleable category filter cells; [TOKEN] pills & animated black-bar wipe-over; click-to-temporarily-peek spans; 3-node You → Guard → Model flow with travelling dots; chunked streaming reply with local restoration; and Copy → Check spring morph.",
-                static () => new PiiRedaction()));
+                Preview));
     }
+
+    private static Node Preview() => new PiiRedaction
+    {
+        Simulation = PiiRedactionSimulation.CreateDuplicateCharge(),
+        AutoPlay = ArcThemeManager.MotionLevel == ArcMotionLevel.Full,
+        ShowCopyButton = false,
+        Labels = PiiRedactionLabels.DuplicateCharge,
+    };
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "PiiRedaction",
             [
                 new PlaygroundKnob(
@@ -108,24 +116,21 @@ public static partial class PiiRedactionDemo
                     MotionLevelOverride = motion,
                 };
             },
-            values => BuildCode(values, includeUsing: true),
-            values => BuildCode(values, includeUsing: false));
+            BuildCode);
 
         return new ComponentPageSpec(
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Inspect real-time PII redaction across names, emails, phones, Luhn cards, SSNs, API keys, and IPs. Click any category cell to toggle its filter, click any redacted span to temporarily peek the original value, flip Show original, Copy the safe prompt, or Send through the animated You → PII guard → Model flow — all with 0 per-frame DOM rebuilds.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new PiiRedaction()],
-                    },
+                    "Scan a duplicate charge, send the safe prompt to the simulated model and restore the customer's details locally.",
+                    _ => Preview(),
                     """
                     new PiiRedaction
                     {
-                        Simulation = PiiRedactionSimulation.CreateDefault(),
-                        MaskStyle = PiiMaskStyle.Token,
+                        Simulation = PiiRedactionSimulation.CreateDuplicateCharge(),
+                        Labels = PiiRedactionLabels.DuplicateCharge,
+                        AutoPlay = true,
+                        ShowCopyButton = false,
                     };
                     """,
                     IsHero: true,
@@ -214,7 +219,7 @@ public static partial class PiiRedactionDemo
         _ => ArcMotionLevel.Full,
     };
 
-    private static string BuildCode(IReadOnlyDictionary<string, object> values, bool includeUsing)
+    private static string BuildCode(IReadOnlyDictionary<string, object> values)
     {
         string preset = KnobString(values, "Preset", "Billing");
         string maskStyle = KnobString(values, "MaskStyle", "Token");
@@ -225,12 +230,6 @@ public static partial class PiiRedactionDemo
         string motion = KnobString(values, "Motion", "Full");
 
         var sb = new StringBuilder();
-        if (includeUsing)
-        {
-            sb.AppendLine("using AwA.Arc;");
-            sb.AppendLine("using AwA.Arc.Special.Ai;");
-            sb.AppendLine();
-        }
         sb.AppendLine("new PiiRedaction");
         sb.AppendLine("{");
         sb.AppendLine(preset == "Security"

@@ -23,6 +23,7 @@
     <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Ops" />
     <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Multimodal" />
     <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Mascots" />
+    <InternalsVisibleTo Include="AwA.Arc.Gallery" />
     <InternalsVisibleTo Include="AwA.Arc.Special.Tests" />
   </ItemGroup>
 </Project>

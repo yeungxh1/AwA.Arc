@@ -20,6 +20,7 @@ internal sealed class TrialBannerGlyphCache
 
     public static readonly string[] UiFonts =
     [
+        "Geist",
         "Inter",
         "-apple-system",
         "BlinkMacSystemFont",
@@ -210,6 +211,7 @@ internal sealed class TrialBannerRingEngine
         _markSlot = new TrialBannerSwapSlot<TrialRingMark>(new TrialRingMark(string.Empty, null, null, TrialStatus.Active));
     }
 
+    internal SvgDocument? ExpiredGlyph { get; set; }
     public double CurrentFill => _fill;
     public double TargetFill => _targetFill;
     public int PaintCount => _paintCount;
@@ -413,7 +415,7 @@ internal sealed class TrialBannerRingEngine
         }
         if (status == TrialStatus.Expired)
         {
-            return new TrialRingMark("lock", null, ArcIcons.Lock, TrialStatus.Expired);
+            return new TrialRingMark("lock", null, ExpiredGlyph ?? ArcIcons.Lock, TrialStatus.Expired);
         }
         if (status == TrialStatus.Upgraded)
         {
@@ -440,6 +442,8 @@ internal sealed class TrialBannerCopyEngine
     private bool _detailIsError;
     private int _paintCount;
 
+    internal bool SmallType { get; set; }
+    internal bool DoubleTitle { get; set; }
     public string CurrentTitle => _titleSlot.Current;
     public string CurrentDetail => _detailSlot.Current;
     public bool IsAnimating => _titleSlot.IsAnimating || _detailSlot.IsAnimating;
@@ -469,46 +473,46 @@ internal sealed class TrialBannerCopyEngine
         }
 
         float maxW = MathF.Max(1f, bounds.Width);
-        float titleH = (float)TrialBannerToken.TitleLineHeight;
+        float titleH = (float)TrialBannerToken.TitleLineHeight * (DoubleTitle ? 2 : 1);
         float detailH = _compactWrap
             ? (float)TrialBannerToken.DetailCompactHeight
             : (float)TrialBannerToken.DetailLineHeight;
         bool hasDetail = !string.IsNullOrEmpty(_detailSlot.Current) || _detailSlot.HasOutgoing;
         float totalH = hasDetail ? titleH + detailH : titleH;
-        float topY = MathF.Max(0f, (bounds.Height - totalH) * 0.5f);
+        float topY = SmallType ? 0f : MathF.Max(0f, (bounds.Height - totalH) * 0.5f);
 
         // Line 1: Title (14/20 Medium)
         if (_titleSlot.HasOutgoing && !string.IsNullOrEmpty(_titleSlot.Outgoing) && _titleSlot.OutOpacity > 0.005f)
         {
             PaintLine(dc, textEngine, _titleSlot.Outgoing, 0f, topY, maxW, titleH,
-                (float)TrialBannerToken.TitleFontSize, FontWeight.Medium,
+                SmallType ? 13f : (float)TrialBannerToken.TitleFontSize, FontWeight.Medium,
                 ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * _titleSlot.OutOpacity),
                 maxLines: 1);
         }
         if (!string.IsNullOrEmpty(_titleSlot.Current) && _titleSlot.InOpacity > 0.005f)
         {
             PaintLine(dc, textEngine, _titleSlot.Current, 0f, topY + _titleSlot.InRiseY, maxW, titleH,
-                (float)TrialBannerToken.TitleFontSize, FontWeight.Medium,
+                SmallType ? 13f : (float)TrialBannerToken.TitleFontSize, FontWeight.Medium,
                 ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * _titleSlot.InOpacity),
                 maxLines: 1);
         }
 
         // Line 2: Detail (13/18 Secondary or Danger on checkout error)
-        float detailY = topY + titleH;
+        float detailY = topY + titleH + (SmallType ? 1f : 0f);
         Color detailBase = _detailIsError ? tokens.Danger : tokens.TextSecondary;
         int detailMaxLines = _compactWrap ? 2 : 1;
 
         if (_detailSlot.HasOutgoing && !string.IsNullOrEmpty(_detailSlot.Outgoing) && _detailSlot.OutOpacity > 0.005f)
         {
             PaintLine(dc, textEngine, _detailSlot.Outgoing, 0f, detailY, maxW, detailH,
-                (float)TrialBannerToken.DetailFontSize, FontWeight.Normal,
+                SmallType ? 12f : (float)TrialBannerToken.DetailFontSize, FontWeight.Normal,
                 ArcSpecialAiParts.WithAlpha(detailBase, detailBase.A * _detailSlot.OutOpacity),
                 maxLines: detailMaxLines);
         }
         if (!string.IsNullOrEmpty(_detailSlot.Current) && _detailSlot.InOpacity > 0.005f)
         {
             PaintLine(dc, textEngine, _detailSlot.Current, 0f, detailY + _detailSlot.InRiseY, maxW, detailH,
-                (float)TrialBannerToken.DetailFontSize, FontWeight.Normal,
+                SmallType ? 12f : (float)TrialBannerToken.DetailFontSize, FontWeight.Normal,
                 ArcSpecialAiParts.WithAlpha(detailBase, detailBase.A * _detailSlot.InOpacity),
                 maxLines: detailMaxLines);
         }
@@ -575,6 +579,7 @@ internal sealed class TrialBannerSingleLineEngine
         _useMutedColor = useMutedColor;
     }
 
+    internal bool SpinnerOnly { get; set; }
     public string CurrentText => _textSlot.Current;
     public bool IsAnimating => _textSlot.IsAnimating || _busy;
     public int PaintCount => _paintCount;
@@ -623,6 +628,14 @@ internal sealed class TrialBannerSingleLineEngine
 
         if (_busy)
         {
+            if (SpinnerOnly)
+            {
+                var spinner = new PathBuilder();
+                spinner.AddArc(new Point(bounds.Width * .5f, bounds.Height * .5f), 7, 7,
+                    (float)_spinnerAngle, MathF.PI * 1.52f);
+                dc.StrokePath(spinner.ToPath(), baseColor, new Stroke(1.35f, StrokeCap.Round, StrokeJoin.Round));
+                return;
+            }
             // Draw 13 px rotating spinner to the left of the centered label
             var labelStyle = new TextStyle
             {

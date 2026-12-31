@@ -65,6 +65,8 @@ internal sealed class TreeTableProjectionEngine
     private IReadOnlyCollection<string>? _lastDefaultExpanded;
     private HashSet<string>? _cachedDefaultExpandedSet;
     private bool _hasProjected;
+    private int _lastEditVersion;
+    private Func<TreeTableRow, string, string>? _resolveCellValue;
 
     // Lazy-loaded children & subtree roll-up aggregate caches
     private IReadOnlyDictionary<string, IReadOnlyList<TreeTableRow>>? _loadedChildren;
@@ -116,7 +118,9 @@ internal sealed class TreeTableProjectionEngine
         int expandedVersion,
         IReadOnlyList<TreeTableColumn>? columns = null,
         IReadOnlyDictionary<string, IReadOnlyList<TreeTableRow>>? loadedChildren = null,
-        int loadVersion = 0)
+        int loadVersion = 0,
+        int editVersion = 0,
+        Func<TreeTableRow, string, string>? resolveCellValue = null)
     {
         string normalizedFilter = string.IsNullOrWhiteSpace(filterQuery) ? "" : filterQuery.Trim();
         int controlledCount = controlledExpanded?.Count ?? -1;
@@ -130,6 +134,7 @@ internal sealed class TreeTableProjectionEngine
             && string.Equals(_lastFilterQuery, normalizedFilter, StringComparison.Ordinal)
             && _lastExpandedVersion == expandedVersion
             && _lastLoadVersion == loadVersion
+            && _lastEditVersion == editVersion
             && ReferenceEquals(_lastColumns, columns)
             && _lastColumnsCount == columnsCount
             && ReferenceEquals(_lastControlledExpanded, controlledExpanded)
@@ -155,6 +160,8 @@ internal sealed class TreeTableProjectionEngine
         bool columnsChanged = !ReferenceEquals(_lastColumns, columns) || _lastColumnsCount != columnsCount;
 
         _hasProjected = true;
+        _lastEditVersion = editVersion;
+        _resolveCellValue = resolveCellValue;
         _lastRows = roots;
         _lastRowsCount = roots.Count;
         _lastSortKey = sortKey;
@@ -739,9 +746,9 @@ internal sealed class TreeTableProjectionEngine
             int sign = sortDir == TreeTableSortDirection.Descending ? -1 : 1;
             keyed.Sort((a, b) =>
             {
-                string? av = GetAggregatedValue(a.Row.Id, sortKey);
+                string? av = GetAggregatedValue(a.Row.Id, sortKey) ?? _resolveCellValue?.Invoke(a.Row, sortKey);
                 if (av is null) a.Row.Cells.TryGetValue(sortKey, out av);
-                string? bv = GetAggregatedValue(b.Row.Id, sortKey);
+                string? bv = GetAggregatedValue(b.Row.Id, sortKey) ?? _resolveCellValue?.Invoke(b.Row, sortKey);
                 if (bv is null) b.Row.Cells.TryGetValue(sortKey, out bv);
                 int cmp = CompareCellValues(av ?? "", bv ?? "");
                 return cmp == 0 ? a.OriginalIndex.CompareTo(b.OriginalIndex) : sign * cmp;

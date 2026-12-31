@@ -13,13 +13,30 @@ internal sealed class FormulaEvalContext
     private readonly SpreadsheetWorkbook _workbook;
     private readonly string _currentSheetName;
     private readonly Func<DateTime> _todayProvider;
+    private readonly IReadOnlyDictionary<SpreadsheetSheetCellRef, SpreadsheetValue>? _overrides;
     private int _steps;
 
-    public FormulaEvalContext(SpreadsheetWorkbook workbook, string currentSheetName, Func<DateTime> todayProvider)
+    public FormulaEvalContext(
+        SpreadsheetWorkbook workbook,
+        string currentSheetName,
+        Func<DateTime> todayProvider,
+        IReadOnlyDictionary<SpreadsheetSheetCellRef, SpreadsheetValue>? overrides = null)
     {
         _workbook = workbook;
         _currentSheetName = currentSheetName;
         _todayProvider = todayProvider;
+        _overrides = overrides;
+    }
+
+    public SpreadsheetValue GetCellValue(SpreadsheetSheet sheet, int row, int column)
+    {
+        SpreadsheetAddress anchor = sheet.ResolveAnchor(row, column);
+        if (_overrides is not null &&
+            _overrides.TryGetValue(new SpreadsheetSheetCellRef(sheet.Name, anchor.Row, anchor.Column), out SpreadsheetValue ov))
+        {
+            return ov;
+        }
+        return sheet.GetValue(anchor);
     }
 
     public SpreadsheetSheet? ResolveSheet(string? sheetName)
@@ -57,8 +74,7 @@ internal sealed class FormulaEvalContext
             {
                 SpreadsheetSheet? sheet = ResolveSheet(cell.SheetName);
                 if (sheet is null) return SpreadsheetValue.FromError(SpreadsheetErrorKind.Ref);
-                SpreadsheetAddress addr = sheet.ResolveAnchor(cell.Row, cell.Column);
-                return sheet.GetValue(addr);
+                return GetCellValue(sheet, cell.Row, cell.Column);
             }
 
             case FormulaRangeRefExpr:
@@ -205,12 +221,13 @@ internal sealed class FormulaEvalContext
                         error = SpreadsheetErrorKind.Error;
                         return false;
                     }
-                    visitor(sheet.GetValue(r, c));
+                    visitor(GetCellValue(sheet, r, c));
                 }
             }
         }
         else
         {
+            HashSet<SpreadsheetAddress>? visitedOverrides = null;
             foreach (KeyValuePair<SpreadsheetAddress, SpreadsheetCell> pair in sheet.EnumerateCellsInRange(norm))
             {
                 if (!TickStep())
@@ -218,7 +235,32 @@ internal sealed class FormulaEvalContext
                     error = SpreadsheetErrorKind.Error;
                     return false;
                 }
-                visitor(pair.Value.Value);
+                if (_overrides is not null &&
+                    _overrides.TryGetValue(new SpreadsheetSheetCellRef(sheet.Name, pair.Key.Row, pair.Key.Column), out SpreadsheetValue ov))
+                {
+                    visitedOverrides ??= new HashSet<SpreadsheetAddress>();
+                    visitedOverrides.Add(pair.Key);
+                    visitor(ov);
+                }
+                else
+                {
+                    visitor(pair.Value.Value);
+                }
+            }
+            if (_overrides is not null)
+            {
+                foreach (KeyValuePair<SpreadsheetSheetCellRef, SpreadsheetValue> kv in _overrides)
+                {
+                    if (!string.Equals(kv.Key.SheetName, sheet.Name, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!norm.Contains(kv.Key.Address)) continue;
+                    if (visitedOverrides is not null && visitedOverrides.Contains(kv.Key.Address)) continue;
+                    if (!TickStep())
+                    {
+                        error = SpreadsheetErrorKind.Error;
+                        return false;
+                    }
+                    visitor(kv.Value);
+                }
             }
         }
         return true;
@@ -486,7 +528,7 @@ internal static class SpreadsheetFormulaFunctions
                 for (int c = range.MinColumn; c <= range.MaxColumn; c++)
                 {
                     if (!ctx.TickStep()) return SpreadsheetValue.FromError(SpreadsheetErrorKind.Error);
-                    if (matcher.Matches(sheet.GetValue(r, c))) count++;
+                    if (matcher.Matches(ctx.GetCellValue(sheet, r, c))) count++;
                 }
             }
         }
@@ -539,9 +581,9 @@ internal static class SpreadsheetFormulaFunctions
                 for (int dc = 0; dc < critRange.ColumnCount; dc++)
                 {
                     if (!ctx.TickStep()) return SpreadsheetValue.FromError(SpreadsheetErrorKind.Error);
-                    if (matcher.Matches(critSheet.GetValue(critRange.MinRow + dr, critRange.MinColumn + dc)))
+                    if (matcher.Matches(ctx.GetCellValue(critSheet, critRange.MinRow + dr, critRange.MinColumn + dc)))
                     {
-                        SpreadsheetValue sv = sumSheet.GetValue(sumMinRow + dr, sumMinCol + dc);
+                        SpreadsheetValue sv = ctx.GetCellValue(sumSheet, sumMinRow + dr, sumMinCol + dc);
                         if (sv.TryAsStrictNumber(out double n)) total += n;
                     }
                 }
@@ -552,11 +594,11 @@ internal static class SpreadsheetFormulaFunctions
             foreach (KeyValuePair<SpreadsheetAddress, SpreadsheetCell> pair in critSheet.EnumerateCellsInRange(critRange))
             {
                 if (!ctx.TickStep()) return SpreadsheetValue.FromError(SpreadsheetErrorKind.Error);
-                if (matcher.Matches(pair.Value.Value))
+                if (matcher.Matches(ctx.GetCellValue(critSheet, pair.Key.Row, pair.Key.Column)))
                 {
                     int dr = pair.Key.Row - critRange.MinRow;
                     int dc = pair.Key.Column - critRange.MinColumn;
-                    SpreadsheetValue sv = sumSheet.GetValue(sumMinRow + dr, sumMinCol + dc);
+                    SpreadsheetValue sv = ctx.GetCellValue(sumSheet, sumMinRow + dr, sumMinCol + dc);
                     if (sv.TryAsStrictNumber(out double n)) total += n;
                 }
             }
@@ -853,8 +895,8 @@ internal static class SpreadsheetFormulaFunctions
             {
                 if (!ctx.TickStep()) return SpreadsheetValue.FromError(SpreadsheetErrorKind.Error);
                 SpreadsheetValue key = vertical
-                    ? sheet.GetValue(table.MinRow + i, table.MinColumn)
-                    : sheet.GetValue(table.MinRow, table.MinColumn + i);
+                    ? ctx.GetCellValue(sheet, table.MinRow + i, table.MinColumn)
+                    : ctx.GetCellValue(sheet, table.MinRow, table.MinColumn + i);
                 if (ExactOrWildcardEquals(key, lookupVal))
                 {
                     matchedOffset = i;
@@ -869,8 +911,8 @@ internal static class SpreadsheetFormulaFunctions
             {
                 if (!ctx.TickStep()) return SpreadsheetValue.FromError(SpreadsheetErrorKind.Error);
                 SpreadsheetValue key = vertical
-                    ? sheet.GetValue(table.MinRow + i, table.MinColumn)
-                    : sheet.GetValue(table.MinRow, table.MinColumn + i);
+                    ? ctx.GetCellValue(sheet, table.MinRow + i, table.MinColumn)
+                    : ctx.GetCellValue(sheet, table.MinRow, table.MinColumn + i);
                 if (key.IsEmpty || key.Kind != lookupVal.Kind) continue;
                 int cmp = SpreadsheetValue.Compare(key, lookupVal);
                 if (cmp <= 0) matchedOffset = i;
@@ -880,8 +922,8 @@ internal static class SpreadsheetFormulaFunctions
 
         if (matchedOffset < 0) return SpreadsheetValue.FromError(SpreadsheetErrorKind.NA);
         return vertical
-            ? sheet.GetValue(table.MinRow + matchedOffset, table.MinColumn + index1 - 1)
-            : sheet.GetValue(table.MinRow + index1 - 1, table.MinColumn + matchedOffset);
+            ? ctx.GetCellValue(sheet, table.MinRow + matchedOffset, table.MinColumn + index1 - 1)
+            : ctx.GetCellValue(sheet, table.MinRow + index1 - 1, table.MinColumn + matchedOffset);
     }
 
     private static SpreadsheetValue Index(IReadOnlyList<FormulaExpr> args, FormulaEvalContext ctx)
@@ -910,7 +952,7 @@ internal static class SpreadsheetFormulaFunctions
         {
             return SpreadsheetValue.FromError(SpreadsheetErrorKind.Ref);
         }
-        return sheet.GetValue(range.MinRow + r1 - 1, range.MinColumn + c1 - 1);
+        return ctx.GetCellValue(sheet, range.MinRow + r1 - 1, range.MinColumn + c1 - 1);
     }
 
     private static SpreadsheetValue Match(IReadOnlyList<FormulaExpr> args, FormulaEvalContext ctx)
@@ -943,8 +985,8 @@ internal static class SpreadsheetFormulaFunctions
         {
             if (!ctx.TickStep()) return SpreadsheetValue.FromError(SpreadsheetErrorKind.Error);
             SpreadsheetValue candidate = horizontal
-                ? sheet.GetValue(range.MinRow, range.MinColumn + i)
-                : sheet.GetValue(range.MinRow + i, range.MinColumn);
+                ? ctx.GetCellValue(sheet, range.MinRow, range.MinColumn + i)
+                : ctx.GetCellValue(sheet, range.MinRow + i, range.MinColumn);
 
             if (matchType == 0)
             {

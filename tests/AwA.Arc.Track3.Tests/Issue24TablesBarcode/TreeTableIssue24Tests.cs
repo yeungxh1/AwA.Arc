@@ -317,4 +317,64 @@ public sealed class TreeTableIssue24Tests
         Assert.False(table.IsEditing);
         Assert.Equal("Chassis", table.ResolveCellValue(rows[0], "name"));
     }
+
+    [Theory]
+    [InlineData("all")]
+    [InlineData("default")]
+    [InlineData("controlled")]
+    public void ExpandedLazyNode_LoadsOnceAndShowsChildren(string mode)
+    {
+        using var host = new Track3Host(820, 540);
+        var pending = new TaskCompletionSource<IReadOnlyList<TreeTableRow>>();
+        int attempts = 0;
+        var table = new TreeTable
+        {
+            Columns = [new("name", "Name")],
+            Rows = [new("a", new Dictionary<string, string> { ["name"] = "A" }, HasChildren: true)],
+            DefaultExpandedIds = mode == "default" ? ["a"] : null,
+            ExpandedIds = mode == "controlled" ? ["a"] : null,
+            LoadChildrenAsync = (_, _) => { attempts++; return pending.Task; },
+        };
+        host.Mount(table);
+        if (mode == "all") table.ExpandAll();
+        host.Frame();
+        Assert.Equal(1, attempts);
+        Assert.NotNull(host.FindBySlot("arc-tree-table-loading-row"));
+        pending.SetResult([new("b", new Dictionary<string, string> { ["name"] = "B" })]);
+        host.Frame();
+        Assert.Equal(2, table.TotalVisibleRowCount);
+        Assert.Equal(1, attempts);
+    }
+
+    [Fact]
+    public void EditingSortedColumn_ReordersOnCommitUndoAndRedo()
+    {
+        using var host = new Track3Host(820, 540);
+        var table = new TreeTable
+        {
+            Columns = [new("qty", "Qty", Editable: true, Sortable: true)],
+            Rows =
+            [
+                new("a", new Dictionary<string, string> { ["qty"] = "2" }),
+                new("b", new Dictionary<string, string> { ["qty"] = "1" }),
+            ],
+            SortKey = "qty",
+            SortDirection = TreeTableSortDirection.Ascending,
+        };
+        host.Mount(table);
+        string Order()
+        {
+            host.Frame();
+            return string.Join(",", host.FindAll(e => e.GetAttribute("data-row-id") != null).Select(e => e.GetAttribute("data-row-id")));
+        }
+        Assert.Equal("b,a", Order());
+        table.BeginEdit("a", "qty");
+        table.SetEditDraft("0");
+        Assert.True(table.CommitEdit());
+        Assert.Equal("a,b", Order());
+        Assert.True(table.Undo());
+        Assert.Equal("b,a", Order());
+        Assert.True(table.Redo());
+        Assert.Equal("a,b", Order());
+    }
 }

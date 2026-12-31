@@ -12,11 +12,18 @@ namespace AwA.Arc.Special.Ai;
 internal static class TrainingRunTokens
 {
     // Card frame & responsive breakpoint
+    internal static Color TriageBlue(ArcDesignTokens palette)
+        => palette.IsDark ? Color.FromRgb(96, 160, 255) : Color.FromRgb(12, 102, 242);
+
     public const float CardCornerRadius = 20f;
     public const float CardPadding = 20f;
     public const float CardPaddingNarrow = 16f;
     public const float CardMaxWidth = 640f;
     public const float NarrowBreakpoint = 440f;
+    // Container queries use the inner width after the border and horizontal padding.
+    public const float TriageTightWidth = 354f;
+    public const float TriageNarrowWidth = 482f;
+    public const float TriageStackWidth = 320f;
     public const float SectionGap = 16f;
 
     // Header
@@ -189,6 +196,14 @@ internal static class TrainingRunIcons
     public static readonly VectorPath Flag24 = BuildFlag24();
     public static readonly VectorPath TriangleAlert24 = BuildTriangleAlert24();
     public static readonly VectorPath Info24 = BuildInfo24();
+
+    internal static AwAUI.Svg.SvgDocument Rocket => field ??= AwAUI.Svg.SvgDocument.Parse(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'>" +
+        "<path d='M7 13C10 6 15 2 22 2c0 7-4 12-11 15zM9 9 4 8l-2 3 5 2m8 2 1 5-3 2-2-5m-4-1-4 1-1 5 5-1 1-4'/><circle cx='16' cy='8' r='2'/></svg>");
+
+    internal static AwAUI.Svg.SvgDocument Flask => field ??= AwAUI.Svg.SvgDocument.Parse(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'>" +
+        "<path d='M8 2h8M10 2v8l-6 9a2 2 0 0 0 1.8 3h12.4a2 2 0 0 0 1.8-3l-6-9V2M7 15c4-3 6 3 10 0'/></svg>");
 
     public static VectorPath ForEvent(TrainingRunEventKind kind) => kind switch
     {

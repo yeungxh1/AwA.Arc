@@ -46,10 +46,11 @@ public sealed class SpeechPlayerLabels
             Progress = ArcLocalization.Text(localization, "arc.SpeechPlayer.Progress", d.Progress),
             PositionOf = (time, total) => ArcLocalization.Text(localization, "arc.SpeechPlayer.PositionOf", "{0} of {1}", time, total),
             SpeedButton = speed => ArcLocalization.Text(localization, "arc.SpeechPlayer.SpeedButton", "Playback speed, {0}", speed),
-            VoiceButton = voice => ArcLocalization.Text(localization, "arc.SpeechPlayer.VoiceButton", "Voice, {0}", voice),
+            VoiceButton = voice => ArcLocalization.Text(localization, "arc.SpeechPlayer.VoiceButton", "Voice: {0}", voice),
             DefaultVoice = ArcLocalization.Text(localization, "arc.SpeechPlayer.DefaultVoice", d.DefaultVoice),
             SimulatedNote = ArcLocalization.Text(localization, "arc.SpeechPlayer.SimulatedNote", d.SimulatedNote),
             StopReading = ArcLocalization.Text(localization, "arc.SpeechPlayer.StopReading", d.StopReading),
+            Timeout = voice => ArcLocalization.Text(localization, "arc.SpeechPlayer.Timeout", "{0} timed out. Simulated, nothing was sent.", voice),
             Failed = ArcLocalization.Text(localization, "arc.SpeechPlayer.Failed", d.Failed),
             Copy = ArcLocalization.Text(localization, "arc.SpeechPlayer.Copy", d.Copy),
             Copied = ArcLocalization.Text(localization, "arc.SpeechPlayer.Copied", d.Copied),
@@ -117,19 +118,22 @@ public sealed class SpeechPlayerLabels
     /// <summary>The speed button's name: "Playback speed, 1×".</summary>
     public Func<string, string> SpeedButton { get; init; } = speed => $"Playback speed, {speed}";
 
-    /// <summary>The voice button's name: "Voice, Ava".</summary>
-    public Func<string, string> VoiceButton { get; init; } = voice => $"Voice, {voice}";
+    /// <summary>The voice button's name: "Voice: Ava".</summary>
+    public Func<string, string> VoiceButton { get; init; } = voice => $"Voice: {voice}";
 
     /// <summary>The name of the one voice offered when the player has no voices (your service's default voice).</summary>
     public string DefaultVoice { get; init; } = "Default voice";
 
     /// <summary>The note in the voice menu when no audio plays.</summary>
-    public string SimulatedNote { get; init; } = "Simulated preview, no audio plays";
+    public string SimulatedNote { get; init; } = "Simulated voices, no audio plays.";
 
     /// <summary>The Stop reading button.</summary>
     public string StopReading { get; init; } = "Stop reading";
 
     /// <summary>The headline of a failure, shown with an alert icon and the reason.</summary>
+    public Func<string, string> Timeout { get; init; } = voice => voice + " timed out. Simulated, nothing was sent.";
+
+    /// <summary>Message shown after a failed synthesis.</summary>
     public string Failed { get; init; } = "Couldn't generate audio";
 
     /// <summary>The default action buttons: Copy, Good response, and Bad response.</summary>

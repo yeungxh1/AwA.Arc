@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
+using AwAUI.Text;
 using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
@@ -24,12 +26,16 @@ internal sealed partial class ReplyDraftEditorHost : Component
 
     public Action<string>? OnUserInput { get; set; }
     public Action<ReplyDraftEditorHost>? OnHostMounted { get; set; }
+    public bool AutoSize { get; set; }
+    private int _layoutVersion;
     public string InitialValue { get; set; } = string.Empty;
+    public bool InitiallyReadOnly { get; set; }
     public string InitialAriaLabel { get; set; } = "Draft reply";
 
     protected override void OnMount()
     {
         _value = InitialValue;
+        _readOnly = InitiallyReadOnly;
         _ariaLabel = InitialAriaLabel;
         OnHostMounted?.Invoke(this);
     }
@@ -45,6 +51,7 @@ internal sealed partial class ReplyDraftEditorHost : Component
         if (ariaLabel is not null) _ariaLabel = ariaLabel;
         if (changed && IsMounted)
         {
+            _layoutVersion++;
             Invalidate();
         }
     }
@@ -55,17 +62,47 @@ internal sealed partial class ReplyDraftEditorHost : Component
         {
             Value = _value,
             ReadOnly = _readOnly,
+            TabIndex = _readOnly ? -1 : null,
             Placeholder = _placeholder,
             Class = "min-h-[84px] w-full resize-none border-0 bg-transparent p-0 text-[14px] leading-[22px] text-foreground placeholder:text-muted outline-none",
             OnInput = e =>
             {
                 _value = e.Value;
                 OnUserInput?.Invoke(e.Value);
+                if (AutoSize)
+                {
+                    _layoutVersion++;
+                    Invalidate();
+                }
             },
         };
         editor.Attributes["data-slot"] = "arc-reply-draft-editor";
         editor.Attributes["aria-label"] = _ariaLabel;
-        return editor;
+        if (!AutoSize) return editor;
+        editor.Class = "absolute inset-0 h-full w-full resize-none border-0 bg-transparent p-0 text-[13px] leading-[22px] text-foreground outline-none";
+        editor.Style = "min-height:0;resize:none";
+        var measure = new DrawingSurface
+        {
+            Class = "block w-full pointer-events-none",
+            LayoutVersion = _layoutVersion,
+            Measure = ctx =>
+            {
+                float width = float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 1 ? ctx.AvailableWidth : 480;
+                var layout = ctx.TextEngine.CreateLayout(_value, new ParagraphStyle
+                {
+                    TextStyle = new TextStyle
+                    {
+                        FontFamilies = ReplyDraftToken.UiFonts,
+                        FontSize = 13,
+                        LineHeight = new LineHeight(new PixelLineHeight(22)),
+                    },
+                    WhiteSpace = WhiteSpace.PreWrap,
+                }, width);
+                return new Size(width, Math.Clamp(MathF.Ceiling(layout.Height), 22, 484));
+            },
+        };
+        measure.Attributes["aria-hidden"] = "true";
+        return new Div { Class = "relative w-full", Children = [measure, editor] };
     }
 }
 
@@ -147,8 +184,8 @@ public sealed partial class ReplyDraft : Component
         public readonly Ref<Element> AnnouncerRef = new();
 
         public readonly List<Ref<Element>> ChipRefs = [];
-        public readonly Ref<Element>[] ToneBtnRefs = [new(), new(), new()];
-        public readonly Ref<Element>[] LengthBtnRefs = [new(), new(), new()];
+        public readonly AiTabStop[] ToneBtnRefs = [new(), new(), new()];
+        public readonly AiTabStop[] LengthBtnRefs = [new(), new(), new()];
 
         public readonly ReplyDraftOptionGlideEngine ToneGlide = new();
         public readonly ReplyDraftOptionGlideEngine LengthGlide = new();
@@ -173,6 +210,7 @@ public sealed partial class ReplyDraft : Component
     // Structural refs (lazily allocated so discarded parent-rebuild carriers allocate zero refs/engines)
     private Ref<Element> _rootRef => Rt.RootRef;
     private Ref<Element> _bodyRef => Rt.BodyRef;
+    private readonly Ref<Element> _replySectionRef = new();
     private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
     private Ref<Element> _draftBoxRef => Rt.DraftBoxRef;
     private Ref<Element> _streamWrapRef => Rt.StreamWrapRef;
@@ -197,8 +235,8 @@ public sealed partial class ReplyDraft : Component
     private Ref<Element> _announcerRef => Rt.AnnouncerRef;
 
     private List<Ref<Element>> _chipRefs => Rt.ChipRefs;
-    private Ref<Element>[] _toneBtnRefs => Rt.ToneBtnRefs;
-    private Ref<Element>[] _lengthBtnRefs => Rt.LengthBtnRefs;
+    private AiTabStop[] _toneBtnRefs => Rt.ToneBtnRefs;
+    private AiTabStop[] _lengthBtnRefs => Rt.LengthBtnRefs;
 
     // Retained visual engines
     private ReplyDraftOptionGlideEngine _toneGlide => Rt.ToneGlide;
@@ -208,6 +246,9 @@ public sealed partial class ReplyDraft : Component
     private ReplyDraftCopyEngine _copyEngine => Rt.CopyEngine;
 
     // Isolated editor host
+    private bool InlineControls => PlayingSimulation?.RenewalTour == true;
+    private readonly Ref<Element> _normalRegen = new();
+    private readonly Ref<Element> _retryRegen = new();
     private ReplyDraftEditorHost? _editorHost;
 
     // Cached delegates
@@ -810,6 +851,11 @@ public sealed partial class ReplyDraft : Component
             _hasClock = false;
             return;
         }
+        if (PlayingSimulation is not null && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         _inStepFrame = true;
         try
@@ -933,7 +979,7 @@ public sealed partial class ReplyDraft : Component
         UpdateClock();
     }
 
-    private void SyncDraftVisuals()
+    private (bool Stream, bool Editor, bool Empty, bool Alert) DraftLayers()
     {
         bool showStream = _streamEngine.Mode != ReplyDraftStreamVisualMode.Hidden;
         bool showEmpty = _status == ReplyDraftStatus.Idle && !showStream;
@@ -942,10 +988,16 @@ public sealed partial class ReplyDraft : Component
             && (_status is ReplyDraftStatus.Ready or ReplyDraftStatus.Rewriting or ReplyDraftStatus.Inserting or ReplyDraftStatus.Inserted)
             && !_streamEngine.IsRewriteCrossfading;
 
-        SetDisplay(_streamWrapRef, showStream);
-        SetDisplay(_editorWrapRef, showEditor);
-        SetDisplay(_emptyWrapRef, showEmpty);
-        SetDisplay(_alertWrapRef, showAlert);
+        return (showStream, showEditor, showEmpty, showAlert);
+    }
+
+    private void SyncDraftVisuals()
+    {
+        var (showStream, showEditor, showEmpty, showAlert) = DraftLayers();
+        _streamWrapRef.Current?.SetStyleOverride("display", showStream ? "block" : "none");
+        _editorWrapRef.Current?.SetStyleOverride("display", showEditor ? "block" : "none");
+        _emptyWrapRef.Current?.SetStyleOverride("display", showEmpty ? "flex" : "none");
+        _alertWrapRef.Current?.SetStyleOverride("display", showAlert ? "flex" : "none");
 
         if (_editorWrapRef.Current is { } editorWrap)
         {
@@ -1014,8 +1066,7 @@ public sealed partial class ReplyDraft : Component
         {
             if (_toneBtnRefs[i].Current is not { } btn) continue;
             bool selected = i == toneIdx;
-            btn.SetAttributeOverride("aria-checked", selected ? "true" : "false");
-            btn.SetAttributeOverride("tabindex", selected ? "0" : "-1");
+            _toneBtnRefs[i].SetTabStop(selected);
             btn.SetStyleOverride("color", selected ? activeFg : mutedFg);
         }
 
@@ -1024,8 +1075,7 @@ public sealed partial class ReplyDraft : Component
         {
             if (_lengthBtnRefs[i].Current is not { } btn) continue;
             bool selected = i == lenIdx;
-            btn.SetAttributeOverride("aria-checked", selected ? "true" : "false");
-            btn.SetAttributeOverride("tabindex", selected ? "0" : "-1");
+            _lengthBtnRefs[i].SetTabStop(selected);
             btn.SetStyleOverride("color", selected ? activeFg : mutedFg);
         }
 
@@ -1055,7 +1105,7 @@ public sealed partial class ReplyDraft : Component
         UpdateClock();
     }
 
-    private static bool TryMeasureOption(Ref<Element> stripRef, Ref<Element> optionRef, out double x, out double width)
+    private static bool TryMeasureOption(Ref<Element> stripRef, AiTabStop optionRef, out double x, out double width)
     {
         x = 0.0;
         width = 0.0;
@@ -1079,7 +1129,14 @@ public sealed partial class ReplyDraft : Component
         var tokens = ArcThemeManager.PeekTokens();
         bool canRegen = _started && _status != ReplyDraftStatus.Inserting;
         bool canInsert = _status is ReplyDraftStatus.Ready or ReplyDraftStatus.Inserting
-            && !string.IsNullOrWhiteSpace(_draft);
+            && !_failedWithDraft && !string.IsNullOrWhiteSpace(_draft);
+        if (InlineControls)
+        {
+            SetDisplay(_normalRegen, !_failedWithDraft);
+            SetDisplay(_retryRegen, _failedWithDraft);
+            _draftBoxRef.Current?.SetStyleOverride("border-color", _failedWithDraft ? ArcSpecialAiParts.CssColor(tokens.Danger, .5f) : null);
+            _regenBtnRef.Current?.SetAttributeOverride("aria-label", _failedWithDraft ? EffectiveLabels.TryAgain : EffectiveLabels.Regenerate);
+        }
         bool isInserted = _status == ReplyDraftStatus.Inserted;
         bool isInserting = _status == ReplyDraftStatus.Inserting;
         bool canCopy = !string.IsNullOrWhiteSpace(_draft);
@@ -1110,8 +1167,8 @@ public sealed partial class ReplyDraft : Component
             }
             else
             {
-                insertBtn.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(tokens.Accent));
-                insertBtn.SetStyleOverride("color", ArcSpecialAiParts.CssColor(tokens.AccentForeground));
+                insertBtn.SetStyleOverride("background-color", InlineControls ? null : ArcSpecialAiParts.CssColor(tokens.Accent));
+                insertBtn.SetStyleOverride("color", InlineControls ? null : ArcSpecialAiParts.CssColor(tokens.AccentForeground));
             }
         }
 
@@ -1134,7 +1191,7 @@ public sealed partial class ReplyDraft : Component
     private void ApplyBreakpoints(float width)
     {
         bool compact = width < ReplyDraftToken.CompactWidth;
-        bool narrow = width < ReplyDraftToken.NarrowWidth;
+        bool narrow = width < (InlineControls ? 443 : ReplyDraftToken.NarrowWidth);
         if (compact == _compact && narrow == _narrow) return;
 
         _compact = compact;
@@ -1142,24 +1199,29 @@ public sealed partial class ReplyDraft : Component
 
         if (_rootRef.Current is { } rootEl)
         {
-            rootEl.SetStyleOverride("padding", compact ? "16px" : "20px");
+            rootEl.SetStyleOverride("padding", compact ? "16px" : InlineControls ? "24px" : "20px");
             rootEl.SetAttributeOverride("data-compact", compact ? "true" : "false");
             rootEl.SetAttributeOverride("data-narrow", narrow ? "true" : "false");
         }
 
         if (_bodyRef.Current is { } bodyEl)
         {
-            bodyEl.SetStyleOverride("margin-left", compact ? "0px" : "44px");
+            bodyEl.SetStyleOverride("margin-left", compact ? "0px" : InlineControls ? "48px" : "44px");
         }
 
         if (_controlsRef.Current is { } controlsEl)
         {
             controlsEl.SetStyleOverride("flex-direction", narrow ? "column" : "row");
             controlsEl.SetStyleOverride("align-items", narrow ? "flex-start" : "center");
-            controlsEl.SetStyleOverride("gap", narrow ? "10px" : "16px");
+            controlsEl.SetStyleOverride("gap", InlineControls ? narrow ? "4px" : "8px" : narrow ? "10px" : "16px");
         }
 
-        SetDisplay(_controlsDividerRef, !narrow);
+        if (InlineControls && _replySectionRef.Current is { } section)
+        {
+            section.SetStyleOverride("margin-top", compact ? "16px" : "24px");
+            section.SetStyleOverride("padding-top", compact ? "16px" : "24px");
+        }
+        SetDisplay(_controlsDividerRef, !narrow && !InlineControls);
     }
 
     private static void SetDisplay(Ref<Element> r, bool visible)
@@ -1210,7 +1272,7 @@ public sealed partial class ReplyDraft : Component
         OnStyleChanged();
     }
 
-    private bool HandleOptionKey(string key, int index, int count, Action<int> pick)
+    private static bool HandleOptionKey(string key, int index, int count, Action<int> pick, AiTabStop[] buttons)
     {
         int target = key switch
         {
@@ -1222,6 +1284,7 @@ public sealed partial class ReplyDraft : Component
         };
         if (target < 0) return false;
         pick(target);
+        buttons[target].Current?.Focus(new FocusOptions { Origin = FocusOrigin.Keyboard });
         return true;
     }
 
@@ -1259,12 +1322,17 @@ public sealed partial class ReplyDraft : Component
                 ? labels.ReceivedAt(at)
                 : null;
 
-        var subjectRowChildren = new NodeList
+        var subjectRowChildren = new NodeList();
+        if (!InlineControls)
+            subjectRowChildren.Add(ArcSpecialAiParts.Glyph(_sourceMark ?? ArcIcons.Mail, "size-4 shrink-0 text-muted"));
+        subjectRowChildren.Add(new UIText(message.Subject)
         {
-            ArcSpecialAiParts.Glyph(_sourceMark ?? ArcIcons.Mail, "size-4 shrink-0 text-muted"),
-            new UIText(message.Subject) { Class = "min-w-0 flex-1 text-[16px] leading-[22px] font-medium text-foreground" },
-        };
-        if (!string.IsNullOrWhiteSpace(timeText))
+            Class = InlineControls ? "min-w-0 flex-1 text-[15px] leading-[18px] font-medium text-foreground"
+                : "min-w-0 flex-1 text-[16px] leading-[22px] font-medium text-foreground",
+        });
+        if (InlineControls)
+            subjectRowChildren.Add(ArcSpecialAiParts.Glyph(AiMarks.MailMono, "size-4 shrink-0"));
+        else if (!string.IsNullOrWhiteSpace(timeText))
         {
             subjectRowChildren.Add(new UIText(timeText) { Class = "shrink-0 text-[12px] text-muted" });
         }
@@ -1282,7 +1350,7 @@ public sealed partial class ReplyDraft : Component
         };
         if (!string.IsNullOrWhiteSpace(message.FromEmail))
         {
-            senderLineChildren.Add(new UIText("<" + message.FromEmail + ">") { Class = "min-w-0 truncate text-[12px] text-muted" });
+            senderLineChildren.Add(new UIText(InlineControls ? message.FromEmail : "<" + message.FromEmail + ">") { Class = "min-w-0 truncate text-[12px] text-muted" });
         }
 
         string recipientText = string.IsNullOrWhiteSpace(message.To) ? labels.ToMe : message.To;
@@ -1292,7 +1360,7 @@ public sealed partial class ReplyDraft : Component
             Class = "flex items-center gap-3",
             Children =
             [
-                new Div
+                InlineControls ? AiAvatar.Teal.Surface("size-9") : new Div
                 {
                     Class = "flex size-8 shrink-0 items-center justify-center rounded-pill bg-accent-subtle text-[12px] font-semibold text-accent",
                     Children = [new UIText(Initials(message.FromName))],
@@ -1309,30 +1377,38 @@ public sealed partial class ReplyDraft : Component
             ],
         };
 
+        if (InlineControls && !string.IsNullOrWhiteSpace(timeText))
+            senderRow.Children.Add(new UIText(timeText) { Class = "shrink-0 self-start text-xs text-muted" });
+
         // 3. Multi-paragraph email body (indented 44px under avatar; drops below 480px)
         var bodyChildren = new NodeList();
         var paragraphs = message.Paragraphs;
         for (int i = 0; i < paragraphs.Count; i++)
         {
-            bodyChildren.Add(new UIText(paragraphs[i]) { Class = "text-[14px] leading-[22px] text-secondary" });
+            bodyChildren.Add(new UIText(paragraphs[i])
+            {
+                Class = InlineControls ? "text-[13px] leading-[22px] text-secondary" : "text-[14px] leading-[22px] text-secondary",
+                Style = InlineControls ? "font-size:13.4px" : null,
+            });
         }
 
         var bodyStack = new Div
         {
             Ref = _bodyRef,
-            Class = "flex flex-col gap-[10px] ml-[44px]",
+            Class = InlineControls ? "ml-12 flex flex-col gap-2" : "flex flex-col gap-[10px] ml-[44px]",
             Children = bodyChildren,
         };
 
         var emailSection = new Div
         {
-            Class = "flex flex-col gap-3",
+            Class = InlineControls ? "flex flex-col gap-[16px]" : "flex flex-col gap-3",
             Children = [subjectRow, senderRow, bodyStack],
         };
 
         // 4. Reply section header: model mark + "Reply with ..." + retained status DrawingSurface
         var statusSurface = new DrawingSurface(ctx =>
         {
+            _statusEngine.SimpleCheck = InlineControls;
             _statusEngine.Paint(
                 ctx.DrawingContext,
                 new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
@@ -1343,7 +1419,7 @@ public sealed partial class ReplyDraft : Component
         {
             Ref = _statusSurfaceRef,
             Role = Role.Image,
-            Class = "h-[20px] w-[140px] shrink-0",
+            Class = InlineControls ? "h-5 w-24 shrink-0" : "h-[20px] w-[140px] shrink-0",
         };
         statusSurface.Attributes["data-slot"] = "arc-reply-draft-status";
         statusSurface.Attributes["aria-hidden"] = "true";
@@ -1354,7 +1430,11 @@ public sealed partial class ReplyDraft : Component
             Children =
             [
                 ArcSpecialAiParts.Glyph(model.Mark ?? ArcIcons.Sparkles, "size-4 shrink-0 text-accent"),
-                new UIText(labels.ReplyWith(model.Name)) { Class = "min-w-0 flex-1 truncate text-[13px] font-medium text-foreground" },
+                new UIText(InlineControls ? model.Name : labels.ReplyWith(model.Name))
+                {
+                    Class = InlineControls ? "min-w-0 flex-1 truncate text-xs text-secondary"
+                        : "min-w-0 flex-1 truncate text-[13px] font-medium text-foreground",
+                },
                 statusSurface,
             ],
         };
@@ -1408,9 +1488,12 @@ public sealed partial class ReplyDraft : Component
         };
         streamSurface.Attributes["data-slot"] = "arc-reply-draft-stream";
 
+        // Match the retained surfaces on the first layout, before the stream emits its first word.
+        var layers = DraftLayers();
         var streamWrap = new Div
         {
             Ref = _streamWrapRef,
+            Style = layers.Stream ? "display:block" : "display:none",
             Class = "w-full min-h-[22px]",
             Children = [streamSurface],
         };
@@ -1418,13 +1501,16 @@ public sealed partial class ReplyDraft : Component
         var editorWrap = new Div
         {
             Ref = _editorWrapRef,
+            Style = layers.Editor ? "display:block" : "display:none",
             Class = "w-full",
             Children =
             [
                 new ReplyDraftEditorHost
                 {
                     Key = "reply-draft-editor-host",
+                    AutoSize = InlineControls,
                     InitialValue = _draft,
+                    InitiallyReadOnly = _status is ReplyDraftStatus.Drafting or ReplyDraftStatus.Rewriting,
                     InitialAriaLabel = labels.DraftText,
                     OnUserInput = HandleUserEdit,
                     OnHostMounted = h => _editorHost = h,
@@ -1452,6 +1538,7 @@ public sealed partial class ReplyDraft : Component
         var emptyWrap = new Div
         {
             Ref = _emptyWrapRef,
+            Style = layers.Empty ? "display:flex" : "display:none",
             Class = "flex items-center justify-between gap-3",
             Children =
             [
@@ -1477,6 +1564,7 @@ public sealed partial class ReplyDraft : Component
         var alertWrap = new Div
         {
             Ref = _alertWrapRef,
+            Style = layers.Alert ? "display:flex" : "display:none",
             Class = "flex items-start gap-2",
             Children =
             [
@@ -1674,7 +1762,7 @@ public sealed partial class ReplyDraft : Component
             Children =
             [
                 new UIText(labels.EffectiveInsertShortcut) { Class = "text-[12px] text-muted" },
-                new Div { Class = "flex items-center gap-2", Children = actionButtons },
+                new Div { Class = "flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2", Children = actionButtons },
             ],
         };
 
@@ -1684,6 +1772,34 @@ public sealed partial class ReplyDraft : Component
             Class = "mt-[18px] flex flex-col gap-3 border-t border-border-subtle pt-[16px]",
             Children = [replyHeader, chipsRow, draftBox, controlsRow, footer],
         };
+        if (InlineControls)
+        {
+            replySection.Ref = _replySectionRef;
+            replyHeader.Class = "flex items-center gap-2 px-4 pt-3";
+            controlsRow.Class = "flex flex-wrap items-center gap-2 border-t border-border-subtle p-2";
+            controlsRow.Children = [toneGroup, lengthGroup];
+            toneGroup.Class = lengthGroup.Class = "relative inline-flex items-center gap-0.5 rounded-pill";
+            draftBox.Class = "flex flex-col gap-2 rounded-[14px] border border-border bg-surface-muted/50";
+            draftBox.Children =
+            [
+                replyHeader,
+                new Div { Class = "flex w-full flex-col px-4 pb-2", Children = [streamWrap, editorWrap, emptyWrap, alertWrap] },
+                controlsRow,
+            ];
+            insertReadyWrap.Children = [new UIText(labels.Insert)];
+            insertBtn.Class = "inline-flex h-8 min-w-[88px] items-center justify-center rounded-[12px] bg-foreground px-3 text-[13px] font-medium text-background hover:opacity-90 cursor-pointer";
+            regenBtn.Class = "-ml-2 inline-flex h-8 items-center gap-2 rounded-[12px] px-2 text-[13px] text-secondary hover:bg-surface-muted cursor-pointer";
+            regenBtn.Children =
+            [
+                ArcSpecialAiParts.Glyph(AiMarks.Regenerate, "size-4 shrink-0"),
+                new UIText(labels.Regenerate) { Ref = _normalRegen },
+                new UIText(labels.TryAgain) { Ref = _retryRegen },
+            ];
+            footer.Class = "flex w-full items-center justify-between gap-2";
+            footer.Children = [regenBtn, insertBtn];
+            replySection.Class = "mt-6 flex flex-col gap-3 border-t border-border-subtle pt-6";
+            replySection.Children = [chipsRow, draftBox, footer];
+        }
         replySection.Attributes["aria-label"] = labels.ReplySection;
 
         // 10. Polite screen-reader live region
@@ -1712,6 +1828,17 @@ public sealed partial class ReplyDraft : Component
             },
             Children = [emailSection, replySection, announcer],
         };
+        if (InlineControls)
+        {
+            card.Children.Add(new DrawingSurface
+            {
+                Class = "pointer-events-none absolute top-0 left-0 h-px w-full",
+                OnContentBoxChanged = (box, _) =>
+                {
+                    if (box.Width > 0 && !_containerWidthOverride.HasValue) ApplyBreakpoints(box.Width + 2);
+                },
+            });
+        }
         card.Attributes["aria-label"] = labels.Article(message.FromName);
         card.Attributes["aria-busy"] = IsRunning ? "true" : "false";
         card.Attributes["data-status"] = _status.ToString().ToLowerInvariant();
@@ -1719,7 +1846,9 @@ public sealed partial class ReplyDraft : Component
         return ArcSpecialAiParts.Style(
             card,
             "arc-reply-draft",
-            "flex w-full max-w-[600px] flex-col rounded-[20px] border border-border bg-surface p-[20px] shadow-resting",
+            InlineControls
+                ? "relative flex w-full max-w-[600px] flex-col rounded-[20px] border border-border bg-surface p-6"
+                : "flex w-full max-w-[600px] flex-col rounded-[20px] border border-border bg-surface p-[20px] shadow-resting",
             Class,
             Rest);
     }
@@ -1731,7 +1860,7 @@ public sealed partial class ReplyDraft : Component
         Ref<Element> stripRef,
         Ref<Element> glideSurfaceRef,
         ReplyDraftOptionGlideEngine glideEngine,
-        Ref<Element>[] btnRefs,
+        AiTabStop[] btnRefs,
         string[] optionLabels,
         int selectedIndex,
         Action<int> onPick)
@@ -1755,29 +1884,30 @@ public sealed partial class ReplyDraft : Component
         for (int i = 0; i < optionLabels.Length; i++)
         {
             int capturedIndex = i;
-            bool active = i == selectedIndex;
-            var btn = new UIButton
+            items.Add(btnRefs[i].Render(optionSlot + "-" + i.ToString(CultureInfo.InvariantCulture), i == selectedIndex, active =>
             {
-                Key = optionSlot + "-" + i.ToString(CultureInfo.InvariantCulture),
-                Ref = btnRefs[i],
-                Class = "relative z-10 inline-flex h-[28px] items-center justify-center rounded-pill bg-transparent border-0 px-[10px] text-[12px] font-medium cursor-pointer",
-                OnClick = _ => onPick(capturedIndex),
-                OnKeyDown = e =>
+                var btn = new UIButton
                 {
-                    if (HandleOptionKey(e.Key, capturedIndex, optionLabels.Length, onPick))
+                    Class = InlineControls
+                        ? "relative z-10 inline-flex h-[28px] items-center justify-center rounded-pill bg-transparent border-0 px-[12px] text-[12px] cursor-pointer"
+                        : "relative z-10 inline-flex h-[28px] items-center justify-center rounded-pill bg-transparent border-0 px-[10px] text-[12px] font-medium cursor-pointer",
+                    OnClick = _ => onPick(capturedIndex),
+                    OnKeyDown = e =>
                     {
-                        e.PreventDefault();
-                        e.StopPropagation();
-                    }
-                },
-                Children = [new UIText(optionLabels[i])],
-            };
-            btn.Attributes["type"] = "button";
-            btn.Attributes["role"] = "radio";
-            btn.Attributes["data-slot"] = optionSlot;
-            btn.Attributes["aria-checked"] = active ? "true" : "false";
-            btn.Attributes["tabindex"] = active ? "0" : "-1";
-            items.Add(btn);
+                        if (HandleOptionKey(e.Key, capturedIndex, optionLabels.Length, onPick, btnRefs))
+                        {
+                            e.PreventDefault();
+                            e.StopPropagation();
+                        }
+                    },
+                    Children = [new UIText(optionLabels[capturedIndex])],
+                };
+                btn.Attributes["type"] = "button";
+                btn.Attributes["role"] = "radio";
+                btn.Attributes["data-slot"] = optionSlot;
+                btn.Attributes["aria-checked"] = active ? "true" : "false";
+                return btn;
+            }));
         }
 
         var track = new Div

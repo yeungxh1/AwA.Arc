@@ -24,6 +24,57 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed partial class TrialBannerFidelityTests
 {
+    [Theory]
+    [InlineData(599, 133)]
+    [InlineData(372, 153)]
+    public void Workspace_ChangesFaceFoldsReopensAndCompletesBilling(int width, int height)
+    {
+        using var host = new SpecialTestHost(width: width, height: 820);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Full });
+        var banner = TrialBanner.CreateWorkspace();
+        host.Mount(banner);
+        host.AdvanceClock(360);
+        Assert.Equal((float)height, host.FindBySlot("arc-trial-banner-banner")!.GetBoundingClientRect().Height, 1f);
+        Assert.Contains("Nov 5", host.FindBySlot("arc-trial-banner-banner-copy")!.GetAttribute("aria-label"));
+        Assert.Equal(9 / 14d, banner.RingFill, 3);
+
+        banner.Snooze(TrialSnoozeOption.Tomorrow);
+        host.AdvanceClock(580);
+        Assert.Contains("Wed, Oct 28", banner.Announcement);
+        Assert.Equal(TrialBannerFace.Pill, banner.ActiveFace);
+        banner.SetDaysLeft(2);
+        host.AdvanceClock(90);
+        Assert.InRange(banner.RingFill, .145, .62);
+        host.AdvanceClock(600);
+        Assert.Equal(2 / 14d, banner.RingFill, 3);
+        var pill = host.FindBySlot("arc-trial-banner-pill")!;
+        Assert.Contains("2 days left", pill.GetAttribute("aria-label"));
+        host.Click(pill);
+        host.AdvanceClock(500);
+        Assert.Contains("Thursday", host.FindBySlot("arc-trial-banner-banner-copy")!.GetAttribute("aria-label"));
+        host.Click(host.FindBySlot("arc-trial-banner-banner-primary")!);
+        host.AdvanceClock(650);
+        Assert.Equal(TrialBillingPhase.Busy, banner.Phase);
+        host.AdvanceClock(950);
+        Assert.Equal(TrialStatus.Upgraded, banner.Status);
+        Assert.Contains("Oct 29", host.FindBySlot("arc-trial-banner-banner-copy")!.GetAttribute("aria-label"));
+        banner.SetDaysLeft(0);
+        Assert.Equal(TrialStatus.Upgraded, banner.Status);
+        banner.SetVariant(TrialBannerVariant.Card);
+        host.AdvanceClock(720);
+        Assert.Equal(TrialStatus.Expired, banner.Status);
+        Assert.Contains("Tue, Oct 27", host.FindBySlot("arc-trial-banner-card-copy")!.GetAttribute("aria-label"));
+        Assert.Equal(340f, host.FindBySlot("arc-trial-banner-card")!.GetBoundingClientRect().Width, 1f);
+        host.Click(host.FindBySlot("arc-trial-banner-card-compare")!);
+        host.AdvanceClock(600);
+        Assert.Contains("plans page", banner.Note);
+        host.AdvanceClock(2650);
+        Assert.Null(banner.Note);
+        Assert.False(banner.HasActiveTimers);
+        Assert.Equal(1, banner.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
     private sealed class FixedTimeProvider : TimeProvider
     {
         private DateTimeOffset _utcNow;

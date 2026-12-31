@@ -30,12 +30,12 @@ public static partial class ToolCallDemo
             new SpecialDemoItem(
                 "ToolCall",
                 "1:1 Arc agent tool invocation card & ToolCallGroup: shimmering running title, 450°/s spinner & 330 ms check draw-in, syntax-tinted foldable JSON/List/Table/Text outputs, morphing Copy → Check buttons, Allow/Deny/Retry actions, overlapping ToolCallMarkStack, and live ToolCallSimulation replay.",
-                static () => new ToolCall()));
+                static () => new LiveToolCallGroupDemo { Release = true }));
     }
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "ToolCall",
             [
                 new PlaygroundKnob(
@@ -116,34 +116,11 @@ public static partial class ToolCallDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
-                sb.AppendLine("<ToolCall");
-                if (statusStr == "Empty")
-                {
-                    sb.AppendLine("    Item=\"@null\"");
-                }
-                else
-                {
-                    sb.AppendLine("    Item=\"@toolCallItem\"");
-                }
-                if (!expanded) sb.AppendLine("    DefaultExpanded=\"false\"");
-                if (liveDuration) sb.AppendLine("    ShowLiveDuration=\"true\"");
-                if (motion != "Full") sb.AppendLine($"    MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
-                sb.Append("/>");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string statusStr = KnobString(values, "Status", "Approval");
-                bool expanded = KnobBool(values, "DefaultExpanded", true);
-                bool liveDuration = KnobBool(values, "ShowLiveDuration", true);
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
                 sb.AppendLine("new ToolCall");
                 sb.AppendLine("{");
-                sb.AppendLine(statusStr == "Empty" ? "    Item = null," : "    Item = toolCallItem,");
+                string kind = KnobString(values, "OutputKind", "Json");
+                string item = statusStr == "Empty" ? "null" : ItemCode(ParseStatus(statusStr), kind);
+                sb.AppendLine($"    Item = {item},");
                 if (!expanded) sb.AppendLine("    DefaultExpanded = false,");
                 if (liveDuration) sb.AppendLine("    ShowLiveDuration = true,");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
@@ -156,25 +133,13 @@ public static partial class ToolCallDemo
                 new ComponentDemoSection(
                     "Interactive tool invocation card",
                     "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: shimmering running title (1.8 s 4.4 em bell band), 450°/s spinner & 330 ms check draw-in, smooth spring-height Input/Output disclosure, syntax-tinted foldable JSON/List/Table/Text outputs, morphing Copy → Check buttons (1.9 s hold), and Allow / Deny / Retry inline actions.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new ToolCall()],
-                    },
+                    _ => new LiveToolCallGroupDemo { Release = true },
                     """
-                    new ToolCall
+                    new ToolCallGroup
                     {
-                        Item = new ToolCallItem(
-                            "tc-1",
-                            "finance_tickets",
-                            "Post monthly close summary to #finance-ops",
-                            ToolCallStatus.Approval,
-                            [new("channel", "#finance-ops"), new("period", "2026-10")],
-                            Summary: "4 reconciled items",
-                            Message: "This tool will post a message visible to 18 workspace members.",
-                            DurationMs: 640),
-                        OnApprove = item => RunTool(item),
-                        OnDeny = item => CancelTool(item),
+                        Simulation = ToolCallSimulation.CreateRelease(),
+                        AutoCollapse = true,
+                        Class = "max-w-full",
                     };
                     """,
                     IsHero: true,
@@ -206,16 +171,7 @@ public static partial class ToolCallDemo
                             new ToolCall { Item = BuildSampleItem(ToolCallStatus.Denied, "Text"), DefaultExpanded = false },
                         ],
                     },
-                    """
-                    new ToolCall
-                    {
-                        Item = new ToolCallItem("tc-json", "Export", "Fetched export snapshot", ToolCallStatus.Success, ArcIcons.Terminal)
-                        {
-                            StructuredOutput = ToolCallJsonOutput.Parse(json),
-                            Duration = TimeSpan.FromMilliseconds(510),
-                        },
-                    };
-                    """),
+                    $"new ToolCall {{ Item = {ItemCode(ToolCallStatus.Success, "LongJson")} }};"),
                 new ComponentDemoSection(
                     "Compact (< 440 px) & Tight (< 370 px) responsive breakpoints",
                     "Below 440 px, action buttons stack cleanly beneath the reason line, body left inset tightens from 38 px to 12 px, and meta keeps only duration. Below 370 px, meta hides automatically with zero per-frame rebuilds.",
@@ -256,122 +212,183 @@ public static partial class ToolCallDemo
 
     private sealed partial class LiveToolCallGroupDemo : Component
     {
-        private readonly State<int> _runId = new(1);
-        private readonly State<string> _statusNote = new("Replay watches Search → Postgres → Export (Retry) → Slack (Allow / Deny).");
+        public bool Release { get; init; }
+        private ToolCallSimulation? _simulation;
+        private readonly State<string> _note = new("");
+        private readonly State<bool> _finished = new(false);
+
+        private ToolCallSimulation NewRun()
+        {
+            var run = Release ? ToolCallSimulation.CreateRelease() : ToolCallSimulation.CreateDefault();
+            run.Changed += OnChange;
+            return run;
+        }
+
+        protected override void OnUnmount()
+        {
+            if (_simulation is null) return;
+            _simulation.Changed -= OnChange;
+            _simulation.Dispose();
+            _simulation = null;
+        }
+
+        private void OnChange(object? sender, ToolCallSimulationEventArgs args)
+        {
+            _finished.Value = args.Phase == ToolCallSimulationPhase.Finished;
+            if (Release)
+            {
+                _note.Value = args.Phase switch
+                {
+                    ToolCallSimulationPhase.CallFailed => "PostgreSQL timed out. Retry it to continue.",
+                    ToolCallSimulationPhase.Allowed => "This preview simulates the post, so nothing was sent to Slack.",
+                    ToolCallSimulationPhase.Finished => "Checkout bug #1284 and migration 0047 are blocking 2.8. "
+                        + (_simulation!.WasDenied ? "Nothing posted." : "Simulated a post to #release."),
+                    ToolCallSimulationPhase.Started => "",
+                    _ => _note.Peek(),
+                };
+            }
+            else
+            {
+                _note.Value = args.Phase switch
+                {
+                    ToolCallSimulationPhase.Started => "Agent turn started…",
+                    ToolCallSimulationPhase.CallAppended => $"Running {args.Item?.ToolName} · {args.Item?.TitleFor(args.Item.Status)}",
+                    ToolCallSimulationPhase.CallFailed => "Export failed. Click Retry to continue.",
+                    ToolCallSimulationPhase.WaitingForApproval => "Slack needs approval. Click Allow or Deny.",
+                    ToolCallSimulationPhase.Finished => "Turn settled — group auto-collapses after 450 ms unless touched.",
+                    _ => _note.Peek(),
+                };
+            }
+        }
 
         protected override Node Build()
         {
-            int runId = _runId.Value;
-            var sim = ToolCallSimulation.CreateDefault();
-            sim.Changed += (_, args) =>
+            var sim = _simulation ??= NewRun();
+            var group = new ToolCallGroup { Simulation = sim, AutoCollapse = true, Class = "max-w-full" };
+            if (!Release)
             {
-                _statusNote.Value = args.Phase switch
+                return new Div
                 {
-                    ToolCallSimulationPhase.Started => "Agent turn started...",
-                    ToolCallSimulationPhase.CallAppended => $"Running {args.Item?.ToolName}: {args.Item?.TitleFor(args.Item.Status)}",
-                    ToolCallSimulationPhase.CallFailed => "Export failed — click Retry to continue the run.",
-                    ToolCallSimulationPhase.WaitingForApproval => "Slack needs approval — click Allow or Deny.",
-                    ToolCallSimulationPhase.Finished => "Turn settled — group auto-collapses after 450 ms unless touched.",
-                    _ => _statusNote.Peek(),
+                    Class = "flex w-full flex-col items-center gap-3 py-2",
+                    Children =
+                    [
+                        AiPreview.Action("Replay simulation", ArcIcons.RotateCcw, sim.Start),
+                        new UIText(_note.Value) { Class = "text-xs text-muted" },
+                        group,
+                    ],
                 };
-            };
+            }
 
-            return new Div
+            var body = new Div
             {
-                Class = "flex w-full flex-col items-center gap-3 py-2",
+                Class = "flex w-full min-w-0 max-w-[640px] flex-col items-start gap-3",
                 Children =
                 [
                     new Div
                     {
-                        Class = "flex flex-wrap items-center justify-center gap-2",
-                        Children =
-                        [
-                            new UIButton
-                            {
-                                Class = "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted",
-                                OnClick = _ => _runId.Value = _runId.Peek() + 1,
-                                Children =
-                                [
-                                    new AwAUI.UI.Svg(ArcIcons.RotateCcw) { Class = "size-3.5 pointer-events-none" },
-                                    new UIText("Replay simulation"),
-                                ],
-                            },
-                            new UIText(_statusNote.Value) { Class = "text-xs text-muted" },
-                        ],
+                        Class = "mb-2 flex self-end rounded-[14px] bg-surface-muted px-3.5 py-2 text-[13px] leading-[19px]",
+                        Children = [new UIText("What’s blocking 2.8?")],
                     },
-                    new ToolCallGroup
-                    {
-                        Key = FormattableString.Invariant($"tcg-live-{runId}"),
-                        Simulation = sim,
-                        AutoCollapse = true,
-                    },
+                    new UIText("Checking issues and migrations.") { Class = "text-[13px] leading-5" },
+                    group,
                 ],
             };
+            if (_finished.Value)
+            {
+                body.Children.Add(new AiPreview.Stream { Text = _note.Value });
+                body.Children.Add(AiPreview.Action("Run again", ArcIcons.RotateCcw, sim.Start));
+            }
+            else
+            {
+                var live = new Span { Class = "sr-only", AriaLabel = _note.Value };
+                live.Attributes["aria-live"] = "polite";
+                body.Children.Add(live);
+            }
+            return body;
         }
     }
 
+    private static string ItemCode(ToolCallStatus status, string kind)
+    {
+        var item = BuildSampleItem(status, kind);
+        string message = item.Message is null ? "null" : $"\"{item.Message}\"";
+        return $$"""
+            new ToolCallItem(
+                    "{{item.Id}}", "{{item.ToolName}}", "{{item.Title}}", ToolCallStatus.{{item.Status}},
+                    [new("channel", "#finance-ops"), new("period", "2026-10"), new("include_deltas", "true")],
+                    Message: {{message}}, DurationMs: {{item.DurationMs}})
+                {
+                    ToolMark = {{MarkFor(kind).Code}},
+                    RunningTitle = "{{item.RunningTitle}}",
+                    ApprovalTitle = "{{item.ApprovalTitle}}",
+                    ErrorTitle = "{{item.ErrorTitle}}",
+                    StructuredOutput = {{OutputFor(kind).Code}},
+                }
+            """;
+    }
+
+    private static AiPreview.Example<ToolCallOutput> OutputFor(string outputKind) => outputKind switch
+    {
+        "List" => AiPreview.Capture<ToolCallOutput>(new ToolCallListOutput(
+        [
+            new("#482", "Reconcile EMEA VAT accrual delta", "ready"),
+            new("#487", "Verify Stripe payout batch #1194", "ready"),
+            new("#491", "Confirm AWS reserved instance amortization", "ready"),
+            new("#495", "Attach Q3 audit sign-off memo", "review"),
+            new("#498", "Cross-check payroll FX conversion", "ready"),
+            new("#502", "Archive superseded draft ledger", "low"),
+            new("#507", "Validate deferred revenue schedule", "ready"),
+        ])),
+        "Table" => AiPreview.Capture<ToolCallOutput>(new ToolCallTableOutput(
+            ["account", "booked_usd", "settled_usd", "delta_usd"],
+            [
+                ["4010-rev", "184,220.00", "184,220.00", "0.00"],
+                ["4020-usage", "42,910.50", "42,910.50", "0.00"],
+                ["5100-cloud", "19,405.12", "19,405.12", "0.00"],
+                ["5200-fx", "3,120.00", "3,120.00", "0.00"],
+                ["6100-vat", "11,840.25", "11,840.25", "0.00"],
+                ["6400-misc", "480.00", "480.00", "0.00"],
+            ])),
+        "LongJson" => AiPreview.Capture<ToolCallOutput>(ToolCallJsonOutput.Parse("""
+            {
+              "job_id": "exp_2026_10_final",
+              "status": "verified",
+              "reconciled": true,
+              "items_checked": 4,
+              "delta_usd": 0,
+              "currency": "USD",
+              "signed_by": "close-bot",
+              "artifacts": {
+                "csv": "s3://finance-close/2026-10/summary.csv",
+                "pdf": "s3://finance-close/2026-10/close-pack.pdf"
+              },
+              "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015",
+              "verified_at": "2026-10-31T21:14:09Z",
+              "warnings": null
+            }
+            """)),
+        "Text" => AiPreview.Capture<ToolCallOutput>(new ToolCallTextOutput("Posted monthly close 2026-10 summary to #finance-ops.\nAll 4 reconciled items balanced with $0.00 delta.")),
+        _ => AiPreview.Capture<ToolCallOutput>(ToolCallJsonOutput.Parse("""
+            {
+              "posted": true,
+              "channel": "#finance-ops",
+              "items": 4,
+              "delta_usd": 0,
+              "warnings": null
+            }
+            """)),
+    };
+
+    private static AiPreview.Example<AwAUI.Svg.SvgDocument> MarkFor(string outputKind) => outputKind switch
+    {
+        "List" => AiPreview.Capture(ArcIcons.Search),
+        "Table" => AiPreview.Capture(ArcIcons.Database),
+        "LongJson" => AiPreview.Capture(ArcIcons.Terminal),
+        _ => AiPreview.Capture(ArcIcons.Send),
+    };
+
     private static ToolCallItem BuildSampleItem(ToolCallStatus status, string outputKind)
     {
-        ToolCallOutput output = outputKind switch
-        {
-            "List" => new ToolCallListOutput(
-            [
-                new("#482", "Reconcile EMEA VAT accrual delta", "ready"),
-                new("#487", "Verify Stripe payout batch #1194", "ready"),
-                new("#491", "Confirm AWS reserved instance amortization", "ready"),
-                new("#495", "Attach Q3 audit sign-off memo", "review"),
-                new("#498", "Cross-check payroll FX conversion", "ready"),
-                new("#502", "Archive superseded draft ledger", "low"),
-                new("#507", "Validate deferred revenue schedule", "ready"),
-            ]),
-            "Table" => new ToolCallTableOutput(
-                ["account", "booked_usd", "settled_usd", "delta_usd"],
-                [
-                    ["4010-rev", "184,220.00", "184,220.00", "0.00"],
-                    ["4020-usage", "42,910.50", "42,910.50", "0.00"],
-                    ["5100-cloud", "19,405.12", "19,405.12", "0.00"],
-                    ["5200-fx", "3,120.00", "3,120.00", "0.00"],
-                    ["6100-vat", "11,840.25", "11,840.25", "0.00"],
-                    ["6400-misc", "480.00", "480.00", "0.00"],
-                ]),
-            "LongJson" => ToolCallJsonOutput.Parse("""
-                {
-                  "job_id": "exp_2026_10_final",
-                  "status": "verified",
-                  "reconciled": true,
-                  "items_checked": 4,
-                  "delta_usd": 0,
-                  "currency": "USD",
-                  "signed_by": "close-bot",
-                  "artifacts": {
-                    "csv": "s3://finance-close/2026-10/summary.csv",
-                    "pdf": "s3://finance-close/2026-10/close-pack.pdf"
-                  },
-                  "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015",
-                  "verified_at": "2026-10-31T21:14:09Z",
-                  "warnings": null
-                }
-                """),
-            "Text" => new ToolCallTextOutput("Posted monthly close 2026-10 summary to #finance-ops.\nAll 4 reconciled items balanced with $0.00 delta."),
-            _ => ToolCallJsonOutput.Parse("""
-                {
-                  "posted": true,
-                  "channel": "#finance-ops",
-                  "items": 4,
-                  "delta_usd": 0,
-                  "warnings": null
-                }
-                """),
-        };
-
-        var mark = outputKind switch
-        {
-            "List" => ArcIcons.Search,
-            "Table" => ArcIcons.Database,
-            "LongJson" => ArcIcons.Terminal,
-            _ => ArcIcons.Send,
-        };
-
         string toolName = outputKind switch
         {
             "List" => "Search",
@@ -405,7 +422,7 @@ public static partial class ToolCallDemo
             Output: null,
             DurationMs: 640)
         {
-            ToolMark = mark,
+            ToolMark = MarkFor(outputKind).Value,
             RunningTitle = outputKind switch
             {
                 "List" => "Searching tickets in finance/close",
@@ -415,7 +432,7 @@ public static partial class ToolCallDemo
             },
             ApprovalTitle = "Post monthly close summary to #finance-ops",
             ErrorTitle = "Could not read the export job snapshot",
-            StructuredOutput = output,
+            StructuredOutput = OutputFor(outputKind).Value,
         };
     }
 

@@ -83,6 +83,7 @@ public sealed partial class KeycapKeyboard : Component
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
     private IDisposable? _caretTimer;
+    private DemoViewport? _viewport;
     private IDisposable? _tapTimer;
     private IDisposable? _windowTapTimer;
     private UIRoot? _watchedRoot;
@@ -1199,6 +1200,7 @@ public sealed partial class KeycapKeyboard : Component
 
     private void StopCaretBlink()
     {
+        _viewport?.Cancel();
         _caretTimer?.Dispose();
         _caretTimer = null;
     }
@@ -1212,6 +1214,9 @@ public sealed partial class KeycapKeyboard : Component
             InvalidateSurface();
             return;
         }
+        if (DemoViewport.Enabled && (_viewport ??= new(_rootRef, () => StartCaretBlink(initial: true))).WaitIfHidden(Root))
+            return;
+
         if (!_caretBlinking)
         {
             _caretBlinking = true;

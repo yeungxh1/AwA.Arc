@@ -106,6 +106,68 @@ public sealed partial class TicketRouterFidelityTests
         Assert.Equal("Route Invoice to Billing, 61% confident", labels.ReviewButton("Invoice", "61%", "Billing"));
     }
 
+    [Theory]
+    [InlineData(304, TicketRouterLayoutMode.Compact, 215, 152)]
+    [InlineData(599, TicketRouterLayoutMode.Narrow, 171, 152)]
+    [InlineData(744, TicketRouterLayoutMode.Wide, 171, 208)]
+    public void Inbox_Sizes_Lanes_Count_And_Connectors_Together(
+        int width, TicketRouterLayoutMode mode, int incomingHeight, int laneHeight)
+    {
+        using var pair = MountRouter(width: width + 32, height: 740, setup: r =>
+        {
+            r.Simulation = TicketRouterSimulation.CreateInbox();
+        });
+        var (host, router) = pair;
+        host.AdvanceClock(16);
+        Assert.Equal(mode, router.LayoutMode);
+        bool wide = mode == TicketRouterLayoutMode.Wide;
+        Assert.Equal(wide, host.FindBySlot("arc-ticket-router-total") is not null);
+        Assert.Equal(wide, host.FindBySlot("arc-ticket-router-connectors") is not null);
+        Assert.Equal(incomingHeight, host.FindBySlot("arc-ticket-router-incoming")!.GetBoundingClientRect().Height);
+        var lanes = host.FindAllBySlot("arc-ticket-router-lane");
+        Assert.Equal(4, lanes.Count);
+        Assert.All(lanes, lane => Assert.Equal(laneHeight, lane.GetBoundingClientRect().Height));
+        Assert.Equal(wide, lanes[0].GetBoundingClientRect().Y == lanes[3].GetBoundingClientRect().Y);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Inbox_TwoByTwo_AutomaticRouting_Pause_And_Review()
+    {
+        using var pair = MountRouter(width: 631, height: 650, setup: r =>
+        {
+            r.Simulation = TicketRouterSimulation.CreateInbox();
+        });
+        var (host, router) = pair;
+        host.AdvanceClock(16);
+        Assert.Equal(TicketRouterLayoutMode.Narrow, router.LayoutMode);
+        Assert.Equal("Duplicate charge", router.CurrentMessage?.Subject);
+        Assert.Equal(14, router.LaneDisplayedCount(TicketRouter.BillingLaneId));
+        Assert.Equal(6, router.LaneDisplayedCount(TicketRouter.SuccessLaneId));
+        for (int i = 0; i < 62; i++) host.AdvanceClock(16);
+        Assert.Equal(.97, router.CurrentClassification?.Confidence);
+        host.Click(host.FindBySlot("arc-ticket-router-toggle")!);
+        for (int i = 0; i < 94; i++) host.AdvanceClock(16);
+        Assert.True(router.IsPaused);
+        Assert.False(router.HasActiveTimers);
+        Assert.Equal("Duplicate charge", router.CurrentMessage?.Subject);
+        host.Click(host.FindBySlot("arc-ticket-router-approve")!);
+        Assert.Equal(7, router.LaneDisplayedCount(TicketRouter.SuccessLaneId));
+        Assert.Equal(0, router.LaneDisplayedCount(TicketRouter.ReviewLaneId));
+        Assert.Equal("Hannah Walsh", router.RoutedTickets[0].Assignee);
+        host.Click(host.FindBySlot("arc-ticket-router-toggle")!);
+        for (int i = 0; i < 70; i++) host.AdvanceClock(16);
+        Assert.Equal(15, router.LaneDisplayedCount(TicketRouter.BillingLaneId));
+        Assert.Equal("Andre Williams", router.RoutedTickets[0].Assignee);
+        Assert.Equal("CSV export", router.CurrentMessage?.Subject);
+        for (int i = 0; i < 515; i++) host.AdvanceClock(16);
+        Assert.Equal("Reminders", router.RoutedTickets[0].Ticket.Subject);
+        Assert.True(router.RoutedTickets[0].NeedsReview);
+        Assert.Equal(TicketRouter.EngineeringLaneId, router.RoutedTickets[0].SuggestedLaneId);
+        Assert.Equal(1, router.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
     // ---- 2. Backward-Compatible Slots & Zero Idle Timers When Paused ----
 
     [Fact]

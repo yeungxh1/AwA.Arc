@@ -12,15 +12,15 @@ internal static class ReasoningBlockTokens
     // Card & head geometry (exact ReasoningBlockToken.cs)
     public const float CardCornerRadius = 16f;
     public const float HeadHeight = 44f;
-    public const float CardPadLeft = 14f;
-    public const float CardPadRight = 8f;
+    public const float CardPadLeft = 16f;
+    public const float CardPadRight = 16f;
     public const float HeadGap = 8f;
     public const float LabelTimeGap = 5f;
     public const float MarkSize = 18f;
     public const float ChevronSize = 16f;
 
     // Label & time typography (14/20, -0.14 tracking)
-    public const float LabelFontSize = 14f;
+    public const float LabelFontSize = 13f;
     public const float LabelLineHeight = 20f;
     public const float LabelLetterSpacing = -0.14f;
 
@@ -37,13 +37,13 @@ internal static class ReasoningBlockTokens
     public const float BodyPadTop = 4f;
     public const float BodyPadBottom = 6f;
     public const float StepFontSize = 13f;
-    public const float StepHeadingLineHeight = 20f;
-    public const float StepTextLineHeight = 20f;
+    public const float StepHeadingLineHeight = 14.3f;
+    public const float StepTextLineHeight = 22f;
     public const float StepTextGap = 2f;
     public const float StepParagraphGap = 8f;
     public const float StepGap = 16f;
-    public const float RailWidth = 16f;
-    public const float RailTextGap = 8f;
+    public const float RailWidth = 20f;
+    public const float RailTextGap = 10f;
     public const float RailLineWidth = 1f;
     public const float DotSize = 7f;
     public const float DotTop = 7f;
@@ -52,11 +52,11 @@ internal static class ReasoningBlockTokens
 
     // Footer (32px height, 14px status glyph, 12px status text, 28px copy button)
     public const float FooterHeight = 32f;
-    public const float FooterMarginTop = 4f;
+    public const float FooterMarginTop = 12f;
     public const float FooterMarginBottom = 6f;
     public const float StatusFontSize = 12f;
     public const float StatusGlyphSize = 14f;
-    public const float StatusGap = 6f;
+    public const float StatusGap = 16f;
 
     // Actions & hover
     public const float ActionHeight = 28f;

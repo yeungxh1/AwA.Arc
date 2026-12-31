@@ -10,6 +10,55 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 public sealed class TldrToggleSimulation
 {
+    /// <summary>Keep simulating timeouts, including retries, until the example switch is turned off.</summary>
+    public bool SimulateFailure { get; set; }
+
+    /// <summary>Simulate a timeout on the next uncached generation, then allow retry.</summary>
+    public bool FailNextRequest { get; set; }
+
+    /// <summary>Notifies the host that the one-shot failure was consumed.</summary>
+    public Action? OnFailure { get; set; }
+
+    internal bool Blog { get; private init; }
+
+    /// <summary>A workspace sync article, with five summary lengths and paragraph-linked findings.</summary>
+    public static TldrToggleSimulation CreateWorkspaceArticle() => new()
+    {
+        Blog = true,
+        ThinkTime = TimeSpan.FromMilliseconds(660),
+        Model = new("Claude Haiku 5.5", AiMarks.Claude),
+        Article = new TldrArticle(
+            "Syncing large workspaces 4× faster",
+            [
+                new("scale", "Last spring we heard from teams waiting eleven seconds to open Linear. Some of their workspaces held over 400,000 issues. After a laptop went to sleep, reconnecting meant replaying updates the device had already received. Our sync protocol was built for a team of fifty. Today, thousands of people can share a single workspace."),
+                new("snapshot", "We traced the delay to our initial sync. The client fetched every issue, project and comment in the workspace before it started processing new updates. For a customer with 400,000 issues that meant parsing a 180 MB JSON snapshot on the main thread. People had to wait for that work to finish before they could see their first issue."),
+                new("partial", "We now use partial bootstrapping. The client asks for just the teams, views and issues visible on the first screen, usually around 2 percent of the workspace. The rest follows over the same connection while you work. Opening another view fetches any missing records and saves them in IndexedDB for next time."),
+                new("reconnect", "Each model now tracks its own sequence number. When a laptop wakes up, the client sends the last number it saw for each model and the server sends only the changes it missed. After a weekend offline it takes about 300 milliseconds to catch up. The old approach could replay some 40,000 updates."),
+                new("results", "Across our largest workspaces the median time to interactive went from 11.2 seconds to 2.6 seconds. We also saw first-load memory fall 58 percent. We completed the rollout on October 6. In the following month the support team received two thirds fewer reports about sync."),
+                new("future", "Every workspace now uses partial bootstrapping automatically. Next we’re moving the search index into a web worker to keep the command menu responsive while you type. We’ll share documentation for the sync protocol with integration partners in November."),
+            ],
+            SourceName: "Linear blog", AuthorName: "Olivia Bennett", Date: "Oct 21", ReadingTime: "2 min read")
+        { SourceMark = AiMarks.Linear },
+        Summaries =
+        [
+            "Linear now loads just the first screen of large workspaces and streams the rest. Median startup fell from 11.2 to 2.6 seconds, and first-load memory dropped 58 percent.",
+            "Linear made its largest workspaces sync about 4x faster with partial bootstrapping. Instead of waiting for a full snapshot, the app loads the first screen, about 2 percent of a workspace, and streams other records in the background as people start working. Median time to interactive dropped from 11.2 to 2.6 seconds, and first-load memory fell 58 percent.",
+            "Linear cut startup time for its largest workspaces by replacing a 180 MB snapshot with partial bootstrapping. The client fetches the first screen, about 2 percent of the workspace, and streams the rest in the background. Each model has its own sequence number, so reconnecting after a weekend takes about 300 milliseconds. Median time to interactive fell from 11.2 seconds to 2.6 seconds. Memory on first load dropped 58 percent, and sync support tickets fell by two thirds.",
+            "Opening a Linear workspace with 400,000 issues used to mean parsing a 180 MB JSON snapshot on the main thread. Partial bootstrapping now loads just the records needed for the first screen, around 2 percent of the workspace. The rest streams in the background. After a weekend offline, per-model sequence numbers let the client catch up in about 300 milliseconds. Large workspaces became interactive in 2.6 seconds, down from 11.2. First-load memory dropped 58 percent. In the month after the rollout, Linear saw two thirds fewer support tickets about sync.",
+            "For Linear’s largest teams, startup took over eleven seconds because the app downloaded a full copy of the workspace before showing any issues. The new sync protocol loads just enough data for the first screen, about 2 percent of the workspace, then streams other records in the background. Each model keeps a sequence number, so reconnecting devices can skip changes they already have. A laptop that was offline for the weekend now catches up in about 300 milliseconds. Median time to interactive fell from 11.2 to 2.6 seconds and initial memory use dropped 58 percent. The team saw two thirds fewer support tickets about sync after the October 6 rollout. Next, Linear plans to move search indexing into a web worker.",
+        ],
+        KeyPoints =
+        [
+            new("results", "For the largest workspaces, median time to interactive fell from 11.2 to 2.6 seconds."),
+            new("partial", "Partial bootstrapping fetches roughly 2 percent of the workspace first and streams the rest."),
+            new("snapshot", "Parsing a 180 MB snapshot on the main thread delayed the first render."),
+            new("reconnect", "With a separate sequence number for each model, a client can reconnect after a weekend offline in about 300 ms."),
+            new("results", "Memory use on first load fell 58 percent and sync tickets dropped by two thirds."),
+            new("scale", "Teams with more than 400,000 issues waited over eleven seconds for a cold start."),
+            new("future", "Linear plans to move search indexing to a web worker and publish sync documentation."),
+        ],
+    };
+
     /// <summary>The article to show and summarize.</summary>
     public TldrArticle? Article { get; set; }
 

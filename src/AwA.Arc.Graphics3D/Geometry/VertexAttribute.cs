@@ -185,7 +185,16 @@ public sealed class VertexAttribute
     }
 
     /// <summary>The first two components of an item.</summary>
-    public Vector2 GetVector2(int index) => new(Get(index, 0), ItemSize > 1 ? Get(index, 1) : 0f);
+    public Vector2 GetVector2(int index)
+    {
+        if (_data is float[] values && ItemSize >= 2)
+        {
+            int i = index * ItemSize;
+            return new Vector2(values[i], values[i + 1]);
+        }
+
+        return new Vector2(Get(index, 0), ItemSize > 1 ? Get(index, 1) : 0f);
+    }
 
     /// <summary>The item padded to four components (missing ones are 0, the fourth is 1).</summary>
     public Vector4 GetVector4(int index) => new(

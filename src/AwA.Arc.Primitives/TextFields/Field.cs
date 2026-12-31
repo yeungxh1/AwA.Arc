@@ -170,25 +170,23 @@ public sealed partial class Field : Component
     {
         var host = _contentRef.Current;
         if (host is null) return;
-        var focusable = FindFirstFocusable(host);
-        focusable?.Focus();
+        Element? button = null;
+        var editor = FindEditor(host, ref button);
+        (editor ?? button)?.Focus();
     }
 
-    private static Element? FindFirstFocusable(Element root)
+    private static Element? FindEditor(Element root, ref Element? button)
     {
         for (int i = 0; i < root.Children.Count; i++)
         {
             var child = root.Children[i];
-            if (string.Equals(child.Tag, "input", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(child.Tag, "textarea", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(child.Tag, "button", StringComparison.OrdinalIgnoreCase))
+            if (child.GetAttribute("disabled") is null)
             {
-                if (child.GetAttribute("disabled") is null)
-                {
-                    return child;
-                }
+                if (string.Equals(child.Tag, "input", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(child.Tag, "textarea", StringComparison.OrdinalIgnoreCase)) return child;
+                if (string.Equals(child.Tag, "button", StringComparison.OrdinalIgnoreCase)) button ??= child;
             }
-            var nested = FindFirstFocusable(child);
+            var nested = FindEditor(child, ref button);
             if (nested is not null) return nested;
         }
         return null;

@@ -83,6 +83,11 @@ public sealed class DataGridEditSession
         Validation = DataGridValidationResult.Ok;
     }
 
+    internal void SetValidationError(DataGridValidationResult error)
+    {
+        Validation = error;
+    }
+
     /// <summary>Parses and validates the current draft against the column type and validator, committing to <paramref name="store"/> if valid.</summary>
     public DataGridValidationResult Commit(DataGridStore store, CultureInfo? culture = null)
     {

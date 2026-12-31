@@ -30,7 +30,7 @@ public static partial class AgentTimelineDemo
             new SpecialDemoItem(
                 "AgentTimeline",
                 "1:1 Arc multi-agent Gantt timeline: synchronized per-agent lanes with model marks, Thinking/Tool/Waiting/Failed/Retry spans, 7 px elbow handoff connectors with directional arrowheads, sweeping playhead & drag-to-scrub axis, floating inspector card, live streaming mode, and 0 per-frame DOM rebuilds.",
-                static () => new AgentTimeline()));
+                static () => new AgentTimeline { Run = AgentTimelineRun.CreateCheckoutRun(), FitPlot = true, Speeds = [1, 2] }));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -98,21 +98,20 @@ public static partial class AgentTimelineDemo
                     _ => AgentTimelineRun.CreateIncidentRun(),
                 };
 
-                double? widthOverride = widthKey == "Narrow" ? 440.0 : null;
-
                 var timeline = new AgentTimeline
                 {
                     Key = FormattableString.Invariant($"at-pg-{scenario}-{speed:0.##}-{autoPlay}-{widthKey}-{motion}"),
                     Run = run,
                     Speed = speed,
                     AutoPlay = autoPlay,
-                    ContainerWidthOverride = widthOverride,
                     MotionLevelOverride = motion,
                 };
 
                 return new Div
                 {
-                    Class = "mx-auto flex w-full max-w-[744px] justify-center",
+                    Class = widthKey == "Narrow"
+                        ? "mx-auto flex w-full min-w-0 max-w-[440px] justify-center"
+                        : "mx-auto flex w-full min-w-0 max-w-[744px] justify-center",
                     Children = [timeline],
                 };
             },
@@ -124,10 +123,13 @@ public static partial class AgentTimelineDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.Append("<AgentTimeline");
-                if (scenario == "Refund") sb.Append(" Run=\"@AgentTimelineRun.CreateRefundRun()\"");
+                if (KnobString(values, "Width", "Wide") == "Narrow") sb.Append(" Class=\"max-w-[440px]\"");
+                if (scenario == "Incident") sb.Append(" Run=\"@AgentTimelineRun.CreateIncidentRun()\"");
+                else if (scenario == "Refund") sb.Append(" Run=\"@AgentTimelineRun.CreateRefundRun()\"");
                 else if (scenario == "Empty") sb.Append(" Run=\"@((AgentTimelineRun?)null)\"");
                 if (speed != "1") sb.Append($" Speed=\"{speed}\"");
                 if (!autoPlay) sb.Append(" AutoPlay=\"false\"");
@@ -145,6 +147,7 @@ public static partial class AgentTimelineDemo
                 var sb = new StringBuilder();
                 sb.AppendLine("new AgentTimeline");
                 sb.AppendLine("{");
+                if (KnobString(values, "Width", "Wide") == "Narrow") sb.AppendLine("    Class = \"max-w-[440px]\",");
                 if (scenario == "Incident") sb.AppendLine("    Run = AgentTimelineRun.CreateIncidentRun(),");
                 else if (scenario == "Refund") sb.AppendLine("    Run = AgentTimelineRun.CreateRefundRun(),");
                 else sb.AppendLine("    Run = null,");
@@ -159,17 +162,20 @@ public static partial class AgentTimelineDemo
             [
                 new ComponentDemoSection(
                     "Multi-agent incident investigation",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: five agents coordinate three parallel checks (Status watcher, Config auditor, Log reader with a timed-out query & retry) before Scribe drafts the post-mortem. Hover any span for the floating inspector card, click or press Enter to pin its handoff path, or drag the axis knob to scrub.",
-                    _ => new Div
-                    {
-                        Class = "mx-auto flex w-full max-w-[744px] justify-center py-2",
-                        Children = [new AgentTimeline { Run = AgentTimelineRun.CreateIncidentRun(), AutoPlay = true }],
-                    },
+                    "Investigate a checkout regression with five agents. Hover a span to inspect it, click to pin a handoff path, or drag the time axis to scrub.",
+                    _ => new AgentTimeline { Run = AgentTimelineRun.CreateCheckoutRun(), FitPlot = true, Speeds = [1, 2], AutoPlay = true,
+                        Labels = new AgentTimelineLabels { Speedup = factor => FormattableString.Invariant($"{factor:0.0}× faster") } },
                     """
                     new AgentTimeline
                     {
-                        Run = AgentTimelineRun.CreateIncidentRun(),
+                        Run = AgentTimelineRun.CreateCheckoutRun(),
+                        FitPlot = true,
+                        Speeds = [1, 2],
                         AutoPlay = true,
+                        Labels = new AgentTimelineLabels
+                        {
+                            Speedup = factor => FormattableString.Invariant($"{factor:0.0}× faster"),
+                        },
                     };
                     """,
                     IsHero: true,
@@ -184,9 +190,15 @@ public static partial class AgentTimelineDemo
                         Children = [new LiveDriverShowcase()],
                     },
                     """
-                    var timeline = new AgentTimeline();
-                    var driver = new AgentTimelineLiveDriver(AgentTimelineRun.CreateRefundRun());
-                    driver.Start(timeline);
+                    new AgentTimeline
+                    {
+                        AutoPlay = false,
+                        OnReady = timeline =>
+                        {
+                            var driver = new AgentTimelineLiveDriver(AgentTimelineRun.CreateRefundRun());
+                            driver.Start(timeline);
+                        },
+                    };
                     """),
 
                 new ComponentDemoSection(
@@ -219,14 +231,17 @@ public static partial class AgentTimelineDemo
                         };
                     },
                     """
-                    var run = AgentTimelineRun.CreateIncidentRun();
-                    var failed = run.Spans.First(s => s.Status == AgentTimelineSpanStatus.Failed);
-                    new AgentTimeline
+                    Node BuildExample()
                     {
-                        Run = run,
-                        AutoPlay = false,
-                        PinnedSpan = failed,
-                    };
+                        var run = AgentTimelineRun.CreateIncidentRun();
+                        var failed = run.Spans.First(s => s.Status == AgentTimelineSpanStatus.Failed);
+                        return new AgentTimeline
+                        {
+                            Run = run,
+                            AutoPlay = false,
+                            PinnedSpan = failed,
+                        };
+                    }
                     """),
 
                 new ComponentDemoSection(
@@ -234,14 +249,13 @@ public static partial class AgentTimelineDemo
                     "Below 520 px the label column collapses from 176 px to 132 px (hiding model lines while keeping them in the inspector card) and the plot preserves its 300 px minimum width with horizontal scrolling.",
                     _ => new Div
                     {
-                        Class = "mx-auto flex w-full justify-center py-2",
+                        Class = "mx-auto flex w-full min-w-0 max-w-[440px] justify-center py-2",
                         Children =
                         [
                             new AgentTimeline
                             {
                                 Run = AgentTimelineRun.CreateRefundRun(),
                                 AutoPlay = false,
-                                ContainerWidthOverride = 440.0,
                             },
                         ],
                     },
@@ -250,7 +264,7 @@ public static partial class AgentTimelineDemo
                     {
                         Run = AgentTimelineRun.CreateRefundRun(),
                         AutoPlay = false,
-                        ContainerWidthOverride = 440.0,
+                        Class = "max-w-[440px]",
                     };
                     """),
             ],
@@ -261,6 +275,7 @@ public static partial class AgentTimelineDemo
                 new("Spans", "IReadOnlyList<AgentTimelineSpan>?", "null", "Overrides Run.Spans (Thinking, Tool, Waiting; open spans have End = double.NaN)."),
                 new("Handoffs", "IReadOnlyList<AgentTimelineHandoff>?", "null", "Overrides Run.Handoffs (supports both TKCode.Arc agent-ID and legacy span-ID handoffs)."),
                 new("AutoPlay", "bool", "true", "Replays from zero on mount under Full motion. Reduced/Off motion opens finished."),
+                new("FitPlot", "bool", "false", "Use the compact time axis, narrower labels and touch-friendly tick spacing on small cards."),
                 new("Speed", "double", "1.0", "Playback speed multiplier (clamped to (0, 16])."),
                 new("Speeds", "IReadOnlyList<double>?", "[1, 2, 4]", "Speed presets shown in the footer segmented control (hides when <= 1 option)."),
                 new("IsLive", "bool", "false", "Follows an in-progress run with growing open spans, stepped live axis, and hidden controls."),
@@ -281,17 +296,30 @@ public static partial class AgentTimelineDemo
         private readonly State<int> _epoch = new(0);
         private AgentTimeline? _timeline;
         private AgentTimelineLiveDriver? _driver;
+        private readonly Ref<Element> _preview = new();
+        private DemoViewport? _viewport;
 
         protected override void OnUnmount()
         {
+            _viewport?.Cancel();
             _driver?.Dispose();
             _driver = null;
             _timeline = null;
         }
 
+        private void StartWhenVisible()
+        {
+            // This replay only starts once. Do not let it finish before the reader
+            // reaches this example. A running live timeline still follows UTC.
+            if (_timeline is null || _driver is not null || !IsMounted) return;
+            if ((_viewport ??= new(_preview, StartStream)).WaitIfHidden(Root)) return;
+            StartStream();
+        }
+
         private void StartStream()
         {
             if (_timeline is null) return;
+            _viewport?.Cancel();
             _driver?.Dispose();
             _driver = new AgentTimelineLiveDriver(AgentTimelineRun.CreateRefundRun());
             _driver.Start(_timeline);
@@ -309,6 +337,7 @@ public static partial class AgentTimelineDemo
 
             return new Div
             {
+                Ref = _preview,
                 Class = "flex w-full flex-col gap-2",
                 Children =
                 [
@@ -328,7 +357,10 @@ public static partial class AgentTimelineDemo
                         OnReady = tl =>
                         {
                             _timeline = tl;
-                            StartStream();
+                            if (DemoViewport.Enabled && Root is { } root)
+                                root.RequestAfterLayout(StartWhenVisible);
+                            else
+                                StartStream();
                         },
                     },
                 ],

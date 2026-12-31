@@ -165,7 +165,7 @@ public sealed partial class AgentCursor : Component
         _paintActionLabel = ctx => _actionLabel.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _actionIsPrimary ? _tokens.AccentForeground : _palette.Foreground);
 
         _measureReviewLabel = ctx => _reviewLabel.Measure(ctx.TextEngine, ctx.AvailableWidth);
-        _paintReviewLabel = ctx => _reviewLabel.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _palette.Foreground);
+        _paintReviewLabel = ctx => _reviewLabel.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, LaunchBrief ? _palette.TextSecondary : _palette.Foreground);
 
         _measureUndoLabel = ctx => _undoLabel.Measure(ctx.TextEngine, ctx.AvailableWidth);
         _paintUndoLabel = ctx => _undoLabel.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _palette.TextSecondary);
@@ -570,6 +570,8 @@ public sealed partial class AgentCursor : Component
     public AgentCursorSimulation? PlayingSimulation =>
         _blocksProp is null && _editsProp is null && _runProp is null ? Simulation : null;
 
+    private bool LaunchBrief => PlayingSimulation is { LaunchBrief: true };
+
     public bool EffectiveSimulated => _isSimulatedProp ?? PlayingSimulation is not null;
 
     public bool EffectiveLoop => (_loopProp ?? PlayingSimulation is not null) && EffectiveMotionLevel == ArcMotionLevel.Full;
@@ -772,7 +774,7 @@ public sealed partial class AgentCursor : Component
 
         var headerBar = new Div
         {
-            Class = "flex items-center gap-2.5 border-b border-border-subtle pl-4 pr-3 py-3",
+            Class = LaunchBrief ? "flex h-14 items-center gap-2 border-b border-border-subtle pl-4 pr-3" : "flex items-center gap-2.5 border-b border-border-subtle pl-4 pr-3 py-3",
             Children = [headerSurface, headerControls],
         };
 
@@ -784,7 +786,7 @@ public sealed partial class AgentCursor : Component
             ClipToBounds = false,
             Role = Role.Group,
             AriaLabel = labels.Document,
-            TabIndex = 0,
+            TabIndex = LaunchBrief ? -1 : 0,
             Class = "block w-full select-none outline-none cursor-text",
             OnPointerDown = OnDocumentPointerDown,
             OnKeyDown = OnDocumentKeyDown,
@@ -831,7 +833,7 @@ public sealed partial class AgentCursor : Component
             Ref = _reviewBarRef,
             Role = Role.Toolbar,
             AriaLabel = labels.Review,
-            Class = "pointer-events-auto inline-flex h-[44px] max-w-full items-center gap-1.5 rounded-pill border border-border bg-surface-raised pl-3.5 pr-1.5 shadow-floating",
+            Class = LaunchBrief ? "pointer-events-auto inline-flex h-[42px] max-w-full items-center gap-1.5 rounded-[17px] border border-border bg-surface pl-3 pr-1 shadow-resting" : "pointer-events-auto inline-flex h-[44px] max-w-full items-center gap-1.5 rounded-pill border border-border bg-surface-raised pl-3.5 pr-1.5 shadow-floating",
             Style = "opacity:0;transform:translateY(8px);pointer-events:none;display:none;",
             Children = [reviewLabelSurface, undoBtn, acceptBtn],
         };
@@ -881,12 +883,13 @@ public sealed partial class AgentCursor : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-agent-cursor",
-            "relative flex w-full max-w-[680px] flex-col overflow-hidden rounded-[26px] border border-border bg-surface text-foreground",
+            LaunchBrief ? "relative flex w-full max-w-[680px] flex-col overflow-hidden rounded-[20px] border border-border bg-surface text-foreground"
+                : "relative flex w-full max-w-[680px] flex-col overflow-hidden rounded-[26px] border border-border bg-surface text-foreground",
             Class,
             Rest);
     }
 
-    private static UIButton CreatePillButton(
+    private UIButton CreatePillButton(
         Ref<Element> buttonRef,
         Ref<Element> labelRef,
         Func<DrawingSurfaceMeasureContext, Size> measure,
@@ -907,7 +910,8 @@ public sealed partial class AgentCursor : Component
         {
             Ref = buttonRef,
             Class = ArcSpecialAiParts.Cn(
-                "inline-flex h-[30px] shrink-0 cursor-pointer items-center justify-center rounded-pill px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                LaunchBrief ? "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-[13px] px-3 text-[13px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring"
+                    : "inline-flex h-[30px] shrink-0 cursor-pointer items-center justify-center rounded-pill px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 variantClasses),
             OnClick = onClick,
             Children = [labelSurface],
@@ -926,6 +930,16 @@ public sealed partial class AgentCursor : Component
         Color agentColor = AgentColor;
         Color teammateColor = TeammateColor;
 
+        _header.LaunchBrief = LaunchBrief;
+        _overlay.AgentFlight.Pointer.LaunchBrief = _overlay.TeammateFlight.Pointer.LaunchBrief = LaunchBrief;
+        _acceptLabel.Mark = LaunchBrief ? ArcIcons.Check : null;
+        _undoLabel.Mark = LaunchBrief ? ArcIcons.Undo2 : null;
+        _reviewLabel.Mark = LaunchBrief ? AiMarks.Claude : null;
+        _reviewLabel.MarkColor = LaunchBrief ? agentColor : null;
+        _reviewLabel.SetTypography(LaunchBrief ? 12f : 13f, LaunchBrief ? FontWeight.Normal : FontWeight.Medium);
+        _actionLabel.SetTypography(LaunchBrief ? 13f : 12f, FontWeight.Medium);
+        _undoLabel.SetTypography(LaunchBrief ? 13f : 12f, FontWeight.Medium);
+        _acceptLabel.SetTypography(LaunchBrief ? 13f : 12f, FontWeight.Medium);
         _header.SetIdentity(
             agent.Mark ?? ArcIcons.Sparkles,
             agentColor,
@@ -983,10 +997,11 @@ public sealed partial class AgentCursor : Component
                 else
                 {
                     actionEl.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(_tokens.Surface));
-                    actionEl.SetStyleOverride("border-color", ArcSpecialAiParts.CssColor(_tokens.Border));
+                    actionEl.SetStyleOverride("border-color", LaunchBrief ? "transparent" : ArcSpecialAiParts.CssColor(_tokens.Border));
                 }
             }
         }
+        _actionLabel.Mark = LaunchBrief ? busy ? ArcIcons.Square : ArcIcons.RotateCcw : null;
         _actionLabel.Text = actionText ?? string.Empty;
         InvalidateLabelSurface(_actionLabelSurfaceRef);
 
@@ -1027,9 +1042,9 @@ public sealed partial class AgentCursor : Component
 
         // Review bar buttons
         _undoLabel.Text = EffectiveLabels.Undo;
-        _acceptLabel.Text = EffectiveLabels.Accept;
+        _acceptLabel.Text = LaunchBrief ? EffectiveLabels.AcceptShort : EffectiveLabels.Accept;
         if (_undoBtnRef.Current is { } undoEl) undoEl.SetAttributeOverride("aria-label", EffectiveLabels.Undo);
-        if (_acceptBtnRef.Current is { } acceptEl) acceptEl.SetAttributeOverride("aria-label", EffectiveLabels.Accept);
+        if (_acceptBtnRef.Current is { } acceptEl) acceptEl.SetAttributeOverride("aria-label", _acceptLabel.Text);
         InvalidateLabelSurface(_undoLabelSurfaceRef);
         InvalidateLabelSurface(_acceptLabelSurfaceRef);
 
@@ -1050,8 +1065,9 @@ public sealed partial class AgentCursor : Component
     private void RefreshReviewText()
     {
         int count = Math.Max(_pendingChanges, _shownChanges);
-        string text = _isCompact
-            ? EffectiveLabels.Changes(count)
+        string text = LaunchBrief
+            ? string.Format(CultureInfo.InvariantCulture, EffectiveLabels.Edits, count) + (_isCompact ? "" : " " + EffectiveLabels.By(ResolveAgentName()))
+            : _isCompact ? EffectiveLabels.Changes(count)
             : EffectiveLabels.Changes(count) + " " + EffectiveLabels.By(ResolveAgentName());
         if (!string.Equals(_reviewLabel.Text, text, StringComparison.Ordinal))
         {
@@ -1086,6 +1102,12 @@ public sealed partial class AgentCursor : Component
             string agentName = ResolveAgentName();
             (text, glyph, tone, working) = _phase switch
             {
+                AgentCursorPhase.Thinking when LaunchBrief => (EffectiveLabels.ReadDoc, ArcIcons.ScanText, (Color?)null, true),
+                AgentCursorPhase.Accepted when LaunchBrief => (string.Format(CultureInfo.InvariantCulture, EffectiveLabels.AcceptedEdits, _finishedEdits), ArcIcons.Check, _palette.Success, false),
+                AgentCursorPhase.Undone when LaunchBrief => (string.Format(CultureInfo.InvariantCulture, EffectiveLabels.UndidEdits, _finishedEdits), ArcIcons.Undo2, _palette.TextMuted, false),
+                AgentCursorPhase.Stopped when LaunchBrief && _pendingChanges == 0 => (EffectiveLabels.BeforeEdits, ArcIcons.Square, _palette.TextMuted, false),
+                AgentCursorPhase.Review when LaunchBrief => (string.Format(CultureInfo.InvariantCulture, EffectiveLabels.ReviewReady, _pendingChanges), ArcIcons.SquarePen, _palette.TextMuted, false),
+                AgentCursorPhase.Error when LaunchBrief => (EffectiveLabels.Dropped, ArcIcons.CircleAlert, _palette.Danger, false),
                 AgentCursorPhase.Idle => (EffectiveLabels.Idle(agentName), EffectiveAgent.Mark ?? ArcIcons.Sparkles, (Color?)null, false),
                 AgentCursorPhase.Thinking => (EffectiveLabels.Reading(agentName), ArcIcons.ScanText, null, true),
                 AgentCursorPhase.Editing => (_editStatus ?? EffectiveLabels.Rewriting, ArcIcons.PenLine, null, true),
@@ -1101,7 +1123,7 @@ public sealed partial class AgentCursor : Component
         _statusText = text;
         _statusGlyph = glyph;
         _statusShimmers = working;
-        _header.SetStatus(text, glyph, tone, working, EffectiveMotionLevel, animate);
+        _header.SetStatus(text, glyph, tone, working, EffectiveMotionLevel, animate && _doc.TextEngine is not null);
         InvalidateHeaderPaint();
     }
 

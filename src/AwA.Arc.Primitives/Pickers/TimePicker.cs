@@ -164,6 +164,14 @@ public sealed partial class TimePicker : Component
             });
 
         bool isOpen = !Disabled && _open.Value;
+        UseEffect(() =>
+        {
+            if (Disabled && _open.Peek())
+            {
+                _open.Value = false;
+            }
+            return null;
+        }, Disabled);
         bool is24Hour = Resolve24Hour(ClockFormat);
         bool includeSeconds = Precision == TimePickerPrecision.Second;
         bool useColumns = DropDownLayout == TimePickerDropDownLayout.Columns ||

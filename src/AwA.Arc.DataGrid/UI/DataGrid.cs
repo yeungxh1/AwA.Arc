@@ -34,6 +34,8 @@ public sealed partial class DataGrid : Component
     private readonly DataGridSelection _selection = new();
     private readonly DataGridEditSession _editSession = new();
     private readonly DataGridFindController _findController = new();
+    private readonly Dictionary<string, IReadOnlyList<string>> _lookupRecentKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<string>> _lookupFavoriteKeys = new(StringComparer.Ordinal);
 
     // Core query/view state
     private readonly State<string> _searchQuery = new(string.Empty);
@@ -143,6 +145,7 @@ public sealed partial class DataGrid : Component
     private readonly List<Element> _resizingColElements = new();
     private IDisposable? _flashTimer;
     private bool _initialized;
+    private bool _syncingStoreInBuild;
     private int _buildCount;
 
     internal int BuildCount => _buildCount;
@@ -271,6 +274,8 @@ public sealed partial class DataGrid : Component
     // Events
     public Action<IReadOnlyList<DataGridCellChange>, DataGridChangeReason>? OnCellsChanged { get; set; }
 
+    public Action<DataGridChangeSet>? OnChangeSetChanged { get; set; }
+
     public Action<DataGridSelection>? OnSelectionChanged { get; set; }
 
     public Action<DataGridExportFormat, string>? OnExportText { get; set; }
@@ -309,6 +314,9 @@ public sealed partial class DataGrid : Component
     public bool CanUndo => ActiveStore.CanUndo;
 
     public bool CanRedo => ActiveStore.CanRedo;
+
+    /// <summary>True when <see cref="ActiveStore"/> has any pending Added, Modified, or Deleted rows.</summary>
+    public bool HasChanges => ActiveStore.HasChanges;
 
     public DataGridViewMode ViewMode => _viewMode.Peek();
 
@@ -401,6 +409,106 @@ public sealed partial class DataGrid : Component
             _statusMessage.Value = "Redid: " + cmd.Description;
             BumpRevision();
         }
+    }
+
+    /// <summary>Returns the current change-tracking state of <paramref name="rowId"/> in <see cref="ActiveStore"/>.</summary>
+    public DataGridRowState GetRowState(string rowId) => ActiveStore.GetRowState(rowId);
+
+    /// <summary>Returns an immutable snapshot of all pending row changes in <see cref="ActiveStore"/>.</summary>
+    public DataGridChangeSet GetChanges() => ActiveStore.GetChanges();
+
+    /// <summary>
+    /// Replaces the dataset in <see cref="ActiveStore"/> and resets the change-tracking baseline without creating
+    /// false user modifications, canceling any active inline edit and synchronizing selection and validation state.
+    /// </summary>
+    public void LoadRows(IEnumerable<DataGridRow> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        CancelEditAndRestoreFocusIfNeeded(rowIds: null);
+        DataGridStore store = ActiveStore;
+        store.LoadRows(rows);
+        _selection.ClearCheckedRows();
+        if (_expandedDetailIds.Peek().Count > 0)
+        {
+            _expandedDetailIds.Value = new HashSet<string>(StringComparer.Ordinal);
+        }
+        RefreshValidationAfterChangeTracking(store);
+        _cachedViewKey = int.MinValue;
+        if (store.RowCount == 0)
+        {
+            _selection.Clear();
+        }
+        else
+        {
+            _selection.Clamp(store.RowCount, Math.Max(1, _currentView.VisibleColumns.Count > 0 ? _currentView.VisibleColumns.Count : store.ColumnCount));
+        }
+        if (IsMounted && !_syncingStoreInBuild)
+        {
+            BumpRevision();
+        }
+    }
+
+    /// <summary>Accepts all pending changes in <see cref="ActiveStore"/>, promoting the current state to the new baseline.</summary>
+    public void AcceptChanges()
+    {
+        ActiveStore.AcceptChanges();
+        if (IsMounted && !_syncingStoreInBuild)
+        {
+            BumpRevision();
+        }
+    }
+
+    /// <summary>Accepts pending changes for the specified <paramref name="rowIds"/> only.</summary>
+    public void AcceptChanges(IEnumerable<string> rowIds)
+    {
+        ActiveStore.AcceptChanges(rowIds);
+        if (IsMounted && !_syncingStoreInBuild)
+        {
+            BumpRevision();
+        }
+    }
+
+    /// <summary>
+    /// Rejects all pending changes in <see cref="ActiveStore"/> (reverting Modified rows, removing Added rows,
+    /// and restoring Deleted rows) while keeping inline editing, focus, selection, and validation coherent.
+    /// </summary>
+    public void RejectChanges()
+    {
+        DataGridStore store = ActiveStore;
+        if (!store.HasChanges && !_editSession.IsEditing)
+        {
+            return;
+        }
+
+        CancelEditAndRestoreFocusIfNeeded(rowIds: null);
+        store.RejectChanges();
+        SyncUiStateAfterReject(store);
+    }
+
+    /// <summary>
+    /// Rejects pending changes only for the specified <paramref name="rowIds"/> while keeping inline editing,
+    /// focus, selection, and validation coherent.
+    /// </summary>
+    public void RejectChanges(IEnumerable<string> rowIds)
+    {
+        ArgumentNullException.ThrowIfNull(rowIds);
+        var targetIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string id in rowIds)
+        {
+            if (!string.IsNullOrEmpty(id))
+            {
+                targetIds.Add(id);
+            }
+        }
+        if (targetIds.Count == 0)
+        {
+            return;
+        }
+
+        DataGridStore store = ActiveStore;
+        CancelEditAndRestoreFocusIfNeeded(targetIds);
+        store.RejectChanges(targetIds);
+        SyncUiStateAfterReject(store);
     }
 
     public void OpenFind()
@@ -659,6 +767,7 @@ public sealed partial class DataGrid : Component
         {
             _boundStore.Changed -= HandleStoreChanged;
             _boundStore.CellsChanged -= HandleStoreCellsChanged;
+            _boundStore.ChangeSetChanged -= HandleStoreChangeSetChanged;
             _boundStore = null;
         }
         _flipAnimator.Dispose();
@@ -700,10 +809,12 @@ public sealed partial class DataGrid : Component
             {
                 _boundStore.Changed -= HandleStoreChanged;
                 _boundStore.CellsChanged -= HandleStoreCellsChanged;
+                _boundStore.ChangeSetChanged -= HandleStoreChangeSetChanged;
             }
             _boundStore = target;
             _boundStore.Changed += HandleStoreChanged;
             _boundStore.CellsChanged += HandleStoreCellsChanged;
+            _boundStore.ChangeSetChanged += HandleStoreChangeSetChanged;
             _cachedViewKey = int.MinValue;
         }
 
@@ -725,8 +836,15 @@ public sealed partial class DataGrid : Component
     private void HandleStoreChanged()
     {
         _cachedViewKey = int.MinValue;
-        if (IsMounted)
+        DataGridStore store = ActiveStore;
+        if (_editSession.IsEditing && (_editSession.RowId is null || store.IndexOfRow(_editSession.RowId) < 0))
         {
+            _editSession.Cancel();
+            RestoreViewportFocus();
+        }
+        if (IsMounted && !_syncingStoreInBuild)
+        {
+            RefreshValidationAfterChangeTracking(store);
             BumpRevision();
         }
     }
@@ -734,6 +852,111 @@ public sealed partial class DataGrid : Component
     private void HandleStoreCellsChanged(IReadOnlyList<DataGridCellChange> changes, DataGridChangeReason reason)
     {
         OnCellsChanged?.Invoke(changes, reason);
+    }
+
+    private void HandleStoreChangeSetChanged(DataGridChangeSet changeSet)
+    {
+        OnChangeSetChanged?.Invoke(changeSet);
+        if (IsMounted && !_syncingStoreInBuild)
+        {
+            BumpRevision();
+        }
+    }
+
+    private void RestoreViewportFocus()
+    {
+        _viewportRef.Current?.Focus();
+        Root?.RequestAfterLayout(() =>
+        {
+            if (IsMounted && !_editSession.IsEditing)
+            {
+                _viewportRef.Current?.Focus();
+            }
+        });
+    }
+
+    private void CancelEditAndRestoreFocusIfNeeded(HashSet<string>? rowIds)
+    {
+        if (!_editSession.IsEditing)
+        {
+            return;
+        }
+
+        if (rowIds is null || (_editSession.RowId is { } editRowId && rowIds.Contains(editRowId)))
+        {
+            _editSession.Cancel();
+            RestoreViewportFocus();
+        }
+    }
+
+    private void SyncUiStateAfterReject(DataGridStore store)
+    {
+        if (_editSession.IsEditing && (_editSession.RowId is null || store.IndexOfRow(_editSession.RowId) < 0))
+        {
+            _editSession.Cancel();
+            RestoreViewportFocus();
+        }
+
+        if (_selection.SelectedRowIds.Count > 0)
+        {
+            List<string>? removedChecked = null;
+            foreach (string id in _selection.SelectedRowIds)
+            {
+                if (store.IndexOfRow(id) < 0)
+                {
+                    (removedChecked ??= new List<string>()).Add(id);
+                }
+            }
+            if (removedChecked is not null)
+            {
+                _selection.SetRowsChecked(removedChecked, isChecked: false);
+            }
+        }
+
+        HashSet<string> expanded = _expandedDetailIds.Peek();
+        if (expanded.Count > 0)
+        {
+            HashSet<string>? nextExpanded = null;
+            foreach (string id in expanded)
+            {
+                if (store.IndexOfRow(id) < 0)
+                {
+                    nextExpanded ??= new HashSet<string>(expanded, StringComparer.Ordinal);
+                    nextExpanded.Remove(id);
+                }
+            }
+            if (nextExpanded is not null)
+            {
+                _expandedDetailIds.Value = nextExpanded;
+            }
+        }
+
+        RefreshValidationAfterChangeTracking(store);
+
+        _cachedViewKey = int.MinValue;
+        if (store.RowCount == 0)
+        {
+            _selection.Clear();
+        }
+        else
+        {
+            _selection.Clamp(store.RowCount, Math.Max(1, _currentView.VisibleColumns.Count > 0 ? _currentView.VisibleColumns.Count : store.ColumnCount));
+        }
+
+        if (IsMounted && !_syncingStoreInBuild)
+        {
+            BumpRevision();
+        }
+    }
+
+    private void RefreshValidationAfterChangeTracking(DataGridStore store)
+    {
+        if (ShowValidationErrors || _validationSummaryVisible.Peek() || _validationErrors.Peek().Count > 0)
+        {
+            IReadOnlyList<DataGridCellError> errors = store.ValidateAll();
+            _validationErrors.Value = errors;
+            _validationSummaryVisible.Value = errors.Count > 0;
+        }
     }
 
     private void BumpRevision() => _revision.Value = _revision.Peek() + 1;
@@ -778,7 +1001,15 @@ public sealed partial class DataGrid : Component
     protected override Node Build()
     {
         _buildCount++;
-        SyncStoreBinding();
+        _syncingStoreInBuild = true;
+        try
+        {
+            SyncStoreBinding();
+        }
+        finally
+        {
+            _syncingStoreInBuild = false;
+        }
         DataGridStore store = ActiveStore;
 
         if (!_initialized)
@@ -1008,8 +1239,8 @@ public sealed partial class DataGrid : Component
                 historyMenuOpen, findOpen, showGroupFooters));
         }
 
-        // Drag-and-drop Group Panel (visible when requested, grouped, or actively dragging a column header)
-        if (groupPanelOpen || groupBy.Count > 0 || _draggingHeaderColKey.Value is not null)
+        bool showGroupPanel = groupPanelOpen || groupBy.Count > 0;
+        if (showGroupPanel)
         {
             rootChildren.Add(BuildGroupPanel(store, groupBy, view.IsGrouped, showGroupFooters));
         }
@@ -1075,6 +1306,16 @@ public sealed partial class DataGrid : Component
         if (ShowStatusBar)
         {
             rootChildren.Add(BuildStatusBar(store, view, statusMsg));
+        }
+
+        // A transient drop zone must not displace the header under the pointer.
+        if (!showGroupPanel && _draggingHeaderColKey.Value is not null)
+        {
+            rootChildren.Add(new Div
+            {
+                Class = "absolute inset-x-0 bottom-0 z-40 bg-surface",
+                Children = [BuildGroupPanel(store, groupBy, view.IsGrouped, showGroupFooters)],
+            });
         }
 
         // Modal overlays

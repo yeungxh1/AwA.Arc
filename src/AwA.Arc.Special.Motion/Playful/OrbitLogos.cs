@@ -129,6 +129,7 @@ public sealed partial class OrbitLogos : Component
 
     // Frame clock
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasLastClock;
     private Action? _onFrameDelegate;
@@ -277,6 +278,7 @@ public sealed partial class OrbitLogos : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasLastClock = false;
@@ -411,6 +413,10 @@ public sealed partial class OrbitLogos : Component
         {
             return;
         }
+
+        if (DemoViewport.Enabled && AutoPlay && !_sim.Held &&
+            (_viewport ??= new(_rootRef, EnsureTimer)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasLastClock ? (clock.Now - _lastClock).TotalSeconds : FrameDtSec;
         _lastClock = clock.Now;

@@ -335,7 +335,7 @@ public sealed partial class DataGrid
             {
                 DataGridColumn col = subCols[c];
                 object? val = DataGridValueParser.Normalize(sr[col.Key], col.ColumnType);
-                string formatted = DataGridValueFormat.Format(val, col, EffectiveCulture);
+                string formatted = DataGridValueFormat.Format(val, col, sr, EffectiveCulture);
                 cells.Add(new Div
                 {
                     Class = ArcDataGridParts.Cn("flex-1 min-w-[90px] px-2.5 py-1.5 text-xs text-foreground", AlignClass(col.EffectiveAlign)),

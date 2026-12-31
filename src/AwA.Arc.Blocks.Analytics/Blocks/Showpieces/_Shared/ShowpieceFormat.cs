@@ -7,7 +7,7 @@ internal readonly record struct ShowpieceCompactParts(double Scaled, int Decimal
 
 internal static class ShowpieceFormat
 {
-    public static readonly CultureInfo DefaultCulture = CultureInfo.GetCultureInfo("en-US");
+    public static readonly CultureInfo DefaultCulture = ArcCulture.EnUs;
     public const string Missing = "—";
 
     private static readonly string[] s_fixedFormats = ["F0", "F1", "F2", "F3", "F4"];

@@ -58,6 +58,34 @@ internal static class ProviderStatusRowLayout
         return isNarrow ? ComputeNarrow(w) : ComputeWide(w, overrideHeight ?? ProviderStatusTokens.RowHeight);
     }
 
+    // The cloud dashboard reserves the right-hand columns as a group. Keep the row,
+    // column labels and the separate interactive history surface on identical coordinates.
+    internal static ProviderStatusRowCells Dashboard(float width, bool narrow, float height = 56f)
+    {
+        float w = float.IsFinite(width) && width > 0f ? width : 599f;
+        if (narrow)
+        {
+            float leftWidth = MathF.Max(8f, w - 126f);
+            return new(
+                new Rect(20f, 12f, 16f, 20f), new Rect(48f, 12f, leftWidth, 20f),
+                new Rect(48f, 34f, leftWidth, 20f), new Rect(w - 75f, 34f, 55f, 20f),
+                new Rect(48f, 62f, leftWidth, 24f), new Rect(w - 75f, 62f, 55f, 24f),
+                new Rect(w - 36f, 12f, 16f, 20f), 96f, true);
+        }
+        float nameWidth = Math.Clamp(w - 540f, 46f, 244f);
+        float statusX = 60f + nameWidth;
+        float historyX = statusX + 192f;
+        return new(
+            new Rect(20f, 0f, 16f, height),
+            new Rect(48f, 0f, nameWidth, height),
+            new Rect(statusX, 0f, 104f, height),
+            new Rect(statusX + 116f, 0f, 64f, height),
+            new Rect(historyX, (height - 28f) * .5f, MathF.Max(8f, w - 112f - historyX), 28f),
+            new Rect(w - 100f, 0f, 52f, height),
+            new Rect(w - 36f, 0f, 16f, height),
+            height, false);
+    }
+
     /// <summary>Wide single-line layout (all 7 cells reserved so changing values never shift neighbors).</summary>
     public static ProviderStatusRowCells ComputeWide(float rowWidth, float rowHeight)
     {

@@ -211,7 +211,8 @@ public sealed class DataGridFilterGroup
                 col.ColumnType, rule.Operator, rule.Value, rule.ValueTo, culture);
             if (cellPred is not null)
             {
-                predicates.Add(rowIdx => cellPred(colVals[rowIdx]));
+                DataGridFilterOperator op = rule.Operator;
+                predicates.Add(rowIdx => MatchesLookupAwareOperator(col, store.Rows[rowIdx], colVals[rowIdx], cellPred, op, culture));
             }
         }
 
@@ -265,8 +266,19 @@ public sealed class DataGridFilterGroup
             DataGridColumn? col = store.GetColumn(rule.ColumnKey);
             if (col is null) continue;
             evaluated++;
-            bool match = DataGridFilterExpression.EvaluateOperator(
-                row[rule.ColumnKey], col, rule.Operator, rule.Value, rule.ValueTo, culture);
+            bool match;
+            if (col.LookupEditor is not null)
+            {
+                Func<object?, bool>? pred = DataGridFilterExpression.CompileOperator(
+                    col.ColumnType, rule.Operator, rule.Value, rule.ValueTo, culture);
+                object? normalized = DataGridValueParser.Normalize(row[rule.ColumnKey], col.ColumnType);
+                match = pred is null || MatchesLookupAwareOperator(col, row, normalized, pred, rule.Operator, culture);
+            }
+            else
+            {
+                match = DataGridFilterExpression.EvaluateOperator(
+                    row[rule.ColumnKey], col, rule.Operator, rule.Value, rule.ValueTo, culture);
+            }
             if (Combinator == DataGridFilterCombinator.And && !match) return false;
             if (Combinator == DataGridFilterCombinator.Or && match) return true;
         }
@@ -282,6 +294,53 @@ public sealed class DataGridFilterGroup
         }
 
         return evaluated == 0 || Combinator == DataGridFilterCombinator.And;
+    }
+
+    internal static bool MatchesLookupAwareOperator(
+        DataGridColumn col,
+        DataGridRow row,
+        object? rawVal,
+        Func<object?, bool> predicate,
+        DataGridFilterOperator op,
+        CultureInfo culture)
+    {
+        if (col.LookupEditor is null || op is DataGridFilterOperator.IsEmpty or DataGridFilterOperator.IsNotEmpty)
+        {
+            return predicate(rawVal);
+        }
+        string displayText = DataGridValueFormat.Format(rawVal, col, row, culture);
+        if (op is DataGridFilterOperator.NotContains or DataGridFilterOperator.NotEquals)
+        {
+            return predicate(rawVal) && predicate(displayText);
+        }
+        return predicate(rawVal) || predicate(displayText);
+    }
+
+    internal static bool MatchesLookupAwareExpression(
+        DataGridColumn col,
+        DataGridRow row,
+        object? rawVal,
+        Func<object?, bool> predicate,
+        string expression,
+        CultureInfo culture)
+    {
+        if (col.LookupEditor is null)
+        {
+            return predicate(rawVal);
+        }
+        string trimmed = expression.Trim();
+        if (trimmed.Equals("=empty", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("!empty", StringComparison.OrdinalIgnoreCase))
+        {
+            return predicate(rawVal);
+        }
+        string displayText = DataGridValueFormat.Format(rawVal, col, row, culture);
+        bool negated = trimmed.StartsWith("!=", StringComparison.Ordinal) ||
+                       trimmed.StartsWith("<>", StringComparison.Ordinal) ||
+                       trimmed.StartsWith('!');
+        return negated
+            ? predicate(rawVal) && predicate(displayText)
+            : predicate(rawVal) || predicate(displayText);
     }
 }
 

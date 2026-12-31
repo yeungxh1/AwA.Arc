@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using AwA.Arc.Graphics3D.Rhi;
 using AwAUI;
 using AwAUI.Graphics;
@@ -26,7 +27,12 @@ public sealed class SoftwareRenderer3D
     private const int LinearLutSize = 1024;
     private static readonly float[] s_srgbToLinear = BuildSrgbToLinearLut();
     private static readonly byte[] s_linearToSrgb = BuildLinearToSrgbLut();
+    private static readonly byte[] s_unlitSrgb = BuildUnlitLut(true);
+    private static readonly byte[] s_unlitLinear = BuildUnlitLut(false);
 
+    // Scratch space belongs to this renderer, not to the mesh. Every draw projects
+    // from current positions and matrices, even when the same geometry is instanced.
+    private ProjectedVertex[] _vertices = [];
     private float[] _depthBuffer = [];
     private readonly List<Mesh> _meshes = new();
     private readonly List<Light> _lights = new();
@@ -110,61 +116,79 @@ public sealed class SoftwareRenderer3D
             var mapOffset = mapTex?.Offset ?? Vector2.Zero;
             var mapRepeat = mapTex?.Repeat ?? Vector2.One;
 
+            // When there is no tint, lighting or tone curve, the output
+            // component depends only on the corresponding 8-bit texel.
+            byte[]? transfer = unlit && hasMap && colAttr is null && baseColor == Vector3.One
+                && Exposure == 1f && toneMapping is ToneMapping.None or ToneMapping.Linear
+                ? (mapSrgb ? s_unlitSrgb : s_unlitLinear) : null;
             bool drawWire = Wireframe;
 
             var worldMat = mesh.WorldMatrix;
-            Matrix4x4.Invert(worldMat, out var invWorld);
-            var normalMat = Matrix4x4.Transpose(invWorld);
+            Matrix4x4 normalMat = default;
+            if (!unlit)
+            {
+                Matrix4x4.Invert(worldMat, out var invWorld);
+                normalMat = Matrix4x4.Transpose(invWorld);
+            }
 
-            int indexCount = geom.Index is not null ? geom.IndexCount : posAttr.Count;
+            var indices = geom.Index;
+            int vertexCount = posAttr.Count;
+            int indexCount = indices is not null ? geom.IndexCount : vertexCount;
             int drawStart = Math.Max(0, geom.DrawStart);
             int drawEnd = geom.DrawCount >= 0 ? Math.Min(indexCount, drawStart + geom.DrawCount) : indexCount;
             bool meshHadTris = false;
 
+            // Dense indexed meshes reuse each vertex across several triangles. Project
+            // once per vertex. Keep small draw ranges and large sparse meshes on demand.
+            bool cache = indices is not null && vertexCount <= 65536 && drawEnd - drawStart > vertexCount;
+            int required = cache ? vertexCount : 3;
+            if (_vertices.Length < required)
+                _vertices = new ProjectedVertex[required];
+            var vertices = _vertices;
+            if (cache)
+            {
+                for (int i = 0; i < vertexCount; i++)
+                    vertices[i] = Project(posAttr.GetVector3(i), worldMat, viewProj, width, height);
+            }
+
+            var u16 = indices as ushort[];
+            var u32 = indices as uint[];
             for (int t = drawStart; t + 2 < drawEnd; t += 3)
             {
-                int i0 = ReadIndex(geom.Index, t);
-                int i1 = ReadIndex(geom.Index, t + 1);
-                int i2 = ReadIndex(geom.Index, t + 2);
-                if ((uint)i0 >= (uint)posAttr.Count || (uint)i1 >= (uint)posAttr.Count || (uint)i2 >= (uint)posAttr.Count)
+                int i0, i1, i2;
+                if (u16 is not null)
                 {
-                    continue;
+                    i0 = u16[t]; i1 = u16[t + 1]; i2 = u16[t + 2];
                 }
-
-                Vector3 p0 = Vector3.Transform(posAttr.GetVector3(i0), worldMat);
-                Vector3 p1 = Vector3.Transform(posAttr.GetVector3(i1), worldMat);
-                Vector3 p2 = Vector3.Transform(posAttr.GetVector3(i2), worldMat);
-
-                Vector4 c0 = Vector4.Transform(new Vector4(p0, 1f), viewProj);
-                Vector4 c1 = Vector4.Transform(new Vector4(p1, 1f), viewProj);
-                Vector4 c2 = Vector4.Transform(new Vector4(p2, 1f), viewProj);
-
-                if (c0.W <= 1e-4f || c1.W <= 1e-4f || c2.W <= 1e-4f) continue;
-
-                float invW0 = 1f / c0.W;
-                float invW1 = 1f / c1.W;
-                float invW2 = 1f / c2.W;
-
-                Vector3 ndc0 = new(c0.X * invW0, c0.Y * invW0, c0.Z * invW0);
-                Vector3 ndc1 = new(c1.X * invW1, c1.Y * invW1, c1.Z * invW1);
-                Vector3 ndc2 = new(c2.X * invW2, c2.Y * invW2, c2.Z * invW2);
-
-                // Quick frustum reject
-                if ((ndc0.X < -1.2f && ndc1.X < -1.2f && ndc2.X < -1.2f) ||
-                    (ndc0.X > 1.2f && ndc1.X > 1.2f && ndc2.X > 1.2f) ||
-                    (ndc0.Y < -1.2f && ndc1.Y < -1.2f && ndc2.Y < -1.2f) ||
-                    (ndc0.Y > 1.2f && ndc1.Y > 1.2f && ndc2.Y > 1.2f) ||
-                    (ndc0.Z > 1.05f && ndc1.Z > 1.05f && ndc2.Z > 1.05f))
+                else if (u32 is not null)
                 {
-                    continue;
+                    i0 = (int)u32[t]; i1 = (int)u32[t + 1]; i2 = (int)u32[t + 2];
                 }
+                else
+                {
+                    i0 = t; i1 = t + 1; i2 = t + 2;
+                }
+                if ((uint)i0 >= (uint)vertexCount || (uint)i1 >= (uint)vertexCount || (uint)i2 >= (uint)vertexCount)
+                    continue;
 
-                float sx0 = (ndc0.X * 0.5f + 0.5f) * width;
-                float sy0 = (0.5f - ndc0.Y * 0.5f) * height;
-                float sx1 = (ndc1.X * 0.5f + 0.5f) * width;
-                float sy1 = (0.5f - ndc1.Y * 0.5f) * height;
-                float sx2 = (ndc2.X * 0.5f + 0.5f) * width;
-                float sy2 = (0.5f - ndc2.Y * 0.5f) * height;
+                // Reuse the first three slots for sparse draws. Keep the original
+                // indices for normals, vertex colors and texture coordinates.
+                int ia = i0, ib = i1, ic = i2;
+                if (!cache)
+                {
+                    ia = 0; ib = 1; ic = 2;
+                    vertices[0] = Project(posAttr.GetVector3(i0), worldMat, viewProj, width, height);
+                    vertices[1] = Project(posAttr.GetVector3(i1), worldMat, viewProj, width, height);
+                    vertices[2] = Project(posAttr.GetVector3(i2), worldMat, viewProj, width, height);
+                }
+                ref readonly var va = ref vertices[ia];
+                ref readonly var vb = ref vertices[ib];
+                ref readonly var vc = ref vertices[ic];
+                if (va.InvW == 0f || vb.InvW == 0f || vc.InvW == 0f || (va.Outside & vb.Outside & vc.Outside) != 0)
+                    continue;
+
+                float sx0 = va.X, sy0 = va.Y, sx1 = vb.X, sy1 = vb.Y, sx2 = vc.X, sy2 = vc.Y;
+                float invW0 = va.InvW, invW1 = vb.InvW, invW2 = vc.InvW;
 
                 float area = EdgeFunction(sx0, sy0, sx1, sy1, sx2, sy2);
                 if (MathF.Abs(area) < 1e-4f) continue;
@@ -174,23 +198,53 @@ public sealed class SoftwareRenderer3D
                 if (side == Side.Front && !frontFace) continue;
                 if (side == Side.Back && frontFace) continue;
 
+                trianglesDrawn++;
+                meshHadTris = true;
                 if (drawWire)
                 {
                     var wireCol = ToneMapToBytes(baseColor * 1.1f + emissive, toneMapping);
                     DrawLine(target, (int)sx0, (int)sy0, (int)sx1, (int)sy1, wireCol, isBgra);
                     DrawLine(target, (int)sx1, (int)sy1, (int)sx2, (int)sy2, wireCol, isBgra);
                     DrawLine(target, (int)sx2, (int)sy2, (int)sx0, (int)sy0, wireCol, isBgra);
-                    trianglesDrawn++;
                     pixelsShaded += 16;
-                    meshHadTris = true;
                     continue;
                 }
+
+                // The rasterizer samples at pixel centers. Many projected triangles
+                // in high-detail models span no sample at all. Reject them before
+                // fetching normals, vertex colors or UVs. Two barycentric weights
+                // may each be slightly negative, so retain that margin on both axes.
+                float left = MathF.Min(sx0, MathF.Min(sx1, sx2));
+                float right = MathF.Max(sx0, MathF.Max(sx1, sx2));
+                float top = MathF.Min(sy0, MathF.Min(sy1, sy2));
+                float bottom = MathF.Max(sy0, MathF.Max(sy1, sy2));
+                const float edgeTolerance = 1e-4f;
+                const float roundingMargin = 0.01f;
+                float margin = roundingMargin + (2f * edgeTolerance) * MathF.Max(right - left, bottom - top);
+                int minX, maxX, minY, maxY;
+                if (margin < 0.5f)
+                {
+                    minX = Math.Max(0, (int)MathF.Ceiling(left - 0.5f - margin));
+                    maxX = Math.Min(width - 1, (int)MathF.Floor(right - 0.5f + margin));
+                    if (minX > maxX) continue;
+                    minY = Math.Max(0, (int)MathF.Ceiling(top - 0.5f - margin));
+                    maxY = Math.Min(height - 1, (int)MathF.Floor(bottom - 0.5f + margin));
+                }
+                else
+                {
+                    // Near-plane vertices can project far outside the viewport.
+                    minX = Math.Clamp((int)MathF.Floor(left), 0, width - 1);
+                    maxX = Math.Clamp((int)MathF.Ceiling(right), 0, width - 1);
+                    minY = Math.Clamp((int)MathF.Floor(top), 0, height - 1);
+                    maxY = Math.Clamp((int)MathF.Ceiling(bottom), 0, height - 1);
+                }
+                if (minX > maxX || minY > maxY) continue;
 
                 Vector3 faceN = default;
                 Vector3 n0 = default, n1 = default, n2 = default;
                 if (!unlit)
                 {
-                    faceN = Vector3.Cross(p1 - p0, p2 - p0);
+                    faceN = Vector3.Cross(vb.World - va.World, vc.World - va.World);
                     float faceLen = faceN.Length();
                     faceN = faceLen > 1e-6f ? faceN / faceLen : Vector3.UnitY;
 
@@ -216,11 +270,6 @@ public sealed class SoftwareRenderer3D
                     uv2 = uvAttr.GetVector2(i2) * invW2;
                 }
 
-                int minX = Math.Clamp((int)MathF.Floor(MathF.Min(sx0, MathF.Min(sx1, sx2))), 0, width - 1);
-                int maxX = Math.Clamp((int)MathF.Ceiling(MathF.Max(sx0, MathF.Max(sx1, sx2))), 0, width - 1);
-                int minY = Math.Clamp((int)MathF.Floor(MathF.Min(sy0, MathF.Min(sy1, sy2))), 0, height - 1);
-                int maxY = Math.Clamp((int)MathF.Ceiling(MathF.Max(sy0, MathF.Max(sy1, sy2))), 0, height - 1);
-
                 float invArea = 1f / area;
                 for (int py = minY; py <= maxY; py++)
                 {
@@ -233,9 +282,9 @@ public sealed class SoftwareRenderer3D
                         float w0 = EdgeFunction(sx1, sy1, sx2, sy2, x, y) * invArea;
                         float w1 = EdgeFunction(sx2, sy2, sx0, sy0, x, y) * invArea;
                         float w2 = 1f - w0 - w1;
-                        if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
+                        if (w0 < -edgeTolerance || w1 < -edgeTolerance || w2 < -edgeTolerance) continue;
 
-                        float depth = w0 * ndc0.Z + w1 * ndc1.Z + w2 * ndc2.Z;
+                        float depth = w0 * va.Depth + w1 * vb.Depth + w2 * vc.Depth;
                         if (depth < 0f || depth > 1f) continue;
                         int idx = rowOffset + px;
                         if (depth >= _depthBuffer[idx]) continue;
@@ -256,9 +305,20 @@ public sealed class SoftwareRenderer3D
                                 float v = ((uv0.Y * w0 + uv1.Y * w1 + uv2.Y * w2) * rec) * mapRepeat.Y + mapOffset.Y;
                                 if (mapFlipY) v = 1f - v;
 
-                                var texColor = SampleRgba8(mapBytes!, mapW, mapH, u, v, mapWrapU, mapWrapV, mapSrgb, out float texAlpha);
-                                if (alphaTest > 0f && texAlpha < alphaTest) continue;
-                                albedo *= texColor;
+                                int texel = SampleOffset(mapW, mapH, u, v, mapWrapU, mapWrapV);
+                                if (alphaTest > 0f && mapBytes![texel + 3] * (1f / 255f) < alphaTest) continue;
+                                if (transfer is not null)
+                                {
+                                    _depthBuffer[idx] = depth;
+                                    int dst = px * 4;
+                                    row[dst] = transfer[mapBytes![texel + (isBgra ? 2 : 0)]];
+                                    row[dst + 1] = transfer[mapBytes[texel + 1]];
+                                    row[dst + 2] = transfer[mapBytes[texel + (isBgra ? 0 : 2)]];
+                                    row[dst + 3] = 255;
+                                    pixelsShaded++;
+                                    continue;
+                                }
+                                albedo *= ReadRgb(mapBytes!, texel, mapSrgb);
                             }
                         }
 
@@ -271,7 +331,7 @@ public sealed class SoftwareRenderer3D
                         }
                         else
                         {
-                            Vector3 worldPos = p0 * w0 + p1 * w1 + p2 * w2;
+                            Vector3 worldPos = va.World * w0 + vb.World * w1 + vc.World * w2;
                             Vector3 normal = SafeNormalize(n0 * w0 + n1 * w1 + n2 * w2, faceN);
                             shaded = ShadePbr(worldPos, normal, camPos, albedo, emissive, metalness, roughness);
                         }
@@ -294,9 +354,6 @@ public sealed class SoftwareRenderer3D
                         pixelsShaded++;
                     }
                 }
-
-                trianglesDrawn++;
-                meshHadTris = true;
             }
 
             if (meshHadTris) meshesDrawn++;
@@ -307,23 +364,43 @@ public sealed class SoftwareRenderer3D
         return new SoftwareRenderStats(width, height, meshesDrawn, trianglesDrawn, pixelsShaded);
     }
 
-    private static Vector3 SampleRgba8(
-        byte[] data,
-        int w,
-        int h,
-        float u,
-        float v,
-        TextureWrap wrapU,
-        TextureWrap wrapV,
-        bool srgb,
-        out float alpha)
+    private struct ProjectedVertex
+    {
+        public Vector3 World;
+        public float InvW, X, Y, Depth;
+        public int Outside;
+    }
+
+    private static ProjectedVertex Project(Vector3 position, in Matrix4x4 world, in Matrix4x4 viewProj, int width, int height)
+    {
+        Vector3 p = Vector3.Transform(position, world);
+        Vector4 clip = Vector4.Transform(new Vector4(p, 1f), viewProj);
+        if (clip.W <= 1e-4f) return default;
+
+        float invW = 1f / clip.W;
+        float x = clip.X * invW, y = clip.Y * invW, z = clip.Z * invW;
+        // Only reject a triangle when all three vertices are outside the same plane.
+        int outside = (x < -1.2f ? 1 : x > 1.2f ? 2 : 0)
+                    | (y < -1.2f ? 4 : y > 1.2f ? 8 : 0)
+                    | (z > 1.05f ? 16 : 0);
+        return new ProjectedVertex
+        {
+            World = p, InvW = invW, Outside = outside,
+            X = (x * 0.5f + 0.5f) * width, Y = (0.5f - y * 0.5f) * height, Depth = z,
+        };
+    }
+
+    private static int SampleOffset(int w, int h, float u, float v, TextureWrap wrapU, TextureWrap wrapV)
     {
         u = WrapCoord(u, wrapU);
         v = WrapCoord(v, wrapV);
         int x = Math.Clamp((int)(u * w), 0, w - 1);
         int y = Math.Clamp((int)(v * h), 0, h - 1);
-        int o = ((y * w) + x) * 4;
-        alpha = data[o + 3] * (1f / 255f);
+        return ((y * w) + x) * 4;
+    }
+
+    private static Vector3 ReadRgb(byte[] data, int o, bool srgb)
+    {
         if (srgb)
         {
             return new Vector3(s_srgbToLinear[data[o]], s_srgbToLinear[data[o + 1]], s_srgbToLinear[data[o + 2]]);
@@ -551,16 +628,6 @@ public sealed class SoftwareRenderer3D
         }
     }
 
-    private static int ReadIndex(Array? index, int at) => index switch
-    {
-        null => at,
-        uint[] u32 => (int)u32[at],
-        ushort[] u16 => u16[at],
-        int[] i32 => i32[at],
-        byte[] u8 => u8[at],
-        _ => at,
-    };
-
     private static float EdgeFunction(float ax, float ay, float bx, float by, float cx, float cy)
         => (cx - ax) * (by - ay) - (cy - ay) * (bx - ax);
 
@@ -579,18 +646,9 @@ public sealed class SoftwareRenderer3D
         byte b = (byte)Math.Clamp((int)(srgb.Z * alpha * 255f + 0.5f), 0, 255);
         byte c0 = isBgra ? b : r;
         byte c2 = isBgra ? r : b;
+        uint pixel = MemoryMarshal.Read<uint>(stackalloc byte[] { c0, g, c2, a });
         for (int y = 0; y < bmp.Height; y++)
-        {
-            var row = bmp.GetRow(y);
-            for (int x = 0; x < bmp.Width; x++)
-            {
-                int i = x * 4;
-                row[i] = c0;
-                row[i + 1] = g;
-                row[i + 2] = c2;
-                row[i + 3] = a;
-            }
-        }
+            MemoryMarshal.Cast<byte, uint>(bmp.GetRow(y)[..(bmp.Width * 4)]).Fill(pixel);
     }
 
     private static void DrawLine(Bitmap bmp, int x0, int y0, int x1, int y1, (byte R, byte G, byte B) col, bool isBgra)
@@ -618,6 +676,16 @@ public sealed class SoftwareRenderer3D
             if (e2 >= dy) { err += dy; x0 += sx; }
             if (e2 <= dx) { err += dx; y0 += sy; }
         }
+    }
+
+    private static byte[] BuildUnlitLut(bool srgb)
+    {
+        // The quantized conversion does not round-trip every dark sRGB
+        // component. Compose the existing tables to preserve exact output.
+        var lut = new byte[256];
+        for (int i = 0; i < lut.Length; ++i)
+            lut[i] = LinearToSrgbByte(srgb ? s_srgbToLinear[i] : i * (1f / 255f));
+        return lut;
     }
 
     private static float[] BuildSrgbToLinearLut()

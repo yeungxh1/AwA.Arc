@@ -1,9 +1,19 @@
 using System;
 using System.Threading;
+using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Svg;
 
 namespace AwA.Arc.Special.Ai;
+
+/// <summary>Presentation of the four variations in an image generation batch.</summary>
+public enum ImageGenerationLayout
+{
+    /// <summary>Four equally sized tiles.</summary>
+    Grid,
+    /// <summary>One large preview with a strip of selectable thumbnails below.</summary>
+    Filmstrip,
+}
 
 /// <summary>Selectable image generation model option offered as a chip on <see cref="ImageGeneration"/>.</summary>
 public sealed record ImageGenerationModel(string Id, string Name, string? Detail = null)
@@ -90,6 +100,20 @@ public sealed record ImageGenerationImage(
     /// <summary>Accessible description of what the image depicts; defaults to <see cref="Prompt"/>.</summary>
     public string? Description { get; init; }
 
+    /// <summary>Creates a caller-owned, cover-cropped raster at the declared output dimensions.</summary>
+    public Bitmap? RenderOutput()
+    {
+        if (Source is not { IsDisposed: false } source || Width <= 0 || Height <= 0) return null;
+        var crop = ImageRevealChain.CoverCrop(new Size(source.Width, source.Height), Width / (double)Height);
+        if (Width <= crop.Width && Height <= crop.Height)
+            return ImageRevealChain.ResampleArea(source, crop, Width, Height);
+        using var original = ImageRevealChain.ResampleArea(source, crop, Math.Max(1, (int)crop.Width), Math.Max(1, (int)crop.Height));
+        return ImageRevealChain.UpscaleBilinear(original, Width, Height);
+    }
+
+    /// <summary>Optional elapsed generation time, displayed alongside the seed.</summary>
+    public TimeSpan? Duration { get; init; }
+
     /// <summary>Real pixel width of the image, shown in the footer and used in the download file name.</summary>
     public int Width { get; init; } = 1024;
 
@@ -114,6 +138,9 @@ public sealed class ImageGenerationRequest
 
     /// <summary>The tile index, 0 to 3.</summary>
     public int Index { get; init; }
+
+    /// <summary>Zero-based number of the batch. Retrying a tile preserves this value.</summary>
+    public int Batch { get; init; }
 
     /// <summary>The reference image Vary started from, or <see langword="null"/> for Generate.</summary>
     public ImageGenerationImage? VariationOf { get; init; }

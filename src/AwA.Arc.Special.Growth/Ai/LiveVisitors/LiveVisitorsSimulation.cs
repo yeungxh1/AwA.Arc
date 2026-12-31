@@ -110,6 +110,7 @@ public sealed class LiveVisitorsSimulation
 
     private const double WanderUp = 24.0 / 128;
 
+    private bool _analytics;
     private readonly Func<DateTimeOffset> _clock;
     private readonly List<(LiveVisitorsPing Ping, double Born)> _pings = [];
     private readonly List<LiveVisitorsEvent> _events = [];
@@ -171,6 +172,25 @@ public sealed class LiveVisitorsSimulation
                 new("Upgraded to Team", 10),
             ],
         };
+
+    internal static LiveVisitorsSimulation CreateAnalytics(int seed, Func<DateTimeOffset> clock)
+    {
+        var sample = CreateDefault(seed, clock);
+        sample._analytics = true;
+        sample.Cities =
+        [
+            ..sample.Cities,
+            new("Chicago", "US", 41.88, -87.63, 3), new("Seattle", "US", 47.61, -122.33, 3),
+            new("Munich", "DE", 48.14, 11.58, 2), new("Osaka", "JP", 34.69, 135.50, 2),
+        ];
+        sample.SitePages =
+        [
+            new("/pricing", 31), new("/docs/quickstart", 26), new("/", 19), new("/changelog", 13),
+            new("/blog/realtime-analytics", 10), new("/signup", 9), new("/customers", 9),
+            new("/docs/api/webhooks", 8), new("/about", 3),
+        ];
+        return sample;
+    }
 
     /// <summary>Raised after <see cref="Advance"/> changed the data.</summary>
     public event EventHandler? Changed;
@@ -264,7 +284,14 @@ public sealed class LiveVisitorsSimulation
         SpreadPages();
 
         var now = _clock();
-        ReadOnlySpan<int> ages = [9, 34, 71, 138];
+        if (_analytics)
+        {
+            _events.Add(new("berlin", "Signed up", "Berlin", "DE", now.AddSeconds(-4)) { Latitude = 52.52, Longitude = 13.40 });
+            _events.Add(new("sf", "Upgraded to Pro", "San Francisco", "US", now.AddSeconds(-17)) { Latitude = 37.77, Longitude = -122.42 });
+            _events.Add(new("tokyo", "Signed up", "Tokyo", "JP", now.AddSeconds(-39)) { Latitude = 35.68, Longitude = 139.69 });
+            _events.Add(new("london", "Signed up", "London", "GB", now.AddSeconds(-78)) { Latitude = 51.51, Longitude = -0.13 });
+        }
+        ReadOnlySpan<int> ages = _analytics ? [] : [9, 34, 71, 138];
         for (int i = ages.Length - 1; i >= 0; i--)
         {
             if (PickCity() is { } city && PickConversion() is { } conversion)
@@ -277,13 +304,13 @@ public sealed class LiveVisitorsSimulation
             }
         }
 
-        for (int i = 0; i < 7; i++)
+        for (int i = 0; i < (_analytics ? 10 : 7); i++)
         {
-            AddPing(LiveVisitorsPingKind.Visit, -i * ArrivalInterval * 1.3);
+            AddPing(LiveVisitorsPingKind.Visit, -i * ArrivalInterval * (_analytics ? 1 : 1.3));
         }
 
         _nextArrival = ArrivalInterval;
-        _nextEvent = EventInterval;
+        _nextEvent = _analytics ? 1.5 : EventInterval;
         _nextDrift = DriftInterval;
         Publish();
     }
@@ -392,8 +419,8 @@ public sealed class LiveVisitorsSimulation
         {
             return false;
         }
-        double lat = city.Latitude + (_random.NextDouble() - 0.5) * 5;
-        double lon = city.Longitude + (_random.NextDouble() - 0.5) * 7;
+        double lat = city.Latitude + (_random.NextDouble() - 0.5) * (_analytics ? 2 : 5);
+        double lon = city.Longitude + (_random.NextDouble() - 0.5) * (_analytics ? 3 : 7);
         var ping = new LiveVisitorsPing("v" + (++_serial).ToString(CultureInfo.InvariantCulture), lat, lon, kind)
         {
             City = city.Name,

@@ -138,6 +138,7 @@ public sealed partial class ChargeSession : Component
 
     // Timers (driven by Root.Clock for deterministic ManualUIClock tests)
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _frameInterval;
     private IDisposable? _settleTimer;
     private int _settleToken;
@@ -606,6 +607,7 @@ public sealed partial class ChargeSession : Component
 
     private void StopFrameLoop()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _frameInterval = default;
@@ -618,6 +620,10 @@ public sealed partial class ChargeSession : Component
         {
             return;
         }
+        if (DemoViewport.Enabled && _dragPointerId < 0 && !_actionPressed &&
+            (_viewport ??= new(_rootRef, EnsureRunning)).WaitIfHidden(Root))
+            return;
+
         double dt = _frameInterval.TotalSeconds > 0.0 ? _frameInterval.TotalSeconds : (1.0 / 60.0);
         bool keepGoing = StepFrame(dt);
         if (keepGoing)

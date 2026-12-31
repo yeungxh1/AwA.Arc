@@ -16,6 +16,7 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal sealed class AgentCursorHeaderEngine
 {
+    internal bool LaunchBrief { get; set; }
     private readonly AgentCursorIconCache _icons = new();
 
     private SvgDocument _agentMark = ArcIcons.Sparkles;
@@ -143,11 +144,12 @@ internal sealed class AgentCursorHeaderEngine
         {
             float tmLeft = x + avSize + AgentCursorTokens.TeammateOverlap;
             var tmRect = new Rect(tmLeft, avTop, avSize, avSize);
-            dc.FillEllipse(tmRect, ArcSpecialAiParts.WithAlpha(_teammateColor, 0.18f));
+            if (LaunchBrief) PaintEmma(dc, tmRect);
+            else dc.FillEllipse(tmRect, ArcSpecialAiParts.WithAlpha(_teammateColor, 0.18f));
             dc.StrokePath(VectorPath.FromEllipse(tmRect), palette.Surface, new Stroke(AgentCursorTokens.AvatarRingWidth));
 
             var initLayout = GetInitialsLayout(engine, _teammateInitials);
-            if (initLayout is not null)
+            if (!LaunchBrief && initLayout is not null)
             {
                 float ix = tmRect.X + (avSize - initLayout.Width) * 0.5f;
                 float iy = tmRect.Y + (avSize - initLayout.Height) * 0.5f;
@@ -159,9 +161,9 @@ internal sealed class AgentCursorHeaderEngine
         // 2. Agent avatar (on top with 2px Surface ring, 14% agent color fill, 15px SVG mark)
         var agRect = new Rect(x, avTop, avSize, avSize);
         dc.FillEllipse(agRect, palette.Surface);
-        dc.FillEllipse(agRect, ArcSpecialAiParts.WithAlpha(_agentColor, 0.14f));
+        dc.FillEllipse(agRect, LaunchBrief ? palette.SurfaceMuted : ArcSpecialAiParts.WithAlpha(_agentColor, 0.14f));
         dc.StrokePath(VectorPath.FromEllipse(agRect), palette.Surface, new Stroke(AgentCursorTokens.AvatarRingWidth));
-        float markSize = AgentCursorTokens.AgentMarkSize;
+        float markSize = LaunchBrief ? 17f : AgentCursorTokens.AgentMarkSize;
         _icons.Draw(dc, _agentMark, new Rect(agRect.X + (avSize - markSize) * 0.5f, agRect.Y + (avSize - markSize) * 0.5f, markSize, markSize), _agentColor);
 
         // 3. Status crossfade strip
@@ -181,6 +183,18 @@ internal sealed class AgentCursorHeaderEngine
         }
     }
 
+    internal static void PaintEmma(DrawingContext dc, Rect rect)
+    {
+        dc.FillEllipse(rect, new GfxPaint(new LinearGradientBrush(
+            new Point(rect.Left, rect.Bottom), new Point(rect.Right, rect.Top),
+            [
+                new GradientStop(0, Color.FromRgb(86, 70, 154)),
+                new GradientStop(.32f, Color.FromRgb(77, 141, 221)),
+                new GradientStop(.72f, Color.FromRgb(194, 217, 251)),
+                new GradientStop(1, Color.FromRgb(255, 164, 92)),
+            ])));
+    }
+
     private void PaintStatusLayer(
         DrawingContext dc,
         TextEngine engine,
@@ -198,9 +212,11 @@ internal sealed class AgentCursorHeaderEngine
     {
         float gSize = AgentCursorTokens.StatusGlyphSize;
         var gRect = new Rect(left, yCenter - gSize * 0.5f, gSize, gSize);
-        _icons.Draw(dc, glyph, gRect, ArcSpecialAiParts.WithAlpha(glyphColor, glyphColor.A * alpha));
+        bool hideIcon = LaunchBrief && shimmers;
+        if (!hideIcon)
+            _icons.Draw(dc, glyph, gRect, ArcSpecialAiParts.WithAlpha(glyphColor, glyphColor.A * alpha));
 
-        float textLeft = left + gSize + AgentCursorTokens.StatusGap;
+        float textLeft = hideIcon ? left : left + gSize + AgentCursorTokens.StatusGap;
         float textMaxW = MathF.Max(20f, maxWidth - gSize - AgentCursorTokens.StatusGap);
         var layout = GetStatusLayout(engine, text, textMaxW, isCurrent);
         if (layout is null) return;
@@ -210,7 +226,8 @@ internal sealed class AgentCursorHeaderEngine
 
         if (!shimmers || motion == ArcMotionLevel.Off)
         {
-            layout.Paint(dc, origin, new GfxPaint(ArcSpecialAiParts.WithAlpha(palette.Foreground, palette.Foreground.A * alpha)));
+            var baseText = LaunchBrief ? palette.TextSecondary : palette.Foreground;
+            layout.Paint(dc, origin, new GfxPaint(ArcSpecialAiParts.WithAlpha(baseText, baseText.A * alpha)));
             return;
         }
 
@@ -251,7 +268,7 @@ internal sealed class AgentCursorHeaderEngine
             _cachedEngine = engine;
             _cachedCurText = text;
             _cachedMaxW = qw;
-            _curLayout = CreateSingleLine(engine, text, AgentCursorTokens.StatusFontSize, FontWeight.Medium, qw);
+            _curLayout = CreateSingleLine(engine, text, LaunchBrief ? 12f : AgentCursorTokens.StatusFontSize, LaunchBrief ? FontWeight.Normal : FontWeight.Medium, qw);
             return _curLayout;
         }
 
@@ -260,7 +277,7 @@ internal sealed class AgentCursorHeaderEngine
             return _prevLayout;
         }
         _cachedPrevText = text;
-        _prevLayout = CreateSingleLine(engine, text, AgentCursorTokens.StatusFontSize, FontWeight.Medium, qw);
+        _prevLayout = CreateSingleLine(engine, text, LaunchBrief ? 12f : AgentCursorTokens.StatusFontSize, LaunchBrief ? FontWeight.Normal : FontWeight.Medium, qw);
         return _prevLayout;
     }
 
@@ -301,6 +318,18 @@ internal sealed class AgentCursorHeaderEngine
 /// </summary>
 internal sealed class AgentCursorLabelEngine
 {
+    internal SvgDocument? Mark { get; set; }
+    internal Color? MarkColor { get; set; }
+
+    internal void SetTypography(float size, FontWeight weight)
+    {
+        if (_fontSize == size && _weight == weight) return;
+        _fontSize = size;
+        _weight = weight;
+        _layout = null;
+    }
+
+    private AgentCursorIconCache? _icons;
     private string _text = string.Empty;
     private float _fontSize;
     private FontWeight _weight;
@@ -330,16 +359,24 @@ internal sealed class AgentCursorLabelEngine
     {
         float maxW = float.IsFinite(availableWidth) && availableWidth > 8f ? MathF.Floor(availableWidth) : float.PositiveInfinity;
         var layout = EnsureLayout(engine, maxW);
-        return new Size(MathF.Ceiling(layout.Width), MathF.Ceiling(MathF.Max(_fontSize * 1.35f, layout.Height)));
+        return new Size(MathF.Ceiling(layout.Width) + (Mark is null ? 0f : 20f), MathF.Ceiling(MathF.Max(_fontSize * 1.35f, layout.Height)));
     }
 
     public void Paint(DrawingContext dc, TextEngine engine, Rect contentBox, Color color)
     {
         if (string.IsNullOrEmpty(_text)) return;
         float maxW = contentBox.Width > 8f ? MathF.Floor(contentBox.Width) : float.PositiveInfinity;
+        float x = contentBox.X;
+        if (Mark is { } mark)
+        {
+            (_icons ??= new AgentCursorIconCache()).Draw(dc, mark,
+                new Rect(x, contentBox.Y + (contentBox.Height - 14f) * .5f, 14f, 14f), MarkColor ?? color);
+            x += 20f;
+            maxW = MathF.Max(1f, maxW - 20f);
+        }
         var layout = EnsureLayout(engine, maxW);
         float y = contentBox.Y + (contentBox.Height - layout.Height) * 0.5f;
-        layout.Paint(dc, new Point(contentBox.X, y), new GfxPaint(color));
+        layout.Paint(dc, new Point(x, y), new GfxPaint(color));
     }
 
     private TextLayout EnsureLayout(TextEngine engine, float maxWidth)

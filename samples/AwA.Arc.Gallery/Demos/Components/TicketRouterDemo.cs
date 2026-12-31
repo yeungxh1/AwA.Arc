@@ -31,7 +31,7 @@ public static partial class TicketRouterDemo
                 "1:1 Arc AI support ticket triage & routing card: incoming multi-channel ticket card with 100 ms/160 ms crossfade, shimmering classifier strip, staggered Intent/Sentiment/Confidence/Route chips, 240 ms connector tree pulse, rolling lane counts, landing row highlight, and one-click review confirmation with 0 per-frame DOM rebuilds.",
                 static () => new TicketRouter
                 {
-                    Simulation = TicketRouterSimulation.CreateDefault(),
+                    Simulation = TicketRouterSimulation.CreateInbox(),
                     AutoPlay = true,
                 }));
     }
@@ -134,6 +134,7 @@ public static partial class TicketRouterDemo
                     : "TicketRouterSimulation.CreateDefault()";
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<TicketRouter");
@@ -175,25 +176,10 @@ public static partial class TicketRouterDemo
             [
                 new ComponentDemoSection(
                     "AI support ticket triage & routing",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with strictly 0 per-frame DOM rebuilds: incoming multi-channel tickets arrive with a 100 ms/160 ms crossfade, shimmer while classifying, reveal staggered Intent/Sentiment/Confidence/Route chips, pulse along the 24 px connector tree into destination lanes with rolling tabular counts, and surface low-confidence tickets in Needs review for one-click confirmation.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new TicketRouter
-                            {
-                                Simulation = TicketRouterSimulation.CreateDefault(),
-                                AutoPlay = true,
-                            },
-                        ],
-                    },
+                    "Follow each ticket from classification to assignment. Pause the inbox or confirm a suggested team in Needs review.",
+                    _ => new TicketRouter { Simulation = TicketRouterSimulation.CreateInbox() },
                     """
-                    new TicketRouter
-                    {
-                        Simulation = TicketRouterSimulation.CreateDefault(),
-                        AutoPlay = true,
-                    };
+                    new TicketRouter { Simulation = TicketRouterSimulation.CreateInbox() };
                     """,
                     IsHero: true,
                     Playground: playground),

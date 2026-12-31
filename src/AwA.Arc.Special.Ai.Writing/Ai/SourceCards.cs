@@ -19,7 +19,7 @@ namespace AwA.Arc.Special.Ai;
 /// <list type="bullet">
 ///   <item>Status line: retained <see cref="SourceCardsStatusLineEngine"/> with 14px crossfading status icon (450°/s spinner, globe, circle-alert, search-x), shimmering <c>"Searching"</c> word, rolling tabular count (<c>"3 of 7"</c> / <c>"7 sources"</c>), and crossfading muted meta (query / <c>"· 2.1s"</c> / error detail), paired with <c>Retry</c> / <c>Search again</c> and <c>Show all</c> / <c>Show less</c> pill toggles.</item>
 ///   <item>Answer box: hosts user <see cref="Content"/> or live streaming <see cref="SourceCardsSimulation"/> answer with inline <see cref="SourceCitation"/> pills automatically linked via component context.</item>
-///   <item>Responsive card grid (<c>Max + 1</c> columns at <c>&gt;= 540px</c>, 2 columns below 540px): 78px cards with 14px site mark/monogram, domain, citation chip, 2-line title, 4px entrance rise, 160ms hover wash, and 2px accent highlight outline; pulsing 1.6s reserved skeleton slots while searching; and overlapping ringed favicon stack tile (<c>"+4 more"</c>) with rolling count.</item>
+///   <item>Responsive card grid (<c>Max + 1</c> columns at <c>&gt;= 540px</c>, 2 columns below 540px): 84px cards with 14px site mark/monogram, domain, citation chip, 2-line title, 4px entrance rise, 160ms hover wash, and 2px accent highlight outline; pulsing 1.6s reserved skeleton slots while searching; and overlapping ringed favicon stack tile (<c>"+4 more"</c>) with rolling count.</item>
 ///   <item>Interactive hover/focus preview (<see cref="SourceCardsPreviewEngine"/>): 320ms hover intent, immediate switch + glide between cards, 90ms exit grace, instant keyboard focus open, <c>Escape</c> dismiss, and automatic left/right edge alignment.</item>
 /// </list>
 /// </summary>
@@ -40,6 +40,8 @@ public sealed partial class SourceCards : Component
         public readonly Ref<Element> ShowAllTextRef = new();
         public readonly Ref<Element> ShowLessTextRef = new();
         public readonly Ref<Element> AnswerWrapRef = new();
+        public readonly Ref<Element> AnswerClipRef = new();
+        public readonly SourceCardsHeightEngine AnswerHeightEngine = new();
         public readonly Ref<Element> GridClipRef = new();
         public readonly Ref<Element> GridRef = new();
         public readonly Ref<Element> StackBtnRef = new();
@@ -100,6 +102,7 @@ public sealed partial class SourceCards : Component
     private Ref<Element> _showAllTextRef => Rt.ShowAllTextRef;
     private Ref<Element> _showLessTextRef => Rt.ShowLessTextRef;
     private Ref<Element> _answerWrapRef => Rt.AnswerWrapRef;
+    private SourceCardsHeightEngine _answerHeightEngine => Rt.AnswerHeightEngine;
     private Ref<Element> _gridClipRef => Rt.GridClipRef;
     private Ref<Element> _gridRef => Rt.GridRef;
     private Ref<Element> _stackBtnRef => Rt.StackBtnRef;
@@ -188,6 +191,7 @@ public sealed partial class SourceCards : Component
 
     // Single UIClock frame loop
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
 
@@ -639,6 +643,9 @@ public sealed partial class SourceCards : Component
         }
     }
 
+    internal bool IsWebhookExample => ActiveSimulation?.SecondCitation is not null;
+    internal ArcDesignTokens CardTokens => IsWebhookExample ? ArcSpecialAiParts.ExampleTokens : ArcThemeManager.PeekTokens();
+
     internal SourceCardsStatus EffectiveStatus => ActiveSimulation?.Status ?? _status;
 
     internal int? EffectiveTotal => ActiveSimulation is { } sim ? sim.Total : _total;
@@ -905,10 +912,14 @@ public sealed partial class SourceCards : Component
         {
             Ref = _retryBtnRef,
             AriaLabel = status == SourceCardsStatus.Error ? labels.Retry : labels.SearchAgain,
-            Class = "inline-flex h-[24px] cursor-pointer items-center rounded-pill border-0 bg-transparent px-2 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = IsWebhookExample
+                ? "inline-flex h-7 cursor-pointer items-center rounded-[14px] border border-border-subtle bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-focus-ring"
+                : "inline-flex h-[24px] cursor-pointer items-center rounded-pill border-0 bg-transparent px-2 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             Style = showRetry ? "display:inline-flex;" : "display:none;",
             OnClick = _ => HandleRetryClick(),
-            Children = [retryLabel, searchAgainLabel],
+            Children = IsWebhookExample
+                ? [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5 mr-2"), retryLabel, searchAgainLabel]
+                : [retryLabel, searchAgainLabel],
         };
         retryBtn.Attributes["type"] = "button";
         retryBtn.Attributes["data-slot"] = "arc-source-cards-retry";
@@ -916,20 +927,28 @@ public sealed partial class SourceCards : Component
         var showAllLabel = new Span
         {
             Ref = _showAllTextRef,
-            Style = _isExpanded ? "display:none;" : "display:inline;",
-            Children = [new UIText(labels.ShowAll)],
+            Class = "inline-flex items-center gap-2",
+            Style = _isExpanded ? "display:none;" : "display:inline-flex;",
+            Children = IsWebhookExample
+                ? [new UIText(labels.ShowAll), ArcSpecialAiParts.Glyph(ArcIcons.ChevronDown, "size-3.5 text-muted")]
+                : [new UIText(labels.ShowAll)],
         };
         var showLessLabel = new Span
         {
             Ref = _showLessTextRef,
-            Style = _isExpanded ? "display:inline;" : "display:none;",
-            Children = [new UIText(labels.ShowLess)],
+            Class = "inline-flex items-center gap-2",
+            Style = _isExpanded ? "display:inline-flex;" : "display:none;",
+            Children = IsWebhookExample
+                ? [new UIText(labels.ShowLess), ArcSpecialAiParts.Glyph(ArcIcons.ChevronUp, "size-3.5 text-muted")]
+                : [new UIText(labels.ShowLess)],
         };
         var toggleBtn = new UIButton
         {
             Ref = _toggleBtnRef,
             AriaLabel = _isExpanded ? labels.ShowLess : labels.ShowAll,
-            Class = "inline-flex h-[24px] cursor-pointer items-center rounded-pill border-0 bg-transparent px-2 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = IsWebhookExample
+                ? "inline-flex h-7 w-[114px] cursor-pointer items-center justify-center rounded-[14px] border-0 bg-transparent text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-focus-ring"
+                : "inline-flex h-[24px] cursor-pointer items-center rounded-pill border-0 bg-transparent px-2 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             Style = showToggle ? "display:inline-flex;" : "display:none;",
             OnClick = _ => SetExpandedCore(!_isExpanded),
             Children = [showAllLabel, showLessLabel],
@@ -947,8 +966,8 @@ public sealed partial class SourceCards : Component
         var statusRow = new Div
         {
             Ref = _statusRowRef,
-            Class = "flex h-[24px] w-full items-center justify-between",
-            Style = showRow ? "display:flex;margin-bottom:10px;" : "display:none;margin-bottom:0px;",
+            Class = "flex h-7 w-full items-center justify-between",
+            Style = showRow ? "display:flex;margin-bottom:12px;" : "display:none;margin-bottom:0px;",
             Children = [statusLeft, statusRight],
         };
         statusRow.Attributes["data-slot"] = "arc-source-cards-status";
@@ -962,13 +981,33 @@ public sealed partial class SourceCards : Component
         var answerBox = new Div
         {
             Ref = _answerWrapRef,
-            Class = "w-full text-sm leading-[22px] text-foreground",
-            Style = hasAnswer ? "margin-bottom:12px;" : "margin-bottom:0px;",
+            // Reserve the citation buttons' horizontal hit slop when a chip starts a new line.
+            Class = "w-full px-1 text-[13px] leading-5 text-foreground",
+            Style = !hasAnswer ? "margin-bottom:0px;" : IsWebhookExample ? "margin-bottom:16px;" : "margin-bottom:12px;",
             Children = answerContent is not null ? [answerContent] : [],
         };
         answerBox.Attributes["data-slot"] = "arc-source-cards-answer";
         answerBox.Attributes["data-has-answer"] = hasAnswer ? "true" : "false";
         Node providedAnswer = Provide(this, answerBox);
+        if (IsWebhookExample)
+        {
+            // Measure the intrinsic answer inside a separate clip so a wrapped line
+            // doesn't push every source card down in one frame.
+            answerBox.Class = "relative w-full shrink-0 text-[13px] leading-[19px] text-foreground";
+            answerBox.Children.Add(new DrawingSurface
+            {
+                Class = "absolute inset-0 h-full w-full pointer-events-none",
+                OnContentBoxChanged = (box, _) => SetAnswerHeight(box.Height),
+            });
+            if (!_answerHeightEngine.IsInitialized) _answerHeightEngine.SetTarget(0, EffectiveMotionLevel, false);
+            providedAnswer = new Div
+            {
+                Ref = Rt.AnswerClipRef,
+                Class = "flex w-full flex-col",
+                Style = BuildClipStyle(_answerHeightEngine),
+                Children = [providedAnswer],
+            };
+        }
 
         // 3. Responsive Card Grid inside spring-animated clip container
         var gridChildren = new NodeList(_plan.Count);
@@ -1018,7 +1057,7 @@ public sealed partial class SourceCards : Component
         {
             Ref = _gridClipRef,
             Class = "w-full",
-            Style = BuildGridClipStyle(),
+            Style = BuildClipStyle(_gridHeightEngine),
             Children = [grid],
         };
         gridClip.Attributes["data-slot"] = "arc-source-cards-grid-box";
@@ -1148,7 +1187,7 @@ public sealed partial class SourceCards : Component
 
         var srcCaptured = source;
         int numCaptured = number;
-        string domCaptured = domain;
+        string domCaptured = source.DisplayDomain ?? domain;
         string letCaptured = letter;
 
         var surface = new DrawingSurface(ctx =>
@@ -1161,15 +1200,15 @@ public sealed partial class SourceCards : Component
                 numCaptured,
                 domCaptured,
                 letCaptured,
-                ArcThemeManager.PeekTokens(),
-                _icons);
+                CardTokens,
+                _icons, IsWebhookExample, _containerWidth < 360);
         })
         {
             Ref = surfRef,
             Measure = static ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 180f, SourceCardsTokens.CardHeight),
             ClipToBounds = false,
             PaintOverflow = new Thickness(6.0, 8.0, 6.0, 8.0),
-            Class = "block h-[78px] w-full pointer-events-none",
+            Class = "block h-[84px] w-full pointer-events-none",
         };
         surface.Attributes["aria-hidden"] = "true";
 
@@ -1179,7 +1218,7 @@ public sealed partial class SourceCards : Component
             Key = "card-" + key,
             Ref = btnRef,
             AriaLabel = cardName,
-            Class = "relative block h-[78px] w-full cursor-pointer border-0 bg-transparent p-0 text-left focus-visible:outline-none",
+            Class = "relative block h-[84px] w-full cursor-pointer border-0 bg-transparent p-0 text-left focus-visible:outline-none",
             OnClick = _ => HandleCardClick(srcCaptured, numCaptured),
             OnPointerEnter = e => HandleCardPointerEnter(numCaptured, e.PointerType),
             OnPointerLeave = _ => HandleCardPointerLeave(numCaptured),
@@ -1220,14 +1259,14 @@ public sealed partial class SourceCards : Component
             Ref = surfRef,
             Measure = static ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 180f, SourceCardsTokens.CardHeight),
             ClipToBounds = false,
-            Class = "block h-[78px] w-full pointer-events-none",
+            Class = "block h-[84px] w-full pointer-events-none",
         };
         surface.Attributes["aria-hidden"] = "true";
 
         var slot = new Div
         {
             Key = FormattableString.Invariant($"skeleton-{index}"),
-            Class = "h-[78px] w-full pointer-events-none",
+            Class = "h-[84px] w-full pointer-events-none",
             Children = [surface],
         };
         slot.Attributes["aria-hidden"] = "true";
@@ -1247,7 +1286,7 @@ public sealed partial class SourceCards : Component
             Measure = static ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 180f, SourceCardsTokens.CardHeight),
             ClipToBounds = false,
             PaintOverflow = new Thickness(6.0, 8.0, 6.0, 8.0),
-            Class = "block h-[78px] w-full pointer-events-none",
+            Class = "block h-[84px] w-full pointer-events-none",
         };
         surface.Attributes["aria-hidden"] = "true";
 
@@ -1256,7 +1295,7 @@ public sealed partial class SourceCards : Component
             Key = "source-cards-stack",
             Ref = _stackBtnRef,
             AriaLabel = stackName,
-            Class = "relative block h-[78px] w-full cursor-pointer border-0 bg-transparent p-0 text-left focus-visible:outline-none",
+            Class = "relative block h-[84px] w-full cursor-pointer border-0 bg-transparent p-0 text-left focus-visible:outline-none",
             OnClick = _ => HandleStackClick(fromKeyboard: false),
             OnPointerEnter = _ => HandleStackHover(true),
             OnPointerLeave = _ => HandleStackHover(false),
@@ -1578,8 +1617,9 @@ public sealed partial class SourceCards : Component
             if (hasSimAns != _lastHasSimAnswer && _answerWrapRef.Current is { } aw)
             {
                 _lastHasSimAnswer = hasSimAns;
-                aw.SetStyleOverride("margin-bottom", hasSimAns ? "12px" : "0px");
+                aw.SetStyleOverride("margin-bottom", !hasSimAns ? "0px" : IsWebhookExample ? "16px" : "12px");
                 aw.SetAttributeOverride("data-has-answer", hasSimAns ? "true" : "false");
+                if (IsWebhookExample && !hasSimAns) SetAnswerHeight(0);
             }
         }
 
@@ -1658,7 +1698,9 @@ public sealed partial class SourceCards : Component
         var labels = EffectiveLabels;
         var motion = EffectiveMotionLevel;
 
-        _statusEngine.Configure(status, IsEmptyResult, DisplayedWord, DisplayedCount, DisplayedMeta, motion, animate);
+        string meta = DisplayedMeta;
+        if (IsWebhookExample && (status != SourceCardsStatus.Done || IsEmptyResult) && meta.Length > 0) meta = "· " + meta;
+        _statusEngine.Configure(status, IsEmptyResult, DisplayedWord, DisplayedCount, meta, motion, animate);
 
         if (sources.Count > _max)
         {
@@ -1672,6 +1714,7 @@ public sealed partial class SourceCards : Component
             }
             string sitesSummary = SourceCardsFormat.Sites(siteNames);
             _stackEngine.Configure(hidden, labels.More(hidden.Count), sitesSummary, motion, animate);
+            _stackBtnRef.Current?.SetAttributeOverride("aria-label", labels.StackName(hidden.Count, sitesSummary));
         }
 
         float targetGridH = ComputeGridHeight(_plan.Count, _columns);
@@ -1701,7 +1744,7 @@ public sealed partial class SourceCards : Component
         if (_statusRowRef.Current is { } rowEl)
         {
             rowEl.SetStyleOverride("display", showRow ? "flex" : "none");
-            rowEl.SetStyleOverride("margin-bottom", showRow ? "10px" : "0px");
+            rowEl.SetStyleOverride("margin-bottom", showRow ? "12px" : "0px");
         }
         if (_statusLeftRef.Current is { } leftEl)
         {
@@ -1728,11 +1771,11 @@ public sealed partial class SourceCards : Component
         }
         if (_showAllTextRef.Current is { } allEl)
         {
-            allEl.SetStyleOverride("display", _isExpanded ? "none" : "inline");
+            allEl.SetStyleOverride("display", _isExpanded ? "none" : "inline-flex");
         }
         if (_showLessTextRef.Current is { } lessEl)
         {
-            lessEl.SetStyleOverride("display", _isExpanded ? "inline" : "none");
+            lessEl.SetStyleOverride("display", _isExpanded ? "inline-flex" : "none");
         }
         (_statusSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
@@ -1753,12 +1796,24 @@ public sealed partial class SourceCards : Component
         SyncGridClipImperative();
     }
 
-    private void SyncGridClipImperative()
+    private void SetAnswerHeight(float height)
     {
-        if (_gridClipRef.Current is not { } clipEl) return;
-        if (_gridHeightEngine.IsAnimating(EffectiveMotionLevel))
+        if (!IsMounted || !IsWebhookExample) return;
+        double target = height > .5 && _lastHasSimAnswer ? height + 16 : 0;
+        if (Math.Abs(target - _answerHeightEngine.TargetHeight) < .25) return;
+        _answerHeightEngine.SetTarget(target, EffectiveMotionLevel, animate: true);
+        SyncClip(Rt.AnswerClipRef, _answerHeightEngine);
+        UpdateClock();
+    }
+
+    private void SyncGridClipImperative() => SyncClip(_gridClipRef, _gridHeightEngine);
+
+    private void SyncClip(Ref<Element> clip, SourceCardsHeightEngine engine)
+    {
+        if (clip.Current is not { } clipEl) return;
+        if (engine.IsAnimating(EffectiveMotionLevel))
         {
-            clipEl.SetStyleOverride("height", FormattableString.Invariant($"{Math.Max(0.0, _gridHeightEngine.CurrentHeight):0.##}px"));
+            clipEl.SetStyleOverride("height", FormattableString.Invariant($"{Math.Max(0.0, engine.CurrentHeight):0.##}px"));
             clipEl.SetStyleOverride("overflow", "hidden");
         }
         else
@@ -1769,11 +1824,11 @@ public sealed partial class SourceCards : Component
         }
     }
 
-    private string BuildGridClipStyle()
+    private string BuildClipStyle(SourceCardsHeightEngine engine)
     {
-        if (_gridHeightEngine.IsAnimating(EffectiveMotionLevel))
+        if (engine.IsAnimating(EffectiveMotionLevel))
         {
-            return FormattableString.Invariant($"height:{Math.Max(0.0, _gridHeightEngine.CurrentHeight):0.##}px;overflow:hidden;");
+            return FormattableString.Invariant($"height:{Math.Max(0.0, engine.CurrentHeight):0.##}px;overflow:hidden;");
         }
         return "overflow:visible;";
     }
@@ -1955,7 +2010,8 @@ public sealed partial class SourceCards : Component
     private void OnSimulationChanged(object? sender, EventArgs e)
     {
         if (!IsMounted || !ReferenceEquals(sender, ActiveSimulation)) return;
-        RefreshAfterStateChange(animate: true);
+        // Restart publishes the initial search synchronously during mount.
+        RefreshAfterStateChange(animate: _initialized);
     }
 
     private void OnSimulationCued(SourceCardsSimulationCue cue)
@@ -1974,7 +2030,7 @@ public sealed partial class SourceCards : Component
                 Tour(2);
                 break;
             case SourceCardsSimulationCue.SecondTour:
-                Tour(_max + 2);
+                Tour(ActiveSimulation?.SecondCitation ?? _max + 2);
                 break;
             case SourceCardsSimulationCue.Collapse:
                 _isExpanded = false;
@@ -2071,16 +2127,16 @@ public sealed partial class SourceCards : Component
             ctx.DrawingContext,
             ctx.TextEngine,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
-            _icons);
+            CardTokens,
+            _icons, IsWebhookExample, _containerWidth < 360);
 
     private void PaintSkeletonSurface(DrawingSurfacePaintContext ctx)
         => SourceCardsSkeletonPainter.Paint(
             ctx.DrawingContext,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            CardTokens,
             _skeletonPhase,
-            EffectiveMotionLevel);
+            EffectiveMotionLevel, IsWebhookExample && _containerWidth < 360);
 
     private void PaintPreviewSurface(DrawingSurfacePaintContext ctx)
         => _previewEngine.Paint(
@@ -2121,6 +2177,8 @@ public sealed partial class SourceCards : Component
         _stackEngine.Snap();
         _previewEngine.Snap();
         _gridHeightEngine.Snap();
+        _answerHeightEngine.Snap();
+        SyncClip(Rt.AnswerClipRef, _answerHeightEngine);
         foreach (var eng in _cardEngines.Values) eng.Snap();
         SyncGridClipImperative();
         SyncPreviewWrapImperative();
@@ -2137,12 +2195,16 @@ public sealed partial class SourceCards : Component
         return false;
     }
 
+    // A delayed preview, dismiss or highlight must still expire on time.
+    private bool HasInteractionDeadline() =>
+        _previewIntentRemainingSec > 0.0 || _previewGraceRemainingSec > 0.0 ||
+        (_highlightRemainingSec > 0.0 && _timedHighlightNumber.HasValue);
+
     private bool NeedsClock()
     {
         if (!IsMounted) return false;
         if (ActiveSimulation is { HasMoreBeats: true }) return true;
-        if (_previewIntentRemainingSec > 0.0 || _previewGraceRemainingSec > 0.0) return true;
-        if (_highlightRemainingSec > 0.0 && _timedHighlightNumber.HasValue) return true;
+        if (HasInteractionDeadline()) return true;
 
         var motion = EffectiveMotionLevel;
         if (motion == ArcMotionLevel.Off) return false;
@@ -2150,7 +2212,7 @@ public sealed partial class SourceCards : Component
         if (_statusEngine.IsAnimating(motion)) return true;
         if (_stackEngine.IsAnimating(motion)) return true;
         if (_previewEngine.IsAnimating(motion)) return true;
-        if (_gridHeightEngine.IsAnimating(motion)) return true;
+        if (_gridHeightEngine.IsAnimating(motion) || _answerHeightEngine.IsAnimating(motion)) return true;
         if (motion == ArcMotionLevel.Full && HasVisibleSkeletons()) return true;
 
         foreach (var eng in _cardEngines.Values)
@@ -2176,6 +2238,7 @@ public sealed partial class SourceCards : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -2189,6 +2252,15 @@ public sealed partial class SourceCards : Component
             _hasClock = false;
             return;
         }
+        if (!DemoViewport.Enabled && IsSimulating && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
+        {
+            _hasClock = false;
+            return;
+        }
+
+        if (DemoViewport.Enabled && !HasInteractionDeadline() && !_previewedCardNumber.HasValue &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         double rawDt = 0.016;
         if (Root?.Clock is { } clock)
@@ -2278,6 +2350,10 @@ public sealed partial class SourceCards : Component
             (_previewSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
 
+        if (_answerHeightEngine.Step(dt, motion))
+        {
+            SyncClip(Rt.AnswerClipRef, _answerHeightEngine);
+        }
         if (_gridHeightEngine.Step(dt, motion))
         {
             SyncGridClipImperative();
@@ -2380,41 +2456,33 @@ internal sealed partial class SourceCardsSimulatedAnswerHost : Component
         }
 
         var parts = new NodeList(shown * 2);
-        var textBuf = new System.Text.StringBuilder(64);
         for (int i = 0; i < shown; i++)
         {
             string token = sim.AnswerWords[i];
             if (SourceCardsFormat.CitationOf(token, out string trailing) is { } num)
             {
-                if (textBuf.Length > 0)
+                parts.Add(new SourceCitation { Key = $"citation-{i}", Number = num });
+                if (trailing.Length > 0) parts.Add(new UIText(trailing));
+            }
+            else if (token.Length > 2 && token[0] == '`' && token[^1] == '`')
+            {
+                parts.Add(new UIText(token[1..^1])
                 {
-                    parts.Add(new UIText(textBuf.ToString()) { Key = FormattableString.Invariant($"sim-txt-{i}") });
-                    textBuf.Clear();
-                }
-                parts.Add(new SourceCitation
-                {
-                    Key = FormattableString.Invariant($"sim-cit-{i}-{num}"),
-                    Number = num,
+                    Key = i,
+                    Class = "rounded-[5px] bg-surface-muted px-1 font-mono text-[11px] leading-4",
+                    Style = "font-family:'Geist Mono',monospace;font-size:11.18px;",
                 });
-                if (trailing.Length > 0)
-                {
-                    textBuf.Append(trailing);
-                }
-                textBuf.Append(' ');
             }
             else
             {
-                textBuf.Append(token).Append(' ');
+                parts.Add(new UIText(token) { Key = i });
             }
-        }
-        if (textBuf.Length > 0)
-        {
-            parts.Add(new UIText(textBuf.ToString()) { Key = "sim-txt-end" });
         }
 
         return new Div
         {
-            Class = "flex flex-wrap items-baseline gap-y-0.5 text-sm leading-[22px] text-foreground",
+            Class = "flex flex-wrap items-center gap-x-1 text-[13px] leading-[19px] text-foreground",
+            Style = sim.SecondCitation.HasValue ? "padding-top:1px;" : null,
             Children = parts,
         };
     }

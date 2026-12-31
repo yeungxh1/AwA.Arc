@@ -21,12 +21,13 @@ namespace AwA.Arc.Gallery.NetWasm;
 /// </summary>
 public static partial class Program
 {
-    const string FontResourceName = "AwA.Arc.Gallery.NetWasm.NotoSans-Regular.ttf";
     const string CjkFontAssetPath = "Assets/Fonts/NotoSansSC-Subset.otf";
     static readonly string[] SansGenericFamilies = ["sans-serif", "system-ui", "ui-sans-serif", "serif"];
     static readonly string[] MonoGenericFamilies = ["monospace", "ui-monospace"];
 
     static IDisposable? s_session;
+    static ArcGalleryApp? s_gallery;
+    static BrowserWindow? s_window;
     static RenderBackend? s_backend;
     static BrowserVsyncClock? s_clock;
     static FontCollection? s_fonts;
@@ -59,8 +60,8 @@ public static partial class Program
             || search.IndexOf("theme=dark", StringComparison.OrdinalIgnoreCase) >= 0;
         string? page = ResolvePageFromPath(pathname) ?? QueryParam(search, "page");
 
-        // A short link such as /arc/sidebar names no bundle, so main.mjs loads Core. Hand over to the bundle that owns the
-        // page before mounting anything; Core only has a placeholder for it.
+        // The preflight index may be stale or unavailable. Check the managed routing
+        // table before mounting the placeholder in the wrong bundle.
         if (page is not null && GalleryBundleRouter.TrySwitchForSlug(page, dark))
         {
             return;
@@ -72,8 +73,9 @@ public static partial class Program
         string language = GalleryDocLanguages.Normalize(BrowserInterop.GetSavedLanguage());
         GalleryDocs.CurrentLanguage.Value = language;
         Task languageFont = GalleryDocs.EnsureLanguageFontAsync(language);
+        GalleryDocs.PrepareForNavigation(page);
         var platform = await BrowserPlatform.CreateAsync().ConfigureAwait(true);
-        var window = platform.AttachCanvas("app", new BrowserWindowOptions
+        var window = s_window = platform.AttachCanvas("app", new BrowserWindowOptions
         {
             WebGL = useWebGL,
             // 浏览器已按 vsync 合并 pointermove；展开 getCoalescedEvents() 会在高刷鼠/触控板上每帧触发 3-6 次冗余 HitTest 与状态更新。
@@ -98,19 +100,41 @@ public static partial class Program
                 s_host = host;
             },
         };
-        s_session = lifetime.Attach(new ArcGalleryApp(page, dark), Array.Empty<string>());
+        s_gallery = new ArcGalleryApp(page, dark);
+        s_session = lifetime.Attach(s_gallery, Array.Empty<string>());
+    }
+
+    [JSExport("restoreRoute")]
+    public static void RestoreRoute()
+    {
+        string? page = ResolvePageFromPath(BrowserInterop.GetLocationPathname())
+            ?? QueryParam(BrowserInterop.GetLocationSearch(), "page");
+        s_gallery?.RestorePage(page);
     }
 
     [JSExport("stop")]
     public static void Stop()
     {
-        s_clock?.Dispose();
-        s_clock = null;
-        s_session?.Dispose();
-        s_session = null;
-        s_host = null;
-        s_backend?.Dispose();
-        s_backend = null;
+        try
+        {
+            s_clock?.Dispose();
+            s_session?.Dispose();
+            s_backend?.Dispose();
+            // Disposing the attached lifetime releases UIHost. The canvas window
+            // is owned by this entry point and has a separate lifetime.
+            s_window?.Close();
+        }
+        finally
+        {
+            s_clock = null;
+            s_session = null;
+            s_gallery = null;
+            s_window = null;
+            s_host = null;
+            s_backend = null;
+            s_fonts = null;
+            s_cjkFontTask = null;
+        }
     }
 
     static string? ResolvePageFromPath(string pathname)
@@ -158,20 +182,17 @@ public static partial class Program
 
     static TextEngine CreateTextEngine()
     {
+        ArcFontAsset.SharedLoader = BrowserInterop.TakeFont;
         var fonts = new FontCollection();
         foreach (var asset in ArcFonts.Geist.Assets)
         {
-            fonts.Register(asset.GetBytes().ToArray());
+            fonts.Register(asset.GetBytes());
         }
         foreach (var asset in ArcFonts.GeistMono.Assets)
         {
-            fonts.Register(asset.GetBytes().ToArray());
+            fonts.Register(asset.GetBytes());
         }
-        using var stream = typeof(Program).Assembly.GetManifestResourceStream(FontResourceName)
-            ?? throw new InvalidOperationException("Missing embedded font resource: " + FontResourceName);
-        byte[] bytes = new byte[stream.Length];
-        stream.ReadExactly(bytes);
-        fonts.Register(bytes);
+        fonts.Register(BrowserInterop.TakeFont("NotoSans-Regular.ttf"));
 
         foreach (string family in SansGenericFamilies)
             fonts.SetGenericFamily(family, "Geist");

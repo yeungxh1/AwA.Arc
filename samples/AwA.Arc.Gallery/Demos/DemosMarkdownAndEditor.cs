@@ -112,7 +112,11 @@ internal sealed partial class Gallery_MarkdownDemo : Component
 {
     private static readonly MarkdownServices s_services = new()
     {
-        Plugins = [new MermaidPlugin(), new RaTeXPlugin()],
+        // The browser has no native ratex_ffi library. StreamMark already
+        // renders the original LaTeX source when no math layout is available.
+        Plugins = OperatingSystem.IsBrowser()
+            ? [new MermaidPlugin()]
+            : [new MermaidPlugin(), new RaTeXPlugin()],
     };
 
     private const string SampleMarkdown = """

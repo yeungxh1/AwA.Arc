@@ -135,6 +135,20 @@ internal static class InstallSnippetHighlighter
         }
     }
 
+    internal static Color ExampleColor(InstallSnippetSyntaxKind kind, ArcDesignTokens tokens) => kind switch
+    {
+        InstallSnippetSyntaxKind.Keyword or InstallSnippetSyntaxKind.Tag =>
+            tokens.IsDark ? Color.FromRgb(195, 102, 215) : Color.FromRgb(112, 31, 148),
+        InstallSnippetSyntaxKind.String =>
+            tokens.IsDark ? Color.FromRgb(30, 181, 155) : Color.FromRgb(0, 124, 119),
+        InstallSnippetSyntaxKind.Number or InstallSnippetSyntaxKind.Property or InstallSnippetSyntaxKind.Flag =>
+            tokens.IsDark ? Color.FromRgb(245, 176, 0) : Color.FromRgb(166, 102, 0),
+        InstallSnippetSyntaxKind.Function or InstallSnippetSyntaxKind.Command => tokens.Accent,
+        InstallSnippetSyntaxKind.Comment => tokens.TextMuted,
+        InstallSnippetSyntaxKind.Punctuation => tokens.TextSecondary,
+        _ => tokens.Foreground,
+    };
+
     /// <summary>Maps a syntax role to its exact Light or Dark Arc OKLCH-derived color.</summary>
     public static Color ColorFor(InstallSnippetSyntaxKind kind, ArcDesignTokens tokens, bool dark)
     {
@@ -180,6 +194,8 @@ internal static class InstallSnippetHighlighter
 
         bool isBash = lang is "bash" or "sh" or "shell" or "zsh" or "curl";
         bool isHtml = lang is "html" or "htm" or "xml" or "vue";
+        bool markup = isHtml || lang is "jsx" or "tsx";
+        bool inTag = false;
         bool isPy = lang is "py" or "python";
         bool isGo = lang is "go";
         bool isCs = lang is "cs" or "csharp" or "c#";
@@ -250,8 +266,9 @@ internal static class InstallSnippetHighlighter
             }
 
             // HTML tags
-            if (isHtml && c == '<')
+            if (markup && c == '<' && i + 1 < n && (char.IsLetter(line[i + 1]) || line[i + 1] == '/'))
             {
+                inTag = true;
                 int start = i;
                 i++;
                 if (i < n && line[i] == '/') i++;
@@ -265,6 +282,14 @@ internal static class InstallSnippetHighlighter
             }
 
             // Numbers
+            if (inTag && (c == '>' || (c == '/' && i + 1 < n && line[i + 1] == '>')))
+            {
+                int length = c == '>' ? 1 : 2;
+                spans.Add(new InstallSnippetSyntaxSpan(i, length, InstallSnippetSyntaxKind.Tag));
+                inTag = false;
+                i += length;
+                continue;
+            }
             if (char.IsDigit(c))
             {
                 int start = i;
@@ -314,7 +339,11 @@ internal static class InstallSnippetHighlighter
                     continue;
                 }
 
-                if (keywords is not null && keywords.Contains(word))
+                if ((inTag || lang == "env") && i < n && line[i] == '=')
+                {
+                    spans.Add(new InstallSnippetSyntaxSpan(start, i - start, InstallSnippetSyntaxKind.Property));
+                }
+                else if (keywords is not null && keywords.Contains(word))
                 {
                     spans.Add(new InstallSnippetSyntaxSpan(start, i - start, InstallSnippetSyntaxKind.Keyword));
                 }

@@ -621,6 +621,72 @@ public sealed partial class DictationButtonFidelityTests
         Assert.Empty(host2.Diagnostics);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ComposerExample_ReservesTwoLinesAndSimulatesBothMicPermissions(bool blocked)
+    {
+        using var host = new SpecialTestHost(width: 340f, height: 420f);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Full });
+        DictationButton? composer = null;
+        host.Mount(new DictationButton
+        {
+            Simulation = SimulatedDictationRecognizer.CreateComposer(deny: blocked),
+            MinRows = 2,
+            AccentPreset = ArcAccentPreset.Blue,
+            OnReady = c => composer = c,
+        });
+        var field = host.FindBySlot("arc-dictation-button-field")!;
+        float idle = field.GetBoundingClientRect().Height;
+        Assert.Equal(58f, idle);
+        composer!.StartDictation();
+        host.AdvanceClock(4800);
+        if (blocked)
+        {
+            Assert.Equal(DictationStatus.Denied, composer.Status);
+            Assert.Equal(string.Empty, composer.CurrentText);
+            return;
+        }
+        Assert.Equal(DictationStatus.Listening, composer.Status);
+        Assert.True(field.GetBoundingClientRect().Height > idle);
+        composer.ConfirmDictation();
+        host.AdvanceClock(700);
+        Assert.Contains("Q4 pricing review", composer.CurrentText);
+        Assert.Contains("churn numbers from Stripe", composer.CurrentText);
+    }
+
+    [Theory]
+    [InlineData(272, 182, 12, 16)]
+    [InlineData(305, 215, 19, 16)]
+    [InlineData(522, 216, 19, 16)]
+    [InlineData(523, 216, 19, 13)]
+    public void ComposerTracksAvailableSpaceAndEnablesSendOnlyAfterInsert(int width, int pill, int bars, int fontSize)
+    {
+        using var host = new SpecialTestHost(width, 600);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Full });
+        var composer = new DictationButton
+        {
+            Simulation = SimulatedDictationRecognizer.CreateComposer(),
+            MinRows = 2,
+        };
+        host.Mount(composer);
+        composer.StartDictation();
+        for (int i = 0; i < 85; i++) host.AdvanceClock(16);
+        var record = host.FindBySlot("arc-dictation-button-waveform")!.GetBoundingClientRect();
+        var cancel = host.FindBySlot("arc-dictation-button-cancel")!.GetBoundingClientRect();
+        Assert.Equal(pill, record.Width);
+        Assert.Equal(record.X + 4, cancel.X);
+        Assert.Equal(bars, composer.WaveformEngine.Count(record.Width - 122));
+        Assert.Equal(fontSize, composer.FieldEngine.FontSize);
+        Assert.False(host.FindBySlot("arc-dictation-button-input")!.IsTabStop);
+        Assert.False(host.FindBySlot("arc-dictation-button-send")!.IsTabStop);
+        composer.ConfirmDictation();
+        for (int i = 0; i < 60; i++) host.AdvanceClock(16);
+        Assert.True(host.FindBySlot("arc-dictation-button-send")!.IsTabStop);
+        Assert.True(host.FindBySlot("arc-dictation-button-input")!.IsTabStop);
+        Assert.Empty(host.Diagnostics);
+    }
+
     // ---- 5. SimulatedDictationRecognizer Deterministic Streaming & AutoPlay ----
 
     [Fact]

@@ -158,9 +158,60 @@ public sealed record ModelCardBenchmark(
     public ModelCardBenchmark() : this(string.Empty, string.Empty) { }
 }
 
+/// <summary>The standard dashboard or compact overview with benchmark plots.</summary>
+public enum ModelCardLayout { Standard, Overview }
+
 /// <summary>Built-in default models and benchmarks for <see cref="ModelCard"/>.</summary>
 public static class ModelCardPresets
 {
+    private const ModelCardModalities Common =
+        ModelCardModalities.Text | ModelCardModalities.Image | ModelCardModalities.Tools | ModelCardModalities.Reasoning;
+
+    /// <summary>Sample data for exploring the overview. These prices and scores are illustrative.</summary>
+    public static IReadOnlyList<ModelCardModel> OverviewModels { get; } =
+    [
+        new("claude-opus-5-5", "Opus 5.5", "Anthropic", "Long-running agents and research.",
+            Common | ModelCardModalities.Pdf, 1_000_000, 128_000, "2026-03", new(5, 25, .50),
+            Scores(86.4, 89.2, 68.3), AiMarks.Claude),
+        new("claude-sonnet-5-5", "Sonnet 5.5", "Anthropic", "Everyday coding and analysis.",
+            Common | ModelCardModalities.Pdf, 1_000_000, 64_000, "2026-03", new(3, 15, .30),
+            Scores(82.1, 85.4, 61.7), AiMarks.Claude),
+        new("gpt-6.1-sol", "GPT-6.1", "OpenAI", "Reasoning across text and images.",
+            Common | ModelCardModalities.Audio, 1_000_000, 128_000, "2026-01", new(4, 24, .40),
+            Scores(84.1, 90.1, 63.9), AiMarks.OpenAi),
+        new("gemini-4-argon", "Gemini 4", "Google", "Video and audio analysis.",
+            Common | ModelCardModalities.Pdf | ModelCardModalities.Audio | ModelCardModalities.Video,
+            2_000_000, 64_000, "2026-02", new(2.5, 15, .25), Scores(82.7, 88.5, 61.2), AiMarks.Gemini),
+        new("grok-4-7", "Grok 4.7", "xAI", "Research and analysis.",
+            Common, 512_000, 64_000, "2026-04", new(3, 15, .30), Scores(80.9, 87.3, 57.6), AiMarks.Grok),
+    ];
+
+    public static IReadOnlyList<ModelCardBenchmark> OverviewBenchmarks { get; } =
+    [
+        new("swe", "SWE-bench"),
+        new("gpqa", "GPQA"),
+        new("terminal", "Terminal-Bench"),
+    ];
+
+    private static Dictionary<string, double> Scores(double swe, double gpqa, double terminal)
+        => new(StringComparer.Ordinal) { ["swe"] = swe, ["gpqa"] = gpqa, ["terminal"] = terminal };
+
+    /// <summary>Build the comparison example with a switchable primary model and the monthly volume slider.</summary>
+    public static ModelCard CreateOverview(int index = 0) => new()
+    {
+        Layout = ModelCardLayout.Overview,
+        Model = OverviewModels[index],
+        Rivals = [OverviewModels[0], OverviewModels[2], OverviewModels[3], OverviewModels[1], OverviewModels[4]],
+        Benchmarks = OverviewBenchmarks,
+        CanSelect = false,
+        IsSample = true,
+        Labels = new ModelCardLabels
+        {
+            ContextWindow = "Context", KnowledgeCutoff = "Knowledge", SampleScores = "Sample data",
+            CachedInput = "Cached", CachedPrice = "Cached per 1M", PricesHeading = "per 1M tokens", CostAt = volume => $"{volume} a month",
+        },
+    };
+
     public static IReadOnlyList<ModelCardBenchmark> DefaultBenchmarks { get; } =
     [
         new("swe", "SWE-bench Verified", "SWE-bench", "Real GitHub issues resolved", 100, "%"),

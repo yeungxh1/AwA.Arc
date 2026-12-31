@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using AwA.Arc.Gallery.Catalog;
@@ -30,12 +29,19 @@ public static partial class TrainingRunDemo
             new SpecialDemoItem(
                 "TrainingRun",
                 "1:1 Arc live fine-tuning dashboard: spinning status header, dual raw/EMA-smoothed loss & validation chart with crosshair tooltip and segmented epoch bar, rolling KPI wheels, spring-animated event log, confirm-cancel, OOM checkpoint retry, and async deploy with 0 per-frame DOM rebuilds.",
-                static () => new TrainingRun()));
+                static () => SupportTriage(0)));
     }
+
+    private static TrainingRun SupportTriage(int scenario) => new()
+    {
+        Simulation = TrainingRunSimulation.CreateSupportTriage(),
+        Scenario = scenario == 0 ? TrainingRunScenario.Healthy : TrainingRunScenario.Oom,
+        Labels = new TrainingRunLabels { RetryFromCheckpoint = "Retry" },
+    };
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "TrainingRun",
             [
                 new PlaygroundKnob(
@@ -101,11 +107,12 @@ public static partial class TrainingRunDemo
                     Key = FormattableString.Invariant($"tr-pg-{scenarioKey}-{widthKey}-{actionsKey}-{motion}"),
                     Actions = actions,
                     ContainerWidthOverride = widthOverride,
+                    Scenario = scenarioKey is "Oom" or "Failed" ? TrainingRunScenario.Oom : TrainingRunScenario.Healthy,
+                    AutoPlay = scenarioKey != "Queued",
+                    OnReady = StartAt(scenarioKey)?.Value,
                     MotionLevelOverride = motion,
                     IsPaused = paused,
                 };
-
-                ApplyPlaygroundPreset(card, scenarioKey);
 
                 return new Div
                 {
@@ -116,25 +123,7 @@ public static partial class TrainingRunDemo
             values =>
             {
                 string scenarioKey = KnobString(values, "Scenario", "Healthy");
-                string actionsKey = KnobString(values, "Actions", "All");
-                string motion = KnobString(values, "Motion", "Full");
-                bool paused = KnobBool(values, "IsPaused", false);
-
-                var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
-                sb.Append("<TrainingRun");
-                if (scenarioKey == "Oom") sb.Append(" Scenario=\"TrainingRunScenario.Oom\"");
-                else if (scenarioKey is "Completed" or "Failed" or "Paused" or "Queued") sb.Append($" Status=\"TrainingRunStatus.{scenarioKey}\"");
-                if (actionsKey == "None") sb.Append(" Actions=\"TrainingRunActions.None\"");
-                if (motion != "Full") sb.Append($" MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
-                if (paused) sb.Append(" IsPaused=\"true\"");
-                sb.Append(" />");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string scenarioKey = KnobString(values, "Scenario", "Healthy");
+                string widthKey = KnobString(values, "Width", "Wide");
                 string actionsKey = KnobString(values, "Actions", "All");
                 string motion = KnobString(values, "Motion", "Full");
                 bool paused = KnobBool(values, "IsPaused", false);
@@ -142,8 +131,10 @@ public static partial class TrainingRunDemo
                 var sb = new StringBuilder();
                 sb.AppendLine("new TrainingRun");
                 sb.AppendLine("{");
-                if (scenarioKey == "Oom") sb.AppendLine("    Scenario = TrainingRunScenario.Oom,");
-                else if (scenarioKey is "Completed" or "Failed" or "Paused" or "Queued") sb.AppendLine($"    Status = TrainingRunStatus.{scenarioKey},");
+                if (widthKey == "Narrow") sb.AppendLine("    ContainerWidthOverride = 400,");
+                if (scenarioKey is "Oom" or "Failed") sb.AppendLine("    Scenario = TrainingRunScenario.Oom,");
+                if (scenarioKey == "Queued") sb.AppendLine("    AutoPlay = false,");
+                if (StartAt(scenarioKey) is { } start) sb.AppendLine($"    OnReady = {start.Code},");
                 if (actionsKey == "None") sb.AppendLine("    Actions = TrainingRunActions.None,");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
                 if (paused) sb.AppendLine("    IsPaused = true,");
@@ -155,18 +146,16 @@ public static partial class TrainingRunDemo
             [
                 new ComponentDemoSection(
                     "Live fine-tuning dashboard",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: spinning status header, dual raw/EMA-smoothed train & validation curves with fixed Y-axis and 120 ms eased head clip, hover/keyboard crosshair with floating tooltip, segmented epoch progress bar, rolling tabular KPI wheels, bounce-free 0.24 s event log, and two-step Confirm cancel.",
-                    _ => new Div
+                    "Inspect the training and validation curves as the job runs. Pause, resume or cancel, recover a failed run from its last checkpoint, or simulate deploying the completed model.",
+                    _ => new AiPreview.Scenarios
                     {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new TrainingRun()],
+                        Names = ["Healthy run", "Out of memory"],
+                        Below = true,
+                        Class = "flex w-full min-w-0 flex-col items-center gap-5",
+                        Example = SupportTriage,
                     },
                     """
-                    new TrainingRun
-                    {
-                        Scenario = TrainingRunScenario.Healthy,
-                        OnStatusChanged = s => Console.WriteLine(s),
-                    };
+                    new TrainingRun { Simulation = TrainingRunSimulation.CreateSupportTriage() };
                     """,
                     IsHero: true,
                     Playground: playground),
@@ -188,35 +177,18 @@ public static partial class TrainingRunDemo
                     _ => new Div
                     {
                         Class = "flex w-full justify-center py-2",
-                        Children = [BuildCompletedCard()],
+                        Children = [CompletedCard().Value],
                     },
-                    """
-                    new TrainingRun
-                    {
-                        Status = TrainingRunStatus.Completed,
-                        Step = 2400,
-                        TotalSteps = 2400,
-                        Epochs = 3,
-                        Elapsed = TimeSpan.FromMinutes(17).Add(TimeSpan.FromSeconds(26)),
-                        Curve = samples,
-                        Events = events,
-                        DeployHandler = async ct => { await Task.Delay(1200, ct); return "ft:llama-3.3-8b:org:triage-v3"; },
-                    };
-                    """),
+                    CompletedCard().Code + ";"),
                 new ComponentDemoSection(
                     "Narrow responsive card (< 440 px)",
                     "Below 440 px card width, padding drops from 20 px to 16 px, the validation legend shortens to \"Val\", stats fold into a 2×2 grid, and the footer stacks actions cleanly beneath the dataset.",
                     _ => new Div
                     {
                         Class = "flex w-full justify-center py-2",
-                        Children = [BuildNarrowCard()],
+                        Children = [NarrowCard().Value],
                     },
-                    """
-                    new TrainingRun
-                    {
-                        ContainerWidthOverride = 400,
-                    };
-                    """),
+                    NarrowCard().Code + ";"),
             ],
             [
                 new("Status", "TrainingRunStatus?", "null (simulated)", "Explicit lifecycle state (Queued, Running, Paused, Completed, Failed, Cancelled). Leave null to play Simulation."),
@@ -301,147 +273,31 @@ public static partial class TrainingRunDemo
         };
     }
 
-    private static void ApplyPlaygroundPreset(TrainingRun card, string key)
+    // Seek the same player as the live example. Static samples cannot resume from a checkpoint
+    // or deploy and used to need a second copy of the chart, events and loss formulas here.
+    private static AiPreview.Example<Action<TrainingRun>>? StartAt(string scenario) => scenario switch
     {
-        switch (key)
+        "Completed" => AiPreview.Capture<Action<TrainingRun>>(static run => run.AdvanceSimulation(60)),
+        "Failed" => AiPreview.Capture<Action<TrainingRun>>(static run => run.AdvanceSimulation(25)),
+        "Paused" => AiPreview.Capture<Action<TrainingRun>>(static run =>
         {
-            case "Healthy":
-                card.Scenario = TrainingRunScenario.Healthy;
-                break;
-            case "Oom":
-                card.Scenario = TrainingRunScenario.Oom;
-                break;
-            case "Completed":
-                PopulateSampleSnapshot(card, TrainingRunStatus.Completed, 2400);
-                break;
-            case "Failed":
-                PopulateSampleSnapshot(card, TrainingRunStatus.Failed, 940);
-                card.ErrorText = "CUDA out of memory on GPU 3 at step 940. Lower the micro-batch size or retry from the last checkpoint.";
-                break;
-            case "Paused":
-                PopulateSampleSnapshot(card, TrainingRunStatus.Paused, 1280);
-                break;
-            case "Queued":
-                card.Simulation = null;
-                card.Status = TrainingRunStatus.Queued;
-                card.JobName = "arc-support-triage-v3";
-                card.Model = new TrainingRunModel("Llama 3.3 8B");
-                card.Details = ["LoRA r16", "8× H200"];
-                card.Dataset = new TrainingRunDataset("org/support-tickets-18k", 18_400);
-                card.TotalSteps = 2400;
-                card.Epochs = 3;
-                card.Eta = TimeSpan.FromSeconds(1120);
-                card.Activity = "Waiting for 8× H200 · 2nd in queue";
-                break;
-        }
-    }
+            run.AdvanceSimulation(31.43);
+            run.TriggerPause();
+        }),
+        _ => null,
+    };
 
-    private static TrainingRun BuildCompletedCard()
+    private static AiPreview.Example<TrainingRun> CompletedCard() => AiPreview.Capture(new TrainingRun
     {
-        var card = new TrainingRun
-        {
-            AutoPlay = false,
-            OnDeploy = () => { },
-        };
-        PopulateSampleSnapshot(card, TrainingRunStatus.Completed, 2400);
-        return card;
-    }
+        OnReady = static run => run.AdvanceSimulation(60),
+    });
 
-    private static TrainingRun BuildNarrowCard()
+    private static AiPreview.Example<TrainingRun> NarrowCard() => AiPreview.Capture(new TrainingRun
     {
-        var card = new TrainingRun
-        {
-            ContainerWidthOverride = 400,
-            AutoPlay = false,
-        };
-        PopulateSampleSnapshot(card, TrainingRunStatus.Running, 1460);
-        return card;
-    }
-
-    private static void PopulateSampleSnapshot(TrainingRun card, TrainingRunStatus status, int targetStep)
-    {
-        var samples = new List<TrainingRunLossPoint>(targetStep / 10);
-        for (int s = 10; s <= targetStep; s += 10)
-        {
-            double? val = s % 100 == 0 ? Math.Round(DemoValLoss(s), 4) : null;
-            samples.Add(new TrainingRunLossPoint(s, Math.Round(DemoTrainLoss(s), 4), val));
-        }
-
-        var events = new List<TrainingRunEvent>
-        {
-            new("snap-1", TrainingRunEventKind.Start, "Training started on 8× H200", 0),
-            new("snap-2", TrainingRunEventKind.Checkpoint, "Checkpoint saved", 400),
-            new("snap-3", TrainingRunEventKind.Epoch, "Epoch 1 of 3 complete, checkpoint saved", 800),
-        };
-        if (targetStep >= 1310)
-        {
-            events.Add(new("snap-4", TrainingRunEventKind.Warning, "Loss spike, gradients clipped", 1310));
-        }
-        if (targetStep >= 1600)
-        {
-            events.Add(new("snap-5", TrainingRunEventKind.Epoch, "Epoch 2 of 3 complete, checkpoint saved", 1600));
-        }
-        if (status == TrainingRunStatus.Completed)
-        {
-            events.Add(new("snap-6", TrainingRunEventKind.Done, "Training complete, final checkpoint saved", 2400));
-        }
-        else if (status == TrainingRunStatus.Failed)
-        {
-            events.Add(new("snap-err", TrainingRunEventKind.Error, "Out of memory on GPU 3", targetStep));
-        }
-        else if (status == TrainingRunStatus.Paused)
-        {
-            events.Add(new("snap-p", TrainingRunEventKind.Info, "Paused", targetStep));
-        }
-
-        card.Status = status;
-        card.JobName = "arc-support-triage-v3";
-        card.Model = new TrainingRunModel("Llama 3.3 8B");
-        card.Details = ["LoRA r16", "8× H200"];
-        card.Dataset = new TrainingRunDataset("org/support-tickets-18k", 18_400);
-        card.TotalSteps = 2400;
-        card.Epochs = 3;
-        card.Step = targetStep;
-        card.LearningRate = DemoLearningRate(targetStep);
-        card.Elapsed = TimeSpan.FromSeconds(38 + targetStep * 0.42);
-        card.Eta = status is TrainingRunStatus.Running or TrainingRunStatus.Paused
-            ? TimeSpan.FromSeconds((2400 - targetStep) * 0.42)
-            : null;
-        card.Curve = samples;
-        card.Events = events;
-    }
-
-    private static double DemoTrainLoss(int step)
-    {
-        int epoch = Math.Clamp(step / 800, 0, 2);
-        double noise = DemoNoise(step) * 0.06 * (0.4 + 0.6 * Math.Exp(-step / 900.0));
-        double spike = step == 1310 ? 0.34 : step == 1320 ? 0.12 : 0.0;
-        return 0.36 + 1.95 * Math.Exp(-step / 320.0) + 0.1 * Math.Exp(-step / 1400.0) - 0.035 * epoch + noise + spike;
-    }
-
-    private static double DemoValLoss(int step)
-    {
-        int epoch = Math.Clamp(step / 800, 0, 2);
-        return 0.43 + 1.88 * Math.Exp(-step / 350.0) + 0.1 * Math.Exp(-step / 1400.0) - 0.02 * epoch + 0.012 * DemoNoise(step + 7);
-    }
-
-    private static double DemoLearningRate(int step)
-    {
-        const double peak = 2e-4;
-        const double floor = 2e-5;
-        if (step < 100) return peak * Math.Max(1, step) / 100.0;
-        double t = Math.Clamp((step - 100) / 2300.0, 0.0, 1.0);
-        return floor + 0.5 * (peak - floor) * (1.0 + Math.Cos(Math.PI * t));
-    }
-
-    private static double DemoNoise(int step)
-    {
-        uint h = unchecked((uint)step * 2654435761u);
-        h ^= h >> 15;
-        h = unchecked(h * 2246822519u);
-        h ^= h >> 13;
-        return (h & 0xFFFF) / 32767.5 - 1.0;
-    }
+        ContainerWidthOverride = 400,
+        AutoPlay = false,
+        OnReady = static run => run.AdvanceSimulation(35.18),
+    });
 
     private static string KnobString(IReadOnlyDictionary<string, object> values, string name, string fallback)
         => values.TryGetValue(name, out var v) && v is not null ? v.ToString() ?? fallback : fallback;

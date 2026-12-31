@@ -42,6 +42,7 @@ public sealed class GhostTextSimulation : IDisposable
         Ask,
         Tab,
         Word,
+        Dismiss,
         Reset,
     }
 
@@ -62,6 +63,7 @@ public sealed class GhostTextSimulation : IDisposable
     private IReadOnlyList<GhostTextSimulationLine>? _script;
     private GhostText? _owner;
     private Step[] _steps = [];
+    private Step[]? _tour;
     private int _step;
     private double _elapsed;
     private int _typed;
@@ -85,6 +87,7 @@ public sealed class GhostTextSimulation : IDisposable
         get => _script;
         set
         {
+            _tour = null;
             _script = value;
             if (_owner is not null)
             {
@@ -124,6 +127,36 @@ public sealed class GhostTextSimulation : IDisposable
             "Let's schedule",
             " a 20-minute sync tomorrow afternoon to finalize the rollout checklist."),
     ];
+
+    /// <summary>Types a pull request description, including a partial completion and an Escape dismissal.</summary>
+    public static GhostTextSimulation CreatePullRequest()
+    {
+        GhostTextSimulationLine[] lines =
+        [
+            new("Mid-cycle upgrades were ", "charged twice."),
+            new(" Credits used the invoice date instead of the ", "date the plan changed."),
+            new("\n\n## Changes\n- ", "Compute proration from `changed_at` in `invoice.ts`"),
+            new(" so upgrades and downgrades share one helper\n- ", "Add a regression test for upgrades on the 31st"),
+            new("\n\nTested against ", "1,240 invoices in staging."),
+        ];
+        static Step Wait(double delay) => new(StepKind.Wait, Seconds: delay);
+        static Step Type(string text) => new(StepKind.Type, text, .056);
+        Step ask = new(StepKind.Ask), tab = new(StepKind.Tab), word = new(StepKind.Word);
+        return new GhostTextSimulation
+        {
+            Script = lines,
+            _tour =
+            [
+                Wait(1.05), Type(lines[0].Typed), Wait(.38), ask, Wait(.68), tab,
+                Wait(.32), Type(lines[1].Typed), Wait(.38), ask, Wait(.24), Type("date the"), Wait(.32), tab,
+                Wait(.36), Type(lines[2].Typed), Wait(.38), ask, Wait(.42), word,
+                Wait(.24), word, Wait(.24), word, Wait(.24), word, Wait(.44), new(StepKind.Dismiss),
+                Wait(.18), Type(lines[3].Typed), Wait(.38), ask, Wait(.62), tab,
+                Wait(.36), Type(lines[4].Typed), Wait(.38), ask, Wait(.66), tab,
+                Wait(2.85), new(StepKind.Reset),
+            ],
+        };
+    }
 
     /// <summary>Creates a ready-to-play default simulation matching Arc's demo flow.</summary>
     public static GhostTextSimulation CreateDefault() => new()
@@ -305,6 +338,7 @@ public sealed class GhostTextSimulation : IDisposable
 
     private Step[] BuildSteps()
     {
+        if (_tour is not null) return _tour;
         var lines = _script;
         if (lines is null || lines.Count == 0)
         {
@@ -356,7 +390,7 @@ public sealed class GhostTextSimulation : IDisposable
                 double due = 0.0;
                 while (_typed < step.Text.Length)
                 {
-                    due += CharacterSeconds * (0.7 + (_typed * 7 % 6) * 0.12);
+                    due += (step.Seconds > 0 ? step.Seconds : CharacterSeconds) * (0.7 + (_typed * 7 % 6) * 0.12);
                     if (_elapsed < due)
                     {
                         return false;
@@ -393,6 +427,10 @@ public sealed class GhostTextSimulation : IDisposable
 
             case StepKind.Word:
                 owner.AcceptWord();
+                break;
+
+            case StepKind.Dismiss:
+                owner.Dismiss();
                 break;
 
             case StepKind.Reset:

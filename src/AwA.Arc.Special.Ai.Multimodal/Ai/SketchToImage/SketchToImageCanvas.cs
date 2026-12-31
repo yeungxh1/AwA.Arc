@@ -46,6 +46,36 @@ internal sealed class SketchToImageCanvasEngine
 
     /// <summary>The finished picture that overrides the scene's own.</summary>
     public Bitmap? Image { get; private set; }
+    internal bool ShowScanSweep { get; set; } = true;
+    internal Bitmap? SoftPass { get; private set; }
+    internal Bitmap? DetailPass { get; private set; }
+    private long _sourceVersion;
+
+    internal void ReleasePasses()
+    {
+        SoftPass?.Dispose();
+        DetailPass?.Dispose();
+        SoftPass = DetailPass = null;
+    }
+
+    // Filter once per image and resolution, then animate opacity. The clamped box filter
+    // samples edge pixels, so the two blurs keep the same crop as the sharp frame.
+    private static Bitmap BuildPass(Bitmap image, int width, int radius)
+    {
+        int height = width * 2 / 3;
+        var crop = ImageRevealChain.CoverCrop(new Size(image.Width, image.Height), 1.5);
+        var pass = ImageRevealChain.ResampleArea(image, crop, width, height);
+        try
+        {
+            ImageRevealChain.ApplyFastBoxBlur(pass, radius, passes: 3);
+            return pass;
+        }
+        catch
+        {
+            pass.Dispose();
+            throw;
+        }
+    }
 
     /// <summary>The position drawn (0 blank, 1 the photo).</summary>
     public double T => _t;
@@ -71,7 +101,9 @@ internal sealed class SketchToImageCanvasEngine
     public void SetScene(SketchToImagePrepared prepared, Bitmap? image)
     {
         Prepared = prepared;
-        Image = image ?? prepared.Scene.Image;
+        var next = image ?? prepared.Scene.Image;
+        if (!ReferenceEquals(next, Image)) ReleasePasses();
+        Image = next;
     }
 
     /// <summary>Updates timeline state without allocating. Returns true if the visual state changed.</summary>
@@ -225,26 +257,46 @@ internal sealed class SketchToImageCanvasEngine
                 }
             }
 
-            // 2. Soft blurred pass (σ = 10 px, 20 px bleed so blur never pulls blank paper in)
+            // 2–3. The bitmap path blends cached soft/detail copies. The vector fallback
+            // retains its bleed to keep the edges covered throughout the blur.
             float softOpacity = (float)(layers.SoftPass * fade);
-            if (hasPhotoContent && softOpacity > 0.001f)
-            {
-                dc.PushLayer(new LayerOptions(softOpacity, BlendMode.SrcOver, s_softBleedRect, s_softBlurFilter));
-                DrawPhotoContent(dc, prepared, s_softBleedRect);
-                dc.PopLayer();
-            }
-
-            // 3. Detail blurred pass (σ = 4 px, 8 px bleed)
             float detailOpacity = (float)(layers.DetailPass * fade);
-            if (hasPhotoContent && detailOpacity > 0.001f)
+            if (Image is { IsDisposed: false, Width: > 0, Height: > 0 } source)
             {
-                dc.PushLayer(new LayerOptions(detailOpacity, BlendMode.SrcOver, s_detailBleedRect, s_detailBlurFilter));
-                DrawPhotoContent(dc, prepared, s_detailBleedRect);
-                dc.PopLayer();
+                if (_sourceVersion != source.Version)
+                {
+                    ReleasePasses();
+                    _sourceVersion = source.Version;
+                }
+                if (softOpacity > 0.001f)
+                {
+                    SoftPass ??= BuildPass(source, 180, 3);
+                    dc.DrawImage(SoftPass, s_canvasRect, ImageSampling.Linear, softOpacity);
+                }
+                if (detailOpacity > 0.001f)
+                {
+                    DetailPass ??= BuildPass(source, 450, 3);
+                    dc.DrawImage(DetailPass, s_canvasRect, ImageSampling.Linear, detailOpacity);
+                }
+            }
+            else if (hasPhotoContent)
+            {
+                if (softOpacity > 0.001f)
+                {
+                    dc.PushLayer(new LayerOptions(softOpacity, BlendMode.SrcOver, s_softBleedRect, s_softBlurFilter));
+                    DrawPhotoContent(dc, prepared, s_softBleedRect);
+                    dc.PopLayer();
+                }
+                if (detailOpacity > 0.001f)
+                {
+                    dc.PushLayer(new LayerOptions(detailOpacity, BlendMode.SrcOver, s_detailBleedRect, s_detailBlurFilter));
+                    DrawPhotoContent(dc, prepared, s_detailBleedRect);
+                    dc.PopLayer();
+                }
             }
 
             // 4. Luminous diffusion scan sweep during refining (Full motion only, zero-alloc CTM translation)
-            if (fullMotion && layers.ScanSweep > 0.01 && hasPhotoContent)
+            if (ShowScanSweep && fullMotion && layers.ScanSweep > 0.01 && hasPhotoContent)
             {
                 DrawDiffusionScanSweep(dc, t, (float)(layers.ScanSweep * fade), tokens, tone);
             }

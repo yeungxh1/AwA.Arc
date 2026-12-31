@@ -164,6 +164,50 @@ public sealed class EnrichColumnSimulation
         ],
     };
 
+    internal bool IsAccounts { get; private init; }
+
+    /// <summary>Five sample accounts with a dated web citation and a recoverable first-attempt failure.</summary>
+    public static EnrichColumnSimulation CreateAccounts() => new()
+    {
+        IsAccounts = true,
+        Title = "Accounts",
+        Column = new("Headcount and funding", "Find the headcount and latest funding round"),
+        Model = new("Claude Haiku 5.5", "Web search", AiMarks.Claude),
+        Rows =
+        [
+            new("linear", "Linear", "linear.app") { Logo = AiMarks.Linear },
+            new("vercel", "Vercel", "vercel.com") { Logo = AiMarks.Vercel },
+            new("notion", "Notion", "notion.com") { Logo = AiMarks.Notion },
+            new("figma", "Figma", "figma.com") { Logo = AiMarks.Figma },
+            new("retool", "Retool", "retool.com") { Logo = AiMarks.Retool },
+        ],
+        Answers =
+        [
+            Account("linear", "180 people · Series C, $82M (Jun 2025)", "linear.app/now", 480),
+            Account("vercel", "820 people · Series F, $300M (Sep 2025)", "vercel.com/blog", 520),
+            Account("notion", "1,100 people · Series C, $275M (Oct 2021)", "crunchbase.com", 610),
+            Account("figma", "1,700 people · IPO on the NYSE (Jul 2025)", "sec.gov", 490),
+            Account("retool", "460 people · Series C, $45M (Jul 2022)", "techcrunch.com", 550, "No dated source found"),
+        ],
+    };
+
+    private static EnrichColumnSimulationAnswer Account(string id, string text, string domain, int readingMs, string? error = null) =>
+        new(id, text, new EnrichColumnSource(domain, domain switch
+        {
+            "crunchbase.com" => "https://www.crunchbase.com/",
+            "sec.gov" => "https://www.sec.gov/",
+            _ => "https://" + domain,
+        }))
+        {
+            Steps =
+            [
+                new("Searching the web", TimeSpan.FromMilliseconds(430)),
+                new("Reading " + domain, TimeSpan.FromMilliseconds(readingMs)),
+                new("Checking dates", TimeSpan.FromMilliseconds(340)),
+            ],
+            Error = error,
+        };
+
     /// <summary>Plays one cell: the answer's activities with their pauses, then its value, or its error on attempt 1.</summary>
     internal async Task<EnrichColumnResult> RunAsync(EnrichColumnRow row, EnrichColumnContext context, IEnrichColumnClock clock)
     {
@@ -209,6 +253,7 @@ public sealed class EnrichColumnSimulation
     {
         if (ReferenceEquals(a, b)) return true;
         if (a is null || b is null) return false;
+        if (a.IsAccounts != b.IsAccounts) return false;
         if (!string.Equals(a.Title, b.Title, StringComparison.Ordinal)) return false;
         if (!Equals(a.Column, b.Column)) return false;
         if (!ModelEquals(a.Model, b.Model)) return false;

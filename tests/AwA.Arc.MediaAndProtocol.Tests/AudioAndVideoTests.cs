@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using AwA.Arc.Audio;
 using AwA.Arc.Video;
@@ -8,6 +9,57 @@ namespace AwA.Arc.MediaAndProtocol.Tests;
 [Collection("MediaAndProtocolTheme")]
 public sealed class AudioAndVideoTests
 {
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void ClearingCaptionText_ClearsCuesAndNotifiesOnce(string? empty)
+    {
+        var track = VideoTextTrack.FromText("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nhello\n");
+        Assert.Single(track.Cues);
+        int changes = 0;
+        track.CuesChanged += (_, _) => changes++;
+        track.Text = empty;
+        track.Text = empty;
+        Assert.Empty(track.Cues);
+        Assert.Empty(track.Warnings);
+        Assert.Equal(1, changes);
+    }
+
+    [Fact]
+    public async Task LoadingEmptyCaptionFile_ReplacesPreviousCues()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var track = VideoTextTrack.FromText("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nhello\n");
+            Assert.Single(track.Cues);
+            await track.LoadFromFileAsync(path);
+            Assert.Empty(track.Cues);
+            Assert.Empty(track.Warnings);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void WavReaders_RejectIncompleteChunksAndNonPcmAudio()
+    {
+        static void Reject(byte[] data)
+        {
+            Assert.Null(WavFile.TryGetDuration(data));
+            Assert.Null(WavFile.ComputePeaks(data));
+        }
+        var wav = WavFile.Encode(new float[4], 8000);
+        Reject(wav[..^1]);
+        foreach (uint size in new uint[] { 15, 100, int.MaxValue, 0x80000000u, uint.MaxValue })
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(wav.AsSpan(16), size);
+            Reject(wav);
+        }
+        BinaryPrimitives.WriteUInt32LittleEndian(wav.AsSpan(16), 16);
+        BinaryPrimitives.WriteUInt16LittleEndian(wav.AsSpan(20), 3);
+        Reject(wav);
+    }
+
     [Fact]
     public async Task WavFileAndSimulatedAudioPlayer_RoundTripDurationAndPlayback()
     {

@@ -90,6 +90,8 @@ public sealed partial class ImageGeneration : Component
     private bool _isSaved;
     private double _savedElapsed;
     private int _selected = -1;
+    private int _batchNumber;
+    private int _displayIndex;
     private int _attempt;
     private bool _gridFocused;
     private bool _isNarrow;
@@ -210,6 +212,9 @@ public sealed partial class ImageGeneration : Component
 
     /// <summary>Invoked on mount with this component instance.</summary>
     public Action<ImageGeneration>? OnReady { get; set; }
+
+    /// <summary>Choose the classic four-tile grid or a large preview with a selectable filmstrip.</summary>
+    public ImageGenerationLayout Layout { get; set; }
 
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
@@ -382,8 +387,11 @@ public sealed partial class ImageGeneration : Component
             return;
         }
         _touched = true;
-        _grid.Expand(_selected, _effectiveMotionLevel);
-        _isExpanded = true;
+        if (Layout == ImageGenerationLayout.Grid)
+        {
+            _grid.Expand(_selected, _effectiveMotionLevel);
+            _isExpanded = true;
+        }
         if (tile.IsUpscaled)
         {
             SyncStatusText();
@@ -420,6 +428,9 @@ public sealed partial class ImageGeneration : Component
         _ = RunExternalUpscaleAsync(tile, image, upscaler, cts);
     }
 
+    /// <summary>Optional asynchronous storage integration. Returning false skips the Saved confirmation.</summary>
+    public Func<ImageGenerationDownloadEventArgs, Task<bool>>? SaveAsync { get; set; }
+
     /// <summary>Triggers download callbacks for the selected image and flashes the "Saved" confirmation for 1.6 s.</summary>
     public void Download()
     {
@@ -435,8 +446,33 @@ public sealed partial class ImageGeneration : Component
         _touched = true;
         string fileName = FileName(_promptValue, _selected + 1, image.Width, image.Height);
         OnDownloadRequested?.Invoke(image);
-        OnDownload?.Invoke(new ImageGenerationDownloadEventArgs(image, _selected, fileName));
-        Announce(EffectiveLabels.Downloaded(_selected + 1));
+        var request = new ImageGenerationDownloadEventArgs(image, _selected, fileName);
+        OnDownload?.Invoke(request);
+        if (SaveAsync is { } save)
+        {
+            _ = SaveImageAsync(request, save);
+            return;
+        }
+        ConfirmDownload(request);
+    }
+
+    private async Task SaveImageAsync(ImageGenerationDownloadEventArgs request, Func<ImageGenerationDownloadEventArgs, Task<bool>> save)
+    {
+        try
+        {
+            if (await save(request) && IsMounted && ReferenceEquals(request.Image, _selectedImage))
+                ConfirmDownload(request);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception)
+        {
+            if (IsMounted) Announce(EffectiveLabels.Failed);
+        }
+    }
+
+    private void ConfirmDownload(ImageGenerationDownloadEventArgs request)
+    {
+        Announce(EffectiveLabels.Downloaded(request.Index + 1));
 
         _isSaved = true;
         _savedElapsed = 0.0;
@@ -673,7 +709,7 @@ public sealed partial class ImageGeneration : Component
             {
                 chipChildren.Add(new UIText(model.Name)
                 {
-                    Class = "ml-1.5 text-[13px] font-medium whitespace-nowrap",
+                    Class = Layout == ImageGenerationLayout.Filmstrip ? "text-xs font-medium whitespace-nowrap" : "ml-1.5 text-[13px] font-medium whitespace-nowrap",
                 });
             }
 
@@ -692,6 +728,7 @@ public sealed partial class ImageGeneration : Component
                 OnKeyDown = e => HandleChipGroupKey(e, idx, models.Count, next => PickModel(models[next].Id)),
                 Children = chipChildren,
             };
+            if (Layout == ImageGenerationLayout.Filmstrip) chip.Class = FilmChipClass(active);
             chip.Attributes["type"] = "button";
             chip.Attributes["aria-checked"] = active ? "true" : "false";
             chip.Attributes["title"] = model.Name;
@@ -743,6 +780,7 @@ public sealed partial class ImageGeneration : Component
                 OnKeyDown = e => HandleChipGroupKey(e, idx, aspects.Count, next => PickAspect(aspects[next].Id)),
                 Children = [shapeBox, new UIText(aspect.Label)],
             };
+            if (Layout == ImageGenerationLayout.Filmstrip) chip.Class = FilmChipClass(active, aspect: true);
             chip.Attributes["type"] = "button";
             chip.Attributes["aria-checked"] = active ? "true" : "false";
             chip.Attributes["data-slot"] = "arc-image-generation-aspect";
@@ -791,6 +829,11 @@ public sealed partial class ImageGeneration : Component
             Children = [modelsGroup, aspectsGroup, generateBtn],
         };
         controlsRow.Attributes["data-slot"] = "arc-image-generation-controls";
+
+        if (Layout == ImageGenerationLayout.Filmstrip)
+        {
+            return BuildFilmstrip(promptArea, modelsGroup, aspectsGroup, generateBtn);
+        }
 
         // 5. Retained 2 x 2 Mosaic Grid DrawingSurface (+ empty suggestions overlay + expanded close button)
         _gridMeasureDelegate ??= MeasureGridSurface;
@@ -1202,6 +1245,8 @@ public sealed partial class ImageGeneration : Component
             _isExpanded = false;
         }
 
+        _displayIndex = 0;
+        _isSaved = false;
         SelectCore(-1, invalidateDom: false);
 
         var aspect = EffectiveAspect;
@@ -1232,6 +1277,7 @@ public sealed partial class ImageGeneration : Component
                 Aspect = aspect,
                 Index = i,
                 VariationOf = variationOf,
+                Batch = _batchNumber,
             };
             int runId = ++_attempt;
             if (useBuiltInSim && sim is not null)
@@ -1245,6 +1291,7 @@ public sealed partial class ImageGeneration : Component
             }
         }
 
+        _batchNumber++;
         Announce(EffectiveLabels.Generating(BatchSize, model.Name));
         SyncStatusText();
         InvalidateGridLayout();
@@ -1273,7 +1320,7 @@ public sealed partial class ImageGeneration : Component
 
         if (Generator is null && Simulation is { } sim)
         {
-            tile.BeginSimulated(runId, request, ratio, sim);
+            tile.BeginSimulated(runId, request, ratio, sim, retry: true);
         }
         else
         {
@@ -1410,10 +1457,11 @@ public sealed partial class ImageGeneration : Component
 
     private bool HandleTilesSettled()
     {
-        if (!_isGenerating || CountState(ImageGenerationTileState.Running) > 0)
-        {
-            return false;
-        }
+        if (!_isGenerating) return false;
+        bool strip = Layout == ImageGenerationLayout.Filmstrip;
+        if (strip && _selected != _displayIndex && _grid.Tiles[_displayIndex].State == ImageGenerationTileState.Done)
+            SelectCore(_displayIndex, invalidateDom: false);
+        if (CountState(ImageGenerationTileState.Running) > 0) return strip;
 
         _isGenerating = false;
         int done = CountState(ImageGenerationTileState.Done);
@@ -1433,7 +1481,7 @@ public sealed partial class ImageGeneration : Component
             OnGenerated?.Invoke(firstDone);
         }
 
-        if (_autoBatch && !_touched && _selected < 0 && _grid.Tiles[0].State == ImageGenerationTileState.Done)
+        if (!strip && _autoBatch && !_touched && _selected < 0 && _grid.Tiles[0].State == ImageGenerationTileState.Done)
         {
             SelectCore(0, invalidateDom: false);
         }
@@ -1448,6 +1496,8 @@ public sealed partial class ImageGeneration : Component
         {
             index = -1;
         }
+        if (index >= 0) _displayIndex = index;
+        if (index != _selected) _isSaved = false;
         bool changed = index != _selected;
         _selected = index;
         var image = index >= 0 ? _grid.Tiles[index].Image : null;
@@ -1785,6 +1835,11 @@ public sealed partial class ImageGeneration : Component
         {
             return;
         }
+        if (UsesSimulation && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnTick, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         TimeSpan now = clock.Now;
         double dt = _hasClock ? (now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
@@ -1803,7 +1858,13 @@ public sealed partial class ImageGeneration : Component
         }
     }
 
-    private void InvalidateGridPaint() => (_gridSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    private void InvalidateGridPaint()
+    {
+        (_gridSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        if (Layout != ImageGenerationLayout.Filmstrip) return;
+        foreach (var surface in _thumbnailRefs) (surface.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        (_progressRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
     private void InvalidateGridLayout() => (_gridSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
     private void InvalidateStatusPaint() => (_statusSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
 

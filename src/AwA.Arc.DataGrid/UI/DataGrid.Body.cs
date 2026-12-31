@@ -172,6 +172,7 @@ public sealed partial class DataGrid
 
         var viewport = new Div
         {
+            Key = "__dg-viewport",
             Ref = _viewportRef,
             TabIndex = 0,
             Class = "relative w-full overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
@@ -445,7 +446,6 @@ public sealed partial class DataGrid
                     "group/hdr flex h-full flex-1 min-w-0 items-center gap-1 border-0 bg-transparent px-2.5 cursor-pointer outline-none",
                     AlignClass(col.EffectiveAlign)),
                 OnPointerDown = e => HandleHeaderPointerDown(e, store, view, col, colIdx),
-                OnPointerMove = e => HandleHeaderPointerMove(e, col),
                 OnPointerUp = e => HandleHeaderPointerUp(e, store, view, col, colIdx),
                 Children = titleKids,
             };
@@ -499,7 +499,7 @@ public sealed partial class DataGrid
             var resizeHandle = new Div
             {
                 Class = "absolute top-0 right-0 bottom-0 w-1.5 cursor-col-resize hover:bg-accent/60 transition-colors",
-                OnPointerDown = e => BeginColumnResize(e, col.Key, colW),
+                OnPointerDown = e => BeginColumnResize(e, colIdx, colW, visibleCols, stickyLeft, stickyRight),
                 OnPointerMove = e => MoveColumnResize(e, col),
                 OnPointerUp = e => EndColumnResize(e),
                 OnPointerCancel = e => EndColumnResize(e),
@@ -515,12 +515,10 @@ public sealed partial class DataGrid
                     "flex h-9 shrink-0 items-center border-r border-border-subtle/60 select-none",
                     isDropTarget ? "border-l-2 border-l-accent" : null),
                 Style = BuildStickyColStyle(colW, stickyLeft[c], stickyRight[c]),
-                OnPointerEnter = _ =>
+                OnPointerMove = e => HandleHeaderPointerMove(e, col),
+                OnPointerLeave = _ =>
                 {
-                    if (_draggingHeaderColKey.Peek() is { } dk && !string.Equals(dk, col.Key, StringComparison.Ordinal))
-                    {
-                        _dropTargetHeaderColKey.Value = col.Key;
-                    }
+                    if (_dropTargetHeaderColKey.Peek() == col.Key) _dropTargetHeaderColKey.Value = null;
                 },
                 Children = cellKids,
             };
@@ -871,6 +869,7 @@ public sealed partial class DataGrid
             return new Div
             {
                 Key = "flt-" + col.Key,
+                Attributes = { ["data-col-key"] = col.Key },
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
                     "flex h-8 shrink-0 items-center gap-0.5 border-r border-border-subtle/60 bg-surface px-1.5"),
@@ -1110,6 +1109,7 @@ public sealed partial class DataGrid
             return new Div
             {
                 Key = "gc-" + col.Key,
+                Attributes = { ["data-col-key"] = col.Key },
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
                     "flex shrink-0 items-center bg-surface-muted/65 px-3",
@@ -1199,6 +1199,7 @@ public sealed partial class DataGrid
 
             var groupFooterCell = new Div
             {
+                Attributes = { ["data-col-key"] = col.Key },
                 Class = ArcDataGridParts.Cn(
                     BuildStickyColClass(c, stickyLeft[c], stickyRight[c], leftPinCount, rightPinStart, isHeader: false),
                     "flex shrink-0 items-center bg-surface-muted/45 px-3 cursor-pointer hover:bg-surface-muted/70",
@@ -1366,7 +1367,7 @@ public sealed partial class DataGrid
             DataGridColumn col = visibleCols[c];
             double colW = layout.ColumnWidths[c];
             object? val = store.GetValue(row.Id, col.Key);
-            string formatted = DataGridValueFormat.Format(val, col, EffectiveCulture);
+            string formatted = DataGridValueFormat.Format(val, col, row, EffectiveCulture);
 
             bool mergedHidden = false;
             if (bodyLineIdx >= 0 && mergeMaps is not null && mergeMaps.TryGetValue(col.Key, out var spanArr) && bodyLineIdx < spanArr.Length)
@@ -1516,6 +1517,17 @@ public sealed partial class DataGrid
         };
         rowEl.Attributes["role"] = "row";
         rowEl.Attributes["data-slot"] = "arc-datagrid-row";
+        DataGridRowState rowState = store.GetRowState(row.Id);
+        if (rowState != DataGridRowState.Unchanged)
+        {
+            rowEl.Attributes["data-row-state"] = rowState switch
+            {
+                DataGridRowState.Added => "added",
+                DataGridRowState.Modified => "modified",
+                DataGridRowState.Deleted => "deleted",
+                _ => "unchanged",
+            };
+        }
         return rowEl;
     }
 

@@ -100,6 +100,10 @@ internal static class DesignToCodeToken
         return (r << 24) | (g << 16) | (b << 8) | a;
     }
 
+    // The old label finishes fading before the incoming 160 ms layer has settled.
+    internal static float OutgoingAlpha(double progress)
+        => (float)(1.0 - StandardEase(progress * LayerInSeconds / LayerOutSeconds));
+
     /// <summary>Arc standard easing: <c>cubic-bezier(0.2, 0, 0, 1)</c>.</summary>
     public static double StandardEase(double x) => EvalCubicBezier(x, 0.2, 0.0, 0.0, 1.0);
 

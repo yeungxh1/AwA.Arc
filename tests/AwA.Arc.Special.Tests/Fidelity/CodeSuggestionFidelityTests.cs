@@ -56,6 +56,145 @@ public sealed partial class CodeSuggestionFidelityTests
         return new MountedCard(host, mounted!);
     }
 
+    [Fact]
+    public void BackoffStreamsThreeDecisionsAndPreservesRejectedLine()
+    {
+        using var m = MountCard(ArcMotionLevel.Full, setup: c =>
+        {
+            c.Simulation = CodeSuggestionSimulation.CreateBackoff();
+            c.AutoPlay = true;
+        });
+        Step(m.Host, m.Card, 2.9);
+        Assert.Equal(3, m.Card.PendingCount);
+        Assert.Equal(13, m.Card.AddedCount);
+        Assert.Equal(2, m.Card.RemovedCount);
+        Step(m.Host, m.Card, 3.55);
+        Assert.Equal(0, m.Card.PendingCount);
+        Assert.Equal(10, m.Card.AddedCount);
+        Assert.Equal(1, m.Card.RemovedCount);
+        Assert.Equal(CodeSuggestionDecision.Rejected, m.Card.GetDecision("message"));
+        Assert.Contains("MAX_ATTEMPTS", m.Card.GetCode());
+        Assert.DoesNotContain("after retries", m.Card.GetCode());
+    }
+
+    [Theory]
+    [InlineData(304, true, true)]
+    [InlineData(454, true, true)]
+    [InlineData(455, false, true)]
+    [InlineData(534, false, true)]
+    [InlineData(535, false, false)]
+    [InlineData(599, false, false)]
+    public void BackoffFooterAndFolderFollowIndependentBreakpoints(int width, bool narrow, bool compact)
+    {
+        using var m = MountCard(width: width + 32, setup: c =>
+        {
+            c.Simulation = CodeSuggestionSimulation.CreateBackoff();
+            c.MaxCodeHeight = 420;
+            c.ShowViewModeToggle = c.ShowCopyButton = false;
+        });
+        var host = m.Host;
+        var root = host.FindBySlot("arc-code-suggestion")!.GetBoundingClientRect();
+        var status = host.FindBySlot("arc-code-suggestion-status")!.GetBoundingClientRect();
+        var reject = host.FindBySlot("arc-code-suggestion-reject-all")!.GetBoundingClientRect();
+        var accept = host.FindBySlot("arc-code-suggestion-accept-all")!.GetBoundingClientRect();
+        Assert.Equal(width, root.Width);
+        Assert.Equal(narrow, m.Card.IsNarrow);
+        Assert.Equal(compact, m.Card.IsCompact);
+        Assert.Equal(narrow ? 604 : 582, root.Height);
+        Assert.Equal(narrow, status.Bottom <= accept.Top);
+        Assert.True(accept.Right < root.Right && accept.Bottom < root.Bottom);
+        Assert.True(reject.Left > root.Left && reject.Right < accept.Left, $"card {root}, reject {reject}, accept {accept}");
+        Assert.Equal(accept.Top, reject.Top);
+        Assert.Equal(36f, accept.Height);
+        if (narrow) Assert.InRange(MathF.Abs(accept.Width - reject.Width), 0, 2);
+        host.Click(host.FindBySlot("arc-code-suggestion-accept-all")!);
+        Assert.Equal(0, m.Card.PendingCount);
+        Assert.Contains("after retries", m.Card.GetCode());
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void BackoffKeyboardDecisionsMoveToNextPendingHunkThenReturnToCode()
+    {
+        using var pair = MountCard(width: 631, setup: c =>
+        {
+            c.Simulation = CodeSuggestionSimulation.CreateBackoff();
+            c.MaxCodeHeight = 420;
+        });
+        var host = pair.Host;
+        var buttons = host.FindAllBySlot("arc-code-suggestion-accept");
+        host.KeyDown(buttons[0], "Enter");
+        Assert.True(buttons[1].IsFocused);
+        host.KeyDown(null, "Enter");
+        Assert.True(buttons[2].IsFocused);
+        host.KeyDown(null, "Enter");
+        Assert.True(host.FindBySlot("arc-code-suggestion-viewport")!.IsFocused);
+        Assert.Equal(0, pair.Card.PendingCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void BackoffWrappedCodeKeepsScrolledDecisionsOnTheirOwnHunks()
+    {
+        using var m = MountCard(ArcMotionLevel.Full, width: 336, setup: c =>
+        {
+            c.Simulation = CodeSuggestionSimulation.CreateBackoff();
+            c.MaxCodeHeight = 420;
+            c.ShowViewModeToggle = c.ShowCopyButton = false;
+        });
+        var host = m.Host;
+        Step(host, m.Card, .78);
+        Assert.Equal(CodeSuggestionStatus.Thinking, m.Card.EffectiveStatus);
+        Step(host, m.Card, .14);
+        Assert.Equal(CodeSuggestionStatus.Streaming, m.Card.EffectiveStatus);
+        Step(host, m.Card, 1.76);
+        Assert.Equal(3, m.Card.PendingCount);
+        var viewport = host.FindBySlot("arc-code-suggestion-viewport")!;
+        var scroll = viewport.ScrollController;
+        Assert.True(scroll.MaxOffset.Y > 200);
+        scroll.JumpTo(0, scroll.MaxOffset.Y);
+        host.Frame();
+        var last = host.FindAllBySlot("arc-code-suggestion-reject")[2];
+        Assert.Contains("Mention retries", last.GetAttribute("aria-label"));
+        var bounds = viewport.GetBoundingClientRect();
+        var button = last.GetBoundingClientRect();
+        Assert.True(button.Top > bounds.Top && button.Bottom <= bounds.Bottom);
+        host.Click(last);
+        Assert.Equal(CodeSuggestionDecision.Rejected, m.Card.GetDecision("message"));
+        Assert.Equal(CodeSuggestionDecision.Pending, m.Card.GetDecision("retry"));
+        Step(host, m.Card, .65);
+        scroll.JumpTo(0, scroll.MaxOffset.Y);
+        host.Frame();
+        host.Click(host.FindAllBySlot("arc-code-suggestion-accept")[1]);
+        Assert.Equal(CodeSuggestionDecision.Accepted, m.Card.GetDecision("retry"));
+        Assert.Equal(1, m.Card.PendingCount);
+        Step(host, m.Card, 4);
+        Assert.True(m.Card.PersonInControl);
+        Assert.Equal(CodeSuggestionDecision.Pending, m.Card.GetDecision("limits"));
+        host.Layout(631, 760);
+        Assert.False(m.Card.IsCompact);
+        Assert.False(m.Card.IsNarrow);
+        Assert.Equal(1, m.Card.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void RetryRecoversToReviewAndDoesNotDecideForTheUser()
+    {
+        using var m = MountCard(ArcMotionLevel.Full, width: 392, setup: c =>
+        {
+            c.Simulation = CodeSuggestionSimulation.CreateBackoff(failFirstRun: true);
+            c.MaxCodeHeight = 420;
+        });
+        Assert.Equal(CodeSuggestionStatus.Error, m.Card.EffectiveStatus);
+        m.Host.Click(m.Host.FindBySlot("arc-code-suggestion-retry")!);
+        Step(m.Host, m.Card, 9);
+        Assert.Equal(3, m.Card.PendingCount);
+        Assert.True(m.Card.PersonInControl);
+        Assert.Equal(3, m.Card.AcceptAll());
+        Assert.Contains("after retries", m.Card.GetCode());
+    }
+
     private static void Step(SpecialTestHost host, CodeSuggestion card, double seconds)
     {
         card.Advance(seconds);

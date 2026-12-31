@@ -19,6 +19,11 @@ public static class Program
             {
                 outputRoot = Path.GetFullPath(outputRoot, repoRoot);
             }
+            if (args.Contains("--gallery-index-only", StringComparer.Ordinal))
+            {
+                AgentDocsRenderer.WriteGalleryIndex(outputRoot);
+                return 0;
+            }
             string baseUrl = GetOption(args, "--base-url") ?? "https://awaui.com/arc";
             string version = ReadVersion(repoRoot);
 
@@ -97,7 +102,7 @@ public static class Program
             }
         }
 
-        foreach (string required in new[] { "llms.txt", "llms-small.txt", "llms-full.txt", "catalog.json" })
+        foreach (string required in new[] { "llms.txt", "llms-small.txt", "llms-full.txt", "catalog.json", "gallery-index.json" })
         {
             string path = Path.Combine(outputRoot, required);
             if (!File.Exists(path) || new FileInfo(path).Length == 0)

@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Mascots`
 - Gallery: https://awaui.com/arc/ai/building-blocks
 - Canonical markdown: https://awaui.com/arc/components/building-blocks.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -43,12 +43,7 @@ Use the narrow package shown above when trimming/package granularity matters. Th
 The following gallery snippet is written for a C# node-producing method. Add the appropriate `using AwA.Arc...` and `using AwAUI.UI` directives for your package.
 
 ````csharp
-new BuildingBlocks
-{
-    Status = BuildingBlocksStatus.Building,
-    DurationSeconds = 4.8,
-    AllowsReplay = true,
-};
+new BuildingBlocks();
 ````
 
 ## API reference
@@ -63,11 +58,13 @@ new BuildingBlocks
 | `IsPaused` | `bool` | `false` | `set` | `configuration` | Freezes the build clock and transitions cleanly with zero active timers. |
 | `Labels` | `BuildingBlocksLabels` | `Default` | `set` | `configuration` | Custom wording for Idle, Layout, Components, Styling, Ready, Replay, and simulated accessible description. |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Optional per-instance motion level override (defaults to active MotionLevel). |
+| `ProductImage` | `Bitmap?` | `null` | `set` | `configuration` | Optional photo to fade into the product card as styling finishes. Owned by the caller. |
 | `Size` | `BuildingBlocksSize` | `BuildingBlocksSize.Medium` | `set` | `configuration` | Preset width the frame grows to: Small 280 px, Medium 400 px, Large 560 px (never past the container). |
 | `StageWidth` | `float?` | `null` | `set` | `configuration` | Explicit stage width in pixels overriding Size when finite and positive. |
 | `Status` | `BuildingBlocksStatus?` | `null` | `set` | `configuration` | Idle (dashed slots), Building (phased build), Done (fast-forward to Ready), or null for the simulated loop. |
 | `Tint` | `Color?` | `null` | `set` | `configuration` | Explicit brand/product tint color overriding Tone. |
 | `Tone` | `BuildingBlocksTone` | `BuildingBlocksTone.Accent` | `set` | `configuration` | Tint source when Tint is unset: Accent or Neutral (Monochrome). |
+| `Portraits` | `IReadOnlyList<Bitmap>?` | `null` | `set` | `data` | Up to three portraits for the header and avatar row. Owned by the caller. |
 | `OnPhaseChanged` | `Action<BuildingBlocksPhase>?` | `null` | `set` | `callback` | Callback invoked whenever the visible Phase changes. |
 | `OnReady` | `Action<BuildingBlocks>?` | `null` | `set` | `callback` | Invoked on mount with this component instance. |
 | `OnReplay` | `Action?` | `null` | `set` | `callback` | Callback invoked when the user activates Replay. |
@@ -188,15 +185,10 @@ Bind Status to your generation request (Idle before submit, Building while strea
 
 ### Interactive build lifecycle & phase controls
 
-Six modular blocks (nav bar, hero card with gradient mountain photo, sparkline chart, avatar row with generated portraits, settings row with sliding toggle, and pill CTA) fly in on a critically damped 520 ms spring with 0 per-frame DOM rebuilds.
+Six modular blocks (nav bar, hero card with a product photo, sparkline chart, avatar row with three portraits, settings row with sliding toggle, and pill CTA) fly in on a critically damped 520 ms spring with 0 per-frame DOM rebuilds.
 
 ````csharp
-new BuildingBlocks
-{
-    Status = BuildingBlocksStatus.Building,
-    DurationSeconds = 4.8,
-    AllowsReplay = true,
-};
+new BuildingBlocks();
 ````
 
 ### Preset sizes & proportional scaling
@@ -204,9 +196,16 @@ new BuildingBlocks
 Small (280 px, narrow 12 px status label), Medium (400 px reference width), and Large (560 px). Frame radii, block radii, strokes, charts, and portraits all scale smoothly with width while never overflowing the container.
 
 ````csharp
-new BuildingBlocks { Size = BuildingBlocksSize.Small };
-new BuildingBlocks { Size = BuildingBlocksSize.Medium };
-new BuildingBlocks { Size = BuildingBlocksSize.Large };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new BuildingBlocks { Size = BuildingBlocksSize.Small },
+        new BuildingBlocks { Size = BuildingBlocksSize.Medium },
+        new BuildingBlocks { Size = BuildingBlocksSize.Large },
+    ],
+};
 ````
 
 ### Semantic tones & custom OKLCH brand Tint
@@ -214,8 +213,15 @@ new BuildingBlocks { Size = BuildingBlocksSize.Large };
 Switch between Accent, Neutral (Monochrome), or any explicit Tint color. Button foreground ink automatically chooses white or black by WCAG contrast ratio against custom tints.
 
 ````csharp
-new BuildingBlocks { Tone = BuildingBlocksTone.Neutral };
-new BuildingBlocks { Tint = Color.Parse("#16A34A") };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new BuildingBlocks { Tone = BuildingBlocksTone.Neutral },
+        new BuildingBlocks { Tint = Color.FromRgb(0x16, 0xA3, 0x4A) },
+    ],
+};
 ````
 
 ### Custom wording & Replay action
@@ -240,9 +246,16 @@ new BuildingBlocks
 Full runs staggered bounce-free flights, chart draw-in, sliding toggle, and the 300 ms running mark light. Reduced plays once with calm 240 ms crossfades and no travel. Off settles immediately with zero active timers.
 
 ````csharp
-new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Full };
-new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Reduced };
-new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Off };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Full },
+        new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Reduced },
+        new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Off },
+    ],
+};
 ````
 
 ## Related
@@ -259,4 +272,4 @@ new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Off };
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

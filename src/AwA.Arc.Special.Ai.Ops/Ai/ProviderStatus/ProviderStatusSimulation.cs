@@ -22,7 +22,7 @@ public sealed class ProviderStatusSimulationStep
 /// (or when the refresh button is pressed): each check takes <see cref="CheckDelay"/> and moves to the next step,
 /// looping, so incidents can open, post updates, fail on step 9, and resolve.
 /// </summary>
-public sealed class ProviderStatusSimulation
+public sealed partial class ProviderStatusSimulation
 {
     /// <summary>Default 11-step story length before looping.</summary>
     public const int DefaultStoryLength = 11;

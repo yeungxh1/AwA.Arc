@@ -32,7 +32,7 @@ public static partial class PixelMascotDemo
             new SpecialDemoItem(
                 "PixelMascot",
                 "Crisp 24×24 pixel-art AI assistant sprite on a fixed 40ms step clock with one-pixel-per-tick pose morphing, whole-device-pixel nearest-neighbor bitmap scaling, OKLCH eye glow, shared PixelMascotLoop synchronization, hover gaze & tap reactions, and zero per-frame DOM rebuilds.",
-                static () => new PixelMascotInteractiveShowcase()));
+                static () => new MascotPreview { Kind = MascotKind.Pixel }));
     }
 
     public static ComponentPageSpec BuildSpec() => new(
@@ -40,15 +40,9 @@ public static partial class PixelMascotDemo
             new ComponentDemoSection(
                 "Interactive Pixel Mascot",
                 "Frame-stepped 24×24 pixel robot on a fixed 40ms clock. Switch states mid-animation to watch eyes close before morphing shapes, the thought bubble expand before its dots light, and the keyboard slide cleanly in or reverse mid-stroke. Hover while idle to guide its gaze, or click to cycle states.",
-                _ => new PixelMascotInteractiveShowcase(),
+                _ => new MascotPreview { Kind = MascotKind.Pixel },
                 """
-                new PixelMascot
-                {
-                    Status = PixelMascotStatus.Thinking,
-                    Scale = 4,
-                    AssistantName = "Arc",
-                    OnShownStatusChanged = e => Log($"{e.OldStatus} -> {e.NewStatus}"),
-                };
+                new PixelMascot { Scale = 6, HeadOnly = true, AssistantName = "Atlas", ShowStatusLabel = false };
                 """,
                 IsHero: true,
                 Playground: BuildPlayground()),
@@ -75,19 +69,22 @@ public static partial class PixelMascotDemo
                 "Each sprite pixel snaps to whole device pixels from Scale 1 (24px) to Scale 8 (192px). Pass a single PixelMascotLoop to keep multiple mascots synchronized on one boundary timer with zero per-frame loop overhead.",
                 _ => new PixelMascotSharedLoopScalesView(),
                 """
-                var sharedLoop = new PixelMascotLoop();
-
-                new Div
+                Node BuildExample()
                 {
-                    Class = "flex flex-wrap items-end justify-center gap-6",
-                    Children =
-                    [
-                        new PixelMascot { Loop = sharedLoop, Scale = 1, ShowStatusLabel = false },
-                        new PixelMascot { Loop = sharedLoop, Scale = 2, ShowStatusLabel = false },
-                        new PixelMascot { Loop = sharedLoop, Scale = 4 },
-                        new PixelMascot { Loop = sharedLoop, Scale = 6, ShowStatusLabel = false },
-                    ],
-                };
+                    var sharedLoop = new PixelMascotLoop();
+
+                    return new Div
+                    {
+                        Class = "flex flex-wrap items-end justify-center gap-6",
+                        Children =
+                        [
+                            new PixelMascot { Loop = sharedLoop, Scale = 1, ShowStatusLabel = false },
+                            new PixelMascot { Loop = sharedLoop, Scale = 2, ShowStatusLabel = false },
+                            new PixelMascot { Loop = sharedLoop, Scale = 4 },
+                            new PixelMascot { Loop = sharedLoop, Scale = 6, ShowStatusLabel = false },
+                        ],
+                    };
+                }
                 """),
             new ComponentDemoSection(
                 "Motion Compliance & Localization",
@@ -230,165 +227,6 @@ public static partial class PixelMascotDemo
 
     private static string KnobString(IReadOnlyDictionary<string, object> values, string key, string fallback)
         => values.TryGetValue(key, out var v) && v is string s ? s : fallback;
-}
-
-internal sealed partial class PixelMascotInteractiveShowcase : Component
-{
-    private readonly State<int> _modeIndex = new(0); // 0 = Auto, 1..5 = Idle..Error
-    private readonly State<int> _scale = new(5);
-    private readonly State<bool> _paused = new(false);
-    private readonly State<int> _accentIdx = new(0);
-    private readonly State<string> _lastEvent = new("Built-in 7-step loop active (hover to track gaze, click to step)");
-
-    private static readonly (string Label, PixelMascotStatus? Status)[] s_modes =
-    [
-        ("Loop", null),
-        ("Idle", PixelMascotStatus.Idle),
-        ("Thinking", PixelMascotStatus.Thinking),
-        ("Writing", PixelMascotStatus.Writing),
-        ("Done", PixelMascotStatus.Done),
-        ("Error", PixelMascotStatus.Error),
-    ];
-
-    private static readonly (string Name, Color? Color)[] s_accents =
-    [
-        ("Theme", null),
-        ("Cobalt", Color.Parse("#2F6BFF")),
-        ("Violet", Color.Parse("#7C4DFF")),
-        ("Emerald", Color.Parse("#0DB879")),
-        ("Amber", Color.Parse("#F3AD20")),
-        ("Coral", Color.Parse("#F15F55")),
-    ];
-
-    protected override Node Build()
-    {
-        int modeIdx = _modeIndex.Value;
-        int scale = _scale.Value;
-        bool paused = _paused.Value;
-        int accentIdx = _accentIdx.Value;
-
-        var modeBtns = new NodeList(s_modes.Length);
-        for (int i = 0; i < s_modes.Length; i++)
-        {
-            int idx = i;
-            bool active = modeIdx == idx;
-            var btn = new UIButton
-            {
-                Class = TailwindMerge.Cn(
-                    "rounded-pill px-3 py-1 text-xs font-medium transition-colors cursor-pointer select-none",
-                    active
-                        ? "bg-foreground text-background shadow-resting"
-                        : "border border-border bg-surface text-secondary hover:bg-surface-muted hover:text-foreground"),
-                OnClick = _ => _modeIndex.Value = idx,
-                Children = [new UIText(s_modes[i].Label)],
-            };
-            btn.Attributes["type"] = "button";
-            modeBtns.Add(btn);
-        }
-
-        var accentBtns = new NodeList(s_accents.Length);
-        for (int i = 0; i < s_accents.Length; i++)
-        {
-            int idx = i;
-            bool active = accentIdx == idx;
-            var btn = new UIButton
-            {
-                Class = TailwindMerge.Cn(
-                    "rounded-pill px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer select-none",
-                    active
-                        ? "bg-foreground text-background"
-                        : "border border-border-subtle bg-surface-muted text-secondary hover:text-foreground"),
-                OnClick = _ => _accentIdx.Value = idx,
-                Children = [new UIText(s_accents[i].Name)],
-            };
-            btn.Attributes["type"] = "button";
-            accentBtns.Add(btn);
-        }
-
-        var pauseBtn = new UIButton
-        {
-            Class = "rounded-pill border border-border bg-surface px-3 py-1 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
-            OnClick = _ => _paused.Value = !paused,
-            Children = [new UIText(paused ? "Resume" : "Pause")],
-        };
-        pauseBtn.Attributes["type"] = "button";
-
-        var scaleMinusBtn = new UIButton
-        {
-            Class = "rounded-pill border border-border bg-surface px-2.5 py-1 text-xs font-mono text-secondary hover:bg-surface-muted cursor-pointer",
-            OnClick = _ => _scale.Value = Math.Clamp(scale - 1, PixelMascot.MinScale, PixelMascot.MaxScale),
-            Children = [new UIText("-")],
-        };
-        scaleMinusBtn.Attributes["type"] = "button";
-
-        var scalePlusBtn = new UIButton
-        {
-            Class = "rounded-pill border border-border bg-surface px-2.5 py-1 text-xs font-mono text-secondary hover:bg-surface-muted cursor-pointer",
-            OnClick = _ => _scale.Value = Math.Clamp(scale + 1, PixelMascot.MinScale, PixelMascot.MaxScale),
-            Children = [new UIText("+")],
-        };
-        scalePlusBtn.Attributes["type"] = "button";
-
-        return new Div
-        {
-            Class = "flex w-full flex-col items-center gap-5 rounded-[16px] border border-border bg-surface/60 p-6",
-            Children =
-            [
-                new Div
-                {
-                    Class = "flex flex-wrap items-center justify-center gap-1.5",
-                    Children = modeBtns,
-                },
-                new Div
-                {
-                    Class = "flex min-h-[220px] w-full items-center justify-center rounded-[12px] border border-border-subtle bg-background p-6",
-                    Children =
-                    [
-                        new PixelMascot
-                        {
-                            Status = s_modes[modeIdx].Status,
-                            Scale = scale,
-                            IsPaused = paused,
-                            AccentColor = s_accents[accentIdx].Color,
-                            AssistantName = "Arc",
-                            OnShownStatusChanged = e => _lastEvent.Value = $"{e.OldStatus} -> {e.NewStatus}",
-                        },
-                    ],
-                },
-                new Div
-                {
-                    Class = "flex flex-wrap items-center justify-center gap-3",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = "flex items-center gap-1.5",
-                            Children =
-                            [
-                                scaleMinusBtn,
-                                new Span
-                                {
-                                    Class = "font-mono text-xs text-secondary px-1.5",
-                                    Children = [new UIText(FormattableString.Invariant($"{scale}× ({scale * 24}px)"))],
-                                },
-                                scalePlusBtn,
-                            ],
-                        },
-                        pauseBtn,
-                        new Div
-                        {
-                            Class = "flex flex-wrap items-center gap-1",
-                            Children = accentBtns,
-                        },
-                    ],
-                },
-                new UIText(_lastEvent.Value)
-                {
-                    Class = "font-mono text-[11px] text-muted",
-                },
-            ],
-        };
-    }
 }
 
 internal sealed partial class PixelMascotAllStatesView : Component

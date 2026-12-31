@@ -267,7 +267,7 @@ public sealed partial class QuickAccessToolBar : Component
                 Shortcut = item.Shortcut,
                 IsEnabled = item.IsEnabled,
                 IsChecked = item.IsChecked,
-                OnCheckedChange = item.OnCheckedChange,
+                OnCheckedChange = item.ChangeChecked,
                 OnClick = item.OnClick,
                 CanPinToQuickAccess = allowUnpin,
                 QuickAccessKey = item.QuickAccessKey,

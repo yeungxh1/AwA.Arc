@@ -31,7 +31,7 @@ public sealed record GlassSplitImage(string Light, string Dark);
 /// (rendered procedurally on <see cref="DrawingSurface"/> or via custom light/dark image override)
 /// and calm lower-left testimonial beside a complete email, password, and OAuth sign-in form.
 /// </summary>
-[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Timers are disposed in Component.OnUnmount.")]
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Timers and artwork are disposed in Component.OnUnmount.")]
 public sealed partial class GlassSplitSignIn : Component
 {
     private const int SimulatedSignInDelayMs = 900;
@@ -40,6 +40,8 @@ public sealed partial class GlassSplitSignIn : Component
     private const int StageExitDurationReducedMs = 135;
     private const int TickStartDelayMs = 90;
     private static readonly TimeSpan FrameStep = TimeSpan.FromMilliseconds(16);
+    private static readonly TimeSpan ArtworkSettleDelay = TimeSpan.FromMilliseconds(250);
+    private const int MaxArtworkPixels = 1536 * 1024; // One RGBA bitmap, at most 6 MiB.
 
     private readonly string _idPrefix = BlockParts.NextId("arc-glass-split");
     private readonly Ref<Element> _artworkSurfaceRef = new();
@@ -68,6 +70,9 @@ public sealed partial class GlassSplitSignIn : Component
 
     private bool _lastThemeDark;
     private int _artworkPaintVersion;
+    private Bitmap? _artworkBitmap;
+    private IDisposable? _artworkTimer;
+    private (float Width, float Height, float Scale, bool Dark) _artworkKey;
     private Action<DrawingSurfacePaintContext>? _paintArtworkDelegate;
 
     // Retained DrawingSurface animation state for signed-in hairline-ring checkmark
@@ -147,6 +152,7 @@ public sealed partial class GlassSplitSignIn : Component
 
     protected override void OnUnmount()
     {
+        ClearArtworkCache();
         _requestSeq++;
         _unmountCts?.Cancel();
         _unmountCts?.Dispose();
@@ -255,6 +261,7 @@ public sealed partial class GlassSplitSignIn : Component
 
         if (!string.IsNullOrEmpty(customImageSrc))
         {
+            ClearArtworkCache();
             var img = new UIImage
             {
                 Source = customImageSrc,
@@ -1215,7 +1222,53 @@ public sealed partial class GlassSplitSignIn : Component
     private void PaintArtworkSurface(DrawingSurfacePaintContext ctx)
     {
         bool isDark = ArcThemeManager.PeekTokens().IsDark;
-        GlassSplitArtworkPainter.PaintGlassArtwork(ctx.DrawingContext, ctx.ContentBox, isDark);
+        var box = ctx.ContentBox;
+        // A retained vector display list still replays rotated shadows and clips
+        // on each scroll. Cache only this static surface, never the quote or form.
+        if (OperatingSystem.IsBrowser() && Root?.Clock is { } clock)
+        {
+            var key = (box.Width, box.Height, ctx.Scale, isDark);
+            if (_artworkKey != key)
+            {
+                ClearArtworkCache();
+                _artworkKey = key;
+                // First layout, font loading and interactive resizes can all change
+                // the size. Keep drawing vectors until the final size settles.
+                float w = MathF.Ceiling(box.Width * ctx.Scale), h = MathF.Ceiling(box.Height * ctx.Scale);
+                if (w is > 1 and <= 4096 && h is > 1 and <= 4096 && w * h <= MaxArtworkPixels)
+                    _artworkTimer = clock.Schedule(ArtworkSettleDelay, CaptureArtwork);
+            }
+            if (_artworkBitmap is { } bitmap)
+            {
+                ctx.DrawingContext.DrawImage(bitmap, box);
+                return;
+            }
+        }
+        GlassSplitArtworkPainter.PaintGlassArtwork(ctx.DrawingContext, box, isDark);
+    }
+
+    private void CaptureArtwork()
+    {
+        _artworkTimer = null;
+        if (_artworkSurfaceRef.Current is not DrawingSurfaceElement { IsAttached: true } surface) return;
+        // Offscreen readback is optional. A missing target or lost graphics
+        // context leaves the vector display list in place.
+        try
+        {
+            _artworkBitmap = surface.CaptureSubtreeSnapshot(_artworkKey.Scale, Color.Transparent);
+        }
+        catch (NotSupportedException) { return; }
+        catch (InvalidOperationException) { return; }
+        if (_artworkBitmap is not null) surface.InvalidatePaint();
+    }
+
+    private void ClearArtworkCache()
+    {
+        _artworkTimer?.Dispose();
+        _artworkTimer = null;
+        _artworkBitmap?.Dispose();
+        _artworkBitmap = null;
+        _artworkKey = default;
     }
 
     private void PaintTickSurface(DrawingSurfacePaintContext ctx)

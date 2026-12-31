@@ -46,7 +46,7 @@ public static partial class TrialBannerDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "TrialBanner",
             [
                 new PlaygroundKnob(
@@ -155,8 +155,6 @@ public static partial class TrialBannerDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
                 sb.AppendLine("new TrialBanner");
                 sb.AppendLine("{");
                 sb.AppendLine($"    Variant = TrialBannerVariant.{variant},");
@@ -176,12 +174,6 @@ public static partial class TrialBannerDemo
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
                 sb.AppendLine("};");
                 return sb.ToString().TrimEnd();
-            },
-            values =>
-            {
-                string variant = KnobString(values, "Variant", "Banner");
-                string stage = KnobString(values, "Stage", "Active");
-                return $"new TrialBanner {{ Variant = TrialBannerVariant.{variant}, Plan = \"Pro\", DaysLeft = {(stage == "Empty" ? "null" : stage == "Warning" ? "2" : stage == "Expired" ? "0" : "9")}, TrialDays = 14, WarnAt = 3 }};";
             });
 
         return new ComponentPageSpec(
@@ -189,35 +181,8 @@ public static partial class TrialBannerDemo
                 new ComponentDemoSection(
                     "Interactive Playground",
                     "Switch between Banner, Card, and Pill faces, step through Active, Warning, Expired, Upgraded, and Empty states, open the calendar-aware Snooze menu, or run the 900 ms checkout flow — every ring spring, copy crossfade, and stage morph runs with 0 per-frame DOM rebuilds.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new TrialBanner
-                            {
-                                Variant = TrialBannerVariant.Banner,
-                                Plan = "Pro",
-                                Workspace = "Arc Studio",
-                                LossSummary = "SAML SSO and 14 seats",
-                                DaysLeft = 9,
-                                TrialDays = 14,
-                                WarnAt = 3,
-                            },
-                        ],
-                    },
-                    """
-                    new TrialBanner
-                    {
-                        Variant = TrialBannerVariant.Banner,
-                        Plan = "Pro",
-                        Workspace = "Arc Studio",
-                        LossSummary = "SAML SSO and 14 seats",
-                        DaysLeft = 9,
-                        TrialDays = 14,
-                        WarnAt = 3,
-                    };
-                    """,
+                    _ => new WorkspaceExample(),
+                    "TrialBanner.CreateWorkspace();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(
@@ -225,28 +190,39 @@ public static partial class TrialBannerDemo
                     "Active uses Accent, Warning shifts surface to WarningSubtle and names the end day, Expired swaps the ring mark to a Lock and pauses features, and Upgraded fills the ring in Success with a Check.",
                     _ => BuildStagesShowcase(),
                     """
-                    new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 9, WarnAt = 3 };
-                    new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 2, WarnAt = 3 };
-                    new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 0, WarnAt = 3 };
-                    new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 9, IsUpgraded = true };
+                    new Div
+                    {
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 9, WarnAt = 3 },
+                            new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 2, WarnAt = 3 },
+                            new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 0, WarnAt = 3 },
+                            new TrialBanner { Variant = TrialBannerVariant.Banner, DaysLeft = 9, IsUpgraded = true },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Async Checkout & Error Recovery",
                     "Provide AddPaymentHandler to wire real Stripe/billing checkout. Returning upgrades the banner; throwing enters the Failed phase with Try again recovery and a polite live-region announcement.",
                     _ => new AsyncCheckoutDemo(),
                     """
-                    new TrialBanner
+                    Node BuildExample()
                     {
-                        Variant = TrialBannerVariant.Card,
-                        Plan = "Pro",
-                        DaysLeft = 3,
-                        WarnAt = 3,
-                        AddPaymentHandler = async ct =>
+                        int attempts = 0;
+                        return new TrialBanner
                         {
-                            await Task.Delay(700, ct);
-                            if (simulateError) throw new InvalidOperationException("Checkout failed.");
-                        },
-                    };
+                            Variant = TrialBannerVariant.Card,
+                            Plan = "Pro",
+                            DaysLeft = 3,
+                            WarnAt = 3,
+                            AddPaymentHandler = async ct =>
+                            {
+                                await Task.Delay(700, ct);
+                                if (++attempts == 1) throw new InvalidOperationException("Checkout failed.");
+                            },
+                        };
+                    }
                     """),
                 new ComponentDemoSection(
                     "Pill Variant & Popover Card",
@@ -351,6 +327,50 @@ public static partial class TrialBannerDemo
 
     private static bool KnobBool(IReadOnlyDictionary<string, object> values, string key, bool fallback)
         => values.TryGetValue(key, out var raw) && raw is bool b ? b : fallback;
+
+    private sealed partial class WorkspaceExample : Component
+    {
+        protected override Node Build()
+        {
+            var trial = TrialBanner.CreateWorkspace();
+            var controls = new TrialControls();
+            trial.OnReady = instance => controls.Instance = instance;
+            return new Div
+            {
+                Class = "flex w-full flex-col items-center gap-6",
+                Children =
+                [
+                    controls,
+                    new Div { Class = "flex w-full min-h-[420px] items-start", Children = [trial] },
+                ],
+            };
+        }
+    }
+
+    private sealed partial class TrialControls : Component
+    {
+        public TrialBanner? Instance { get; set; }
+        private readonly State<int> _variant = new(0);
+        private readonly State<int> _days = new(0);
+
+        protected override Node Build() => new Div
+        {
+            Class = "flex w-full flex-wrap items-center justify-center gap-2",
+            Children =
+            [
+                AiPreview.Tabs(["Banner", "Card", "Pill"], _variant.Value, index =>
+                {
+                    _variant.Value = index;
+                    Instance?.SetVariant((TrialBannerVariant)index);
+                }, "Variant"),
+                AiPreview.Tabs(["9 days", "2 days", "Expired"], _days.Value, index =>
+                {
+                    _days.Value = index;
+                    Instance?.SetDaysLeft(index switch { 0 => 9, 1 => 2, _ => 0 });
+                }, "Trial"),
+            ],
+        };
+    }
 
     private static TrialBannerVariant ParseVariant(string value) => value switch
     {

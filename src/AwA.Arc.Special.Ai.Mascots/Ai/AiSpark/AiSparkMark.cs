@@ -40,14 +40,14 @@ public sealed class AiSparkMark
     private static readonly VectorPath s_unitCircle = VectorPath.FromEllipse(new Rect(-1f, -1f, 2f, 2f));
 
     // Geometry in a 100-unit box centered on the origin (exact TKCode.Arc constants).
-    private const double PrimaryStart = 4.0;
-    private const double PrimaryReach = 42.0;
-    private const double PrimaryHalfWidth = 7.2;
-    private const double DiagonalStart = 14.0;
-    private const double DiagonalReach = 16.0;
-    private const double DiagonalHalfWidth = 4.6;
+    private const double PrimaryStart = 13.5;
+    private const double PrimaryReach = 33.0;
+    private const double PrimaryHalfWidth = 6.1;
+    private const double DiagonalStart = 21.0;
+    private const double DiagonalReach = 14.5;
+    private const double DiagonalHalfWidth = 3.9;
     private const double DotRadius = 25.0;
-    private const double CoreRadius = 12.5;
+    private const double CoreRadius = 3.5;
     private const double ParticleOrbit = 50.0;
     private const double ParticleRadius = 2.3;
     private const double ParticleTurn = 2.08;
@@ -491,7 +491,7 @@ public sealed class AiSparkMark
             }
         }
 
-        // Soft core under the rays filling the space between their rounded bases.
+        // A small center dot leaves clear space between the eight moving rays.
         float coreRadius = (float)(CoreRadius * Math.Max(0.0, _pose[AiSparkPose.Core]) * (0.9 + 0.1 * weight));
         if (coreRadius > 0.01f)
         {

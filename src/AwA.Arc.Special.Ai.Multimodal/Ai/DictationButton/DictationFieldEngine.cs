@@ -51,6 +51,23 @@ internal sealed class DictationFieldEngine
     private float _spaceWidth = 4.5f;
 
     /// <summary>The live words currently on show, in order.</summary>
+    private float _fontSize = DictationTokens.FieldFontSize;
+
+    public float FontSize
+    {
+        get => _fontSize;
+        set
+        {
+            if (Math.Abs(_fontSize - value) < .01f) return;
+            _fontSize = value;
+            _textEngine = null;
+            _wordLayouts?.Clear();
+        }
+    }
+
+    // Match the editing surface when the touch layout uses its larger font.
+    public float LetterSpacing => FontSize >= 16f ? .19f : 0f;
+
     public IReadOnlyList<DictationLiveWord> LiveWords => _words;
 
     /// <summary>True when at least one live word is present.</summary>
@@ -189,7 +206,7 @@ internal sealed class DictationFieldEngine
         return anyAnimating;
     }
 
-    /// <summary>Computes the desired paragraph height (1 to 6 lines, 36–156 px) for <paramref name="maxWidth"/>.</summary>
+    /// <summary>Computes the desired paragraph height (1 to 6 lines, 36–146 px) for <paramref name="maxWidth"/>.</summary>
     public float MeasureHeight(TextEngine engine, string? baseText, float maxWidth)
     {
         EnsureEngine(engine);
@@ -416,14 +433,15 @@ internal sealed class DictationFieldEngine
         return layout;
     }
 
-    private static TextLayout CreateLayout(TextEngine engine, string text)
+    private TextLayout CreateLayout(TextEngine engine, string text)
     {
         var para = new ParagraphStyle
         {
             TextStyle = new TextStyle
             {
                 FontFamilies = s_uiFonts,
-                FontSize = DictationTokens.FieldFontSize,
+                LetterSpacing = LetterSpacing,
+                FontSize = FontSize,
                 FontWeight = FontWeight.Normal,
                 Color = Color.Black,
             },

@@ -46,20 +46,27 @@ public static class SpreadsheetXlsx
     // ---- Export ----
 
     public static byte[] ToBytes(SpreadsheetWorkbook workbook)
+        => ToBytesWithDiagnostics(workbook).Bytes;
+
+    public static SpreadsheetXlsxExportResult ToBytesWithDiagnostics(SpreadsheetWorkbook workbook)
     {
         ArgumentNullException.ThrowIfNull(workbook);
         using var ms = new MemoryStream();
-        Write(ms, workbook);
-        return ms.ToArray();
+        IReadOnlyList<SpreadsheetXlsxDiagnostic> diagnostics = WriteWithDiagnostics(ms, workbook);
+        return new SpreadsheetXlsxExportResult(ms.ToArray(), diagnostics);
     }
 
     public static void Write(Stream stream, SpreadsheetWorkbook workbook)
+        => _ = WriteWithDiagnostics(stream, workbook);
+
+    public static IReadOnlyList<SpreadsheetXlsxDiagnostic> WriteWithDiagnostics(Stream stream, SpreadsheetWorkbook workbook)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(workbook);
 
         var sharedStrings = new SharedStringWriter();
         var styles = new StyleWriter();
+        var diagnostics = new List<SpreadsheetXlsxDiagnostic>();
 
         int sheetCount = Math.Max(1, workbook.Sheets.Count);
         var sheetNames = new string[sheetCount];
@@ -87,7 +94,7 @@ public static class SpreadsheetXlsx
         for (int i = 0; i < sheetCount; i++)
         {
             SpreadsheetSheet sheet = workbook.Sheets.Count > 0 ? workbook.Sheets[i] : new SpreadsheetSheet("sh-1", "Sheet1");
-            sheetXmls[i] = WriteSheetXml(sheet, sharedStrings, styles);
+            sheetXmls[i] = WriteSheetXml(sheet, sharedStrings, styles, diagnostics);
         }
 
         using var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
@@ -101,6 +108,8 @@ public static class SpreadsheetXlsx
         {
             WriteEntry(zip, $"xl/worksheets/sheet{i + 1}.xml", sheetXmls[i]);
         }
+
+        return diagnostics;
     }
 
     private static byte[] WriteContentTypes(int sheetCount) => BuildXml(w =>
@@ -195,7 +204,11 @@ public static class SpreadsheetXlsx
         w.WriteEndElement();
     });
 
-    private static byte[] WriteSheetXml(SpreadsheetSheet sheet, SharedStringWriter sharedStrings, StyleWriter styles) => BuildXml(w =>
+    private static byte[] WriteSheetXml(
+        SpreadsheetSheet sheet,
+        SharedStringWriter sharedStrings,
+        StyleWriter styles,
+        List<SpreadsheetXlsxDiagnostic> diagnostics) => BuildXml(w =>
     {
         w.WriteStartElement("worksheet", MainNs);
         w.WriteAttributeString("xmlns", "r", null, RelNs);
@@ -326,8 +339,160 @@ public static class SpreadsheetXlsx
             w.WriteEndElement();
         }
 
+        // Data validations (ECMA-376 worksheet child element after mergeCells)
+        WriteDataValidations(w, sheet, diagnostics);
+
         w.WriteEndElement(); // worksheet
     });
+
+    private static void WriteDataValidations(
+        XmlWriter w,
+        SpreadsheetSheet sheet,
+        List<SpreadsheetXlsxDiagnostic> diagnostics)
+    {
+        if (sheet.DataValidations.Count == 0) return;
+
+        w.WriteStartElement("dataValidations");
+        w.WriteAttributeString("count", sheet.DataValidations.Count.ToString(CultureInfo.InvariantCulture));
+        for (int i = 0; i < sheet.DataValidations.Count; i++)
+        {
+            SpreadsheetDataValidationEntry entry = sheet.DataValidations[i];
+            SpreadsheetDataValidation rule = entry.Rule;
+            string sqref = entry.Range.ToA1();
+
+            w.WriteStartElement("dataValidation");
+            w.WriteAttributeString("type", FormatValidationType(rule.Type));
+
+            if (rule.Type is SpreadsheetDataValidationType.WholeNumber
+                or SpreadsheetDataValidationType.Decimal
+                or SpreadsheetDataValidationType.Date
+                or SpreadsheetDataValidationType.TextLength)
+            {
+                w.WriteAttributeString("operator", FormatValidationOperator(rule.Operator));
+            }
+
+            w.WriteAttributeString("allowBlank", rule.AllowBlank ? "1" : "0");
+
+            // ECMA-376 §18.3.1.32: showDropDown="1" hides the dropdown; omitted/0 shows it.
+            if (rule.Type == SpreadsheetDataValidationType.List && !rule.ShowDropDown)
+            {
+                w.WriteAttributeString("showDropDown", "1");
+            }
+
+            if (rule.ShowInputMessage)
+            {
+                w.WriteAttributeString("showInputMessage", "1");
+            }
+
+            w.WriteAttributeString("showErrorMessage", rule.ShowErrorAlert ? "1" : "0");
+            w.WriteAttributeString("errorStyle", FormatValidationErrorStyle(rule.ErrorStyle));
+
+            if (!string.IsNullOrEmpty(rule.InputTitle))
+            {
+                w.WriteAttributeString("promptTitle", SanitizeXmlText(rule.InputTitle));
+            }
+            if (!string.IsNullOrEmpty(rule.InputMessage))
+            {
+                w.WriteAttributeString("prompt", SanitizeXmlText(rule.InputMessage));
+            }
+            if (!string.IsNullOrEmpty(rule.ErrorTitle))
+            {
+                w.WriteAttributeString("errorTitle", SanitizeXmlText(rule.ErrorTitle));
+            }
+            if (!string.IsNullOrEmpty(rule.ErrorMessage))
+            {
+                w.WriteAttributeString("error", SanitizeXmlText(rule.ErrorMessage));
+            }
+
+            w.WriteAttributeString("sqref", sqref);
+
+            string? f1 = FormatValidationFormulaForExport(rule, isSecond: false, sheet.Name, sqref, diagnostics);
+            if (!string.IsNullOrEmpty(f1))
+            {
+                w.WriteElementString("formula1", SanitizeXmlText(f1));
+            }
+
+            if (rule.RequiresSecondFormula)
+            {
+                string? f2 = FormatValidationFormulaForExport(rule, isSecond: true, sheet.Name, sqref, diagnostics);
+                if (!string.IsNullOrEmpty(f2))
+                {
+                    w.WriteElementString("formula2", SanitizeXmlText(f2));
+                }
+            }
+
+            w.WriteEndElement(); // dataValidation
+        }
+        w.WriteEndElement(); // dataValidations
+    }
+
+    private static string FormatValidationType(SpreadsheetDataValidationType type) => type switch
+    {
+        SpreadsheetDataValidationType.List => "list",
+        SpreadsheetDataValidationType.WholeNumber => "whole",
+        SpreadsheetDataValidationType.Decimal => "decimal",
+        SpreadsheetDataValidationType.Date => "date",
+        SpreadsheetDataValidationType.TextLength => "textLength",
+        SpreadsheetDataValidationType.CustomFormula => "custom",
+        _ => "custom",
+    };
+
+    private static string FormatValidationOperator(SpreadsheetDataValidationOperator op) => op switch
+    {
+        SpreadsheetDataValidationOperator.Between => "between",
+        SpreadsheetDataValidationOperator.NotBetween => "notBetween",
+        SpreadsheetDataValidationOperator.Equal => "equal",
+        SpreadsheetDataValidationOperator.NotEqual => "notEqual",
+        SpreadsheetDataValidationOperator.GreaterThan => "greaterThan",
+        SpreadsheetDataValidationOperator.LessThan => "lessThan",
+        SpreadsheetDataValidationOperator.GreaterThanOrEqual => "greaterThanOrEqual",
+        SpreadsheetDataValidationOperator.LessThanOrEqual => "lessThanOrEqual",
+        _ => "between",
+    };
+
+    private static string FormatValidationErrorStyle(SpreadsheetDataValidationErrorStyle style) => style switch
+    {
+        SpreadsheetDataValidationErrorStyle.Warning => "warning",
+        SpreadsheetDataValidationErrorStyle.Info => "information",
+        _ => "stop",
+    };
+
+    private static string? FormatValidationFormulaForExport(
+        SpreadsheetDataValidation rule,
+        bool isSecond,
+        string sheetName,
+        string sqref,
+        List<SpreadsheetXlsxDiagnostic> diagnostics)
+    {
+        if (!isSecond && rule.Type == SpreadsheetDataValidationType.List && rule.ListOptions is { Count: > 0 })
+        {
+            string encoded = SpreadsheetDataValidationEvaluator.FormatQuotedInlineList(rule.ListOptions);
+            if (encoded.Length > 255)
+            {
+                diagnostics.Add(new SpreadsheetXlsxDiagnostic(
+                    SpreadsheetXlsxDiagnosticSeverity.Warning,
+                    "XLSX_DV_INLINE_LIST_LENGTH",
+                    $"Inline list validation exceeds Excel's 255-character inline limit ({encoded.Length} chars); Excel may require a range reference instead.",
+                    sheetName,
+                    sqref));
+            }
+            return encoded;
+        }
+
+        string? raw = isSecond ? rule.Formula2 : rule.Formula1;
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string trimmed = raw.Trim();
+
+        if (rule.Type == SpreadsheetDataValidationType.Date && !trimmed.StartsWith('='))
+        {
+            if (SpreadsheetDataValidationEvaluator.TryParseDateLiteral(trimmed, out DateTime dt))
+            {
+                return (dt - SpreadsheetValue.ExcelEpoch).TotalDays.ToString("G17", CultureInfo.InvariantCulture);
+            }
+        }
+
+        return trimmed.StartsWith('=') ? trimmed[1..] : trimmed;
+    }
 
     private static void WriteCell(
         XmlWriter w,
@@ -406,13 +571,19 @@ public static class SpreadsheetXlsx
     // ---- Import ----
 
     public static SpreadsheetWorkbook FromBytes(byte[] bytes)
+        => FromBytesWithDiagnostics(bytes).Workbook;
+
+    public static SpreadsheetXlsxImportResult FromBytesWithDiagnostics(byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         using var ms = new MemoryStream(bytes, writable: false);
-        return Read(ms);
+        return ReadWithDiagnostics(ms);
     }
 
     public static SpreadsheetWorkbook Read(Stream stream)
+        => ReadWithDiagnostics(stream).Workbook;
+
+    public static SpreadsheetXlsxImportResult ReadWithDiagnostics(Stream stream)
     {
         ArgumentNullException.ThrowIfNull(stream);
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
@@ -443,9 +614,12 @@ public static class SpreadsheetXlsx
             : StyleReader.Empty;
 
         (List<(string Name, string RelId)> sheetInfos, int activeTab) = ReadWorkbookSheets(wbEntry);
+        var diagnostics = new List<SpreadsheetXlsxDiagnostic>();
         if (sheetInfos.Count == 0)
         {
-            return new SpreadsheetWorkbook();
+            var emptyWb = new SpreadsheetWorkbook();
+            emptyWb.LastImportDiagnostics = diagnostics;
+            return new SpreadsheetXlsxImportResult(emptyWb, diagnostics);
         }
 
         var wb = SpreadsheetWorkbook.CreateEmptyForImport();
@@ -463,13 +637,14 @@ public static class SpreadsheetXlsx
 
             if (entryMap.TryGetValue(target, out ZipArchiveEntry? sheetEntry))
             {
-                ReadWorksheet(sheetEntry, sheet, sharedStrings, styles);
+                ReadWorksheet(sheetEntry, wb, sheet, sharedStrings, styles, diagnostics);
             }
         }
 
         wb.ActiveSheetIndex = Math.Clamp(activeTab, 0, Math.Max(0, wb.Sheets.Count - 1));
+        wb.LastImportDiagnostics = diagnostics;
         wb.RecalculateAll();
-        return wb;
+        return new SpreadsheetXlsxImportResult(wb, diagnostics);
     }
 
     private static string NormalizeZipTarget(string baseDir, string target)
@@ -800,9 +975,11 @@ public static class SpreadsheetXlsx
 
     private static void ReadWorksheet(
         ZipArchiveEntry entry,
+        SpreadsheetWorkbook workbook,
         SpreadsheetSheet sheet,
         List<string> sharedStrings,
-        StyleReader styles)
+        StyleReader styles,
+        List<SpreadsheetXlsxDiagnostic> diagnostics)
     {
         using Stream s = entry.Open();
         using var r = XmlReader.Create(s, s_readerSettings);
@@ -826,6 +1003,28 @@ public static class SpreadsheetXlsx
         bool inInlineText = false;
         bool inFormula = false;
         bool inValue = false;
+
+        // Data validation reader state
+        bool inExtLst = false;
+        bool inDataValidation = false;
+        bool inDvFormula1 = false;
+        bool inDvFormula2 = false;
+        string? dvType = null;
+        string? dvOperator = null;
+        string? dvAllowBlank = null;
+        string? dvShowDropDown = null;
+        string? dvShowInputMessage = null;
+        string? dvShowErrorMessage = null;
+        string? dvErrorStyle = null;
+        string? dvPromptTitle = null;
+        string? dvPrompt = null;
+        string? dvErrorTitle = null;
+        string? dvError = null;
+        string? dvSqref = null;
+        var dvFormula1Buf = new StringBuilder();
+        var dvFormula2Buf = new StringBuilder();
+        string? dvFormula1 = null;
+        string? dvFormula2 = null;
 
         while (r.Read())
         {
@@ -861,6 +1060,19 @@ public static class SpreadsheetXlsx
                         }
                         break;
                     }
+
+                    case "sheetFormatPr":
+                        if (double.TryParse(r.GetAttribute("defaultColWidth"), NumberStyles.Float, CultureInfo.InvariantCulture, out double width)
+                            && width > 0 && double.IsFinite(width * PixelsPerCharWidth))
+                        {
+                            sheet.DefaultColumnWidth = width * PixelsPerCharWidth;
+                        }
+                        if (double.TryParse(r.GetAttribute("defaultRowHeight"), NumberStyles.Float, CultureInfo.InvariantCulture, out double height)
+                            && height > 0 && double.IsFinite(height / PointsPerPixel))
+                        {
+                            sheet.DefaultRowHeight = height / PointsPerPixel;
+                        }
+                        break;
 
                     case "col":
                         if (int.TryParse(r.GetAttribute("min"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int minC) &&
@@ -970,6 +1182,67 @@ public static class SpreadsheetXlsx
                         }
                         break;
                     }
+
+                    case "extLst":
+                        if (!r.IsEmptyElement) inExtLst = true;
+                        break;
+
+                    case "dataValidations" when inExtLst:
+                        diagnostics.Add(new SpreadsheetXlsxDiagnostic(
+                            SpreadsheetXlsxDiagnosticSeverity.Warning,
+                            "XLSX_DV_EXTENSION_UNSUPPORTED",
+                            "Worksheet contains extension data validation definitions (<extLst>/x14:dataValidations) which are not supported and were skipped.",
+                            sheet.Name));
+                        break;
+
+                    case "dataValidation" when !inExtLst:
+                    {
+                        dvType = r.GetAttribute("type");
+                        dvOperator = r.GetAttribute("operator");
+                        dvAllowBlank = r.GetAttribute("allowBlank");
+                        dvShowDropDown = r.GetAttribute("showDropDown");
+                        dvShowInputMessage = r.GetAttribute("showInputMessage");
+                        dvShowErrorMessage = r.GetAttribute("showErrorMessage");
+                        dvErrorStyle = r.GetAttribute("errorStyle");
+                        dvPromptTitle = r.GetAttribute("promptTitle");
+                        dvPrompt = r.GetAttribute("prompt");
+                        dvErrorTitle = r.GetAttribute("errorTitle");
+                        dvError = r.GetAttribute("error");
+                        dvSqref = r.GetAttribute("sqref");
+                        dvFormula1Buf.Clear();
+                        dvFormula2Buf.Clear();
+                        dvFormula1 = null;
+                        dvFormula2 = null;
+                        inDvFormula1 = false;
+                        inDvFormula2 = false;
+
+                        if (r.IsEmptyElement)
+                        {
+                            CommitImportedDataValidation(
+                                workbook, sheet, diagnostics,
+                                dvType, dvOperator, dvAllowBlank, dvShowDropDown,
+                                dvShowInputMessage, dvShowErrorMessage, dvErrorStyle,
+                                dvPromptTitle, dvPrompt, dvErrorTitle, dvError, dvSqref,
+                                null, null);
+                        }
+                        else
+                        {
+                            inDataValidation = true;
+                        }
+                        break;
+                    }
+
+                    case "formula1" when inDataValidation:
+                        dvFormula1Buf.Clear();
+                        if (r.IsEmptyElement) dvFormula1 = string.Empty;
+                        else inDvFormula1 = true;
+                        break;
+
+                    case "formula2" when inDataValidation:
+                        dvFormula2Buf.Clear();
+                        if (r.IsEmptyElement) dvFormula2 = string.Empty;
+                        else inDvFormula2 = true;
+                        break;
                 }
             }
             else if (r.NodeType is XmlNodeType.Text or XmlNodeType.Whitespace or XmlNodeType.SignificantWhitespace or XmlNodeType.CDATA)
@@ -977,6 +1250,8 @@ public static class SpreadsheetXlsx
                 if (inFormula) formulaBuf.Append(r.Value);
                 else if (inValue) valueBuf.Append(r.Value);
                 else if (inInlineText) inlineBuf.Append(r.Value);
+                else if (inDvFormula1) dvFormula1Buf.Append(r.Value);
+                else if (inDvFormula2) dvFormula2Buf.Append(r.Value);
             }
             else if (r.NodeType == XmlNodeType.EndElement)
             {
@@ -1004,8 +1279,271 @@ public static class SpreadsheetXlsx
                         cellType == "inlineStr" ? inlineBuf.ToString() : cellValueText, sharedStrings, styles, sharedFormulas);
                     inCell = false;
                 }
+                else if (r.LocalName == "formula1" && inDvFormula1)
+                {
+                    dvFormula1 = dvFormula1Buf.ToString();
+                    inDvFormula1 = false;
+                }
+                else if (r.LocalName == "formula2" && inDvFormula2)
+                {
+                    dvFormula2 = dvFormula2Buf.ToString();
+                    inDvFormula2 = false;
+                }
+                else if (r.LocalName == "dataValidation" && inDataValidation)
+                {
+                    CommitImportedDataValidation(
+                        workbook, sheet, diagnostics,
+                        dvType, dvOperator, dvAllowBlank, dvShowDropDown,
+                        dvShowInputMessage, dvShowErrorMessage, dvErrorStyle,
+                        dvPromptTitle, dvPrompt, dvErrorTitle, dvError, dvSqref,
+                        dvFormula1, dvFormula2);
+                    inDataValidation = false;
+                }
+                else if (r.LocalName == "extLst" && inExtLst)
+                {
+                    inExtLst = false;
+                }
             }
         }
+    }
+
+    private static void CommitImportedDataValidation(
+        SpreadsheetWorkbook workbook,
+        SpreadsheetSheet sheet,
+        List<SpreadsheetXlsxDiagnostic> diagnostics,
+        string? rawType,
+        string? rawOperator,
+        string? rawAllowBlank,
+        string? rawShowDropDown,
+        string? rawShowInputMessage,
+        string? rawShowErrorMessage,
+        string? rawErrorStyle,
+        string? promptTitle,
+        string? prompt,
+        string? errorTitle,
+        string? error,
+        string? sqref,
+        string? rawFormula1,
+        string? rawFormula2)
+    {
+        if (!TryParseValidationType(rawType, out SpreadsheetDataValidationType type))
+        {
+            diagnostics.Add(new SpreadsheetXlsxDiagnostic(
+                SpreadsheetXlsxDiagnosticSeverity.Warning,
+                "XLSX_DV_UNSUPPORTED_TYPE",
+                $"Unsupported data validation type '{rawType ?? "(none)"}' was skipped.",
+                sheet.Name,
+                sqref));
+            return;
+        }
+
+        SpreadsheetDataValidationOperator op = SpreadsheetDataValidationOperator.Between;
+        if (type is SpreadsheetDataValidationType.WholeNumber
+            or SpreadsheetDataValidationType.Decimal
+            or SpreadsheetDataValidationType.Date
+            or SpreadsheetDataValidationType.TextLength)
+        {
+            if (!TryParseValidationOperator(rawOperator, out op))
+            {
+                diagnostics.Add(new SpreadsheetXlsxDiagnostic(
+                    SpreadsheetXlsxDiagnosticSeverity.Warning,
+                    "XLSX_DV_UNSUPPORTED_OPERATOR",
+                    $"Unsupported data validation operator '{rawOperator}' was skipped.",
+                    sheet.Name,
+                    sqref));
+                return;
+            }
+        }
+
+        SpreadsheetDataValidationErrorStyle errorStyle = SpreadsheetDataValidationErrorStyle.Stop;
+        if (!string.IsNullOrWhiteSpace(rawErrorStyle))
+        {
+            if (string.Equals(rawErrorStyle, "stop", StringComparison.OrdinalIgnoreCase))
+                errorStyle = SpreadsheetDataValidationErrorStyle.Stop;
+            else if (string.Equals(rawErrorStyle, "warning", StringComparison.OrdinalIgnoreCase))
+                errorStyle = SpreadsheetDataValidationErrorStyle.Warning;
+            else if (string.Equals(rawErrorStyle, "information", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(rawErrorStyle, "info", StringComparison.OrdinalIgnoreCase))
+                errorStyle = SpreadsheetDataValidationErrorStyle.Info;
+            else
+            {
+                diagnostics.Add(new SpreadsheetXlsxDiagnostic(
+                    SpreadsheetXlsxDiagnosticSeverity.Warning,
+                    "XLSX_DV_UNSUPPORTED_ERROR_STYLE",
+                    $"Unknown data validation errorStyle '{rawErrorStyle}'; defaulted to Stop.",
+                    sheet.Name,
+                    sqref));
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(rawFormula1))
+        {
+            diagnostics.Add(new SpreadsheetXlsxDiagnostic(
+                SpreadsheetXlsxDiagnosticSeverity.Warning,
+                "XLSX_DV_MISSING_FORMULA",
+                $"Data validation rule of type '{rawType}' is missing <formula1> and was skipped.",
+                sheet.Name,
+                sqref));
+            return;
+        }
+
+        bool needsSecond = type is SpreadsheetDataValidationType.WholeNumber
+            or SpreadsheetDataValidationType.Decimal
+            or SpreadsheetDataValidationType.Date
+            or SpreadsheetDataValidationType.TextLength &&
+            op is SpreadsheetDataValidationOperator.Between or SpreadsheetDataValidationOperator.NotBetween;
+        if (needsSecond && string.IsNullOrWhiteSpace(rawFormula2))
+        {
+            diagnostics.Add(new SpreadsheetXlsxDiagnostic(
+                SpreadsheetXlsxDiagnosticSeverity.Warning,
+                "XLSX_DV_MISSING_FORMULA",
+                $"Data validation rule with operator '{op}' is missing <formula2> and was skipped.",
+                sheet.Name,
+                sqref));
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(sqref))
+        {
+            diagnostics.Add(new SpreadsheetXlsxDiagnostic(
+                SpreadsheetXlsxDiagnosticSeverity.Warning,
+                "XLSX_DV_INVALID_SQREF",
+                "Data validation rule is missing sqref and was skipped.",
+                sheet.Name));
+            return;
+        }
+
+        string? formula1 = null;
+        string? formula2 = null;
+        IReadOnlyList<string>? listOptions = null;
+
+        if (type == SpreadsheetDataValidationType.List)
+        {
+            string f1Trim = rawFormula1.Trim();
+            if (f1Trim.Length >= 2 && f1Trim[0] == '"' && f1Trim[^1] == '"')
+            {
+                listOptions = SpreadsheetDataValidationEvaluator.ParseQuotedInlineList(f1Trim).ToArray();
+            }
+            else
+            {
+                formula1 = f1Trim.StartsWith('=') ? f1Trim : "=" + f1Trim;
+            }
+        }
+        else if (type == SpreadsheetDataValidationType.Date)
+        {
+            formula1 = ParseImportedDateFormula(rawFormula1);
+            formula2 = needsSecond ? ParseImportedDateFormula(rawFormula2!) : null;
+        }
+        else if (type == SpreadsheetDataValidationType.CustomFormula)
+        {
+            string f1Trim = rawFormula1.Trim();
+            formula1 = f1Trim.StartsWith('=') ? f1Trim : "=" + f1Trim;
+        }
+        else
+        {
+            formula1 = ParseImportedNumericFormula(rawFormula1);
+            formula2 = needsSecond ? ParseImportedNumericFormula(rawFormula2!) : null;
+        }
+
+        // OOXML defaults: allowBlank=false, showDropDown=false (meaning SHOW dropdown!), showInputMessage=false, showErrorMessage=false
+        bool allowBlank = rawAllowBlank is "1" or "true";
+        bool hideDropDown = rawShowDropDown is "1" or "true";
+        bool showDropDown = !hideDropDown;
+        bool showInputMessage = rawShowInputMessage is "1" or "true";
+        bool showErrorAlert = rawShowErrorMessage is "1" or "true";
+
+        var rule = new SpreadsheetDataValidation
+        {
+            Type = type,
+            Operator = op,
+            Formula1 = formula1,
+            Formula2 = formula2,
+            ListOptions = listOptions,
+            AllowBlank = allowBlank,
+            ShowDropDown = showDropDown,
+            ShowInputMessage = showInputMessage,
+            InputTitle = string.IsNullOrEmpty(promptTitle) ? null : promptTitle,
+            InputMessage = string.IsNullOrEmpty(prompt) ? null : prompt,
+            ShowErrorAlert = showErrorAlert,
+            ErrorStyle = errorStyle,
+            ErrorTitle = string.IsNullOrEmpty(errorTitle) ? null : errorTitle,
+            ErrorMessage = string.IsNullOrEmpty(error) ? null : error,
+        };
+
+        string[] rangeTokens = sqref.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < rangeTokens.Length; i++)
+        {
+            if (SpreadsheetRange.TryParse(rangeTokens[i].AsSpan(), out SpreadsheetRange range))
+            {
+                var entry = new SpreadsheetDataValidationEntry(
+                    workbook.NextValidationId(sheet),
+                    range,
+                    rule,
+                    workbook.NextValidationOrder());
+                sheet.AddDataValidationInternal(entry);
+            }
+            else
+            {
+                diagnostics.Add(new SpreadsheetXlsxDiagnostic(
+                    SpreadsheetXlsxDiagnosticSeverity.Warning,
+                    "XLSX_DV_INVALID_SQREF",
+                    $"Invalid data validation sqref token '{rangeTokens[i]}' was skipped.",
+                    sheet.Name,
+                    rangeTokens[i]));
+            }
+        }
+    }
+
+    private static bool TryParseValidationType(string? raw, out SpreadsheetDataValidationType type)
+    {
+        if (string.Equals(raw, "list", StringComparison.OrdinalIgnoreCase)) { type = SpreadsheetDataValidationType.List; return true; }
+        if (string.Equals(raw, "whole", StringComparison.OrdinalIgnoreCase)) { type = SpreadsheetDataValidationType.WholeNumber; return true; }
+        if (string.Equals(raw, "decimal", StringComparison.OrdinalIgnoreCase)) { type = SpreadsheetDataValidationType.Decimal; return true; }
+        if (string.Equals(raw, "date", StringComparison.OrdinalIgnoreCase)) { type = SpreadsheetDataValidationType.Date; return true; }
+        if (string.Equals(raw, "textLength", StringComparison.OrdinalIgnoreCase)) { type = SpreadsheetDataValidationType.TextLength; return true; }
+        if (string.Equals(raw, "custom", StringComparison.OrdinalIgnoreCase)) { type = SpreadsheetDataValidationType.CustomFormula; return true; }
+        type = default;
+        return false;
+    }
+
+    private static bool TryParseValidationOperator(string? raw, out SpreadsheetDataValidationOperator op)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw, "between", StringComparison.OrdinalIgnoreCase)) { op = SpreadsheetDataValidationOperator.Between; return true; }
+        if (string.Equals(raw, "notBetween", StringComparison.OrdinalIgnoreCase)) { op = SpreadsheetDataValidationOperator.NotBetween; return true; }
+        if (string.Equals(raw, "equal", StringComparison.OrdinalIgnoreCase)) { op = SpreadsheetDataValidationOperator.Equal; return true; }
+        if (string.Equals(raw, "notEqual", StringComparison.OrdinalIgnoreCase)) { op = SpreadsheetDataValidationOperator.NotEqual; return true; }
+        if (string.Equals(raw, "greaterThan", StringComparison.OrdinalIgnoreCase)) { op = SpreadsheetDataValidationOperator.GreaterThan; return true; }
+        if (string.Equals(raw, "lessThan", StringComparison.OrdinalIgnoreCase)) { op = SpreadsheetDataValidationOperator.LessThan; return true; }
+        if (string.Equals(raw, "greaterThanOrEqual", StringComparison.OrdinalIgnoreCase)) { op = SpreadsheetDataValidationOperator.GreaterThanOrEqual; return true; }
+        if (string.Equals(raw, "lessThanOrEqual", StringComparison.OrdinalIgnoreCase)) { op = SpreadsheetDataValidationOperator.LessThanOrEqual; return true; }
+        op = default;
+        return false;
+    }
+
+    private static string ParseImportedNumericFormula(string raw)
+    {
+        string trimmed = raw.Trim();
+        if (trimmed.StartsWith('=')) return trimmed;
+        if (double.TryParse(trimmed, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out double d) && double.IsFinite(d))
+        {
+            return trimmed;
+        }
+        return "=" + trimmed;
+    }
+
+    private static string ParseImportedDateFormula(string raw)
+    {
+        string trimmed = raw.Trim();
+        if (trimmed.StartsWith('=')) return trimmed;
+        if (SpreadsheetDataValidationEvaluator.TryParseDateLiteral(trimmed, out _))
+        {
+            return trimmed;
+        }
+        if (double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out double serial) && double.IsFinite(serial))
+        {
+            return SpreadsheetDataValidation.FormatDateBound(SpreadsheetValue.ExcelEpoch.AddDays(serial));
+        }
+        return "=" + trimmed;
     }
 
     private static void CommitImportedCell(

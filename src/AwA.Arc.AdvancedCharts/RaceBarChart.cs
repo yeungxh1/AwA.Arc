@@ -42,7 +42,9 @@ public sealed partial class RaceBarChart : Component
     private int[] _lastSyncedRanks = [];
 
     // Zero-DOM-rebuild playback & interaction fields
+    private Ref<Element>? _demoRoot;
     private IDisposable? _loopTimer;
+    private DemoViewport? _viewport;
     private bool _inFrame;
     private TimeSpan _lastTickTime;
     private bool _hasLastTick;
@@ -688,6 +690,7 @@ public sealed partial class RaceBarChart : Component
 
         var root = new Div
         {
+            Ref = DemoViewport.Enabled ? _demoRoot ??= new() : null,
             OnKeyDown = OnChartKeyDown,
             Children = bodyChildren,
         };
@@ -1133,6 +1136,7 @@ public sealed partial class RaceBarChart : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
         _hasLastTick = false;
@@ -1158,6 +1162,10 @@ public sealed partial class RaceBarChart : Component
         {
             return;
         }
+
+        if (DemoViewport.Enabled && _demoRoot is not null && _isPlaying && EffectiveAutoPlay && !IsPlaying.HasValue &&
+            (_viewport ??= new(_demoRoot, EnsureLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasLastTick ? (clk.Now - _lastTickTime).TotalSeconds : FrameDtSec;
         _lastTickTime = clk.Now;

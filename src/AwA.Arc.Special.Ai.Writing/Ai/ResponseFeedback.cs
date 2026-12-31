@@ -95,6 +95,33 @@ public sealed partial class ResponseFeedback : Component
     /// <summary>When true, Submit/Send requires a selected chip or note (strict TKCode.Arc mode).</summary>
     public bool RequireSelectionToSubmit { get; set; }
 
+    /// <summary>Compact conversation layout with the positive action next to the question.</summary>
+    public bool Compact { get; set; }
+
+    /// <summary>Called when a simulated detail submission finishes. Return true to retain the form for retry.</summary>
+    public Func<bool>? SimulateSendError { get; set; }
+
+    /// <summary>Example thread about a slow query with separate positive and negative reason panels.</summary>
+    public static ResponseFeedback CreateQueryExample() => new()
+    {
+        ModelName = "Claude Sonnet 5.5",
+        ModelMark = AiMarks.Claude,
+        PromptText = "Why is my orders query slower with the new index?",
+        ReplyText = "The index sorts orders by date before filtering for payment. Try indexing both status and created_at so the database can filter and sort in one pass.",
+        Compact = true,
+        AllowUndo = false,
+        AllowsRegenerate = false,
+        PrivacyNote = "Shares this reply for review",
+        RequireSelectionToSubmit = true,
+        Labels = new ResponseFeedbackLabels
+        {
+            Thanks = "Thanks for the feedback",
+            SimulatedThanks = "Demo feedback saved.",
+            Close = "Close feedback",
+            SendFailed = "Couldn't send",
+        },
+    };
+
     /// <summary>Shows an Undo button inside the thank-you state.</summary>
     public bool AllowUndo { get; set; } = true;
 
@@ -161,7 +188,8 @@ public sealed partial class ResponseFeedback : Component
         {
             var prompt = new Div
             {
-                Class = "self-end ml-12 rounded-[18px] bg-surface-muted px-3.5 py-[9px] text-[13px] leading-[22px] text-foreground",
+                Class = Compact ? "self-end max-w-[85%] rounded-[14px] bg-surface-muted px-3 py-2 text-[13px] leading-5"
+                    : "self-end ml-12 rounded-[18px] bg-surface-muted px-3.5 py-[9px] text-[13px] leading-[22px] text-foreground",
                 Children = [new UIText(PromptText)],
             };
             prompt.Attributes["data-slot"] = "arc-response-feedback-prompt";
@@ -178,16 +206,16 @@ public sealed partial class ResponseFeedback : Component
 
         var replyText = new UIText(ReplyText)
         {
-            Class = "text-[13px] leading-[22px] text-foreground",
+            Class = Compact ? "text-[13.5px] leading-[19px] text-foreground" : "text-[13px] leading-[22px] text-foreground",
         };
         replyText.Attributes["data-slot"] = "arc-response-feedback-reply";
 
         children.Add(new Div
         {
-            Class = "flex flex-col gap-2.5",
+            Class = Compact ? "flex flex-col gap-2" : "flex flex-col gap-2.5",
             Children =
             [
-                new Div { Class = "flex items-center gap-2", Children = modelChildren },
+                new Div { Class = Compact ? "flex min-h-5 items-center gap-2" : "flex items-center gap-2", Children = modelChildren },
                 replyText,
             ],
         });
@@ -221,7 +249,7 @@ public sealed partial class ResponseFeedback : Component
                 engine: _shareEngine,
                 onClick: () => OnShare?.Invoke(CopyText ?? ReplyText)));
         }
-        if (leadingChildren.Count > 0)
+        if (!Compact && leadingChildren.Count > 0)
         {
             leadingChildren.Add(new Div { Class = "mx-1 h-3.5 w-px bg-border-subtle" });
         }
@@ -234,6 +262,8 @@ public sealed partial class ResponseFeedback : Component
         var actions = new FeedbackActions
         {
             Key = "rf-actions",
+            Compact = Compact,
+            SimulateSendError = SimulateSendError,
             Leading = leadingNode,
             Trailing = Trailing,
             MessageId = MessageId,
@@ -273,7 +303,8 @@ public sealed partial class ResponseFeedback : Component
         return ArcSpecialAiParts.Style(
             new Div { Children = children },
             "arc-response-feedback",
-            "flex w-full max-w-[560px] flex-col gap-4 rounded-[20px] border border-border bg-surface p-6 shadow-resting",
+            Compact ? "flex w-full max-w-[500px] flex-col gap-4 rounded-[20px] border border-border bg-surface p-4"
+                : "flex w-full max-w-[560px] flex-col gap-4 rounded-[20px] border border-border bg-surface p-6 shadow-resting",
             Class,
             Rest);
     }
@@ -284,7 +315,7 @@ public sealed partial class ResponseFeedback : Component
             _copyEngine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), CurrentTokens))
         {
             Ref = _copySurfaceRef,
-            Class = "size-9 pointer-events-none",
+            Class = Compact ? "size-8 pointer-events-none" : "size-9 pointer-events-none",
             Role = Role.Image,
         };
         surface.Attributes["aria-hidden"] = "true";
@@ -292,8 +323,8 @@ public sealed partial class ResponseFeedback : Component
         var btn = new UIButton
         {
             Ref = _copyBtnRef,
-            Class = "inline-flex size-9 items-center justify-center rounded-pill bg-transparent p-0 cursor-pointer outline-none",
-            OnClick = _ =>
+            Class = Compact ? "inline-flex size-8 items-center justify-center rounded-[12px] bg-transparent p-0 cursor-pointer" : "inline-flex size-9 items-center justify-center rounded-pill bg-transparent p-0 cursor-pointer outline-none",
+            OnClick = e =>
             {
                 string payload = CopyText ?? ReplyText;
                 _copyEngine.TriggerCopied(EffectiveMotionLevel);
@@ -302,6 +333,7 @@ public sealed partial class ResponseFeedback : Component
                     el.SetAttributeOverride("aria-label", labels.Copied);
                 }
                 _actions?.NotifyExternalAnimationNeeded();
+                if (Root?.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(payload);
                 OnCopy?.Invoke(payload);
             },
             OnPointerDown = _ =>

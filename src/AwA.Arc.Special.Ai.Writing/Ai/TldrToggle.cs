@@ -54,11 +54,12 @@ public sealed partial class TldrToggle : Component
         public readonly Ref<Element> ControlsRef = new();
         public readonly Ref<Element> ModeTrackRef = new();
         public readonly Ref<Element> ModeGlideSurfaceRef = new();
-        public readonly Ref<Element>[] ModeBtnRefs = [new(), new(), new()];
+        public readonly AiTabStop[] ModeBtnRefs = [new(), new(), new()];
         public readonly Ref<Element> LengthWrapRef = new();
         public readonly Ref<Element> LengthSurfaceRef = new();
         public readonly Ref<Element> BodyBoxRef = new();
         public readonly Ref<Element> BodySurfaceRef = new();
+        public readonly Ref<Element> SourceParagraphRef = new();
         public readonly Ref<Element> AlertWrapRef = new();
         public readonly Ref<Element> AlertTextSurfaceRef = new();
         public readonly Ref<Element> StatusSurfaceRef = new();
@@ -120,7 +121,7 @@ public sealed partial class TldrToggle : Component
     private Ref<Element> _controlsRef => Rt.ControlsRef;
     private Ref<Element> _modeTrackRef => Rt.ModeTrackRef;
     private Ref<Element> _modeGlideSurfaceRef => Rt.ModeGlideSurfaceRef;
-    private Ref<Element>[] _modeBtnRefs => Rt.ModeBtnRefs;
+    private AiTabStop[] _modeBtnRefs => Rt.ModeBtnRefs;
     private Ref<Element> _lengthWrapRef => Rt.LengthWrapRef;
     private Ref<Element> _lengthSurfaceRef => Rt.LengthSurfaceRef;
     private Ref<Element> _bodyBoxRef => Rt.BodyBoxRef;
@@ -161,14 +162,57 @@ public sealed partial class TldrToggle : Component
     private bool _autoPlayed;
     private double _autoPlayElapsed;
     private bool _autoPlayPending;
+    private sealed partial class FailureMessage : Component
+    {
+        public required State<(string Title, string Message)> Error { get; init; }
+
+        protected override Node Build()
+        {
+            var (title, message) = Error.Value;
+            return new Div
+            {
+                Class = "flex min-w-0 flex-1 flex-col gap-1",
+                Children =
+                [
+                    new UIText(title) { Class = "text-[13px] font-medium leading-[19px] text-foreground" },
+                    new UIText(message) { Class = "text-xs leading-[18px] text-secondary" },
+                ],
+            };
+        }
+    }
+
+    private sealed partial class JumpCaption : Component
+    {
+        public required State<int> Number { get; init; }
+
+        protected override Node Build() => new UIText(FormattableString.Invariant($"¶{Number.Value}"));
+    }
+
+    // A ranked point can refer to any paragraph. Its visual label and keyboard hint use the same source.
+    private readonly State<int>[] _jumpNumbers = [new(1), new(2), new(3), new(4), new(5), new(6), new(7)];
+
+    private void SetJumpNumber(int slot, int paragraph)
+    {
+        if (slot < _jumpNumbers.Length && paragraph > 0 && _jumpNumbers[slot].Peek() != paragraph)
+            _jumpNumbers[slot].Value = paragraph;
+    }
+
+    private bool Blog => PlayingSimulation?.Blog == true;
+    private readonly Ref<Element> _blogFooter = new();
+    private readonly Ref<Element> _blogTitle = new();
+    private readonly Ref<Element> _blogRetry = new();
+    private readonly State<(string Title, string Message)> _blogError = new(("", ""));
     private bool _isNarrow;
     private bool _isCompact;
     private double? _containerWidthOverride;
     private float _lastMeasuredBodyWidth;
+    private string? _sourceParagraphId;
+    private bool _focusSource;
     private bool _draggingLength;
 
     private UIRoot? _layoutRoot;
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private Action<ArcThemeState>? _onThemeChanged;
     private TimeSpan _lastTick;
     private bool _hasLastTick;
@@ -366,6 +410,7 @@ public sealed partial class TldrToggle : Component
         _mode = Mode;
         _length = Math.Clamp(Length, TldrToggleToken.MinLength, TldrToggleToken.MaxLength);
         _copyEngine.SetLabels(EffectiveLabels.Copy, EffectiveLabels.Copied);
+        _bodyEngine.Blog = _lengthEngine.Blog = _statusEngine.Blog = Blog;
         _bodyEngine.SetArticle(DisplayedArticle.Paragraphs);
 
         if (Root is { } root)
@@ -477,6 +522,9 @@ public sealed partial class TldrToggle : Component
         OnJumpToParagraph?.Invoke(paragraphId);
         SwitchMode(TldrMode.Full, userInitiated: true);
         _bodyEngine.TriggerHighlight(paragraphId, EffectiveMotionLevel);
+        _sourceParagraphId = paragraphId;
+        _focusSource = true;
+        PositionSourceParagraph();
         InvalidateSurface(_bodySurfaceRef);
         EnsureLoop();
     }
@@ -488,6 +536,7 @@ public sealed partial class TldrToggle : Component
         string text = CurrentText;
         if (string.IsNullOrEmpty(text)) return;
 
+        if (Root?.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(text);
         OnCopy?.Invoke(text);
         _copyEngine.TriggerCopied(EffectiveMotionLevel);
         InvalidateSurface(_copySurfaceRef);
@@ -584,6 +633,29 @@ public sealed partial class TldrToggle : Component
             Class = "flex flex-col gap-[10px]",
             Children = [.. headerChildren],
         };
+        if (Blog)
+        {
+            header.Class = "flex flex-col gap-2";
+            header.Children =
+            [
+                new Div
+                {
+                    Class = "flex h-4 items-center gap-2 text-xs text-secondary",
+                    Children = [ArcSpecialAiParts.Glyph(AiMarks.LinearMono, "size-3.5 text-foreground"), new UIText(article.SourceName ?? "")],
+                },
+                new UIText(article.Title) { Ref = _blogTitle, Class = "arc-ai-display text-[17px] leading-[19px] font-medium tracking-[-0.015em] text-foreground" },
+                new Div
+                {
+                    Class = "mt-1 flex min-h-5 items-center gap-2 text-xs text-secondary",
+                    Children =
+                    [
+                        AiAvatar.Iris.Surface("size-5"),
+                        new UIText(article.AuthorName ?? ""),
+                        new UIText($"·  {article.Date} · {ReadingTimeText}") { Class = "text-muted" },
+                    ],
+                },
+            ];
+        }
         header.Attributes["data-slot"] = "arc-tldr-toggle-header";
 
         // 2. Controls row: Gliding Full / Summary / Key points switcher + Length slider
@@ -623,26 +695,27 @@ public sealed partial class TldrToggle : Component
                 TldrMode.Summary => labels.Summary,
                 _ => labels.KeyPoints,
             };
-            var btn = new UIButton
+            modeButtons.Children.Add(_modeBtnRefs[idx].Render($"mode-{idx}", modeVal == _mode, active =>
             {
-                Key = $"mode-{idx}",
-                Ref = _modeBtnRefs[idx],
-                Class = "relative inline-flex h-[28px] items-center justify-center rounded-[8px] px-3 text-[13px] font-medium cursor-pointer select-none whitespace-nowrap outline-none",
-                OnClick = _ =>
+                var btn = new UIButton
                 {
-                    _touched = true;
-                    _autoPlayPending = false;
-                    SwitchMode(modeVal, userInitiated: true);
-                },
-                OnKeyDown = e => OnModeKeyDown(e, idx),
-                Children = [new UIText(label)],
-            };
-            btn.Attributes["type"] = "button";
-            btn.Attributes["role"] = "tab";
-            btn.Attributes["aria-pressed"] = modeVal == _mode ? "true" : "false";
-            btn.Attributes["aria-selected"] = modeVal == _mode ? "true" : "false";
-            btn.Attributes["tabindex"] = modeVal == _mode ? "0" : "-1";
-            modeButtons.Children.Add(btn);
+                    Class = "relative inline-flex h-[28px] items-center justify-center rounded-[8px] px-3 text-[13px] font-medium cursor-pointer select-none whitespace-nowrap outline-none",
+                    OnClick = _ =>
+                    {
+                        _touched = true;
+                        _autoPlayPending = false;
+                        SwitchMode(modeVal, userInitiated: true);
+                    },
+                    OnKeyDown = e => OnModeKeyDown(e, idx),
+                    Children = [new UIText(label)],
+                };
+                btn.Attributes["type"] = "button";
+                if (Blog) btn.Class = "relative inline-flex h-8 items-center justify-center rounded-[8px] px-3 text-[13px] font-medium cursor-pointer select-none whitespace-nowrap outline-none";
+                btn.Attributes["role"] = "tab";
+                btn.Attributes["aria-pressed"] = active ? "true" : "false";
+                btn.Attributes["aria-selected"] = active ? "true" : "false";
+                return btn;
+            }));
         }
 
         var modeTrack = new Div
@@ -655,7 +728,7 @@ public sealed partial class TldrToggle : Component
         var lengthSurface = new DrawingSurface(Rt.PaintLength)
         {
             Ref = _lengthSurfaceRef,
-            Class = "h-[36px] w-full cursor-pointer select-none",
+            Class = Blog ? "h-[58px] w-full cursor-pointer select-none" : "h-[36px] w-full cursor-pointer select-none",
             Role = Role.Slider,
             AriaLabel = labels.Length,
             OnPointerDown = e => OnLengthPointer(e, isDown: true),
@@ -663,7 +736,7 @@ public sealed partial class TldrToggle : Component
             OnPointerUp = _ => _draggingLength = false,
             OnKeyDown = OnLengthKeyDown,
         };
-        lengthSurface.Attributes["tabindex"] = "0";
+        lengthSurface.TabIndex = 0;
         lengthSurface.Attributes["aria-valuemin"] = TldrToggleToken.MinLength.ToString(CultureInfo.InvariantCulture);
         lengthSurface.Attributes["aria-valuemax"] = TldrToggleToken.MaxLength.ToString(CultureInfo.InvariantCulture);
         lengthSurface.Attributes["aria-valuenow"] = _length.ToString(CultureInfo.InvariantCulture);
@@ -679,7 +752,8 @@ public sealed partial class TldrToggle : Component
         var controlsRow = new Div
         {
             Ref = _controlsRef,
-            Class = "mt-[18px] flex flex-wrap items-center justify-between gap-[12px] border-y border-border-subtle py-[10px]",
+            Class = Blog ? "flex flex-wrap items-center justify-between gap-3 py-5 -mx-6 px-6 border-b border-border-subtle"
+                : "mt-[18px] flex flex-wrap items-center justify-between gap-[12px] border-y border-border-subtle py-[10px]",
             Children = [modeTrack, lengthWrap],
         };
 
@@ -701,7 +775,17 @@ public sealed partial class TldrToggle : Component
             },
         };
 
-        var bodyBoxChildren = new List<Node>(MaxJumpButtons + 2) { bodySurface };
+        // The article is painted on one surface. A single focus target follows
+        // the linked paragraph when the user returns from Key points.
+        var source = new Div
+        {
+            Ref = Rt.SourceParagraphRef,
+            Class = "absolute left-0 right-0 pointer-events-none rounded-[6px] focus-visible:ring-2 focus-visible:ring-focus-ring",
+            TabIndex = -1,
+            Style = "display:none",
+        };
+        source.Attributes["data-slot"] = "arc-tldr-toggle-source";
+        var bodyBoxChildren = new List<Node>(MaxJumpButtons + 3) { bodySurface, source };
 
         // Pre-allocate up to 7 interactive jump buttons (positioned imperatively with 0 DOM rebuilds)
         for (int i = 0; i < MaxJumpButtons; i++)
@@ -714,8 +798,9 @@ public sealed partial class TldrToggle : Component
                 Class = "absolute right-0 inline-flex h-[24px] min-w-[28px] items-center justify-center rounded-[6px] border border-border-subtle bg-surface px-1.5 text-[11px] font-medium text-muted hover:border-accent/40 hover:text-accent cursor-pointer",
                 Style = "display: none; top: 0px;",
                 OnClick = _ => OnJumpButtonClick(slotIndex),
-                Children = [new UIText(FormattableString.Invariant($"¶{slotIndex + 1}"))],
+                Children = [new JumpCaption { Number = _jumpNumbers[slotIndex] }],
             };
+            if (Blog) jumpBtn.Class = "absolute right-0 inline-flex h-6 min-w-[28px] items-center justify-center rounded-[6px] px-1 text-[13px] font-medium text-secondary hover:bg-surface-muted cursor-pointer";
             jumpBtn.Attributes["type"] = "button";
             jumpBtn.Attributes["data-slot"] = "arc-tldr-toggle-jump";
             bodyBoxChildren.Add(jumpBtn);
@@ -751,6 +836,19 @@ public sealed partial class TldrToggle : Component
                 retryBtn,
             ],
         };
+        if (Blog)
+        {
+            retryBtn.Ref = _blogRetry;
+            retryBtn.Class = "inline-flex h-8 shrink-0 items-center justify-center gap-2 rounded-[12px] bg-foreground px-3 text-[13px] text-background hover:opacity-90 cursor-pointer";
+            retryBtn.Style = "display:none";
+            retryBtn.Children = [ArcSpecialAiParts.Glyph(AiMarks.Regenerate, "size-4"), new UIText(labels.TryAgain)];
+            alertWrap.Class = "flex w-full items-start gap-3";
+            alertWrap.Children =
+            [
+                ArcSpecialAiParts.Glyph(ArcIcons.CircleAlert, "mt-0.5 size-4 shrink-0 text-danger"),
+                new FailureMessage { Error = _blogError },
+            ];
+        }
         alertWrap.Attributes["role"] = "alert";
         alertWrap.Attributes["data-slot"] = "arc-tldr-toggle-alert";
         bodyBoxChildren.Add(alertWrap);
@@ -758,7 +856,7 @@ public sealed partial class TldrToggle : Component
         var bodyBox = new Div
         {
             Ref = _bodyBoxRef,
-            Class = "relative my-[18px] w-full overflow-hidden",
+            Class = Blog ? "relative mt-5 mb-4 w-full overflow-hidden" : "relative my-[18px] w-full overflow-hidden",
             Children = [.. bodyBoxChildren],
         };
         bodyBox.Attributes["data-slot"] = "arc-tldr-toggle-body";
@@ -767,7 +865,8 @@ public sealed partial class TldrToggle : Component
         var statusSurface = new DrawingSurface(Rt.PaintStatus)
         {
             Ref = _statusSurfaceRef,
-            Class = "h-[24px] w-[124px] shrink-0",
+            Class = Blog ? "h-4 shrink-0" : "h-[24px] w-[124px] shrink-0",
+            Style = Blog ? "width:70px" : null,
             Role = Role.Image,
             AriaLabel = labels.FullArticle,
         };
@@ -860,6 +959,33 @@ public sealed partial class TldrToggle : Component
                 },
             ],
         };
+        if (Blog)
+        {
+            footer.Ref = _blogFooter;
+            footer.Class = "flex min-h-8 flex-wrap items-center justify-between gap-3";
+            stopBtn.Class = "inline-flex h-8 items-center gap-2 rounded-[10px] px-1 text-xs text-secondary hover:bg-surface-muted cursor-pointer";
+            stopBtn.Children = [new Div { Class = "size-2.5 rounded-[2px] bg-secondary" }, new UIText(labels.Stop)];
+            copySurface.Class = "h-5 w-4";
+            copyBtn.Class = regenBtn.Class = "inline-flex size-8 items-center justify-center rounded-[10px] text-secondary hover:bg-surface-muted cursor-pointer";
+            regenBtn.Children = [ArcSpecialAiParts.Glyph(AiMarks.Regenerate, "size-4")];
+            footer.Children =
+            [
+                new Div
+                {
+                    Class = "flex h-4 shrink-0 items-center gap-1.5 text-xs text-secondary",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "flex shrink-0 items-center gap-1.5",
+                            Children = [ArcSpecialAiParts.Glyph(AiMarks.Claude, "size-3.5"), new UIText(model.Name), new UIText("·")],
+                        },
+                        statusSurface,
+                    ],
+                },
+                new Div { Class = "ml-auto flex shrink-0 items-center gap-1", Children = [stopBtn, copyBtn, regenBtn, retryBtn] },
+            ];
+        }
         footer.Attributes["data-slot"] = "arc-tldr-toggle-footer";
 
         // 5. Accessible live region announcer (zero DOM rebuilds via SetAttributeOverride)
@@ -889,7 +1015,8 @@ public sealed partial class TldrToggle : Component
                 Children = [header, controlsRow, bodyBox, footer, announcer],
             },
             "arc-tldr-toggle",
-            "flex w-full max-w-[680px] flex-col rounded-[20px] border border-border bg-surface p-[24px] shadow-resting",
+            Blog ? "flex w-full max-w-[680px] flex-col rounded-[24px] border border-border bg-surface p-6"
+                : "flex w-full max-w-[680px] flex-col rounded-[20px] border border-border bg-surface p-[24px] shadow-resting",
             Class,
             Rest);
 
@@ -902,6 +1029,9 @@ public sealed partial class TldrToggle : Component
     private void SwitchMode(TldrMode next, bool userInitiated)
     {
         if (_mode == next) return;
+        _sourceParagraphId = null;
+        _focusSource = false;
+        Rt.SourceParagraphRef.Current?.SetStyleOverride("display", "none");
         _mode = next;
         if (next != TldrMode.Full)
         {
@@ -972,7 +1102,7 @@ public sealed partial class TldrToggle : Component
             return;
         }
 
-        StartRun(key);
+        StartRun(key, animate);
     }
 
     // ---- Summarization run lifecycle (clock-paced simulation + async TldrSummarizer) ----
@@ -987,7 +1117,7 @@ public sealed partial class TldrToggle : Component
         }
     }
 
-    private void StartRun((TldrMode Mode, int Length) key)
+    private void StartRun((TldrMode Mode, int Length) key, bool animate = true)
     {
         CancelActiveRun();
         int id = _runId;
@@ -1001,7 +1131,7 @@ public sealed partial class TldrToggle : Component
         _bodyEngine.ShowThinking(EffectiveLabels.Reading, level);
         SyncBodyHeight();
         SyncJumpButtons();
-        UpdateFooter(animate: true);
+        UpdateFooter(animate);
         Announce(EffectiveLabels.Summarizing(DisplayedModel.Name));
         RequestCount++;
 
@@ -1018,17 +1148,22 @@ public sealed partial class TldrToggle : Component
         }
         else
         {
-            bool fail = ForceNextFail;
-            ForceNextFail = false;
-
             var sim = PlayingSimulation;
+            bool fail = ForceNextFail || sim?.FailNextRequest == true || sim?.SimulateFailure == true;
+            ForceNextFail = false;
+            if (sim?.FailNextRequest == true)
+            {
+                sim.FailNextRequest = false;
+                sim.OnFailure?.Invoke();
+            }
+
             double thinkSeconds = sim is not null
                 ? sim.ThinkTime.TotalSeconds
                 : TldrStreams.DefaultThinkTime.TotalSeconds;
 
             run.RemainingThink = Math.Max(0.0, thinkSeconds);
             run.SimulatedFail = fail;
-            run.SimulatedFailMessage = fail ? "The model did not answer in time." : null;
+            run.SimulatedFailMessage = fail ? (Blog ? "The model did not respond in time." : "The model did not answer in time.") : null;
             if (!fail)
             {
                 if (key.Mode == TldrMode.KeyPoints)
@@ -1166,6 +1301,7 @@ public sealed partial class TldrToggle : Component
             if (item.Kind == TldrStreamEventKind.Point)
             {
                 int num = TldrToggleBodyEngine.FindParagraphNumber(DisplayedArticle.Paragraphs, item.Source);
+                SetJumpNumber(_streamPoints.Count, num);
                 _streamPoints.Add((num > 0 ? item.Source : null, new StringBuilder()));
                 _bodyEngine.AddKeyPoint(item.Source, num);
             }
@@ -1244,6 +1380,8 @@ public sealed partial class TldrToggle : Component
 
         SetPhase(TldrTogglePhase.Failed);
         _bodyEngine.Hide();
+        if (Blog)
+            _blogError.Value = (_mode == TldrMode.KeyPoints ? "Couldn’t find key points" : "Couldn’t summarize", text);
         _alertTextEngine.SetMessage(text);
         InvalidateSurface(_alertTextSurfaceRef);
         SetAlertVisible(true);
@@ -1268,6 +1406,7 @@ public sealed partial class TldrToggle : Component
         {
             for (int i = 0; i < points.Count; i++)
             {
+                SetJumpNumber(i, TldrToggleBodyEngine.FindParagraphNumber(DisplayedArticle.Paragraphs, points[i].SourceId));
                 _streamPoints.Add((points[i].SourceId, new StringBuilder(points[i].Text)));
             }
             _bodyEngine.ShowKeyPointsWhole(points, DisplayedArticle.Paragraphs, animate, level);
@@ -1295,6 +1434,7 @@ public sealed partial class TldrToggle : Component
 
     private void SetAlertVisible(bool visible)
     {
+        _blogRetry.Current?.SetStyleOverride("display", visible ? "inline-flex" : "none");
         _alertWrapRef.Current?.SetStyleOverride("display", visible ? "flex" : "none");
         _bodySurfaceRef.Current?.SetStyleOverride("display", visible ? "none" : "block");
     }
@@ -1311,9 +1451,7 @@ public sealed partial class TldrToggle : Component
             var btn = _modeBtnRefs[i].Current;
             if (btn is null) continue;
             bool active = i == activeIdx;
-            btn.SetAttributeOverride("aria-pressed", active ? "true" : "false");
-            btn.SetAttributeOverride("aria-selected", active ? "true" : "false");
-            btn.SetAttributeOverride("tabindex", active ? "0" : "-1");
+            _modeBtnRefs[i].SetTabStop(active);
             btn.SetStyleOverride("color", ToCssRgba(active ? tokens.Foreground : tokens.TextMuted));
             btn.SetStyleOverride("pointer-events", hasText ? "auto" : "none");
             btn.SetStyleOverride("opacity", hasText ? "1" : "0.45");
@@ -1379,8 +1517,36 @@ public sealed partial class TldrToggle : Component
         float width = measuredWidth is { } mw && mw > 1f ? mw : MeasureBodyWidth();
         _lastMeasuredBodyWidth = width;
         double h = _bodyEngine.MeasureHeight(width, Root?.TextEngine, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
-        double padded = h > 0.0 ? h + 6.0 : 0.0;
+        double padded = h > 0.0 ? h + (Blog ? 0.0 : 6.0) : 0.0;
         _bodyBoxRef.Current?.SetStyleOverride("height", FormattableString.Invariant($"{padded:0.##}px"));
+        PositionSourceParagraph();
+    }
+
+    private void PositionSourceParagraph()
+    {
+        if (_sourceParagraphId is null || Rt.SourceParagraphRef.Current is not { } target) return;
+        var bounds = _bodyEngine.ParagraphsLayout;
+        for (int i = 0; i < bounds.Count && i < DisplayedArticle.Paragraphs.Count; i++)
+        {
+            var paragraph = bounds[i];
+            if (paragraph.Id != _sourceParagraphId) continue;
+            target.SetAttributeOverride("aria-label", DisplayedArticle.Paragraphs[i].Text);
+            target.SetStyleOverride("display", "block");
+            target.SetStyleOverride("top", FormattableString.Invariant($"{paragraph.Y:0.##}px"));
+            target.SetStyleOverride("height", FormattableString.Invariant($"{paragraph.Height:0.##}px"));
+            if (_focusSource && _bodyEngine.DisplayedHeight >= paragraph.Y + paragraph.Height - .5f)
+            {
+                _focusSource = false;
+                Root?.RequestAfterLayout(FocusSourceParagraph);
+            }
+            return;
+        }
+    }
+
+    private void FocusSourceParagraph()
+    {
+        if (IsMounted && _mode == TldrMode.Full && _sourceParagraphId is not null)
+            Rt.SourceParagraphRef.Current?.Focus();
     }
 
     private void SyncJumpButtons()
@@ -1419,7 +1585,7 @@ public sealed partial class TldrToggle : Component
         {
             TldrTogglePhase.Thinking => labels.Thinking,
             TldrTogglePhase.Writing => labels.Writing,
-            TldrTogglePhase.Done when cached?.Points is { } pts => labels.Points(pts.Count),
+            TldrTogglePhase.Done when cached?.Points is { } pts => Blog ? $"{pts.Count} points" : labels.Points(pts.Count),
             TldrTogglePhase.Done => labels.Words(cached?.Words ?? TldrStreams.WordCount(_streamSummary.ToString())),
             TldrTogglePhase.Stopped => labels.Stopped,
             TldrTogglePhase.Failed => labels.Failed,
@@ -1430,6 +1596,11 @@ public sealed partial class TldrToggle : Component
         {
             _statusSurfaceRef.Current?.SetAttributeOverride("aria-label", statusText);
             InvalidateSurface(_statusSurfaceRef);
+        }
+
+        if (Blog)
+        {
+            _blogFooter.Current?.SetStyleOverride("display", _mode == TldrMode.Full ? "none" : "flex");
         }
 
         // Word & reading-time reduction pill
@@ -1455,18 +1626,21 @@ public sealed partial class TldrToggle : Component
         _copyBtnRef.Current?.SetStyleOverride("display", ShowCopyButton && hasCopyable ? "inline-flex" : "none");
     }
 
+    private bool IsNarrowAt(double width) => Blog ? width <= TldrToggleToken.NarrowWidth : width < TldrToggleToken.NarrowWidth;
+    private bool IsCompactAt(double width) => Blog ? width <= TldrToggleToken.CompactWidth : width < TldrToggleToken.CompactWidth;
+
     private void UpdateResponsiveBreakpoints(double width)
     {
         if (width <= 1.0) return;
-        bool narrow = width < TldrToggleToken.NarrowWidth;
-        bool compact = width < TldrToggleToken.CompactWidth;
+        bool narrow = IsNarrowAt(width);
+        bool compact = IsCompactAt(width);
         _isNarrow = narrow;
         _isCompact = compact;
 
         var root = _rootRef.Current;
         if (root is not null)
         {
-            string pad = compact ? "16px" : "24px";
+            string pad = compact ? Blog ? "20px 16px" : "16px" : "24px";
             root.SetStyleOverride("padding", pad);
         }
 
@@ -1486,7 +1660,17 @@ public sealed partial class TldrToggle : Component
         var lenWrap = _lengthWrapRef.Current;
         if (lenWrap is not null)
         {
-            lenWrap.SetStyleOverride("max-width", narrow ? "100%" : "240px");
+            lenWrap.SetStyleOverride("max-width", narrow ? "100%" : Blog ? "220px" : "240px");
+            if (Blog)
+            {
+                lenWrap.SetStyleOverride("flex", narrow ? "none" : "1");
+                _blogTitle.Current?.SetStyleOverride("max-width", width < 309 ? "182px" : "100%");
+                controls?.SetStyleOverride("padding", compact ? "16px 16px 6px" : narrow ? "20px 24px 10px" : "20px 24px");
+                controls?.SetStyleOverride("margin", compact ? "0 -16px" : "0 -24px");
+                _bodyBoxRef.Current?.SetStyleOverride("margin-top", compact ? "16px" : "20px");
+                for (int i = 0; i < _modeBtnRefs.Length; i++)
+                    _modeBtnRefs[i].Current?.SetStyleOverride("padding", compact ? "0 10.5px" : "0 12px");
+            }
         }
     }
 
@@ -1502,8 +1686,8 @@ public sealed partial class TldrToggle : Component
     private void OnModeKeyDown(KeyEvent e, int currentIndex)
     {
         int next = currentIndex;
-        if (e.Key == "ArrowRight") next = (currentIndex + 1) % s_modes.Length;
-        else if (e.Key == "ArrowLeft") next = (currentIndex + s_modes.Length - 1) % s_modes.Length;
+        if (e.Key is "ArrowRight" or "ArrowDown") next = (currentIndex + 1) % s_modes.Length;
+        else if (e.Key is "ArrowLeft" or "ArrowUp") next = (currentIndex + s_modes.Length - 1) % s_modes.Length;
         else if (e.Key == "Home") next = 0;
         else if (e.Key == "End") next = s_modes.Length - 1;
         else return;
@@ -1513,6 +1697,8 @@ public sealed partial class TldrToggle : Component
             _touched = true;
             _autoPlayPending = false;
             SwitchMode(s_modes[next], userInitiated: true);
+            _modeBtnRefs[next].Current?.Focus(new FocusOptions { Origin = FocusOrigin.Keyboard });
+            e.PreventDefault();
             e.StopPropagation();
         }
     }
@@ -1528,7 +1714,7 @@ public sealed partial class TldrToggle : Component
         var rect = surf?.GetBoundingClientRect() ?? default;
         float w = rect.Width > 1f ? rect.Width : TldrToggleToken.SliderMaxWidth;
         float localX = rect.Width > 1f ? e.Position.X - rect.X : e.Position.X;
-        int picked = TldrToggleLengthEngine.HitTestLength(localX, w);
+        int picked = TldrToggleLengthEngine.HitTestLength(localX, w, Blog ? 11f : 8f);
         ChangeLength(picked, userInitiated: true);
     }
 
@@ -1547,6 +1733,7 @@ public sealed partial class TldrToggle : Component
             _touched = true;
             _autoPlayPending = false;
             ChangeLength(next, userInitiated: true);
+            e.PreventDefault();
             e.StopPropagation();
         }
     }
@@ -1592,6 +1779,7 @@ public sealed partial class TldrToggle : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasLastTick = false;
@@ -1603,6 +1791,11 @@ public sealed partial class TldrToggle : Component
         if (!IsMounted) return;
         var clock = Root?.Clock;
         if (clock is null) return;
+
+        if (DemoViewport.Enabled && EffectiveAutoPlay && Summarizer is null && !_draggingLength &&
+            PlayingSimulation is not null &&
+            (_viewport ??= new(_rootRef, EnsureLoop)).WaitIfHidden(Root))
+            return;
 
         var now = clock.Now;
         double dt = _hasLastTick ? (now - _lastTick).TotalSeconds : s_frameInterval.TotalSeconds;
@@ -1624,7 +1817,7 @@ public sealed partial class TldrToggle : Component
 
         // Responsive check when container width is measured
         double w = _containerWidthOverride ?? MeasureRootWidth();
-        if (w > 1.0 && ((w < TldrToggleToken.NarrowWidth) != _isNarrow || (w < TldrToggleToken.CompactWidth) != _isCompact))
+        if (w > 1.0 && (IsNarrowAt(w) != _isNarrow || IsCompactAt(w) != _isCompact))
         {
             UpdateResponsiveBreakpoints(w);
         }
@@ -1663,8 +1856,9 @@ public sealed partial class TldrToggle : Component
             if (_phase != TldrTogglePhase.Failed)
             {
                 double h = _bodyEngine.DisplayedHeight;
-                double padded = h > 0.0 ? h + 6.0 : 0.0;
+                double padded = h > 0.0 ? h + (Blog ? 0.0 : 6.0) : 0.0;
                 _bodyBoxRef.Current?.SetStyleOverride("height", FormattableString.Invariant($"{padded:0.##}px"));
+                if (_focusSource) PositionSourceParagraph();
             }
             InvalidateSurface(_bodySurfaceRef);
         }

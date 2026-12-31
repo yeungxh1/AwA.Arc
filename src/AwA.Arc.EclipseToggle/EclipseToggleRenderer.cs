@@ -81,15 +81,9 @@ internal readonly record struct EclipseToggleLayout(
 }
 
 /// <summary>
-/// Extreme-performance <see cref="DrawingContext"/> compositor for <see cref="EclipseToggle"/>:
-/// pre-baked premultiplied RGBA sprites for volumetric coronal streamers, star halos, 4-point diffraction flares,
-/// and diamond-ring starburst (0 per-frame brush/gradient allocations in those passes), plus a color-quantized
-/// zero-allocation batched <see cref="PathBuilder"/> vortex renderer collapsing 1,080+ curved streaks (~3,500 lines)
-/// <summary>
-/// Extreme-performance zero-allocation compositor for <see cref="EclipseToggle"/>:
-/// renders the atmospheric sky, 266-star field, recessed pill track, dynamic solar bloom, 3D normal-mapped rolling
-/// Moon, volumetric corona, and colour-batched filled tapered comets for the solar mane, post-totality outward swirl,
-/// and dawn inward swirl.
+/// Draws the sky, track, stars and rolling Moon. Reuses the corona and
+/// diffraction sprites, and groups particle paths by colour and proximity
+/// to keep GPU coverage masks small during transitions.
 /// </summary>
 internal sealed class EclipseToggleRenderer : IDisposable
 {
@@ -97,6 +91,7 @@ internal sealed class EclipseToggleRenderer : IDisposable
     private static readonly Lazy<Bitmap> s_coronaSprite = new(BuildCoronaSprite, LazyThreadSafetyMode.ExecutionAndPublication);
     private static readonly Lazy<Bitmap> s_diamondRingSprite = new(BuildDiamondRingSprite, LazyThreadSafetyMode.ExecutionAndPublication);
 
+    private readonly EclipseParticlePaths _particlePaths = new();
     private readonly EclipseMoonRenderer _moonRenderer = new();
     private readonly EclipseStarfieldRenderer _starfieldRenderer = new();
     private const int SwirlBins = 14;
@@ -151,6 +146,7 @@ internal sealed class EclipseToggleRenderer : IDisposable
         bool isFocused,
         bool isHovered)
     {
+        _particlePaths.BeginFrame();
         float p = (float)engine.Progress;
         float dark = (float)engine.SkyDarkness;
         float sunrise = (float)engine.SunriseWarmth;
@@ -175,7 +171,7 @@ internal sealed class EclipseToggleRenderer : IDisposable
         // 2. Resting starfield: razor-sharp pinpoints, faint coloured dust, hero hairline diffraction spikes.
         if (mode == EclipseToggleMode.Stage && starAlpha > 0.002f)
         {
-            _starfieldRenderer.Draw(dc, layout, engine.Stars, dark, time, moonCx, movingPass: false);
+            _starfieldRenderer.Draw(dc, _particlePaths, layout, engine.Stars, dark, time, moonCx, movingPass: false);
         }
 
         // 3. Soft-Neumorphic Recessed Pill Track
@@ -199,7 +195,7 @@ internal sealed class EclipseToggleRenderer : IDisposable
             DrawSolarMane(dc, layout, engine);
         }
 
-        // 7. Real-Time 3D Normal-Mapped Cratered Moon Sphere (precomputed LUT, <0.10 ms!)
+        // 7. Real-Time 3D Normal-Mapped Cratered Moon Sphere (precomputed disc geometry)
         DrawMoon(dc, moonCx, cy, layout.MoonRadius, p, dark, sunrise, silDip, corona, diamond, isHovered);
 
         // 8. Soft crescent rim glow right before totality
@@ -208,7 +204,7 @@ internal sealed class EclipseToggleRenderer : IDisposable
             DrawDiamondRing(dc, moonCx + layout.MoonRadius * 0.97f, cy, layout.MoonRadius, diamond);
         }
 
-        // 9. Post-totality outward swirl and dawn inward swirl (both colour-batched filled tapered comets, zero allocs).
+        // 9. Post-totality outward swirl and dawn inward swirl (colour-batched tapered comets).
         if (engine.OutwardCount > 0)
         {
             DrawOutwardSwirl(dc, layout, engine, dark);
@@ -221,7 +217,7 @@ internal sealed class EclipseToggleRenderer : IDisposable
         // 10. Stars being born from / swallowed by the vortex: tapered needles collapsing into (or stretching from) pinpoints.
         if (mode == EclipseToggleMode.Stage && starAlpha > 0.002f)
         {
-            _starfieldRenderer.Draw(dc, layout, engine.Stars, dark, time, moonCx, movingPass: true);
+            _starfieldRenderer.Draw(dc, _particlePaths, layout, engine.Stars, dark, time, moonCx, movingPass: true);
         }
     }
 
@@ -818,7 +814,7 @@ internal sealed class EclipseToggleRenderer : IDisposable
     /// <summary>
     /// Renders the pre-totality solar mane exactly like the reference: hundreds of straight, thick, glowing streaks
     /// radiating from the Sun's rim (cream-white near the Sun, golden at the tips) with a soft bloom where they
-    /// overlap. Streaks are batched into 4 age bins × (glow, body, core) = at most 12 fills, zero allocations.
+    /// overlap. Streaks are batched into 4 age bins with glow, body, and core layers.
     /// Drawn before the Moon so the left-side streaks emerge from behind it.
     /// </summary>
     private void DrawSolarMane(DrawingContext dc, in EclipseToggleLayout layout, EclipseVortexEngine engine)
@@ -914,9 +910,9 @@ internal sealed class EclipseToggleRenderer : IDisposable
             float t = b / (float)(ManeBins - 1);
             var body = new Color(1.00f, 0.90f - 0.14f * t, 0.62f - 0.26f * t, 1f);
             var glowCol = new Color(1.00f, 0.78f - 0.12f * t, 0.42f - 0.16f * t, 1f);
-            dc.FillPath(_maneGlow[b].ToPathShared(), new Color(glowCol.R, glowCol.G, glowCol.B, 0.12f));
-            dc.FillPath(_maneBody[b].ToPathShared(), new Color(body.R, body.G, body.B, 0.66f - 0.12f * t));
-            dc.FillPath(_maneCore[b].ToPathShared(), new Color(1.00f, 0.97f, 0.86f - 0.12f * t, 0.78f - 0.22f * t));
+            _particlePaths.Fill(dc, _maneGlow[b].ToPathShared(), new Color(glowCol.R, glowCol.G, glowCol.B, 0.12f));
+            _particlePaths.Fill(dc, _maneBody[b].ToPathShared(), new Color(body.R, body.G, body.B, 0.66f - 0.12f * t));
+            _particlePaths.Fill(dc, _maneCore[b].ToPathShared(), new Color(1.00f, 0.97f, 0.86f - 0.12f * t, 0.78f - 0.22f * t));
         }
     }
 
@@ -926,7 +922,7 @@ internal sealed class EclipseToggleRenderer : IDisposable
     /// globally over time (gold → coral → pink → magenta → violet). Each spark is a curved, tapered comet whose tail is
     /// its own motion over the last ~0.1 s. Opacity decays exponentially (τ ≈ 0.62 s, measured) and is quantised into
     /// three tiers so a few blazing sparks sit over many dim ones. Batched into 14 colours × (strong, mid, weak, glow)
-    /// fills; zero allocations.
+    /// fills, split spatially for sparse trails.
     /// </summary>
     private void DrawOutwardSwirl(DrawingContext dc, in EclipseToggleLayout layout, EclipseVortexEngine engine, float skyDark)
     {
@@ -1011,9 +1007,9 @@ internal sealed class EclipseToggleRenderer : IDisposable
         for (int b = 0; b < SwirlBins; b++)
         {
             var c = EclipseVortexEngine.EvaluateSwirlColor((b + 0.5f) / SwirlBins);
-            if (_swirlGlowN[b] > 0) dc.FillPath(_swirlGlow[b].ToPathShared(), new Color(c.R, c.G, c.B, 0.14f + 0.12f * earlyHot));
-            if (_swirlWeakN[b] > 0) dc.FillPath(_swirlWeak[b].ToPathShared(), new Color(c.R, c.G, c.B, 0.24f));
-            if (_swirlMidN[b] > 0) dc.FillPath(_swirlMid[b].ToPathShared(), new Color(c.R, c.G, c.B, 0.52f));
+            if (_swirlGlowN[b] > 0) _particlePaths.Fill(dc, _swirlGlow[b].ToPathShared(), new Color(c.R, c.G, c.B, 0.14f + 0.12f * earlyHot));
+            if (_swirlWeakN[b] > 0) _particlePaths.Fill(dc, _swirlWeak[b].ToPathShared(), new Color(c.R, c.G, c.B, 0.24f));
+            if (_swirlMidN[b] > 0) _particlePaths.Fill(dc, _swirlMid[b].ToPathShared(), new Color(c.R, c.G, c.B, 0.52f));
             if (_swirlStrongN[b] > 0)
             {
                 // Let Screen overlap blow dense inner clumps out to incandescent white-gold while isolated sparks stay rich amber/magenta!
@@ -1023,7 +1019,7 @@ internal sealed class EclipseToggleRenderer : IDisposable
                     MathF.Min(1f, c.G * 1.06f + hotLift * 0.90f),
                     MathF.Min(1f, c.B * 1.05f + hotLift * 0.62f),
                     0.92f);
-                dc.FillPath(_swirlStrong[b].ToPathShared(), hot);
+                _particlePaths.Fill(dc, _swirlStrong[b].ToPathShared(), hot);
             }
         }
         if (dusk) dc.PopLayer();
@@ -1076,7 +1072,7 @@ internal sealed class EclipseToggleRenderer : IDisposable
     /// <summary>
     /// Dawn (Dark → Light) inward swirl, rebuilt from optical flow on the reference: rigid CW rotation combined with
     /// accelerating homologous inward contraction, rendered as colour-batched filled tapered comets (reusing the
-    /// SwirlBins PathBuilder pools; zero allocations).
+    /// SwirlBins PathBuilder pools).
     /// </summary>
     private void DrawInwardSwirl(
         DrawingContext dc,
@@ -1181,15 +1177,15 @@ internal sealed class EclipseToggleRenderer : IDisposable
             var c = _swirlBinColors[b];
             if (!useLightInk && _swirlGlowN[b] > 0)
             {
-                dc.FillPath(_swirlGlow[b].ToPathShared(), new Color(c.R, c.G, c.B, 0.14f));
+                _particlePaths.Fill(dc, _swirlGlow[b].ToPathShared(), new Color(c.R, c.G, c.B, 0.14f));
             }
             if (_swirlWeakN[b] > 0)
             {
-                dc.FillPath(_swirlWeak[b].ToPathShared(), new Color(c.R, c.G, c.B, useLightInk ? 0.28f : 0.28f));
+                _particlePaths.Fill(dc, _swirlWeak[b].ToPathShared(), new Color(c.R, c.G, c.B, useLightInk ? 0.28f : 0.28f));
             }
             if (_swirlMidN[b] > 0)
             {
-                dc.FillPath(_swirlMid[b].ToPathShared(), new Color(c.R, c.G, c.B, useLightInk ? 0.56f : 0.54f));
+                _particlePaths.Fill(dc, _swirlMid[b].ToPathShared(), new Color(c.R, c.G, c.B, useLightInk ? 0.56f : 0.54f));
             }
             if (_swirlStrongN[b] > 0)
             {
@@ -1200,7 +1196,7 @@ internal sealed class EclipseToggleRenderer : IDisposable
                         MathF.Min(1f, c.G * 1.06f + 0.05f),
                         MathF.Min(1f, c.B * 1.06f + 0.04f),
                         0.92f);
-                dc.FillPath(_swirlStrong[b].ToPathShared(), headCol);
+                _particlePaths.Fill(dc, _swirlStrong[b].ToPathShared(), headCol);
             }
         }
         if (!useLightInk) dc.PopLayer();

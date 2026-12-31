@@ -101,6 +101,64 @@ public sealed partial class AgentStatusFidelityTests
         => Assert.Equal(expected, AgentStatusFormat.LiveStepDuration(TimeSpan.FromMilliseconds(ms)));
 
     [Fact]
+    public void Billing_ExpandsWithTwoRows_AndReturnsToThePill()
+    {
+        var clock = new AgentStatusManualScheduler(T0);
+        using var simulation = new AgentRunSimulation(AgentRunScenario.CreateBilling(), clock);
+        var (host, status) = MountStatus(ArcMotionLevel.Off, setup: s =>
+        {
+            s.Scheduler = clock;
+            s.Simulation = simulation;
+        });
+        using (host)
+        {
+            var surface = host.FindBySlot("arc-agent-status-surface")!;
+            var toggle = host.FindBySlot("arc-agent-status-toggle")!;
+            clock.Advance(3000);
+            host.Frame();
+            Assert.Equal("Searching for prorateInvoice", status.Face.LabelText);
+            host.Click(toggle);
+            Assert.Equal("true", surface.GetAttribute("data-floating"));
+            Assert.Equal(384f, surface.BoundingRect.Width);
+            Assert.Equal(199f, surface.BoundingRect.Height);
+            Assert.Equal(32f, host.FindBySlot("arc-agent-status-pause")!.BoundingRect.Height);
+            host.KeyDown(toggle, PhysicalKey.Escape);
+            Assert.Equal("false", surface.GetAttribute("data-floating"));
+            Assert.Equal(40f, surface.BoundingRect.Height);
+        }
+    }
+
+    [Fact]
+    public void Billing_And_Research_Both_Pause_At_Their_Decision_And_Can_Finish()
+    {
+        var clock = new AgentStatusManualScheduler(T0);
+        using var coding = new AgentRunSimulation(AgentRunScenario.CreateBilling(), clock);
+        coding.Start();
+        clock.Advance(20_000);
+        Assert.Equal(AgentStatusRunState.NeedsInput, coding.Status);
+        Assert.Equal("Needs your approval to run git push", coding.Activity?.Label);
+        Assert.Equal("Found 4 call sites", coding.Steps[1].Label);
+        Assert.Equal("Passed 12 of 12 tests", coding.Steps[4].Label);
+        Assert.Equal("Waiting for approval to run git push", coding.Steps[5].Label);
+        coding.Approve();
+        clock.Advance(1440);
+        Assert.Equal("6 files changed", coding.Activity?.Label);
+        Assert.Equal("Pushed fix/proration-rounding", coding.Steps[5].Label);
+
+        using var research = new AgentRunSimulation(AgentRunScenario.CreateResearchBrief(), clock);
+        research.Start();
+        clock.Advance(20_000);
+        Assert.Equal(AgentStatusRunState.Failed, research.Status);
+        Assert.Equal("Fetch failed · 2 sources timed out", research.Activity?.Label);
+        Assert.Equal("2 sources timed out", research.Steps[2].Label);
+        research.Retry();
+        Assert.Equal(5, research.Activity?.ProgressValue);
+        clock.Advance(10_000);
+        Assert.Equal("9 sources cited", research.Activity?.Label);
+        Assert.Equal(0, clock.PendingCount);
+    }
+
+    [Fact]
     public void Labels_Build_Measured_Sentences()
     {
         var labels = new AgentStatusLabels();

@@ -25,22 +25,22 @@ internal static class SourceCardsTokens
     public const float StatusMetaGap = 6f;
     public const float StatusFontSize = 13f;
     public const float StatusIconSize = 14f;
-    public const float StatusMarginBottom = 10f;
+    public const float StatusMarginBottom = 16f;
     public const float AnswerMarginBottom = 12f;
-    public const float AnswerLineHeight = 22f;
+    public const float AnswerLineHeight = 20f;
 
     // Grid & Card geometry (exact SourceCardsToken.cs)
     public const float GridGap = 8f;
     public const float LineHeight = 18f;
-    public const float CardPadding = 10f;
-    public const float CardCornerRadius = 12f;
+    public const float CardPadding = 13f;
+    public const float CardCornerRadius = 14f;
     public const float DomainFontSize = 12f;
     public const float MarkSize = 14f;
     public const float MarkGap = 6f;
-    public const float TitleFontSize = 13f;
+    public const float TitleFontSize = 12f;
     public const float TitleHeight = 2f * LineHeight; // 36px
     public const float TitleMarginTop = 4f;
-    public const float CardHeight = CardPadding + LineHeight + TitleMarginTop + TitleHeight + CardPadding; // 78px
+    public const float CardHeight = CardPadding + LineHeight + TitleMarginTop + TitleHeight + CardPadding; // 84px
 
     // Number chip (exact SourceCardsToken & SourceCitationToken)
     public const float NumberHeight = 16f;

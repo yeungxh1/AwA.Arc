@@ -71,6 +71,18 @@ public sealed class ArcFontAsset
     /// <summary>Reads the associated SIL OFL 1.1 license text.</summary>
     public string ReadLicenseText() => ReadEmbeddedLicenseText(_resourceAssembly, LicenseResourceName);
 
+#if ARC_GALLERY_SHARED_FONTS
+    // Assigned by the NetWasm host before it registers the first face. Each
+    // font crosses the JS boundary just once, on first access through Lazy.
+    internal static Func<string, byte[]>? SharedLoader { private get; set; }
+
+    private static ReadOnlyMemory<byte> LoadResourceBytes(Assembly assembly, string resourceName)
+    {
+        int fileStart = resourceName.IndexOf('.', "AwA.Arc.Fonts.Assets.".Length) + 1;
+        var load = SharedLoader ?? throw new InvalidOperationException("The gallery font loader is not initialized.");
+        return load(resourceName[fileStart..]);
+    }
+#else
     private static ReadOnlyMemory<byte> LoadResourceBytes(Assembly assembly, string resourceName)
     {
         using var stream = assembly.GetManifestResourceStream(resourceName)
@@ -79,6 +91,7 @@ public sealed class ArcFontAsset
         stream.ReadExactly(buffer);
         return buffer;
     }
+#endif
 
     internal static string ReadEmbeddedLicenseText(Assembly assembly, string resourceName)
     {

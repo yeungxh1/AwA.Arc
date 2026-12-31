@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
+using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.UI;
@@ -42,6 +43,8 @@ public sealed partial class MeetingSummary : Component
         public Ref<Element>? CheckBtnRef { get; set; }
         public Ref<Element>? CheckSurfaceRef { get; set; }
         public Ref<Element>? MetaRef { get; set; }
+        public Ref<Element>? FullNameRef { get; set; }
+        public Ref<Element>? FirstNameRef { get; set; }
         public List<SendButtonController> Sends { get; } = [];
         public bool IsStreaming { get; set; }
     }
@@ -57,6 +60,11 @@ public sealed partial class MeetingSummary : Component
     private sealed class Runtime
     {
         public readonly Ref<Element> RootRef = new();
+        public readonly Ref<Element> AttendeesRef = new();
+        public readonly Ref<Element> BodyClip = new();
+        public ToolCallSpringScalar BodyHeight;
+        public bool AnimateHeight;
+        public float Width = 640;
         public readonly Ref<Element> LoadingPanelRef = new();
         public readonly Ref<Element> LoadingSurfaceRef = new();
         public readonly Ref<Element> NotesPanelRef = new();
@@ -162,6 +170,7 @@ public sealed partial class MeetingSummary : Component
     private Action _stepFrameAction => Rt.StepFrameAction;
     private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
     private IDisposable? _animLoop;
+    private DemoViewport? _viewport;
     private IDisposable? _passTimer;
     private IDisposable? _streamTimer;
     private IDisposable? _sampleTimer;
@@ -190,6 +199,12 @@ public sealed partial class MeetingSummary : Component
             _meetingExplicit = true;
         }
     }
+
+    /// <summary>Use a compact meeting header, inline task metadata and unboxed task rows.</summary>
+    public bool Compact { get; set; }
+
+    /// <summary>Keep the checked state of matching action items across regeneration.</summary>
+    public bool PreserveCheckedItems { get; set; }
 
     /// <summary>Explicit status override. Leave null to let AutoPlay / Regenerate / Summarizer drive the status.</summary>
     public MeetingSummaryStatus? Status { get; set; }
@@ -372,6 +387,7 @@ public sealed partial class MeetingSummary : Component
             }
         }
 
+        ApplyQuoteStylesToDom();
         OnReady?.Invoke(this);
     }
 
@@ -382,6 +398,8 @@ public sealed partial class MeetingSummary : Component
             ArcThemeManager.Changed -= _onThemeChanged;
             _themeSubscribed = false;
         }
+        CancelQuoteIntent();
+        StopListeningForDismissal();
         CancelAllWork();
         _iconCache.Clear();
     }
@@ -415,8 +433,11 @@ public sealed partial class MeetingSummary : Component
         }
 
         CancelAllWork();
-        _doneIds.Clear();
-        _seededIds.Clear();
+        if (!PreserveCheckedItems)
+        {
+            _doneIds.Clear();
+            _seededIds.Clear();
+        }
         _sendStates.Clear();
         _simulatedSendCounter = 0;
         _snapshot = null;
@@ -461,6 +482,7 @@ public sealed partial class MeetingSummary : Component
         InvalidateSurface(_copySurfaceRef);
         EnsureAnimLoop();
         Announce(EffectiveLabels.AnnounceCopied);
+        if (Root?.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(plain);
         OnCopy?.Invoke(plain);
     }
 
@@ -493,17 +515,22 @@ public sealed partial class MeetingSummary : Component
     public void ToggleQuote(string pointId)
     {
         _interacted = true;
-        if (string.Equals(_expandedQuoteId, pointId, StringComparison.Ordinal))
+        CancelQuoteIntent();
+        if ((!Compact || _quotePinned) && string.Equals(_expandedQuoteId, pointId, StringComparison.Ordinal))
         {
             CloseQuote();
             return;
         }
+        _quotePinned = Compact;
         OpenQuote(pointId);
     }
 
     /// <summary>Closes any open transcript quote (0 DOM rebuilds).</summary>
     public void CloseQuote()
     {
+        CancelQuoteIntent();
+        StopListeningForDismissal();
+        _quotePinned = false;
         if (_expandedQuoteId is null) return;
         _expandedQuoteId = null;
         ApplyQuoteStylesToDom();
@@ -536,7 +563,8 @@ public sealed partial class MeetingSummary : Component
         }
 
         _passTimer?.Dispose();
-        _passTimer = clock.Schedule(MeetingSummaryTokens.PassDuration, () =>
+        var duration = EffectiveSimulation?.SummarizingDuration ?? MeetingSummaryTokens.PassDuration;
+        _passTimer = AiVisibleTimer.Schedule(Root, _rootRef, duration < TimeSpan.Zero ? TimeSpan.Zero : duration, () =>
         {
             _passTimer = null;
             if (!IsMounted || Status is not null) return;
@@ -672,6 +700,7 @@ public sealed partial class MeetingSummary : Component
             ApplyRowStreamingDom(_rows[i]);
             InvalidateSurface(_rows[i].LineSurfaceRef);
         }
+        RevealSections();
         ScheduleStreamTick();
         EnsureAnimLoop();
     }
@@ -699,6 +728,7 @@ public sealed partial class MeetingSummary : Component
                 ApplyRowStreamingDom(_rows[i]);
             }
         }
+        RevealSections();
         if (_streamTimer is null && !_stream.IsDone)
         {
             ScheduleStreamTick();
@@ -715,7 +745,9 @@ public sealed partial class MeetingSummary : Component
             FinishStream();
             return;
         }
-        _streamTimer = clock.Schedule(MeetingSummaryStream.Interval, StreamTick);
+        _streamTimer = AutoPlay && Summarizer is null
+            ? AiVisibleTimer.Schedule(Root, _rootRef, MeetingSummaryStream.Interval, StreamTick)
+            : clock.Schedule(MeetingSummaryStream.Interval, StreamTick);
     }
 
     internal void StreamTick()
@@ -734,7 +766,7 @@ public sealed partial class MeetingSummary : Component
                 row.LineEngine.Append(text, fade: true, level);
                 if (row.LineSurfaceRef.Current is DrawingSurfaceElement dse)
                 {
-                    dse.MarkDirty(ElementDirtyFlags.Layout | ElementDirtyFlags.Paint);
+                    dse.InvalidateLayout();
                 }
             }
         }
@@ -749,6 +781,7 @@ public sealed partial class MeetingSummary : Component
             }
         }
 
+        RevealSections();
         EnsureAnimLoop();
 
         if (!_stream.IsDone)
@@ -777,14 +810,15 @@ public sealed partial class MeetingSummary : Component
         if (finish)
         {
             _stream.Finish();
+            RevealSections();
             for (int i = 0; i < _rows.Count; i++)
             {
-                _rows[i].LineEngine.SetText(_rows[i].Text);
+                if (_rows[i].LineEngine.ShownText != _rows[i].Text) _rows[i].LineEngine.SetText(_rows[i].Text);
                 _rows[i].IsStreaming = false;
                 ApplyRowStreamingDom(_rows[i]);
                 if (_rows[i].LineSurfaceRef.Current is DrawingSurfaceElement dse)
                 {
-                    dse.MarkDirty(ElementDirtyFlags.Layout | ElementDirtyFlags.Paint);
+                    dse.InvalidateLayout();
                 }
             }
         }
@@ -792,7 +826,7 @@ public sealed partial class MeetingSummary : Component
 
     private void ScheduleSampleMoves()
     {
-        if (EffectiveSimulation is null || Status is not null || !AutoPlay || _interacted || _sampleMovesPlayed || _actionRows.Count < 2)
+        if (EffectiveSimulation is not { DemonstrateTasks: true } || Status is not null || !AutoPlay || _interacted || _sampleMovesPlayed || _actionRows.Count < 2)
         {
             return;
         }
@@ -801,7 +835,7 @@ public sealed partial class MeetingSummary : Component
 
         _sampleMovesPlayed = true;
         _sampleTimer?.Dispose();
-        _sampleTimer = clock.Schedule(MeetingSummaryTokens.SampleCheckDelay, () =>
+        _sampleTimer = AiVisibleTimer.Schedule(Root, _rootRef, MeetingSummaryTokens.SampleCheckDelay, () =>
         {
             _sampleTimer = null;
             if (!IsMounted || _interacted || _actionRows.Count < 2) return;
@@ -810,7 +844,7 @@ public sealed partial class MeetingSummary : Component
             {
                 ToggleActionRow(second, raiseEvent: false);
             }
-            _sampleTimer = clock.Schedule(MeetingSummaryTokens.SampleSendDelay, () =>
+            _sampleTimer = AiVisibleTimer.Schedule(Root, _rootRef, MeetingSummaryTokens.SampleSendDelay, () =>
             {
                 _sampleTimer = null;
                 if (!IsMounted || _interacted || _actionRows.Count == 0 || _actionRows[0].Sends.Count == 0) return;
@@ -966,8 +1000,8 @@ public sealed partial class MeetingSummary : Component
             switch (state)
             {
                 case MeetingSummarySendState.Sent:
-                    btn.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(tokens.SuccessSubtle));
-                    btn.SetStyleOverride("border-color", "transparent");
+                    btn.SetStyleOverride("background-color", Compact ? "transparent" : ArcSpecialAiParts.CssColor(tokens.SuccessSubtle));
+                    btn.SetStyleOverride("border-color", Compact ? ArcSpecialAiParts.CssColor(tokens.Border) : "transparent");
                     break;
                 case MeetingSummarySendState.Failed:
                     btn.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(tokens.DangerSubtle));
@@ -981,14 +1015,21 @@ public sealed partial class MeetingSummary : Component
         }
         if (ctrl.SurfaceRef.Current is DrawingSurfaceElement dse)
         {
-            dse.MarkDirty(ElementDirtyFlags.Layout | ElementDirtyFlags.Paint);
+            dse.InvalidateLayout();
         }
     }
 
     private void OpenQuote(string pointId)
     {
+        if (_expandedQuoteId == pointId) return;
+        if (Compact)
+        {
+            _quoteEnter = _expandedQuoteId is null && EffectiveMotionLevel == ArcMotionLevel.Full ? 0 : QuoteEnterDuration;
+            ListenForDismissal();
+        }
         _expandedQuoteId = pointId;
         ApplyQuoteStylesToDom();
+        EnsureAnimLoop();
         for (int i = 0; i < _rows.Count; i++)
         {
             if (string.Equals(_rows[i].Id, pointId, StringComparison.Ordinal) && _rows[i].Quote is { } q)
@@ -1017,14 +1058,91 @@ public sealed partial class MeetingSummary : Component
             if (row.QuoteBtnRef?.Current is { } btn)
             {
                 btn.SetAttributeOverride("aria-expanded", open ? "true" : "false");
-                btn.SetStyleOverride("background-color", open ? accentBg : mutedBg);
-                btn.SetStyleOverride("color", open ? accentFg : mutedFg);
+                btn.SetStyleOverride("background-color", Compact ? "transparent" : open ? accentBg : mutedBg);
+                btn.SetStyleOverride("color", open && !Compact ? accentFg : mutedFg);
+                if (Compact && row.QuoteCardRef?.Current is { } card)
+                {
+                    btn.SetAttributeOverride("aria-describedby", open ? card.Id : null);
+                    if (open)
+                    {
+                        PlaceQuote(row, card.BoundingRect.Height > 1 ? card.BoundingRect.Height : 108);
+                        ApplyQuoteFrame(card);
+                    }
+                }
             }
-            if (!row.IsActionItem && row.RowRef.Current is { } rowEl)
+            if ((Compact || !row.IsActionItem) && row.RowRef.Current is { } rowEl)
             {
+                if (Compact) rowEl.SetStyleOverride("z-index", open ? "30" : "auto");
                 rowEl.SetStyleOverride("background-color", open ? rowHighlight : "transparent");
             }
         }
+    }
+
+    // Anchor the first line as soon as its section starts. Future sections and tasks
+    // take no space until the stream reaches them. The row keeps its metadata slot.
+    private void RevealSections()
+    {
+        if (!Compact || _stream.Count != _rows.Count) return;
+        var data = EffectiveMeeting;
+        int decisions = data.Summary.Count;
+        int tasks = decisions + data.Decisions.Count;
+        bool reached = true;
+        for (int i = 0; i < _rows.Count; ++i)
+        {
+            string display = reached ? "flex" : "none";
+            if (i == tasks) _actionsSectionRef.Current?.SetStyleOverride("display", display);
+            else if (i == decisions) _decisionsSectionRef.Current?.SetStyleOverride("display", display);
+            else if (i == 0) _summarySectionRef.Current?.SetStyleOverride("display", display);
+            _rows[i].RowRef.Current?.SetStyleOverride("display", display);
+            reached &= _stream.IsLineDone(i);
+        }
+        _counterSurfaceRef.Current?.SetStyleOverride("opacity", reached ? "1" : "0");
+    }
+
+    private static readonly SpringSpec s_bodySpring = SpringSpec.FromVisual(.24, 0);
+
+    private Div ClipBody(Div body)
+    {
+        // Observe the natural content separately so our animated height never
+        // feeds back into the next measurement (including when the text wraps).
+        var inner = new Div
+        {
+            Class = "relative flex w-full shrink-0 flex-col",
+            Children =
+            [
+                body,
+                new DrawingSurface
+                {
+                    Class = "absolute inset-0 h-full w-full pointer-events-none",
+                    OnContentBoxChanged = (box, _) =>
+                    {
+                        if (box.Height <= 0 || Math.Abs(box.Height - Rt.BodyHeight.Target) < .25) return;
+                        var level = EffectiveMotionLevel;
+                        Rt.BodyHeight.AnimateTo(box.Height, s_bodySpring, Rt.AnimateHeight && level == ArcMotionLevel.Full, .25);
+                        ApplyBodyHeight(level);
+                        EnsureAnimLoop();
+                    },
+                },
+            ],
+        };
+        var clip = new Div
+        {
+            Ref = Rt.BodyClip,
+            Class = "flex w-full flex-col",
+            Children = [inner],
+        };
+        clip.Attributes["data-slot"] = "arc-meeting-summary-body";
+        return clip;
+    }
+
+    private void ApplyBodyHeight(ArcMotionLevel level)
+    {
+        if (Rt.BodyClip.Current is not { } clip) return;
+        if (level != ArcMotionLevel.Full) Rt.BodyHeight.Jump(Rt.BodyHeight.Target);
+        bool moving = Rt.BodyHeight.IsAnimating;
+        if (!moving && !_streamSession) Rt.AnimateHeight = false;
+        clip.SetStyleOverride("height", moving ? FormattableString.Invariant($"{Math.Max(0, Rt.BodyHeight.Value):0.##}px") : "auto");
+        clip.SetStyleOverride("overflow", moving ? "hidden" : "visible");
     }
 
     private void ApplyRowStreamingDom(LineRowController row)
@@ -1062,6 +1180,7 @@ public sealed partial class MeetingSummary : Component
         bool isEmpty = status == MeetingSummaryStatus.Ready && data.IsEmpty;
 
         bool panelChanged = status != _lastShownPanelStatus || isEmpty != _lastShownEmpty;
+        if (Compact) Rt.AnimateHeight = panelChanged && animate && Rt.BodyHeight.Target > 0;
         _lastShownPanelStatus = status;
         _lastShownEmpty = isEmpty;
 
@@ -1157,7 +1276,9 @@ public sealed partial class MeetingSummary : Component
     {
         var level = EffectiveMotionLevel;
         if (EffectiveStatus == MeetingSummaryStatus.Summarizing && level == ArcMotionLevel.Full) return true;
+        if (Rt.BodyHeight.IsAnimating) return true;
         if (_panelFading && level == ArcMotionLevel.Full) return true;
+        if (_expandedQuoteId is not null && _quoteEnter < QuoteEnterDuration) return true;
         if (_copyEngine.IsAnimating(level)) return true;
         if (_counterEngine.IsAnimating(level)) return true;
         for (int i = 0; i < _rows.Count; i++)
@@ -1185,6 +1306,7 @@ public sealed partial class MeetingSummary : Component
 
     private void StopAnimLoop()
     {
+        _viewport?.Cancel();
         _animLoop?.Dispose();
         _animLoop = null;
         _hasLastFrameTime = false;
@@ -1194,6 +1316,16 @@ public sealed partial class MeetingSummary : Component
     {
         _animLoop = null;
         if (!IsMounted)
+        {
+            _hasLastFrameTime = false;
+            return;
+        }
+        if (DemoViewport.Enabled && (_viewport ??= new(_rootRef, EnsureAnimLoop)).WaitIfHidden(Root))
+        {
+            _hasLastFrameTime = false;
+            return;
+        }
+        if (!DemoViewport.Enabled && AutoPlay && Summarizer is null && !_interacted && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _animLoop))
         {
             _hasLastFrameTime = false;
             return;
@@ -1234,6 +1366,8 @@ public sealed partial class MeetingSummary : Component
             }
         }
 
+        if (Rt.BodyHeight.Step(dt, restDelta: .25, restVelocity: 5)) ApplyBodyHeight(level);
+        AnimateQuote(dt, level);
         if (_copyEngine.Step(dt, level))
         {
             InvalidateSurface(_copySurfaceRef);
@@ -1259,7 +1393,10 @@ public sealed partial class MeetingSummary : Component
             {
                 if (row.Sends[s].Engine.Step(dt, level))
                 {
-                    InvalidateSurface(row.Sends[s].SurfaceRef);
+                    if (row.Sends[s].Engine.ShownLabel is not null && row.Sends[s].SurfaceRef.Current is DrawingSurfaceElement send)
+                        send.InvalidateLayout();
+                    else
+                        InvalidateSurface(row.Sends[s].SurfaceRef);
                 }
             }
         }
@@ -1278,6 +1415,8 @@ public sealed partial class MeetingSummary : Component
     {
         _panelFading = false;
         ApplyActivePanelOpacity(1f);
+        ApplyBodyHeight(ArcMotionLevel.Off);
+        AnimateQuote(0, ArcMotionLevel.Off);
         _counterEngine.Snap();
         InvalidateSurface(_counterSurfaceRef);
         for (int i = 0; i < _rows.Count; i++)
@@ -1364,24 +1503,35 @@ public sealed partial class MeetingSummary : Component
         _rows.Clear();
         _actionRows.Clear();
         _loadingEngine.Label = labels.Summarizing;
+        _loadingEngine.Compact = Compact;
+        _counterEngine.Compact = Compact;
 
         // ---- Header ----
         var platformGlyph = data.PlatformMark ?? MeetingSummaryTokens.VideoGlyph;
         var markTile = new Div
         {
-            Class = "inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-accent-subtle text-accent",
+            Class = Compact ? "inline-flex size-5 shrink-0 items-center justify-center self-start mt-0.5" : "inline-flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-accent-subtle text-accent",
             Children = [ArcSpecialAiParts.Glyph(platformGlyph, "size-[18px] shrink-0 pointer-events-none")],
         };
         markTile.Attributes["data-slot"] = "arc-meeting-summary-mark";
 
-        string metaText = MeetingSummaryFormat.HeaderMeta(data, labels);
+        string metaText = MeetingSummaryFormat.HeaderMeta(Compact ? data with { Platform = string.Empty } : data, labels);
+        var timeRow = new Div { Class = "flex flex-wrap items-center gap-x-2" };
+        foreach (string value in metaText.Split('·', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var part = new Div { Class = "inline-flex h-5 items-center gap-2" };
+            if (timeRow.Children.Count > 0) part.Children.Add(new Span { Class = "block size-[3px] shrink-0 rounded-full bg-muted opacity-70" });
+            part.Children.Add(new UIText(value) { Class = "text-xs text-secondary" });
+            timeRow.Children.Add(part);
+        }
+        markTile.AriaLabel = data.Platform;
         var titleCol = new Div
         {
             Class = "flex min-w-0 flex-1 flex-col gap-0.5",
             Children =
             [
-                new UIText(data.Title) { Class = "truncate text-[15px] font-semibold leading-[22px] text-foreground" },
-                new UIText(metaText) { Class = "truncate text-xs text-muted tabular-nums" },
+                new UIText(data.Title) { Class = Compact ? "truncate text-sm font-medium leading-[15px] text-foreground" : "truncate text-[15px] font-semibold leading-[22px] text-foreground" },
+                Compact ? timeRow : new UIText(metaText) { Class = "truncate text-xs text-muted tabular-nums" },
             ],
         };
 
@@ -1389,7 +1539,9 @@ public sealed partial class MeetingSummary : Component
 
         var header = new Div
         {
-            Class = "flex flex-wrap items-center gap-3 border-b border-border-subtle px-5 py-4",
+            Class = Compact
+                ? "flex flex-wrap items-center gap-3 border-b border-border-subtle px-5 pt-[18px] pb-4"
+                : "flex flex-wrap items-center gap-3 border-b border-border-subtle px-5 py-4 min-h-[72px]",
             Children = [markTile, titleCol, attendeeStack],
         };
         header.Attributes["data-slot"] = "arc-meeting-summary-header";
@@ -1401,7 +1553,7 @@ public sealed partial class MeetingSummary : Component
         })
         {
             Ref = _loadingSurfaceRef,
-            Measure = ctx => new Size(float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 1f ? ctx.AvailableWidth : 480f, 100f),
+            Measure = ctx => new Size(float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 1f ? ctx.AvailableWidth : 480f, Compact ? 32f : 100f),
             Role = Role.Image,
             Class = "block w-full select-none pointer-events-none",
         };
@@ -1414,7 +1566,7 @@ public sealed partial class MeetingSummary : Component
             Children = [loadingSurface],
         };
         loadingPanel.Attributes["data-slot"] = "arc-meeting-summary-loading";
-        loadingPanel.Attributes["style"] = status == MeetingSummaryStatus.Summarizing ? "display:flex;" : "display:none;";
+        loadingPanel.Style = status == MeetingSummaryStatus.Summarizing ? "display:flex;" : "display:none;";
 
         // ---- Body: 2. Notes Panel (Summary, Decisions, Action Items) ----
         var summaryNodes = new NodeList();
@@ -1459,117 +1611,121 @@ public sealed partial class MeetingSummary : Component
         var summarySection = new Div
         {
             Ref = _summarySectionRef,
-            Class = "flex flex-col gap-1.5",
+            Class = Compact ? "flex flex-col gap-px" : "flex flex-col gap-1.5",
             Children =
             [
-                new UIText(labels.Summary) { Class = "text-xs font-medium text-muted" },
+                new UIText(labels.Summary) { Class = Compact ? "text-xs font-medium text-foreground" : "text-xs font-medium text-muted" },
                 new Div { Class = "flex flex-col gap-1", Children = summaryNodes },
             ],
         };
-        if (data.Summary.Count == 0) summarySection.Attributes["style"] = "display:none;";
+        if (data.Summary.Count == 0) summarySection.Style = "display:none;";
 
         var decisionsSection = new Div
         {
             Ref = _decisionsSectionRef,
-            Class = "flex flex-col gap-1.5",
+            Class = Compact ? "flex flex-col gap-px" : "flex flex-col gap-1.5",
             Children =
             [
-                new UIText(labels.Decisions) { Class = "text-xs font-medium text-muted" },
+                new UIText(labels.Decisions) { Class = Compact ? "text-xs font-medium text-foreground" : "text-xs font-medium text-muted" },
                 new Div { Class = "flex flex-col gap-1", Children = decisionNodes },
             ],
         };
-        if (data.Decisions.Count == 0) decisionsSection.Attributes["style"] = "display:none;";
+        if (data.Decisions.Count == 0) decisionsSection.Style = "display:none;";
 
         var actionsSection = new Div
         {
             Ref = _actionsSectionRef,
-            Class = "flex flex-col gap-1.5",
+            Class = Compact ? "flex flex-col gap-1" : "flex flex-col gap-1.5",
             Children =
             [
                 new Div
                 {
-                    Class = "flex items-center justify-between gap-2",
+                    Class = Compact ? "flex h-5 items-center justify-between gap-2" : "flex items-center justify-between gap-2",
                     Children =
                     [
-                        new UIText(labels.ActionItems) { Class = "text-xs font-medium text-muted" },
+                        new UIText(labels.ActionItems) { Class = Compact ? "text-xs font-medium text-foreground" : "text-xs font-medium text-muted" },
                         counterSurface,
                     ],
                 },
-                new Div { Class = "flex flex-col gap-1.5", Children = actionNodes },
+                new Div { Class = Compact ? "flex flex-col" : "flex flex-col gap-1.5", Children = actionNodes },
             ],
         };
-        if (data.ActionItems.Count == 0) actionsSection.Attributes["style"] = "display:none;";
+        if (data.ActionItems.Count == 0) actionsSection.Style = "display:none;";
 
         var notesPanel = new Div
         {
             Ref = _notesPanelRef,
-            Class = "flex flex-col gap-4",
+            Class = Compact ? "flex flex-col gap-[19px]" : "flex flex-col gap-4",
             Children = [summarySection, decisionsSection, actionsSection],
         };
         notesPanel.Attributes["data-slot"] = "arc-meeting-summary-notes";
-        notesPanel.Attributes["style"] = status == MeetingSummaryStatus.Ready && !isEmpty ? "display:flex;" : "display:none;";
+        notesPanel.Style = status == MeetingSummaryStatus.Ready && !isEmpty ? "display:flex;" : "display:none;";
 
         // ---- Body: 3. Error Panel ----
         var tryAgainBtn = new UIButton
         {
-            Class = "ml-6 mt-1 inline-flex h-7 w-fit items-center gap-1.5 rounded-control border border-border bg-surface-muted px-3 text-xs font-medium text-foreground hover:bg-surface cursor-pointer",
+            Class = Compact
+                ? "ml-7 mt-2.5 inline-flex h-8 w-fit items-center gap-2 rounded-[12px] border border-border bg-surface px-3 text-[13px] font-medium text-foreground hover:bg-surface-muted cursor-pointer"
+                : "ml-6 mt-1 inline-flex h-7 w-fit items-center gap-1.5 rounded-control border border-border bg-surface-muted px-3 text-xs font-medium text-foreground hover:bg-surface cursor-pointer",
             OnClick = _ => Regenerate(),
-            Children = [new UIText(labels.TryAgain)],
+            Children = Compact
+                ? [ArcSpecialAiParts.Glyph(AiMarks.Regenerate, "size-3.5"), new UIText(labels.TryAgain)]
+                : [new UIText(labels.TryAgain)],
         };
         tryAgainBtn.Attributes["data-slot"] = "arc-meeting-summary-try-again";
 
         var errorPanel = new Div
         {
             Ref = _errorPanelRef,
-            Class = "flex flex-col gap-1.5 py-2",
+            Class = Compact ? "flex flex-col gap-0.5 pt-1 pb-[3px]" : "flex flex-col gap-1.5 py-2",
             Children =
             [
                 new Div
                 {
-                    Class = "flex items-center gap-2",
+                    Class = Compact ? "flex h-5 items-center gap-3" : "flex items-center gap-2",
                     Children =
                     [
                         ArcSpecialAiParts.Glyph(ArcIcons.CircleAlert, "size-4 shrink-0 text-danger pointer-events-none"),
-                        new UIText(labels.ErrorTitle) { Class = "text-[13.5px] font-medium text-foreground" },
+                        new UIText(labels.ErrorTitle) { Class = Compact ? "text-[13px] font-medium text-foreground" : "text-[13.5px] font-medium text-foreground" },
                     ],
                 },
                 new Div
                 {
                     Ref = _errorMessageRef,
-                    Class = "ml-6 text-xs leading-relaxed text-secondary",
+                    Class = Compact ? "ml-7 text-xs leading-5 text-secondary" : "ml-6 text-xs leading-relaxed text-secondary",
                     Children = [new UIText(ErrorText ?? _ownError ?? labels.ErrorFallback)],
                 },
                 tryAgainBtn,
             ],
         };
         errorPanel.Attributes["data-slot"] = "arc-meeting-summary-error";
-        errorPanel.Attributes["style"] = status == MeetingSummaryStatus.Error ? "display:flex;" : "display:none;";
+        errorPanel.Style = status == MeetingSummaryStatus.Error ? "display:flex;" : "display:none;";
 
         // ---- Body: 4. Empty Panel ----
         var emptyPanel = new Div
         {
             Ref = _emptyPanelRef,
-            Class = "flex flex-col gap-1 py-2",
+            Class = Compact ? "flex flex-col gap-0.5 pt-1 pb-[3px]" : "flex flex-col gap-1 py-2",
             Children =
             [
                 new Div
                 {
-                    Class = "flex items-center gap-2",
+                    Class = Compact ? "flex h-5 items-center gap-3" : "flex items-center gap-2",
                     Children =
                     [
-                        ArcSpecialAiParts.Glyph(ArcIcons.FileText, "size-4 shrink-0 text-muted pointer-events-none"),
-                        new UIText(labels.EmptyTitle) { Class = "text-[13.5px] font-medium text-foreground" },
+                        ArcSpecialAiParts.Glyph(Compact ? MeetingSummaryTokens.MutedMic : ArcIcons.FileText, "size-4 shrink-0 text-muted pointer-events-none"),
+                        new UIText(labels.EmptyTitle) { Class = Compact ? "text-[13px] font-medium text-foreground" : "text-[13.5px] font-medium text-foreground" },
                     ],
                 },
-                new UIText(labels.EmptyText) { Class = "ml-6 text-xs leading-relaxed text-secondary" },
+                new UIText(labels.EmptyText) { Class = Compact ? "ml-7 text-xs leading-5 text-secondary" : "ml-6 text-xs leading-relaxed text-secondary" },
             ],
         };
         emptyPanel.Attributes["data-slot"] = "arc-meeting-summary-empty";
-        emptyPanel.Attributes["style"] = isEmpty ? "display:flex;" : "display:none;";
+        emptyPanel.Style = isEmpty ? "display:flex;" : "display:none;";
 
         var body = new Div
         {
-            Class = "px-5 py-4",
+            Class = Compact && !isEmpty && status == MeetingSummaryStatus.Ready ? "px-5 pt-4 pb-2.5" : "px-5 py-4",
             Children = [loadingPanel, notesPanel, errorPanel, emptyPanel],
         };
 
@@ -1581,10 +1737,19 @@ public sealed partial class MeetingSummary : Component
             Class = "flex min-w-0 flex-1 items-center gap-1.5",
             Children =
             [
-                ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-3.5 shrink-0 text-accent pointer-events-none"),
-                new UIText(creditText) { Class = "truncate text-xs text-muted tabular-nums" },
+                ArcSpecialAiParts.Glyph(EffectiveModelName.StartsWith("Claude", StringComparison.Ordinal) ? AiMarks.Claude : ArcIcons.Sparkles,
+                    "size-3.5 shrink-0 text-accent pointer-events-none"),
+                new UIText(Compact ? labels.SummarizedBy(EffectiveModelName) : creditText)
+                {
+                    Class = "min-w-0 truncate text-xs text-secondary tabular-nums",
+                },
             ],
         };
+        if (Compact && words > 0)
+        {
+            creditRow.Children.Add(new Span { Class = "block size-[3px] shrink-0 rounded-full bg-muted opacity-70" });
+            creditRow.Children.Add(new UIText(labels.Words(words)) { Class = "shrink-0 text-xs text-muted tabular-nums" });
+        }
 
         var copySurface = new DrawingSurface(ctx =>
         {
@@ -1601,7 +1766,7 @@ public sealed partial class MeetingSummary : Component
         var copyBtn = new UIButton
         {
             Ref = _copyBtnRef,
-            Class = "inline-flex size-8 items-center justify-center rounded-control text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            Class = "inline-flex size-8 items-center justify-center rounded-control text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
             OnClick = _ => CopyNotes(),
             Children = [copySurface],
         };
@@ -1612,9 +1777,10 @@ public sealed partial class MeetingSummary : Component
         var regenBtn = new UIButton
         {
             Ref = _regenBtnRef,
-            Class = "inline-flex size-8 items-center justify-center rounded-control text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            Class = Compact ? "inline-flex size-7 items-center justify-center rounded-control text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer"
+                : "inline-flex size-8 items-center justify-center rounded-control text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
             OnClick = _ => Regenerate(),
-            Children = [ArcSpecialAiParts.Glyph(ArcIcons.RefreshCw, "size-[15px] shrink-0 pointer-events-none")],
+            Children = [ArcSpecialAiParts.Glyph(Compact ? AiMarks.Regenerate : ArcIcons.RefreshCw, "size-[15px] shrink-0 pointer-events-none")],
         };
         regenBtn.Attributes["data-slot"] = "arc-meeting-summary-regenerate";
         regenBtn.Attributes["aria-label"] = labels.Regenerate;
@@ -1622,7 +1788,9 @@ public sealed partial class MeetingSummary : Component
 
         var footer = new Div
         {
-            Class = "flex items-center justify-between gap-2 border-t border-border-subtle px-5 py-2",
+            Class = Compact
+                ? "flex h-[50px] items-center justify-between gap-2 border-t border-border-subtle px-5 py-2"
+                : "flex items-center justify-between gap-2 border-t border-border-subtle px-5 py-2",
             Children =
             [
                 creditRow,
@@ -1654,8 +1822,16 @@ public sealed partial class MeetingSummary : Component
                     CloseQuote();
                 }
             },
-            Children = [header, body, footer, announcer],
+            Children = [header, Compact ? ClipBody(body) : body, footer, announcer],
         };
+        if (Compact)
+        {
+            root.Children.Add(new DrawingSurface
+            {
+                Class = "absolute inset-x-0 top-0 h-px pointer-events-none",
+                OnContentBoxChanged = (box, _) => ApplyCompactWidth(box.Width + 2),
+            });
+        }
         root.Attributes["role"] = "region";
         root.Attributes["aria-label"] = data.Title;
         root.Attributes["data-status"] = isEmpty ? "empty" : status.ToString().ToLowerInvariant();
@@ -1663,12 +1839,31 @@ public sealed partial class MeetingSummary : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-meeting-summary",
-            "flex w-full max-w-[640px] min-w-[320px] flex-col overflow-hidden rounded-surface border border-border bg-surface shadow-resting",
+            Compact
+                ? "relative flex w-full max-w-[640px] min-w-0 flex-col overflow-hidden rounded-[20px] border border-border bg-surface"
+                : "flex w-full max-w-[640px] min-w-0 flex-col overflow-hidden rounded-surface border border-border bg-surface shadow-resting",
             Class,
             Rest);
     }
 
-    private static Div BuildAttendeeStack(IReadOnlyList<MeetingAttendee> attendees, MeetingSummaryLabels labels)
+    private void ApplyCompactWidth(float width)
+    {
+        if (width <= 2 || !Compact) return;
+        Rt.Width = width;
+        bool wrapAttendees = width < 463;
+        if (Rt.AttendeesRef.Current is { } stack)
+        {
+            stack.SetStyleOverride("flex-basis", wrapAttendees ? "100%" : "auto");
+            stack.SetStyleOverride("padding-left", wrapAttendees ? "32px" : "0");
+        }
+        foreach (var row in _actionRows)
+        {
+            row.FirstNameRef?.Current?.SetStyleOverride("display", width < 523 ? "block" : "none");
+            row.FullNameRef?.Current?.SetStyleOverride("display", width < 523 ? "none" : "block");
+        }
+    }
+
+    private Div BuildAttendeeStack(IReadOnlyList<MeetingAttendee> attendees, MeetingSummaryLabels labels)
     {
         var chips = new NodeList();
         int maxVisible = 4;
@@ -1678,38 +1873,58 @@ public sealed partial class MeetingSummary : Component
             var att = attendees[i];
             var badge = new Span
             {
-                Class = "inline-flex size-6 items-center justify-center rounded-pill border-2 border-surface bg-accent-subtle text-[10px] font-semibold text-accent",
+                Class = Compact
+                    ? "inline-flex size-[26px] items-center justify-center rounded-pill border border-surface bg-accent-subtle text-[10px] font-semibold text-accent"
+                    : "inline-flex size-6 items-center justify-center rounded-pill border-2 border-surface bg-accent-subtle text-[10px] font-semibold text-accent",
                 Children = [new UIText(MeetingSummaryFormat.Initials(att.Name))],
             };
             badge.Attributes["title"] = att.Role is not null ? FormattableString.Invariant($"{att.Name} · {att.Role}") : att.Name;
-            if (i > 0) badge.Attributes["style"] = "margin-left:-6px;";
+            if (att.AvatarIndex is { } shade)
+            {
+                badge.Children = [AiAvatar.At(shade).Surface()];
+            }
+            if (i > 0) badge.Style += "margin-left:-6px;";
             chips.Add(badge);
         }
         if (attendees.Count > maxVisible)
         {
             var overflow = new Span
             {
-                Class = "inline-flex size-6 items-center justify-center rounded-pill border-2 border-surface bg-surface-muted text-[10px] font-medium text-muted tabular-nums",
+                Class = Compact
+                    ? "ml-2 inline-flex items-center justify-center text-xs text-muted tabular-nums"
+                    : "inline-flex size-6 items-center justify-center rounded-pill border-2 border-surface bg-surface-muted text-[10px] font-medium text-muted tabular-nums",
                 Children = [new UIText(FormattableString.Invariant($"+{attendees.Count - maxVisible}"))],
             };
-            overflow.Attributes["style"] = "margin-left:-6px;";
+            if (!Compact) overflow.Style = "margin-left:-6px;";
             chips.Add(overflow);
         }
 
+        if (Compact && attendees.Count > 0)
+        {
+            var names = new List<string>(attendees.Count);
+            foreach (var attendee in attendees) names.Add(attendee.Name);
+            string list = string.Join(", ", names);
+            var faces = new Div { Class = "flex shrink-0 items-center rounded-pill focus-visible:ring-2 focus-visible:ring-focus-ring", Children = chips };
+            faces.TabIndex = 0;
+            faces.Attributes["aria-label"] = $"{attendees.Count} {labels.Attendees.ToLowerInvariant()}: {list}";
+            chips = [new Tooltip { Content = list, Children = [faces] }];
+        }
         var stack = new Div
         {
+            Ref = Rt.AttendeesRef,
             Class = "flex shrink-0 items-center",
+            Style = Compact && Rt.Width < 463 ? "flex-basis:100%;padding-left:32px;" : null,
             Children = chips,
         };
         stack.Attributes["data-slot"] = "arc-meeting-summary-attendees";
         stack.Attributes["aria-label"] = labels.Attendees;
-        if (attendees.Count == 0) stack.Attributes["style"] = "display:none;";
+        if (attendees.Count == 0) stack.Style = "display:none;";
         return stack;
     }
 
     private Div BuildPointRow(MeetingSummaryData data, MeetingSummaryPoint pt, bool isDecision, MeetingSummaryLabels labels)
     {
-        var lineEngine = new MeetingSummaryLineEngine(isActionItem: false);
+        var lineEngine = new MeetingSummaryLineEngine(isActionItem: false) { Compact = Compact };
         lineEngine.SetText(pt.Text);
 
         var rowRef = new Ref<Element>();
@@ -1741,12 +1956,8 @@ public sealed partial class MeetingSummary : Component
 
         var topChildren = new NodeList
         {
-            new Span
-            {
-                Class = isDecision
-                    ? "mt-2 size-[5px] shrink-0 rounded-pill bg-accent"
-                    : "mt-2 size-[5px] shrink-0 rounded-pill bg-text-muted",
-            },
+            ArcSpecialAiParts.Glyph(isDecision ? ArcIcons.Check : ArcIcons.FileText,
+                Compact ? "mt-1 size-4 shrink-0 text-muted pointer-events-none" : "mt-1 size-3.5 shrink-0 text-muted pointer-events-none"),
             lineSurface,
         };
 
@@ -1766,15 +1977,17 @@ public sealed partial class MeetingSummary : Component
         {
             var qCardRef = new Ref<Element>();
             ctrl.QuoteCardRef = qCardRef;
-            rowChildren.Add(BuildQuoteCard(data, q, qCardRef, labels));
+            rowChildren.Add(BuildQuoteCard(ctrl, data, q, qCardRef, labels));
         }
 
-        return new Div
+        var row = new Div
         {
             Ref = rowRef,
-            Class = "flex flex-col gap-1.5 rounded-control px-2 py-1 -mx-2",
+            Class = Compact ? "relative flex flex-col gap-1.5 rounded-[12px] px-2 py-[5px] -mx-2" : "flex flex-col gap-1.5 rounded-control px-2 py-1 -mx-2",
             Children = rowChildren,
         };
+        TrackQuote(row, ctrl);
+        return row;
     }
 
     private Div BuildActionRow(
@@ -1785,7 +1998,7 @@ public sealed partial class MeetingSummary : Component
         MeetingSummaryLabels labels)
     {
         var level = EffectiveMotionLevel;
-        var lineEngine = new MeetingSummaryLineEngine(isActionItem: true);
+        var lineEngine = new MeetingSummaryLineEngine(isActionItem: true) { Compact = Compact };
         lineEngine.SetText(item.Text);
         lineEngine.SetDone(isDone, animate: false, level);
 
@@ -1828,10 +2041,21 @@ public sealed partial class MeetingSummary : Component
         };
         checkSurface.Attributes["aria-hidden"] = "true";
 
+        void ScaleCheck(bool pressed)
+        {
+            bool shrink = pressed && EffectiveMotionLevel == ArcMotionLevel.Full;
+            checkSurfaceRef.Current?.SetStyleOverride("transform", shrink ? "scale(0.9)" : "none");
+        }
+
         var checkBtn = new UIButton
         {
             Ref = checkBtnRef,
-            Class = "mt-[-3px] -ml-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded-control cursor-pointer",
+            Class = Compact
+                ? "mt-[-5px] -ml-2 -mr-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-control cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring"
+                : "mt-[-3px] -ml-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded-control cursor-pointer",
+            OnPointerDown = _ => ScaleCheck(true),
+            OnPointerUp = _ => ScaleCheck(false),
+            OnPointerLeave = _ => ScaleCheck(false),
             OnClick = _ =>
             {
                 _interacted = true;
@@ -1861,7 +2085,7 @@ public sealed partial class MeetingSummary : Component
         var owner = data.Attendee(item.OwnerId);
         if (owner is not null)
         {
-            metaChildren.Add(new Div
+            var ownerLabel = new Div
             {
                 Class = "inline-flex items-center gap-1.5",
                 Children =
@@ -1869,20 +2093,49 @@ public sealed partial class MeetingSummary : Component
                     new Span
                     {
                         Class = "inline-flex size-[18px] items-center justify-center rounded-pill bg-accent-subtle text-[8px] font-semibold text-accent",
-                        Children = [new UIText(MeetingSummaryFormat.Initials(owner.Name))],
+                        Children = owner.AvatarIndex is { } shade
+                            ? [AiAvatar.At(shade).Surface()]
+                            : [new UIText(MeetingSummaryFormat.Initials(owner.Name))],
                     },
-                    new UIText(owner.Name) { Class = "text-xs text-muted" },
+                    new UIText(owner.Name)
+                    {
+                        Class = "text-xs text-secondary",
+                        Ref = ctrl.FullNameRef = new Ref<Element>(),
+                        Style = Compact && Rt.Width < 523 ? "display:none;" : null,
+                    },
                 ],
-            });
+            };
+            if (Compact)
+            {
+                ownerLabel.Children.Add(new UIText(MeetingSummaryFormat.FirstName(owner.Name))
+                {
+                    Class = "text-xs text-secondary",
+                    Ref = ctrl.FirstNameRef = new Ref<Element>(),
+                    Style = Rt.Width < 523 ? null : "display:none;",
+                });
+                ownerLabel.Style = "min-width:66px;";
+                ownerLabel.Attributes["title"] = owner.Name;
+            }
+            metaChildren.Add(ownerLabel);
         }
         string? dueText = MeetingSummaryFormat.DueLabel(item, labels);
         if (!string.IsNullOrEmpty(dueText))
         {
-            if (owner is not null)
+            if (Compact)
             {
-                metaChildren.Add(new UIText("·") { Class = "text-xs text-muted" });
+                metaChildren.Add(new Div
+                {
+                    Class = "flex shrink-0 items-center gap-1.5",
+                    Style = "min-width:52px;",
+                    Children = [ArcSpecialAiParts.Glyph(ArcIcons.Calendar, "size-3 shrink-0 text-muted"),
+                        new UIText(item.Due ?? dueText) { Class = "text-xs text-secondary tabular-nums" }],
+                });
             }
-            metaChildren.Add(new UIText(dueText) { Class = "text-xs text-muted tabular-nums" });
+            else
+            {
+                if (owner is not null) metaChildren.Add(ArcSpecialAiParts.Glyph(ArcIcons.Calendar, "ml-1 size-3 shrink-0 text-muted"));
+                metaChildren.Add(new UIText(dueText) { Class = "text-xs text-muted tabular-nums" });
+            }
         }
 
         var sendNodes = new NodeList();
@@ -1890,13 +2143,15 @@ public sealed partial class MeetingSummary : Component
         {
             var qBtnRef = new Ref<Element>();
             ctrl.QuoteBtnRef = qBtnRef;
-            sendNodes.Add(BuildQuoteButton(item.Id, quote, qBtnRef, labels));
+            var quoteButton = BuildQuoteButton(item.Id, quote, qBtnRef, labels);
+            if (Compact) quoteButton.Style = "height:32px;width:46px;margin-left:-6px;justify-content:center;";
+            (Compact ? metaChildren : sendNodes).Add(quoteButton);
         }
 
         for (int t = 0; t < targets.Count; t++)
         {
             var target = targets[t];
-            var sendEngine = new MeetingSummarySendEngine(target);
+            var sendEngine = new MeetingSummarySendEngine(target) { Compact = Compact };
             if (_sendStates.TryGetValue((item.Id, target.Id), out var existing))
             {
                 sendEngine.SetState(existing.State, existing.Result, labels, level);
@@ -1927,7 +2182,9 @@ public sealed partial class MeetingSummary : Component
             var sendBtn = new UIButton
             {
                 Ref = sendBtnRef,
-                Class = "inline-flex h-[26px] shrink-0 items-center justify-center rounded-pill border border-border-subtle bg-surface-muted cursor-pointer",
+                Class = Compact
+                    ? "inline-flex h-7 shrink-0 items-center justify-center rounded-pill border border-transparent hover:bg-surface-muted cursor-pointer"
+                    : "inline-flex h-[26px] shrink-0 items-center justify-center rounded-pill border border-border-subtle bg-surface-muted cursor-pointer",
                 OnClick = _ =>
                 {
                     _interacted = true;
@@ -1943,26 +2200,37 @@ public sealed partial class MeetingSummary : Component
             sendNodes.Add(sendBtn);
         }
 
+        var sendGroup = new Div
+        {
+            Class = Compact ? "flex shrink-0 items-center ml-auto -mr-1 gap-0.5" : "flex shrink-0 items-center gap-1",
+            Children = sendNodes,
+        };
+        if (Compact && sendNodes.Count > 0) metaChildren.Add(sendGroup);
         var contentCol = new Div
         {
-            Class = "flex min-w-0 flex-1 flex-col gap-1",
+            Class = Compact ? "flex min-w-0 flex-1 flex-col gap-0.5" : "flex min-w-0 flex-1 flex-col gap-1",
             Children =
             [
                 lineSurface,
-                new Div { Ref = metaRef, Class = "flex flex-wrap items-center gap-1.5", Children = metaChildren },
+                new Div
+                {
+                    Ref = metaRef,
+                    Class = Compact ? "flex flex-wrap items-center gap-x-2.5 gap-y-0.5" : "flex flex-wrap items-center gap-1.5",
+                    Children = metaChildren,
+                },
             ],
         };
-
+        var task = new Div
+        {
+            Class = Compact ? "flex min-w-0 flex-1 items-start gap-1" : "flex min-w-0 flex-1 items-start gap-1.5",
+            Children = [checkBtn, contentCol],
+        };
         var rowChildren = new NodeList
         {
             new Div
             {
                 Class = "flex items-start justify-between gap-2",
-                Children =
-                [
-                    new Div { Class = "flex min-w-0 flex-1 items-start gap-1.5", Children = [checkBtn, contentCol] },
-                    new Div { Class = "flex shrink-0 items-center gap-1", Children = sendNodes },
-                ],
+                Children = Compact ? [task] : [task, sendGroup],
             },
         };
 
@@ -1970,15 +2238,19 @@ public sealed partial class MeetingSummary : Component
         {
             var qCardRef = new Ref<Element>();
             ctrl.QuoteCardRef = qCardRef;
-            rowChildren.Add(BuildQuoteCard(data, itemQuote, qCardRef, labels));
+            rowChildren.Add(BuildQuoteCard(ctrl, data, itemQuote, qCardRef, labels));
         }
 
-        return new Div
+        var row = new Div
         {
             Ref = rowRef,
-            Class = "flex flex-col gap-1.5 rounded-control border border-border-subtle bg-background/60 px-3 py-2.5",
+            Class = Compact
+                ? "relative flex flex-col gap-1.5 rounded-[12px] py-1.5"
+                : "flex flex-col gap-1.5 rounded-control border border-border-subtle bg-background/60 px-3 py-2.5",
             Children = rowChildren,
         };
+        TrackQuote(row, ctrl);
+        return row;
     }
 
     private UIButton BuildQuoteButton(string pointId, MeetingSummaryQuote quote, Ref<Element> btnRef, MeetingSummaryLabels labels)
@@ -1987,7 +2259,11 @@ public sealed partial class MeetingSummary : Component
         var btn = new UIButton
         {
             Ref = btnRef,
-            Class = "inline-flex h-[22px] shrink-0 items-center rounded-pill bg-surface-muted px-2 font-mono text-[11px] text-muted tabular-nums hover:text-foreground cursor-pointer",
+            Class = Compact
+                ? "inline-flex h-[22px] w-[42px] shrink-0 items-center justify-center rounded-[6px] px-1 text-xs text-muted tabular-nums hover:bg-surface-muted hover:text-foreground cursor-pointer"
+                : "inline-flex h-[22px] shrink-0 items-center rounded-pill bg-surface-muted px-2 font-mono text-[11px] text-muted tabular-nums hover:text-foreground cursor-pointer",
+            OnFocus = _ => FocusQuote(pointId),
+            OnBlur = _ => BlurQuote(pointId),
             OnClick = _ => ToggleQuote(pointId),
             Children = [new UIText(ts)],
         };
@@ -1997,10 +2273,11 @@ public sealed partial class MeetingSummary : Component
         return btn;
     }
 
-    private static Div BuildQuoteCard(MeetingSummaryData data, MeetingSummaryQuote quote, Ref<Element> cardRef, MeetingSummaryLabels labels)
+    private Div BuildQuoteCard(LineRowController row, MeetingSummaryData data, MeetingSummaryQuote quote, Ref<Element> cardRef, MeetingSummaryLabels labels)
     {
         var speaker = data.Attendee(quote.SpeakerId);
         string speakerName = speaker?.Name ?? labels.UnknownSpeaker;
+        if (Compact) return QuoteOverlay(row, speakerName, quote, cardRef);
         string ts = quote.EffectiveTimestamp;
         string byline = speaker?.Role is not null
             ? FormattableString.Invariant($"{speakerName} · {speaker.Role} · {ts}")
@@ -2029,7 +2306,7 @@ public sealed partial class MeetingSummary : Component
             ],
         };
         card.Attributes["data-slot"] = "arc-meeting-summary-quote-card";
-        card.Attributes["style"] = "display:none;";
+        card.Style = "display:none;";
         return card;
     }
 }

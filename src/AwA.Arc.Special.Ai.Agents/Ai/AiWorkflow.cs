@@ -54,7 +54,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         public readonly Ref<Element> TitleRef = new();
         public readonly Ref<Element> DetailSurfaceRef = new();
         public readonly Ref<Element> StatusSurfaceRef = new();
-        public readonly Ref<Element> RemoveButtonRef = new();
+        public readonly AiTabStop RemoveButtonRef = new();
         public readonly Ref<Element> OutputSurfaceRef = new();
         public readonly Ref<Element> ErrorContainerRef = new();
         public readonly Ref<Element> ErrorTextSurfaceRef = new();
@@ -78,7 +78,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     internal sealed class PathSlotState
     {
         public required string PathId { get; init; }
-        public readonly Ref<Element> TabButtonRef = new();
+        public readonly AiTabStop TabButtonRef = new();
         public readonly Ref<Element> ListRef = new();
     }
 
@@ -97,7 +97,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     private readonly Ref<Element> _pathTabsPillRef = new();
     private readonly Ref<Element> _pathSwapRef = new();
     private readonly Ref<Element> _footerRef = new();
-    private readonly Ref<Element> _addButtonRef = new();
+    private readonly AiTabStop _addButtonRef = new();
     private readonly Ref<Element> _summarySurfaceRef = new();
     private readonly Ref<Element> _menuSearchRef = new();
     private readonly Ref<Element> _menuListRef = new();
@@ -158,6 +158,10 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     private string _menuQuery = string.Empty;
     private int _menuHighlightIndex = -1;
     private bool _isNarrow;
+    private bool _touchFooter;
+    private float StepRowHeight => !_isNarrow ? AiWorkflowMetrics.RowHeight
+        : ActivityLog ? 56f : AiWorkflowMetrics.NarrowRowHeight;
+    private string StepRowStyle => !_isNarrow ? "32px" : ActivityLog ? "56px" : "44px";
     private bool _touch;
     private bool _themeSubscribed;
     private bool _readyFired;
@@ -176,9 +180,32 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     private TimeSpan _lastClock;
     private bool _hasClock;
 
+    // The scripted run has its own notion of elapsed time. Time spent outside
+    // the scroll viewport must not show up as work in the completed run.
+    private sealed class PlaybackScheduler(AiWorkflow owner) : IAgentPlanScheduler
+    {
+        private readonly AgentPlanUiClockScheduler _clock = new(() => owner.Root?.Clock);
+        private TimeSpan _paused;
+
+        public TimeSpan Now => _clock.Now - _paused;
+
+        public IDisposable Schedule(TimeSpan delay, Action action)
+        {
+            if (!owner.WantsAutoPlay || !owner.FromSimulation || owner._runStep is not null)
+                return _clock.Schedule(delay, action);
+
+            var due = _clock.Now + delay;
+            return AiVisibleTimer.Schedule(owner.Root, owner._rootRef, delay, () =>
+            {
+                if (_clock.Now > due) _paused += _clock.Now - due;
+                action();
+            }) ?? _clock.Schedule(delay, action);
+        }
+    }
+
     public AiWorkflow()
     {
-        _uiScheduler = new AgentPlanUiClockScheduler(() => Root?.Clock);
+        _uiScheduler = new PlaybackScheduler(this);
         _runner = new AiWorkflowRunner(this, _uiScheduler);
         _stepFrameAction = StepFrame;
         _onThemeChanged = HandleThemeChanged;
@@ -478,6 +505,17 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
     internal AiWorkflowSimulation? EffectiveSimulation => _simulationExplicit ? _simulation : (_defaultSimulation ??= AiWorkflowSimulation.CreateDefault());
 
+    private bool ActivityLog => FromSimulation && EffectiveSimulation?.ShowActivityLog == true;
+    private static readonly Color ActivityAccent = Color.FromRgb(10, 103, 230);
+    private string AddLabel
+    {
+        get
+        {
+            var path = ActivityLog ? AiWorkflowFormat.Branch(EffectiveSteps)?.Paths.FirstOrDefault(p => p.Id == SelectedPathId) : null;
+            return path is null ? EffectiveLabels.AddStep : EffectiveLabels.AddTo(path.Label);
+        }
+    }
+
     internal bool ShowsSimulation => _stepsProp is null && _localSteps is null && EffectiveSimulation is not null;
 
     private bool FromSimulation => EffectiveSimulation is not null && ((_stepsProp is null && _localSteps is null) || _fromSimulation);
@@ -696,7 +734,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     /// <summary>Opens the add-step command menu (when editable, not loading, and catalog has eligible entries).</summary>
     public void OpenAddMenu()
     {
-        if (!CanOpenMenu)
+        if (_runner.IsRunning || !CanOpenMenu)
         {
             return;
         }
@@ -760,6 +798,8 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     IReadOnlyList<AiWorkflowStep> IAiWorkflowRunHost.RunSteps => EffectiveSteps;
 
     AiWorkflowStepRunner? IAiWorkflowRunHost.StepRunner => _runStep;
+
+    TimeSpan IAiWorkflowRunHost.StepGap => ActivityLog ? TimeSpan.FromMilliseconds(120) : AiWorkflowRunner.Gap;
 
     AiWorkflowLabels IAiWorkflowRunHost.Labels => EffectiveLabels;
 
@@ -941,7 +981,9 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         {
             return;
         }
-        var delay = _runner.HasRun ? AutoPlayPause : AutoPlayDelay;
+        var delay = ActivityLog
+            ? (_runner.HasRun ? TimeSpan.FromMilliseconds(4200) : TimeSpan.FromMilliseconds(350))
+            : _runner.HasRun ? AutoPlayPause : AutoPlayDelay;
         _autoTimer = Scheduler.Schedule(delay, () =>
         {
             _autoTimer = null;
@@ -1021,6 +1063,11 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         if (!IsMounted)
         {
             StopClock();
+            return;
+        }
+        if (_autoRun && FromSimulation && _runStep is null && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
+        {
+            _hasClock = false;
             return;
         }
 
@@ -1214,6 +1261,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         float targetH = EstimatePathHeight(branch, pathId);
 
         _selectedPathId = pathId;
+        if (ActivityLog) Invalidate();
         _pathSwapEngine.Show(pathId, curH, targetH, EffectiveMotionLevel, animate && IsMounted);
 
         SyncPathDisplayImperative(animatePill: animate && IsMounted);
@@ -1225,11 +1273,11 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     {
         var path = branch.Paths.FirstOrDefault(p => string.Equals(p.Id, pathId, StringComparison.Ordinal));
         if (path is null) return 0f;
-        float rowH = _isNarrow ? AiWorkflowMetrics.NarrowRowHeight : AiWorkflowMetrics.RowHeight;
+        float rowH = StepRowHeight;
         float total = 0f;
         for (int i = 0; i < path.Steps.Count; i++)
         {
-            total += rowH;
+            total += rowH + (ActivityLog ? 16f : 0f);
             if (_rows.TryGetValue(path.Steps[i].Id, out var r))
             {
                 total += (float)r.OutputEngine.DisplayedHeight;
@@ -1253,10 +1301,8 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
                 bool isSel = string.Equals(pid, selected, StringComparison.Ordinal);
                 if (slot.TabButtonRef.Current is { } tabEl)
                 {
-                    tabEl.SetAttributeOverride("aria-checked", isSel ? "true" : "false");
-                    tabEl.SetAttributeOverride("data-selected", isSel ? "true" : "false");
-                    tabEl.SetAttributeOverride("tabindex", isSel ? "0" : "-1");
-                    tabEl.SetStyleOverride("color", ArcSpecialAiParts.CssColor(isSel ? tokens.Foreground : tokens.TextMuted));
+                    slot.TabButtonRef.SetTabStop(isSel);
+                    tabEl.SetStyleOverride("color", ArcSpecialAiParts.CssColor(isSel ? (ActivityLog ? ActivityAccent : tokens.Foreground) : tokens.TextMuted));
                     if (isSel)
                     {
                         var tb = tabEl.GetBoundingClientRect();
@@ -1379,6 +1425,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
         // Output preview + spring height + chunked streaming
         var output = status == AiWorkflowStepStatus.Done ? state?.Output : null;
+        if (ActivityLog && output is AiWorkflowRouteOutput) output = null;
         if (row.OutputEngine.SetOutput(output, step, EffectiveLabels, level, animate))
         {
             if (row.OutputSurfaceRef.Current is DrawingSurfaceElement outEl)
@@ -1417,6 +1464,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
             AiWorkflowStepStatus.Skipped => EffectiveLabels.Skipped,
             _ => EffectiveLabels.NotRun,
         };
+        row.StatusSurfaceRef.Current?.SetAttributeOverride("aria-label", spoken);
         if (row.RowRef.Current is { } rowEl)
         {
             rowEl.SetAttributeOverride("data-step-status", StepStatusAttribute(status));
@@ -1432,8 +1480,10 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         }
         bool canShow = _isEditable && row.Step.Kind != AiWorkflowStepKind.Trigger;
         bool disabled = _runner.IsRunning;
+        row.RemoveButtonRef.SetTabStop(canShow && !disabled);
         bool revealed = canShow && !disabled && (_touch || row.Hovered || row.RemoveFocused);
         remEl.SetStyleOverride("visibility", canShow ? "visible" : "hidden");
+        if (ActivityLog) remEl.SetStyleOverride("width", revealed ? "24px" : "0px");
         remEl.SetStyleOverride("opacity", revealed ? "1" : "0");
         remEl.SetStyleOverride("pointer-events", canShow && !disabled ? "auto" : "none");
         remEl.SetAttributeOverride("disabled", disabled ? "true" : null);
@@ -1447,14 +1497,16 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         bool empty = !loading && steps.Count == 0;
         bool running = _runner.IsRunning;
 
+        _addButtonRef.SetTabStop(!running && (CanOpenMenu || _menuOpen));
+
         // Simulated pill badge
         if (_simulatedRef.Current is { } simEl)
         {
-            simEl.SetStyleOverride("display", _runStep is null && !loading && !empty ? "inline-flex" : "none");
+            simEl.SetStyleOverride("display", !ActivityLog && _runStep is null && !loading && !empty ? "inline-flex" : "none");
         }
 
         // Run / Stop button
-        if (_runButtonEngine.Configure(running, EffectiveLabels))
+        if (_runButtonEngine.Configure(running, EffectiveLabels, ActivityLog, _runner.HasRun))
         {
             if (_runSurfaceRef.Current is DrawingSurfaceElement rEl)
             {
@@ -1466,7 +1518,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         {
             bool enabled = !loading && !empty;
             runBtnEl.SetAttributeOverride("disabled", enabled ? null : "true");
-            runBtnEl.SetAttributeOverride("aria-label", running ? EffectiveLabels.Stop : EffectiveLabels.TestRun);
+            runBtnEl.SetAttributeOverride("aria-label", _runButtonEngine.Label);
             runBtnEl.SetStyleOverride("opacity", enabled ? "1" : "0.5");
             runBtnEl.SetStyleOverride("pointer-events", enabled ? "auto" : "none");
         }
@@ -1492,6 +1544,29 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
     private string ResolveSummaryText(IReadOnlyList<AiWorkflowStep> steps)
     {
+        if (ActivityLog)
+        {
+            var labels = EffectiveLabels;
+            if (_isLoading) return labels.LoadingSteps;
+            if (steps.Count == 0) return labels.NoSteps;
+            if (_runner.IsRunning) return labels.RunningTest;
+            if (_runStep is null)
+            {
+                var all = AiWorkflowFormat.All(steps);
+                if (_runner.LastStatus == AiWorkflowRunStatus.Passed)
+                {
+                    // A test run reports work time. Connector travel and pauses only pace the presentation.
+                    var elapsed = TimeSpan.Zero;
+                    foreach (var step in all)
+                    {
+                        if (_runner.Peek(step.Id) is { Status: AiWorkflowStepStatus.Done, Duration: { } duration })
+                            elapsed += duration;
+                    }
+                    return _touchFooter ? labels.Passed(elapsed) : labels.SimulatedPassed(labels.Duration(elapsed));
+                }
+                if (!_runner.HasRun) return labels.StepsReady(all.Count());
+            }
+        }
         if (_runner.IsRunning) return EffectiveLabels.Testing;
         if (_runner.LastStatus == AiWorkflowRunStatus.Passed) return EffectiveLabels.Passed(_runner.LastDuration);
         if (_runner.LastStatus == AiWorkflowRunStatus.Failed && _runner.FailedStepId is { } failedId)
@@ -1522,10 +1597,13 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     private void UpdateCardWidth(float width)
     {
         if (width <= 1f) return;
-        bool narrow = width < NarrowWidth;
-        if (narrow == _isNarrow) return;
+        bool narrow = ActivityLog ? width <= 336 : width < NarrowWidth;
+        bool touchFooter = ActivityLog && width < 555;
+        if (narrow == _isNarrow && touchFooter == _touchFooter) return;
 
         _isNarrow = narrow;
+        _touchFooter = touchFooter;
+        if (ActivityLog) Invalidate();
         ApplyNarrowImperative();
     }
 
@@ -1535,27 +1613,27 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
         if (_headerRef.Current is { } headerEl)
         {
-            headerEl.SetStyleOverride("padding", _isNarrow ? "12px 12px 12px 14px" : "14px 14px 12px 16px");
+            headerEl.SetStyleOverride("padding", ActivityLog ? "12px 12px 12px 16px" : _isNarrow ? "12px 12px 12px 14px" : "14px 14px 12px 16px");
         }
         if (_headerGridRef.Current is { } hgEl)
         {
-            hgEl.SetStyleOverride("flex-direction", _isNarrow ? "column" : "row");
-            hgEl.SetStyleOverride("align-items", _isNarrow ? "flex-start" : "center");
+            hgEl.SetStyleOverride("flex-direction", !ActivityLog && _isNarrow ? "column" : "row");
+            hgEl.SetStyleOverride("align-items", !ActivityLog && _isNarrow ? "flex-start" : "center");
         }
         if (_actionsRef.Current is { } actEl)
         {
-            actEl.SetStyleOverride("margin-top", _isNarrow ? "10px" : "0px");
+            actEl.SetStyleOverride("margin-top", !ActivityLog && _isNarrow ? "10px" : "0px");
         }
         if (_bodyRef.Current is { } bodyEl)
         {
-            bodyEl.SetStyleOverride("padding", _isNarrow ? "8px 12px" : "10px 16px");
+            bodyEl.SetStyleOverride("padding", ActivityLog ? "12px 14px" : _isNarrow ? "8px 12px" : "10px 16px");
         }
         if (_footerRef.Current is { } footerEl)
         {
-            footerEl.SetStyleOverride("padding", _isNarrow ? "8px 6px" : "8px 10px");
+            footerEl.SetStyleOverride("padding", ActivityLog ? "8px 8px 8px 10px" : _isNarrow ? "8px 6px" : "8px 10px");
         }
 
-        string rowH = _isNarrow ? "44px" : "32px";
+        string rowH = StepRowStyle;
         string statusW = _isNarrow ? "64px" : "72px";
         foreach (var row in _rows.Values)
         {
@@ -1594,7 +1672,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         if (_railHostRef.Current is { } railHostEl)
         {
             var hostRect = railHostEl.GetBoundingClientRect();
-            float fallbackHalf = (_isNarrow ? AiWorkflowMetrics.NarrowRowHeight : AiWorkflowMetrics.RowHeight) * 0.5f;
+            float fallbackHalf = StepRowHeight * 0.5f;
             var steps = EffectiveSteps;
             for (int i = 0; i < steps.Count; i++)
             {
@@ -1615,7 +1693,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
             }
         }
         _railEngine.SetMarks(_markScratch);
-        _railEngine.Paint(ctx.DrawingContext, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+        _railEngine.Paint(ctx.DrawingContext, ArcThemeManager.PeekTokens(), EffectiveMotionLevel, ActivityLog ? ActivityAccent : null);
     }
 
     private void CollectMark(string stepId, float hostTop, float fallbackHalf)
@@ -1650,7 +1728,9 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
             SyncPathDisplayImperative(animatePill: false);
         }
         var tokens = ArcThemeManager.PeekTokens();
-        _pathTabsPill.Paint(ctx.DrawingContext, tokens.Surface, 6f, shadow: true, tokens.Foreground);
+        _pathTabsPill.Paint(ctx.DrawingContext,
+            ActivityLog ? ArcSpecialAiParts.WithAlpha(ActivityAccent, .09f) : tokens.Surface,
+            6f, shadow: !ActivityLog, tokens.Foreground);
     }
 
     private void PaintMenuHighlightSurface(DrawingSurfacePaintContext ctx)
@@ -1667,7 +1747,8 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         => _runButtonEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons);
 
     private void PaintSummarySurface(DrawingSurfacePaintContext ctx)
-        => _summaryEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        => _summaryEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
+            ArcThemeManager.PeekTokens(), ActivityLog, _icons, _runner.LastStatus);
 
     private static Size MeasureRowErrorText(RowState row, TextEngine engine, float availableWidth)
     {
@@ -1688,7 +1769,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         }
         var tokens = ArcThemeManager.PeekTokens();
         var layout = row.ErrorTextCache.Get(engine, row.ErrorMessage, AiWorkflowMetrics.OutputFontSize, AiWorkflowMetrics.OutputLineHeight, FontWeight.Normal, size.Width, maxLines: 0);
-        layout.Paint(dc, Point.Zero, new Paint(tokens.Danger));
+        layout.Paint(dc, Point.Zero, new Paint(row.OutputEngine.ActivityLog ? tokens.TextSecondary : tokens.Danger));
     }
 
     // ------------------------------------------------------------------ Add-Step Command Menu Logic
@@ -1852,7 +1933,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         EnsureSelectedPathInitialized();
 
         // Sync engines before painting initial build
-        _runButtonEngine.Configure(running, labels);
+        _runButtonEngine.Configure(running, labels, ActivityLog, _runner.HasRun);
         _summaryEngine.Configure(ResolveSummaryText(steps));
         foreach (var row in _rows.Values)
         {
@@ -1861,8 +1942,17 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
             bool act = status == AiWorkflowStepStatus.Running && !string.IsNullOrEmpty(row.Step.Activity);
             string det = act ? row.Step.Activity! : (row.Step.Detail ?? string.Empty);
             row.DetailEngine.Configure(det, status == AiWorkflowStepStatus.Running, EffectiveMotionLevel, animate: false);
+            row.StatusEngine.IdleText = !ActivityLog ? string.Empty : row.Step.Kind switch
+            {
+                AiWorkflowStepKind.Trigger => labels.Trigger,
+                AiWorkflowStepKind.Ai => labels.AiStep,
+                AiWorkflowStepKind.Branch => labels.Branch,
+                _ => labels.ActionStep,
+            };
+            row.OutputEngine.ActivityLog = ActivityLog;
             row.StatusEngine.Configure(status, st?.Duration, labels, EffectiveMotionLevel, animate: false);
             var outp = status == AiWorkflowStepStatus.Done ? st?.Output : null;
+            if (ActivityLog && outp is AiWorkflowRouteOutput) outp = null;
             row.OutputEngine.SetOutput(outp, row.Step, labels, EffectiveMotionLevel, animate: false);
             row.ErrorMessage = status == AiWorkflowStepStatus.Failed ? st?.Error : null;
         }
@@ -1874,7 +1964,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         {
             headingChildren.Add(new UIText(title)
             {
-                Class = "truncate text-sm font-medium leading-5 tracking-[-0.01em] text-foreground",
+                Class = ActivityLog ? "truncate text-[13px] leading-[14px] font-medium text-foreground" : "truncate text-sm font-medium leading-5 tracking-[-0.01em] text-foreground",
             });
         }
         string desc = DisplayedDescription;
@@ -1882,7 +1972,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         {
             headingChildren.Add(new UIText(desc)
             {
-                Class = "truncate text-xs leading-[18px] text-muted",
+                Class = ActivityLog ? "truncate text-xs leading-4 text-muted" : "truncate text-xs leading-[18px] text-muted",
             });
         }
 
@@ -1890,7 +1980,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         {
             Ref = _simulatedRef,
             Class = "inline-flex h-[22px] shrink-0 items-center rounded-pill border border-border px-2 text-[11.5px] text-muted",
-            Style = (_runStep is null && !loading && !empty) ? "display:inline-flex;" : "display:none;",
+            Style = (!ActivityLog && _runStep is null && !loading && !empty) ? "display:inline-flex;" : "display:none;",
             Children = [new UIText(labels.Simulated)],
         };
         simulatedBadge.Attributes["data-slot"] = "arc-ai-workflow-simulated";
@@ -1908,8 +1998,10 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         {
             Ref = _runButtonRef,
             Disabled = loading || empty,
-            AriaLabel = running ? labels.Stop : labels.TestRun,
-            Class = "inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border border-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-50",
+            AriaLabel = _runButtonEngine.Label,
+            Class = ActivityLog
+                ? "inline-flex h-8 min-w-28 shrink-0 items-center justify-center rounded-[13px] bg-accent hover:bg-accent-strong cursor-pointer transition-colors disabled:opacity-50"
+                : "inline-flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border border-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:opacity-50",
             OnClick = _ =>
             {
                 StopAutoPlayOnInteraction();
@@ -1932,7 +2024,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         {
             Ref = _headerGridRef,
             Class = "flex items-center justify-between gap-3",
-            Style = _isNarrow ? "flex-direction:column;align-items:flex-start;" : "flex-direction:row;align-items:center;",
+            Style = !ActivityLog && _isNarrow ? "flex-direction:column;align-items:flex-start;" : "flex-direction:row;align-items:center;",
             Children =
             [
                 new Div { Class = "flex min-w-0 flex-1 flex-col gap-[1px]", Children = headingChildren },
@@ -1943,8 +2035,8 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         var header = new Div
         {
             Ref = _headerRef,
-            Class = "w-full",
-            Style = _isNarrow ? "padding:12px 12px 12px 14px;" : "padding:14px 14px 12px 16px;",
+            Class = ActivityLog ? "w-full border-b border-border-subtle" : "w-full",
+            Style = ActivityLog ? "padding:12px 12px 12px 16px;" : _isNarrow ? "padding:12px 12px 12px 14px;" : "padding:14px 14px 12px 16px;",
             Children = [headerGrid],
         };
         header.Attributes["data-slot"] = "arc-ai-workflow-header";
@@ -1968,14 +2060,14 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         {
             Ref = _bodyRef,
             Class = "relative w-full",
-            Style = _isNarrow ? "padding:8px 12px;" : "padding:10px 16px;",
+            Style = ActivityLog ? "padding:12px 14px;" : _isNarrow ? "padding:8px 12px;" : "padding:10px 16px;",
             Children = bodyChildren,
         };
         body.Attributes["data-slot"] = "arc-ai-workflow-body";
 
         // 3. Footer (Add step button + Summary + optional Add menu popover)
         var rootChildren = new NodeList(5) { header, body };
-        if (!loading && !empty)
+        if (ActivityLog || (!loading && !empty))
         {
             rootChildren.Add(BuildFooterNode(labels));
         }
@@ -2000,7 +2092,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
             {
                 if (box.Width > 1f)
                 {
-                    UpdateCardWidth(box.Width);
+                    UpdateCardWidth(ActivityLog ? box.Width + 2 : box.Width);
                 }
             },
             Class = "pointer-events-none absolute top-0 left-0 right-0 block h-[1px]",
@@ -2034,7 +2126,8 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         return ArcSpecialAiParts.Style(
             root,
             "arc-ai-workflow",
-            "relative flex w-full max-w-[640px] flex-col rounded-[16px] border border-border bg-surface text-foreground",
+            "relative flex w-full max-w-[640px] flex-col border border-border bg-surface text-foreground "
+                + (ActivityLog ? "rounded-[20px]" : "rounded-[16px]"),
             Class,
             Rest);
     }
@@ -2150,10 +2243,11 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         {
             Ref = row.MarkRef,
             Class = ArcSpecialAiParts.Cn(
-                "flex size-5 shrink-0 items-center justify-center rounded-[6px] border border-border bg-surface",
+                ActivityLog ? "flex size-5 shrink-0 items-center justify-center bg-surface"
+                    : "flex size-5 shrink-0 items-center justify-center rounded-[6px] border border-border bg-surface",
                 accentMark ? "text-accent" : "text-foreground"),
             Style = skipped ? "opacity:0.6;" : "opacity:1;",
-            Children = [ArcSpecialAiParts.Glyph(markDoc, "size-3 pointer-events-none")],
+            Children = [ArcSpecialAiParts.Glyph(markDoc, ActivityLog ? "size-4 pointer-events-none" : "size-3 pointer-events-none")],
         };
         mark.Attributes["data-slot"] = "arc-ai-workflow-step-mark";
 
@@ -2201,40 +2295,43 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
         // 24x24 hover/focus-revealed remove button
         bool revealed = canRemove && !running && (_touch || row.Hovered || row.RemoveFocused);
-        var removeBtn = new UIButton
+        var removeBtn = row.RemoveButtonRef.Render("remove", canRemove && !running, enabled =>
         {
-            Ref = row.RemoveButtonRef,
-            Disabled = running,
-            AriaLabel = labels.Remove(step.Title),
-            Class = "ml-1 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-muted transition-opacity hover:bg-surface-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-            Style = (canRemove ? "visibility:visible;" : "visibility:hidden;")
-                + (revealed ? "opacity:1;" : "opacity:0;")
-                + (canRemove && !running ? "pointer-events:auto;" : "pointer-events:none;"),
-            OnClick = _ =>
+            var inner = new UIButton
             {
-                StopAutoPlayOnInteraction();
-                RemoveStep(row.Id);
-            },
-            OnFocus = _ =>
-            {
-                row.RemoveFocused = true;
-                UpdateRowRemoveReveal(row);
-            },
-            OnBlur = _ =>
-            {
-                row.RemoveFocused = false;
-                UpdateRowRemoveReveal(row);
-            },
-            Children = [ArcSpecialAiParts.Glyph(ArcIcons.X, "size-3.5 pointer-events-none")],
-        };
-        removeBtn.Attributes["type"] = "button";
-        removeBtn.Attributes["data-slot"] = "arc-ai-workflow-remove";
+                Disabled = !enabled,
+                AriaLabel = labels.Remove(step.Title),
+                Class = (ActivityLog ? "" : "ml-1 ") + "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-muted transition-opacity hover:bg-surface-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Style = (ActivityLog && !revealed ? "width:0;" : "") + (canRemove ? "visibility:visible;" : "visibility:hidden;")
+                    + (revealed ? "opacity:1;" : "opacity:0;")
+                    + (enabled ? "pointer-events:auto;" : "pointer-events:none;"),
+                OnClick = _ =>
+                {
+                    StopAutoPlayOnInteraction();
+                    RemoveStep(row.Id);
+                },
+                OnFocus = _ =>
+                {
+                    row.RemoveFocused = true;
+                    UpdateRowRemoveReveal(row);
+                },
+                OnBlur = _ =>
+                {
+                    row.RemoveFocused = false;
+                    UpdateRowRemoveReveal(row);
+                },
+                Children = [ArcSpecialAiParts.Glyph(ArcIcons.X, "size-3.5 pointer-events-none")],
+            };
+            inner.Attributes["type"] = "button";
+            inner.Attributes["data-slot"] = "arc-ai-workflow-remove";
+            return inner;
+        });
 
         var head = new Div
         {
             Ref = row.HeadRef,
             Class = "flex w-full items-center",
-            Style = _isNarrow ? "min-height:44px;" : "min-height:32px;",
+            Style = "min-height:" + StepRowStyle + ";",
             Children = [mark, textWrap, statusSurface, removeBtn],
         };
 
@@ -2258,19 +2355,21 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
             Ref = row.ErrorTextSurfaceRef,
             Measure = row.MeasureErrorText!,
             ClipToBounds = false,
-            Class = "block w-full select-none",
+            Class = ActivityLog && !_isNarrow ? "block min-w-0 flex-1 select-none" : "block w-full select-none",
         };
         var retryBtn = new UIButton
         {
             Ref = row.RetryButtonRef,
             AriaLabel = labels.Retry + " " + step.Title,
-            Class = "inline-flex h-[26px] cursor-pointer items-center self-start rounded-[8px] border border-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = ActivityLog
+                ? "inline-flex h-8 shrink-0 cursor-pointer items-center gap-2 self-start rounded-[13px] border border-border-subtle bg-surface px-3 text-[13px] font-medium text-foreground hover:bg-surface-muted"
+                : "inline-flex h-[26px] cursor-pointer items-center self-start rounded-[8px] border border-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = _ =>
             {
                 StopAutoPlayOnInteraction();
                 Retry();
             },
-            Children = [new UIText(labels.Retry)],
+            Children = ActivityLog ? [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5"), new UIText(labels.Retry)] : [new UIText(labels.Retry)],
         };
         retryBtn.Attributes["type"] = "button";
         retryBtn.Attributes["data-slot"] = "arc-ai-workflow-retry";
@@ -2278,7 +2377,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         var errorBox = new Div
         {
             Ref = row.ErrorContainerRef,
-            Class = "flex-col gap-1.5 pb-2",
+            Class = ActivityLog && !_isNarrow ? "flex-row gap-6 pb-2" : "flex-col gap-1.5 pb-2",
             Style = failed ? "display:flex;" : "display:none;",
             Children = [errorTextSurface, retryBtn],
         };
@@ -2294,7 +2393,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         var rowBody = new Div
         {
             Class = "flex flex-col",
-            Style = "margin-left:30px;",
+            Style = ActivityLog ? "margin-left:28px;" : "margin-left:30px;",
             Children = bodyChildren,
         };
 
@@ -2307,12 +2406,19 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
             _ => labels.NotRun,
         };
 
+        if (ActivityLog)
+        {
+            textWrap.Style = "margin-left:" + (_isNarrow ? "4px;" : "8px;") + "margin-right:8px;"
+                + (_isNarrow ? "flex-direction:column;align-items:flex-start;" : "flex-direction:row;align-items:center;");
+            if (_isNarrow) rowBody.Class += " pt-0.5";
+        }
+
         var rowRoot = new Div
         {
             Key = "row-" + step.Id,
             Ref = row.RowRef,
             AriaLabel = labels.StepName(step.Title, step.ResolveAppName(), spoken),
-            Class = "flex w-full flex-col",
+            Class = ActivityLog && !ReferenceEquals(step, EffectiveSteps[0]) ? "flex w-full flex-col pt-4" : "flex w-full flex-col",
             OnPointerEnter = _ =>
             {
                 row.Hovered = true;
@@ -2352,30 +2458,30 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
             bool isSel = string.Equals(pathId, selectedPath, StringComparison.Ordinal);
             var slot = _pathSlots[pathId];
 
-            var btn = new UIButton
+            tabButtons.Add(slot.TabButtonRef.Render("tab-" + pathId, isSel, active =>
             {
-                Key = "tab-" + pathId,
-                Ref = slot.TabButtonRef,
-                AriaLabel = path.Label,
-                Class = ArcSpecialAiParts.Cn(
-                    "relative inline-flex h-6 cursor-pointer items-center justify-center rounded-[6px] border-0 bg-transparent px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    isSel ? "text-foreground" : "text-muted hover:text-secondary"),
-                OnClick = _ =>
+                var btn = new UIButton
                 {
-                    StopAutoPlayOnInteraction();
-                    SelectPathCore(pathId, animate: true);
-                },
-                OnKeyDown = e => OnPathTabKeyDown(pathId, e),
-                Children = [new UIText(path.Label)],
-            };
-            btn.Attributes["type"] = "button";
-            btn.Attributes["role"] = "radio";
-            btn.Attributes["aria-checked"] = isSel ? "true" : "false";
-            btn.Attributes["tabindex"] = isSel ? "0" : "-1";
-            btn.Attributes["data-slot"] = "arc-ai-workflow-path-tab";
-            btn.Attributes["data-path-id"] = pathId;
-            btn.Attributes["data-selected"] = isSel ? "true" : "false";
-            tabButtons.Add(btn);
+                    AriaLabel = path.Label,
+                    Class = ArcSpecialAiParts.Cn(
+                        (ActivityLog ? "h-7 " : "h-6 ") + "relative inline-flex cursor-pointer items-center justify-center rounded-[6px] border-0 bg-transparent px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                        active ? "text-foreground" : "text-muted hover:text-secondary"),
+                    OnClick = _ =>
+                    {
+                        StopAutoPlayOnInteraction();
+                        SelectPathCore(pathId, animate: true);
+                    },
+                    OnKeyDown = e => OnPathTabKeyDown(pathId, e),
+                    Children = [new UIText(path.Label)],
+                };
+                btn.Attributes["type"] = "button";
+                btn.Attributes["role"] = "radio";
+                btn.Attributes["aria-checked"] = active ? "true" : "false";
+                btn.Attributes["data-slot"] = "arc-ai-workflow-path-tab";
+                btn.Attributes["data-path-id"] = pathId;
+                btn.Attributes["data-selected"] = active ? "true" : "false";
+                return btn;
+            }));
         }
 
         var strip = new Div
@@ -2395,7 +2501,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         var frame = new Div
         {
             AriaLabel = labels.Paths,
-            Class = "mt-0.5 mb-2 inline-flex self-start rounded-[8px] bg-surface-muted p-0.5",
+            Class = ActivityLog ? "my-0.5 inline-flex self-start" : "mt-0.5 mb-2 inline-flex self-start rounded-[8px] bg-surface-muted p-0.5",
             Children = [track],
         };
         frame.Attributes["role"] = "radiogroup";
@@ -2407,27 +2513,31 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
     {
         bool showAdd = CanOpenMenu || _menuOpen;
 
-        var addBtn = new UIButton
+        var addBtn = _addButtonRef.Render("add", showAdd && !_runner.IsRunning, enabled =>
         {
-            Ref = _addButtonRef,
-            AriaLabel = labels.AddStep,
-            Class = "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-            Style = showAdd ? "display:inline-flex;" : "display:none;",
-            OnClick = _ =>
+            var inner = new UIButton
             {
-                StopAutoPlayOnInteraction();
-                if (_menuOpen) CloseAddMenu(returnFocus: true);
-                else OpenAddMenu();
-            },
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(ArcIcons.Plus, "size-3.5 pointer-events-none"),
-                new UIText(labels.AddStep),
-            ],
-        };
-        addBtn.Attributes["type"] = "button";
-        addBtn.Attributes["aria-expanded"] = _menuOpen ? "true" : "false";
-        addBtn.Attributes["data-slot"] = "arc-ai-workflow-add";
+                Disabled = !enabled,
+                AriaLabel = AddLabel,
+                Class = (_touchFooter ? "h-11 text-[13px] " : ActivityLog ? "h-8 text-[13px] " : "h-7 text-xs ") + "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2 font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Style = showAdd ? "display:inline-flex;" : "display:none;",
+                OnClick = _ =>
+                {
+                    StopAutoPlayOnInteraction();
+                    if (_menuOpen) CloseAddMenu(returnFocus: true);
+                    else OpenAddMenu();
+                },
+                Children =
+                [
+                    ArcSpecialAiParts.Glyph(ArcIcons.Plus, "size-3.5 pointer-events-none"),
+                    new UIText(AddLabel),
+                ],
+            };
+            inner.Attributes["type"] = "button";
+            inner.Attributes["aria-expanded"] = _menuOpen ? "true" : "false";
+            inner.Attributes["data-slot"] = "arc-ai-workflow-add";
+            return inner;
+        });
 
         var summarySurface = new DrawingSurface(_paintSummary)
         {
@@ -2435,14 +2545,15 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
             Measure = static ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? MathF.Max(48f, ctx.AvailableWidth) : 180f, 18f),
             ClipToBounds = false,
             Class = "block min-w-0 flex-1 select-none",
-            Style = "height:18px;margin-left:12px;margin-right:6px;",
+            Style = ActivityLog ? (_isNarrow ? "height:36px;margin-left:6px;" : "height:20px;margin-left:6px;")
+                : "height:18px;margin-left:12px;margin-right:6px;",
         };
         summarySurface.Attributes["data-slot"] = "arc-ai-workflow-summary";
 
         var row = new Div
         {
             Class = "flex w-full items-center justify-between",
-            Children = [addBtn, summarySurface],
+            Children = ActivityLog ? [summarySurface, addBtn] : [addBtn, summarySurface],
         };
 
         var footerChildren = new NodeList(2) { row };
@@ -2455,7 +2566,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         {
             Ref = _footerRef,
             Class = "relative flex w-full flex-col border-t border-border-subtle",
-            Style = _isNarrow ? "padding:8px 6px;" : "padding:8px 10px;",
+            Style = ActivityLog ? "padding:8px 8px 8px 10px;" : _isNarrow ? "padding:8px 6px;" : "padding:8px 10px;",
             Children = footerChildren,
         };
         footer.Attributes["data-slot"] = "arc-ai-workflow-footer";
@@ -2548,7 +2659,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
         var menu = new Div
         {
-            Class = "mt-1.5 flex w-full max-w-[300px] flex-col rounded-[12px] border border-border bg-surface-raised shadow-raised",
+            Class = (ActivityLog ? "self-end " : "") + "mt-1.5 flex w-full max-w-[300px] flex-col rounded-[12px] border border-border bg-surface-raised shadow-raised",
             Children = [searchWrap, listBody],
         };
         menu.Attributes["data-slot"] = "arc-ai-workflow-menu";
@@ -2560,11 +2671,13 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         var triggers = AiWorkflowFormat.Triggers(EffectiveCatalog);
         var children = new NodeList(triggers.Count + 1)
         {
-            new UIText(triggers.Count > 0 ? labels.ChooseTrigger : labels.NoSteps)
+            new UIText(triggers.Count > 0 ? (ActivityLog ? labels.TriggerHeading : labels.ChooseTrigger) : labels.NoSteps)
             {
-                Class = "mb-1.5 text-xs text-muted",
+                Class = ActivityLog ? "text-[14px] font-medium text-foreground" : "mb-1.5 text-xs text-muted",
             },
         };
+        if (ActivityLog && triggers.Count > 0)
+            children.Add(new UIText(labels.TriggerHint) { Class = "mb-2 text-xs text-muted" });
 
         for (int i = 0; i < triggers.Count; i++)
         {
@@ -2612,9 +2725,10 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         var mark = new Div
         {
             Class = ArcSpecialAiParts.Cn(
-                "flex size-5 shrink-0 items-center justify-center rounded-[6px] border border-border bg-surface",
+                ActivityLog ? "flex size-5 shrink-0 items-center justify-center bg-surface"
+                    : "flex size-5 shrink-0 items-center justify-center rounded-[6px] border border-border bg-surface",
                 accent ? "text-accent" : "text-foreground"),
-            Children = [ArcSpecialAiParts.Glyph(markDoc, "size-3 pointer-events-none")],
+            Children = [ArcSpecialAiParts.Glyph(markDoc, ActivityLog ? "size-4 pointer-events-none" : "size-3 pointer-events-none")],
         };
 
         var rowChildren = new NodeList(4)
@@ -2659,7 +2773,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
         return btn;
     }
 
-    private static Node BuildSkeletonNode()
+    private Node BuildSkeletonNode()
     {
         string[] widths = ["w-[42%]", "w-[58%]", "w-[34%]"];
         var rows = new NodeList(3);
@@ -2679,7 +2793,7 @@ public sealed partial class AiWorkflow : Component, IAiWorkflowRunHost
 
         var skel = new Div
         {
-            Class = "flex w-full flex-col gap-1",
+            Class = ActivityLog ? "flex w-full flex-col gap-4 arc-ai-pulse" : "flex w-full flex-col gap-1",
             Children = rows,
         };
         skel.Attributes["data-slot"] = "arc-ai-workflow-skeleton";

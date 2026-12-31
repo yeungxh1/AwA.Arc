@@ -28,8 +28,29 @@ public static partial class CodeSuggestionDemo
             new SpecialDemoItem(
                 "CodeSuggestion",
                 "1:1 Arc inline AI code diff reviewer: OKLCH syntax-highlighted Unified & Split diff on retained DrawingSurfaces, 120 ms streamed line reveal, 240 ms tint transitions, 0.26 s settle-spring hunk fold & review bars, per-hunk Accept/Reject/Undo, Accept all / Reject all shortcuts, Copy → Check morph, and interactive simulation.",
-                static () => new CodeSuggestion { Simulation = CodeSuggestionSimulation.FetchInvoice, AutoPlay = true }));
+                static () => Review()));
     }
+
+    private static AiPreview.Scenarios Review() => new()
+    {
+        Names = ["Suggestion", "No changes", "Error"],
+        Class = "flex w-full min-h-[692px] flex-col items-center gap-4",
+        Example = index => new CodeSuggestion
+        {
+            Simulation = CodeSuggestionSimulation.CreateBackoff(noChanges: index == 1, failFirstRun: index == 2),
+            AutoPlay = index == 0,
+            ErrorText = "The model stopped responding.",
+            MaxCodeHeight = 420,
+            ShowCopyButton = false,
+            ShowViewModeToggle = false,
+            Labels = new CodeSuggestionLabels
+            {
+                NoChanges = "No changes needed",
+                Applied = (accepted, total) => accepted == total
+                    ? $"{accepted} applied" : $"{accepted} applied, {total - accepted} rejected",
+            },
+        },
+    };
 
     public static ComponentPageSpec BuildSpec()
     {
@@ -124,6 +145,7 @@ public static partial class CodeSuggestionDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<CodeSuggestion");
@@ -168,25 +190,15 @@ public static partial class CodeSuggestionDemo
             [
                 new ComponentDemoSection(
                     "Interactive inline AI diff review",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: 0.8 s reading phase, 240 ms hunk opening, 38 ms per-line streaming with 120 ms fades, OKLCH syntax highlighting, 0.24 s / 0.26 s spring review bars, per-hunk Accept / Reject / Undo, Ctrl/Cmd+Enter Accept all, Ctrl/Cmd+Backspace Reject all, Ctrl/Cmd+Z Undo, and Copy → Check morph.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new CodeSuggestion
-                            {
-                                Simulation = CodeSuggestionSimulation.FetchInvoice,
-                                AutoPlay = true,
-                            },
-                        ],
-                    },
+                    "Review the proposed edits as they stream in. Accept and reject individual changes, use the bulk actions, or retry an interrupted generation.",
+                    _ => Review(),
                     """
                     new CodeSuggestion
                     {
-                        Simulation = CodeSuggestionSimulation.FetchInvoice,
-                        AutoPlay = true,
-                        OnResolved = e => Console.WriteLine($"Accepted {e.Accepted.Count} hunks"),
+                        Simulation = CodeSuggestionSimulation.CreateBackoff(),
+                        MaxCodeHeight = 420,
+                        ShowCopyButton = false,
+                        ShowViewModeToggle = false,
                     };
                     """,
                     IsHero: true,

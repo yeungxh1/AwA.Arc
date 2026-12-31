@@ -78,3 +78,169 @@
     }
   }
 }
+
+/* Let the AI demo own the same width at each navigation breakpoint. */
+.gallery-ai-shell .gallery-show-mobile { display: none; }
+.gallery-ai-document {
+  margin-left: auto;
+  margin-right: auto;
+  width: calc(100% - 36px);
+  max-width: 879px;
+}
+@media (width < 48rem) {
+  .gallery-ai-shell .gallery-hide-mobile { display: none; }
+  .gallery-ai-shell .gallery-show-mobile { display: flex; }
+  .gallery-ai-shell .gallery-top-bar {
+    display: flex;
+    justify-content: space-between;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .gallery-ai-shell .gallery-brand-tag { display: none; }
+}
+@media (width >= 48rem) {
+  .gallery-ai-shell .gallery-ai-side { width: 265px; }
+  .gallery-ai-document {
+    width: calc(100% - 80px);
+    margin-left: 26px;
+    margin-right: 54px;
+  }
+}
+@media (width >= 65rem) {
+  .gallery-ai-shell .gallery-ai-side { width: 280px; }
+  .gallery-ai-document {
+    width: calc(92vw - 309px);
+    margin-left: calc(4vw + 2.5px);
+    margin-right: auto;
+  }
+}
+@media (width >= 80rem) {
+  .gallery-ai-shell .gallery-toc-rail { width: 280px; }
+  .gallery-ai-document {
+    width: calc(92vw - 565px);
+    margin-left: calc(4vw + 3px);
+    margin-right: auto;
+  }
+}
+@media (width >= 98rem) {
+  .gallery-ai-document { margin-left: auto; }
+}
+
+/* Match the type inside the live examples without changing the navigation or code editor. */
+.gallery-ai-inter {
+  font-family: Inter, Geist, sans-serif;
+  letter-spacing: -0.01em;
+}
+.gallery-ai-inter .font-mono {
+  font-family: "Geist Mono", Menlo, monospace;
+  letter-spacing: 0;
+}
+.gallery-ai-inter .arc-ai-display {
+  font-family: Geist, Inter, sans-serif;
+}
+.gallery-ai-stage {
+  min-height: 480px;
+  padding: 24px;
+}
+.gallery-ai-stage[data-phone="true"] { padding: 16px; }
+/* This preview uses the window breakpoint even on the narrower Explorer canvas. */
+.gallery-ai-run-stage { min-height: 308px; padding-top: 20px; }
+.gallery-ai-stage[data-phone="true"] .gallery-ai-run-stage { min-height: 320px; padding-top: 16px; }
+@media (width <= 480px) {
+  .gallery-ai-run-stage { min-height: 320px; padding-top: 16px; }
+}
+@media (width >= 48rem) {
+  .gallery-ai-stage { min-height: 520px; }
+  .gallery-ai-stage[data-arc-preview="v2"] { padding: min(calc(3.5vw + 8px), 52px); }
+  .gallery-ai-stage[data-phone="true"] { padding: min(3.5vw, 44px); }
+}
+@media (width >= 1170px) and (width < 1280px) {
+  .gallery-ai-stage[data-arc-preview="v1"][data-phone="false"] { padding: 40px; }
+}
+@media (width >= 1451px) {
+  .gallery-ai-stage[data-arc-preview="v1"][data-phone="false"] { padding: 40px; }
+}
+
+.gallery-ai-tabs {
+  --arc-radius-control: 12px;
+  border-radius: 12px;
+  padding: 2px;
+}
+.gallery-ai-tabs [data-slot="arc-segmented-item"] {
+  font-size: 13px;
+  padding-left: 14px;
+  padding-right: 14px;
+}
+@media (width < 48rem) {
+  .gallery-ai-action {
+    width: 38px;
+    height: 44px;
+    border-radius: 12px;
+  }
+  .gallery-ai-tabs [data-slot="arc-segmented-item"] {
+    min-height: 38px;
+    padding-left: 11px;
+    padding-right: 11px;
+  }
+}
+@media (width < 390px) {
+  .gallery-ai-action { width: 32px; }
+}
+
+/* Scenario tabs and playback controls inside AI examples. */
+[data-slot="ai-preview-tabs"] [data-slot="arc-segmented-item"] {
+  font-size: 13px;
+  padding-left: 11px;
+  padding-right: 11px;
+}
+[data-narrow-tabs="true"] [data-slot="ai-preview-tabs"] [data-slot="arc-segmented-item"] {
+  padding-left: 9px;
+  padding-right: 9px;
+}
+[data-arc-preview="v2"] [data-slot="ai-preview-tabs"] [data-slot="arc-segmented-item"] {
+  min-height: 30px;
+}
+[data-arc-preview="v2"] [data-slot="ai-preview-tabs"][data-touch="true"] [data-slot="arc-segmented-item"] {
+  min-height: 44px;
+}
+[data-arc-preview="v2"] [data-slot="ai-preview-tabs"] [data-slot="arc-segmented-item"][data-state="active"],
+[data-arc-preview="v2"] [data-slot="arc-agent-timeline-speed"] [aria-pressed="true"] {
+  color: var(--arc-accent);
+}
+
+/* Keep touch targets and a single radio group when the assistant states wrap. */
+[data-mascot][data-grid="true"] [data-slot="arc-segmented-control"] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+[data-mascot="Pebble"][data-grid="true"] [data-slot="ai-preview-tabs"] { width: 216px; }
+[data-mascot="Ghost"][data-grid="true"] [data-slot="ai-preview-tabs"] { width: 226px; }
+[data-mascot="Pixel"][data-grid="true"] [data-slot="ai-preview-tabs"] { width: 240px; }
+[data-mascot="Pixel"][data-small="true"] [data-slot="ai-preview-tabs"] { width: 228px; }
+[data-mascot="Pixel"] [data-slot="arc-segmented-control"] { border-width: 0; }
+[data-mascot="Pebble"][data-grid="true"] [data-slot="arc-segmented-item"],
+[data-mascot="Pixel"][data-touch="true"] [data-slot="arc-segmented-item"],
+[data-mascot="Cube"][data-compact="true"] [data-slot="arc-segmented-item"] { height: 44px; }
+[data-mascot][data-grid="true"] [data-slot="arc-segmented-item"] {
+  padding-left: 0;
+  padding-right: 0;
+  min-width: 0;
+}
+[data-mascot="Pebble"][data-compact="true"] [data-slot="arc-segmented-item"],
+[data-mascot="Cube"][data-compact="true"] [data-slot="arc-segmented-item"] {
+  padding-left: 5px;
+  padding-right: 5px;
+}
+[data-mascot="Spark"][data-compact="true"] [data-slot="arc-segmented-item"] {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+[data-mascot="Cube"][data-compact="true"] [data-slot="ai-mascot-playback"] {
+  height: 44px;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+[data-mascot="Pebble"] [data-slot="ai-mascot-playback"] { width: 44px; }
+[data-mascot="Ghost"] [data-slot="ai-mascot-playback"] { width: 40px; }
+[data-mascot="Spark"] [data-slot="ai-mascot-playback"] { width: 42px; }

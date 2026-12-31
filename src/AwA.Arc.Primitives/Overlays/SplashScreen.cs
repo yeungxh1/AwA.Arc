@@ -19,6 +19,7 @@ public sealed partial class SplashScreen : Component
 {
     private ControllableState<bool> _open => field ??= new();
     private IDisposable? _autoCloseTimer;
+    private Ref<Element>? _pulseRef;
 
     /// <summary>Controlled visibility of the splash screen.</summary>
     public bool? Open { get; set; }
@@ -88,6 +89,26 @@ public sealed partial class SplashScreen : Component
             };
         }, open, AutoCloseMs);
 
+        var pulse = DemoViewport.Enabled && open && !Progress.HasValue ? _pulseRef ??= new() : null;
+        UseEffect(() =>
+        {
+            if (pulse is null || Root is not { } root) return null;
+
+            void SyncPulse()
+            {
+                if (pulse.Current is { } fill)
+                    fill.SetStyleOverride("animation", DemoViewport.IsOffscreen(root, fill) ? "none" : null);
+            }
+
+            SyncPulse();
+            var watch = ArcLayoutWatch.Subscribe(root, SyncPulse);
+            return () =>
+            {
+                watch.Dispose();
+                pulse.Current?.SetStyleOverride("animation", null);
+            };
+        }, pulse);
+
         if (!open)
         {
             return new Fragment();
@@ -119,6 +140,7 @@ public sealed partial class SplashScreen : Component
             [
                 new Div
                 {
+                    Ref = pulse,
                     Class = ArcParts.Cn(
                         "h-full rounded-pill bg-accent transition-all duration-200",
                         clampedProgress is null ? "w-2/5 animate-pulse" : null),

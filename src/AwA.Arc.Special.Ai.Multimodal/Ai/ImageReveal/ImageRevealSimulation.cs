@@ -30,6 +30,9 @@ public sealed class ImageRevealSimulation
     private IReadOnlyList<ImageRevealSimulationPicture> _pictures = [];
     private bool _started;
 
+    /// <summary>Time within the run reserved for decoding after all steps have finished.</summary>
+    public TimeSpan DecodingDuration { get; set; }
+
     /// <summary>The pictures the runs reveal, in turn.</summary>
     public IReadOnlyList<ImageRevealSimulationPicture> Pictures
     {

@@ -17,6 +17,102 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed partial class StarterPromptsFidelityTests
 {
+    [Theory]
+    [InlineData(655, false)]
+    [InlineData(360, true)]
+    public void ConversationUsesThePickedAppAndPreservesTheDraftOnFailure(int width, bool fail)
+    {
+        using var host = new SpecialTestHost(width: width, height: 950);
+        var deck = StarterPrompts.CreateConversation(failed: fail);
+        host.Mount(deck);
+        host.AdvanceClock(100);
+        Assert.Equal(16, deck.Prompts!.Count);
+        var send = host.FindBySlot("arc-starter-prompts-send")!;
+        Assert.False(send.IsTabStop);
+        Assert.Equal(["write", "code", "analyze", "plan"], deck.VisiblePrompts.Select(p => p!.Category));
+        Assert.Equal(width == 360 ? 1 : 2, deck.GridColumns);
+        host.Click(host.FindAllBySlot("arc-starter-prompts-card")[0]);
+        host.AdvanceClock(250);
+        Assert.True(send.IsTabStop);
+        var prompt = deck.CurrentText;
+        Assert.Contains("Halcyon", prompt);
+        Assert.NotNull(host.FindBySlot("arc-starter-prompts-app"));
+
+        var input = host.FindBySlot("arc-starter-prompts-input")!;
+        Assert.True(input.IsFocused);
+        host.KeyDown(input, "Enter");
+        host.AdvanceClock(600);
+        Assert.Equal(StarterPromptsSendStatus.Sending, deck.SendStatus);
+        host.KeyDown(input, "Escape");
+        Assert.Equal(StarterPromptsSendStatus.Stopped, deck.SendStatus);
+        Assert.Equal(prompt, deck.CurrentText);
+
+        host.Click(host.FindBySlot("arc-starter-prompts-send")!);
+        host.AdvanceClock(1300);
+        if (fail)
+        {
+            Assert.Equal(StarterPromptsSendStatus.Failed, deck.SendStatus);
+            Assert.Equal(prompt, deck.CurrentText);
+            host.Click(host.FindBySlot("arc-starter-prompts-retry")!);
+            Assert.Equal(StarterPromptsSendStatus.Sending, deck.SendStatus);
+            host.AdvanceClock(1500);
+            Assert.Equal(StarterPromptsSendStatus.Failed, deck.SendStatus);
+            Assert.Equal(prompt, deck.CurrentText);
+        }
+        else
+        {
+            Assert.Equal(StarterPromptsSendStatus.Sent, deck.SendStatus);
+            Assert.Empty(deck.CurrentText);
+            host.AdvanceClock(2700);
+            Assert.Equal(StarterPromptsSendStatus.Idle, deck.SendStatus);
+        }
+        host.AdvanceClock(350);
+        Assert.Equal(1, deck.BuildCount);
+        Assert.False(deck.HasActiveLoop);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void LoadingSkipsUnavailableCardsAndActionsWhileKeepingComposerAndCategories()
+    {
+        using var host = new SpecialTestHost(655, 960);
+        var deck = StarterPrompts.CreateConversation();
+        host.Mount(deck);
+        var tabs = host.FindAllBySlot("arc-starter-prompts-tab");
+        var cards = host.FindAllBySlot("arc-starter-prompts-card");
+        var shuffle = host.FindBySlot("arc-starter-prompts-shuffle")!;
+        Assert.Equal(4, cards.Count);
+        Assert.All(cards, card => Assert.True(card.IsTabStop));
+        Assert.True(shuffle.IsTabStop);
+        deck.SetLoading(true);
+        host.Frame();
+        Assert.Single(tabs, tab => tab.IsTabStop);
+        Assert.All(cards, card => Assert.False(card.IsTabStop));
+        Assert.False(shuffle.IsTabStop);
+        Assert.True(host.FindBySlot("arc-starter-prompts-input")!.IsTabStop);
+        deck.SetLoading(false);
+        host.Frame();
+        Assert.All(cards, card => Assert.True(card.IsTabStop));
+        Assert.True(shuffle.IsTabStop);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void EmptyConversationStillAcceptsCustomText()
+    {
+        using var host = new SpecialTestHost(width: 655, height: 720);
+        var deck = StarterPrompts.CreateConversation(empty: true);
+        host.Mount(deck);
+        Assert.NotNull(host.FindBySlot("arc-starter-prompts-empty"));
+        Assert.Empty(host.FindAllBySlot("arc-starter-prompts-card"));
+        Assert.Single(host.FindAllBySlot("arc-starter-prompts-tab"));
+        deck.SetComposerText("A question");
+        deck.Submit();
+        host.AdvanceClock(1250);
+        Assert.Equal(StarterPromptsSendStatus.Sent, deck.SendStatus);
+        Assert.Empty(host.Diagnostics);
+    }
+
     private readonly struct MountedPair(SpecialTestHost host, StarterPrompts control) : IDisposable
     {
         public SpecialTestHost Host { get; } = host;
@@ -329,7 +425,9 @@ public sealed partial class StarterPromptsFidelityTests
         // Tab ArrowRight moves from "all" -> "write"
         var tabs = host.FindAllBySlot("arc-starter-prompts-tab");
         Assert.Equal(5, tabs.Count);
+        Assert.Same(tabs[0], Assert.Single(tabs, el => el.IsTabStop));
         host.KeyDown(tabs[0], "ArrowRight");
+        Assert.Same(tabs[1], Assert.Single(tabs, el => el.IsTabStop));
         Assert.Equal("write", control.ActiveCategory);
 
         // Tab End moves to "plan", Home moves back to "all"

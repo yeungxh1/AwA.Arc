@@ -27,6 +27,90 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed partial class ReferralCardFidelityTests
 {
+    [Theory]
+    [InlineData(599, 516)]
+    [InlineData(471, 516)]
+    [InlineData(470, 576)]
+    [InlineData(421, 576)]
+    [InlineData(420, 572)]
+    [InlineData(372, 572)]
+    [InlineData(336, 572)]
+    [InlineData(335, 620)]
+    [InlineData(304, 620)]
+    public void Northwind_CountsToTheGoalAndPromotesOnlyTheFirstNewAddress(int width, int height)
+    {
+        using var host = new SpecialTestHost(width, 820);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Full });
+        var card = ReferralCard.CreateNorthwind();
+        int reached = 0;
+        card.OnMilestoneReached = _ => reached++;
+        host.Mount(card);
+        host.AdvanceClock(400);
+        Assert.Equal((6, 4, 60L), card.Funnel);
+        var frame = host.FindBySlot("arc-referral-card")!;
+        float initialHeight = frame.GetBoundingClientRect().Height;
+        // TestTextEngine wraps the description onto two lines. The Gallery uses Geist and
+        // a 41px single-line header. Check the remainder independently of font metrics.
+        Assert.Equal(height - 41f, initialHeight - frame.Children[0].GetBoundingClientRect().Height, 1f);
+        Assert.Equal(width <= 335 ? 91 : 100, host.FindBySlot("arc-referral-card-copy")!.GetBoundingClientRect().Width);
+        Assert.Equal(width <= 335 ? 204 : 156, host.FindBySlot("arc-referral-card-list")!.GetBoundingClientRect().Height);
+        host.AdvanceClock(1250);
+        Assert.Equal((6, 4, 80L), card.Funnel);
+        host.AdvanceClock(1550);
+        Assert.Equal((6, 5, 80L), card.Funnel);
+        host.AdvanceClock(2300);
+        Assert.Equal((6, 5, 100L), card.Funnel);
+        Assert.Equal(1, reached);
+        Assert.Equal("3 months free unlocked", card.MilestoneEngine.LineText);
+        Assert.Equal(width <= 335 ? 204 : 156, host.FindBySlot("arc-referral-card-list")!.GetBoundingClientRect().Height);
+
+        var input = host.FindBySlot("arc-referral-card-email")!;
+        host.Click(input);
+        host.TypeText("maya@example.net,chen@example.net ");
+        host.AdvanceClock(50);
+        Assert.Equal(2, host.FindAllBySlot("arc-referral-card-chip").Count);
+        host.Click(host.FindBySlot("arc-referral-card-send")!);
+        host.AdvanceClock(420);
+        Assert.Equal(6, card.Items.Count);
+        host.AdvanceClock(480);
+        Assert.Equal((8, 5, 100L), card.Funnel);
+        Assert.Equal("Simulated 2 invites.", card.Hint.Text);
+        Assert.Equal(initialHeight, frame.GetBoundingClientRect().Height, 1f);
+        host.AdvanceClock(2650);
+        Assert.Equal((8, 6, 100L), card.Funnel);
+        host.AdvanceClock(2580);
+        Assert.Equal((8, 6, 120L), card.Funnel);
+        Assert.Equal(ReferralStage.Earned, card.Items[0].Stage);
+        Assert.Equal(ReferralStage.Invited, card.Items[1].Stage);
+        Assert.Equal(1, reached);
+        Assert.Equal("Enter adds an address", card.Hint.Text);
+        Assert.Equal(1, card.BuildCount);
+        Assert.False(card.HasActiveLoop);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Northwind_ValidatesDraftBeforeSendingAndKeepsTheTextEditable()
+    {
+        using var host = new SpecialTestHost(360, 820);
+        var card = ReferralCard.CreateNorthwind();
+        host.Mount(card);
+        var send = host.FindBySlot("arc-referral-card-send")!;
+        host.Click(send);
+        Assert.Equal("Add at least one email address", card.Hint.Text);
+        host.Click(host.FindBySlot("arc-referral-card-email")!);
+        host.TypeText("ryan@ledgerly");
+        host.Click(send);
+        Assert.Equal("ryan@ledgerly is not a full email address", card.Hint.Text);
+        host.KeyDown(host.FindBySlot("arc-referral-card-email")!, PhysicalKey.End);
+        host.TypeText(".com");
+        host.Click(send);
+        Assert.Equal("ryan@ledgerly.com was already invited", card.Hint.Text);
+        Assert.Empty(card.ChipEmails);
+        Assert.Equal(6, card.Items.Count);
+        Assert.Empty(host.Diagnostics);
+    }
+
     private static (SpecialTestHost Host, ReferralCard Card) MountCard(
         ArcMotionLevel level = ArcMotionLevel.Full,
         ArcAppearance appearance = ArcAppearance.Light,
@@ -170,7 +254,10 @@ public sealed partial class ReferralCardFidelityTests
         int builds = c.BuildCount;
 
         // Click Copy button
+        var clipboard = new AiTestClipboard();
+        pair.Host.Root.Input.Clipboard = clipboard;
         pair.Host.Click(pair.Host.FindBySlot("arc-referral-card-copy")!);
+        Assert.Equal(copiedLink, clipboard.Text);
         Assert.Equal(c.InviteLink, copiedLink);
         Assert.True(c.IsCopied);
         Assert.True(c.HasActiveLoop);

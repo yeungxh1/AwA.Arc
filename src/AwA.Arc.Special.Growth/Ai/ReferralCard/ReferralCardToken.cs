@@ -52,8 +52,8 @@ internal static class ReferralCardToken
     public const double SimulatedStageStepSeconds = 2.600;
     public const double PressedScale = 0.94;
 
-    public static readonly string[] UiFonts = ["Inter", "SF Pro Text", "Segoe UI", "Helvetica Neue", "sans-serif"];
-    public static readonly string[] DisplayFonts = ["Inter", "SF Pro Display", "Segoe UI", "Helvetica Neue", "sans-serif"];
+    public static readonly string[] UiFonts = ["Geist", "Inter", "SF Pro Text", "Segoe UI", "Helvetica Neue", "sans-serif"];
+    public static readonly string[] DisplayFonts = ["Geist", "Inter", "SF Pro Display", "Segoe UI", "Helvetica Neue", "sans-serif"];
 
     /// <summary>Arc standard cubic-bezier approximation (fast out, smooth settle).</summary>
     public static double EaseStandard(double t)

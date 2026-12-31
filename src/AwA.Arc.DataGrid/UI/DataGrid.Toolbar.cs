@@ -1078,7 +1078,7 @@ public sealed partial class DataGrid
         int to = order.IndexOf(targetKey);
         if (from < 0 || to < 0) return;
         order.RemoveAt(from);
-        order.Insert(to, sourceKey);
+        order.Insert(from < to ? to - 1 : to, sourceKey);
         _columnOrder.Value = order;
         _cachedViewKey = int.MinValue;
         NotifyLayoutChanged();

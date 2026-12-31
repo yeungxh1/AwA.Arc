@@ -148,6 +148,7 @@ public sealed partial class TicketRouter : Component
     private Action _stepFrameAction => Rt.StepFrameAction;
     private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
     private IDisposable? _animLoop;
+    private DemoViewport? _viewport;
     private TimeSpan _lastFrameTime;
     private bool _hasLastFrameTime;
     private bool _themeSubscribed;
@@ -436,8 +437,34 @@ public sealed partial class TicketRouter : Component
     private ArcMotionLevel EffectiveMotionLevel =>
         MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
 
-    private TicketRouterLayoutMode EffectiveLayoutMode =>
-        LayoutModeOverride ?? TicketRouterLayoutMode.Wide;
+    private bool IsInbox => ShowsSimulation && EffectiveSimulation!.Inbox;
+    private bool _repeated;
+    private bool _wrapRoute;
+    private bool _hideCompany;
+    private TicketRouterLayoutMode _measuredLayout = TicketRouterLayoutMode.Wide;
+    private TicketRouterLayoutMode EffectiveLayoutMode => LayoutModeOverride ?? _measuredLayout;
+
+    private DrawingSurface LayoutProbe() => new()
+    {
+        Class = "absolute inset-x-0 top-0 h-px pointer-events-none",
+        OnContentBoxChanged = (box, _) =>
+        {
+            if (box.Width <= 0 || LayoutModeOverride.HasValue) return;
+            float content = box.Width - 16;
+            var next = !IsInbox ? TicketRouterTokens.LayoutModeFor(box.Width + 2)
+                : content <= TicketRouterTokens.CompactWidth ? TicketRouterLayoutMode.Compact
+                : content <= TicketRouterTokens.NarrowWidth ? TicketRouterLayoutMode.Narrow
+                : TicketRouterLayoutMode.Wide;
+            bool wrap = IsInbox && content < 470;
+            bool hideCompany = IsInbox && content <= 320;
+            if (next == _measuredLayout && _wrapRoute == wrap && _hideCompany == hideCompany) return;
+            _wrapRoute = wrap;
+            _hideCompany = hideCompany;
+            _measuredLayout = next;
+            if (IsInbox) _inbox?.Refresh();
+            else _structuralRevision.Value = _structuralRevision.Peek() + 1;
+        },
+    };
 
     private int VisibleRowsPerLane =>
         EffectiveLayoutMode == TicketRouterLayoutMode.Wide ? _maxVisible : Math.Min(_maxVisible, 2);
@@ -612,6 +639,7 @@ public sealed partial class TicketRouter : Component
         _history.Clear();
         _turns.Clear();
         _nextIndex = 0;
+        _repeated = false;
         _current = null;
         _classification = null;
         _target = null;
@@ -658,19 +686,21 @@ public sealed partial class TicketRouter : Component
                     OnClassified(_current?.EffectiveSample);
                     break;
 
-                case TicketRouterPhase.Labeled when _phaseTime >= TicketRouterTokens.LabeledSeconds:
+                case TicketRouterPhase.Labeled when _phaseTime >= (IsInbox ? .4 : TicketRouterTokens.LabeledSeconds):
                     StartRouting();
                     break;
 
-                case TicketRouterPhase.Routing when _phaseTime >= TicketRouterTokens.PulseSeconds:
+                case TicketRouterPhase.Routing when _phaseTime >= (IsInbox ? .56 : TicketRouterTokens.PulseSeconds):
                     LandCurrentTicket();
                     break;
 
-                case TicketRouterPhase.Landing when _phaseTime >= TicketRouterTokens.LandingSeconds:
+                case TicketRouterPhase.Landing when _phaseTime >= (IsInbox ? .025 : TicketRouterTokens.LandingSeconds):
                     AdvanceToNextTicket(instant: false);
                     break;
             }
         }
+
+        if (IsInbox) return;
 
         // 2. Advance all retained visual engines
         bool statusDirty = _statusEngine.Step(dtSeconds, motion);
@@ -790,6 +820,8 @@ public sealed partial class TicketRouter : Component
                 StopAnimationLoop();
             };
         }, lanes.Count, (int)layout, visibleRows);
+
+        if (IsInbox) return new InboxView { Owner = this };
 
         // ---- 1. Header ----
         var markSurface = new DrawingSurface(ctx =>
@@ -1089,10 +1121,10 @@ public sealed partial class TicketRouter : Component
             new Div
             {
                 Ref = _rootRef,
-                Children = [header, stage, connectorSurface, lanesGrid, announcer],
+                Children = [LayoutProbe(), header, stage, connectorSurface, lanesGrid, announcer],
             },
             "arc-ticket-router",
-            "flex w-full max-w-[840px] flex-col gap-3 rounded-[20px] border border-border bg-surface p-4 text-foreground shadow-resting",
+            "relative flex w-full max-w-[840px] flex-col gap-3 rounded-[20px] border border-border bg-surface p-4 text-foreground shadow-resting",
             Class,
             Rest);
         root.Attributes["data-layout"] = layout.ToString().ToLowerInvariant();
@@ -1157,6 +1189,7 @@ public sealed partial class TicketRouter : Component
         if (_nextIndex >= tickets.Count && EffectiveLoop && tickets.Count > 0)
         {
             _nextIndex = 0;
+            _repeated = true;
         }
         if (_nextIndex >= tickets.Count)
         {
@@ -1411,6 +1444,7 @@ public sealed partial class TicketRouter : Component
     private void SyncHeaderAndStatus(bool instant = false)
     {
         bool active = !_isPaused && _phase is not (TicketRouterPhase.Empty or TicketRouterPhase.CaughtUp or TicketRouterPhase.Failed);
+        _inbox?.Refresh();
         _statusEngine.Update(active, CurrentStatusLabel(), EffectiveMotionLevel, instant);
         InvalidateSurface(_statusSurfaceRef);
         InvalidateSurface(_pauseSurfaceRef);
@@ -1481,13 +1515,14 @@ public sealed partial class TicketRouter : Component
             }
 
             int displayCount = lane.Count + totalInLane;
-            lc.HeaderEngine.SetCount(displayCount, motion, instantCounts);
+            lc.HeaderEngine.SetCount(displayCount, motion, instantCounts || IsInbox);
             if (lc.LaneRef.Current is { } laneEl)
             {
                 laneEl.SetAttributeOverride("aria-label", EffectiveLabels.LaneName(lane.Label, displayCount));
             }
             InvalidateSurface(lc.HeaderSurfaceRef);
         }
+        _inbox?.Refresh();
     }
 
     private string FormatRowMeta(RoutedTicket rt, TicketLane lane, IReadOnlyList<TicketLane> lanes)
@@ -1544,6 +1579,8 @@ public sealed partial class TicketRouter : Component
             return true;
         }
 
+        if (IsInbox) return false;
+
         // Visual transitions that must finish cleanly even after pausing/settling
         var motion = EffectiveMotionLevel;
         if (_statusEngine.IsAnimating(motion)
@@ -1589,6 +1626,7 @@ public sealed partial class TicketRouter : Component
 
     private void StopAnimationLoop()
     {
+        _viewport?.Cancel();
         _animLoop?.Dispose();
         _animLoop = null;
         _hasLastFrameTime = false;
@@ -1599,6 +1637,17 @@ public sealed partial class TicketRouter : Component
         _animLoop = null;
         if (_unmounted)
         {
+            return;
+        }
+        if (DemoViewport.Enabled && ShowsSimulation && Classifier is null &&
+            (_viewport ??= new(_rootRef, SyncAnimationLoop)).WaitIfHidden(Root))
+        {
+            _hasLastFrameTime = false;
+            return;
+        }
+        if (!DemoViewport.Enabled && ShowsSimulation && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _animLoop))
+        {
+            _hasLastFrameTime = false;
             return;
         }
         var clock = Root?.Clock;

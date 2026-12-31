@@ -53,25 +53,23 @@ public sealed partial class AskYourData : Component
     private readonly Ref<Element> _askArrowRef = new();
     private readonly Ref<Element> _askStopRef = new();
     private readonly Ref<Element> _sqlBlockRef = new();
-    private readonly Ref<Element> _sqlToggleRef = new();
+    private readonly AiTabStop _sqlToggleRef = new();
     private readonly Ref<Element> _sqlStatusSurfaceRef = new();
     private readonly Ref<Element> _sqlMetaSurfaceRef = new();
-    private readonly Ref<Element> _copySqlBtnRef = new();
+    private readonly AiTabStop _copySqlBtnRef = new();
     private readonly Ref<Element> _copySqlSurfaceRef = new();
     private readonly Ref<Element> _sqlChevronSurfaceRef = new();
     private readonly Ref<Element> _sqlFoldRef = new();
+    private readonly Ref<Element> _sqlGutterRef = new();
     private readonly Ref<Element> _sqlSurfaceRef = new();
+    private readonly Ref<Element> _stageRef = new();
     private readonly Ref<Element> _stageStatusSurfaceRef = new();
     private readonly Ref<Element> _titleSurfaceRef = new();
     private readonly Ref<Element> _subtitleSurfaceRef = new();
     private readonly Ref<Element> _switchRef = new();
-    private readonly Ref<Element> _barBtnRef = new();
-    private readonly Ref<Element> _lineBtnRef = new();
-    private readonly Ref<Element> _tableBtnRef = new();
     private readonly Ref<Element> _compactSwitchRef = new();
-    private readonly Ref<Element> _compactBarBtnRef = new();
-    private readonly Ref<Element> _compactLineBtnRef = new();
-    private readonly Ref<Element> _compactTableBtnRef = new();
+    private readonly AiTabStop[] _views = [new(), new(), new()];
+    private readonly AiTabStop[] _compactViews = [new(), new(), new()];
     private readonly Ref<Element> _suggestionsViewRef = new();
     private readonly Ref<Element> _suggestionsTitleRef = new();
     private readonly Ref<Element> _runningViewRef = new();
@@ -81,6 +79,10 @@ public sealed partial class AskYourData : Component
     private readonly Ref<Element> _resultViewRef = new();
     private readonly Ref<Element> _legendSurfaceRef = new();
     private readonly Ref<Element> _chartSurfaceRef = new();
+    private readonly Ref<Element> _tableViewportRef = new();
+    private readonly ScrollController _tableScroll = new();
+    private readonly ScrollController _sqlScroll = new();
+    private string? _measuredSql;
     private readonly Ref<Element> _tableSurfaceRef = new();
     private readonly Ref<Element> _insightSurfaceRef = new();
     private readonly Ref<Element> _errorViewRef = new();
@@ -145,10 +147,13 @@ public sealed partial class AskYourData : Component
     private bool? _sqlChoice;
     private bool _sqlWritten;
     private double _sqlFoldProgress;
+    private double _sqlFoldVelocity;
     private string? _errorMessage;
     private AskYourDataErrorStage _errorStage;
     private long _rowsShown;
     private bool _compact;
+    private bool _tight;
+    internal string SqlMetaText => _sqlMetaEngine.Text;
     private string _lastAnnouncement = string.Empty;
     private bool _initialized;
     private int _runId;
@@ -168,6 +173,7 @@ public sealed partial class AskYourData : Component
 
     // Single UIClock loop
     private IDisposable? _frameTimer;
+    private IDisposable? _autoRunWait;
     private TimeSpan _lastClock;
     private bool _hasClock;
 
@@ -198,30 +204,33 @@ public sealed partial class AskYourData : Component
         _stepFrameAction = StepFrame;
         _onThemeChanged = HandleThemeChanged;
         _paintProbe = static _ => { };
-        _paintSqlStatus = ctx => _sqlStatusEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens());
-        _paintStageStatus = ctx => _stageStatusEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens());
-        _paintSqlMeta = ctx => _sqlMetaEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
-        _measureSqlMeta = ctx => _sqlMetaEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
-        _paintCopy = ctx => _copyEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens());
-        _paintChevron = ctx => _chevronEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens());
-        _paintSql = ctx => _sqlEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
-        _measureSql = ctx => _sqlEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
-        _paintTitle = ctx => _titleEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
-        _measureTitle = ctx => _titleEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
-        _paintSubtitle = ctx => _subtitleEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
-        _measureSubtitle = ctx => _subtitleEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
-        _paintRows = ctx => _rowsEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
-        _measureRows = ctx => _rowsEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens());
-        _paintSkeleton = ctx => _skeletonEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
-        _paintLegend = ctx => _legendEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
-        _measureLegend = ctx => _legendEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
-        _paintChart = ctx => _chartEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
-        _paintTable = ctx => _tableEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
-        _paintInsight = ctx => _insightEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
-        _measureInsight = ctx => _insightEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
-        _paintError = ctx => _errorEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
-        _measureError = ctx => _errorEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens(), AvailWidth(ctx));
+        _paintSqlStatus = ctx => _sqlStatusEngine.Paint(ctx.DrawingContext, ctx.ContentBox, PaintTokens);
+        _paintStageStatus = ctx => _stageStatusEngine.Paint(ctx.DrawingContext, ctx.ContentBox, PaintTokens);
+        _paintSqlMeta = ctx => _sqlMetaEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, PaintTokens);
+        _measureSqlMeta = ctx => _sqlMetaEngine.Measure(ctx.TextEngine, PaintTokens, AvailWidth(ctx));
+        _paintCopy = ctx => _copyEngine.Paint(ctx.DrawingContext, ctx.ContentBox, PaintTokens);
+        _paintChevron = ctx => _chevronEngine.Paint(ctx.DrawingContext, ctx.ContentBox, PaintTokens);
+        _paintSql = ctx => _sqlEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, PaintTokens);
+        _measureSql = ctx => _sqlEngine.Measure(ctx.TextEngine, PaintTokens, AvailWidth(ctx));
+        _paintTitle = ctx => _titleEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, PaintTokens);
+        _measureTitle = ctx => _titleEngine.Measure(ctx.TextEngine, PaintTokens,
+            Analytics && _stage == AskYourDataStage.Running ? float.PositiveInfinity : AvailWidth(ctx));
+        _paintSubtitle = ctx => _subtitleEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, PaintTokens);
+        _measureSubtitle = ctx => _subtitleEngine.Measure(ctx.TextEngine, PaintTokens, AvailWidth(ctx));
+        _paintRows = ctx => _rowsEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, PaintTokens);
+        _measureRows = ctx => _rowsEngine.Measure(ctx.TextEngine, PaintTokens);
+        _paintSkeleton = ctx => _skeletonEngine.Paint(ctx.DrawingContext, ctx.ContentBox, PaintTokens, EffectiveMotionLevel);
+        _paintLegend = ctx => _legendEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, PaintTokens);
+        _measureLegend = ctx => _legendEngine.Measure(ctx.TextEngine, PaintTokens, AvailWidth(ctx));
+        _paintChart = ctx => _chartEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, PaintTokens);
+        _paintTable = ctx => _tableEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, PaintTokens);
+        _paintInsight = ctx => _insightEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, PaintTokens);
+        _measureInsight = ctx => _insightEngine.Measure(ctx.TextEngine, PaintTokens, AvailWidth(ctx));
+        _paintError = ctx => _errorEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, PaintTokens);
+        _measureError = ctx => _errorEngine.Measure(ctx.TextEngine, PaintTokens, AvailWidth(ctx));
     }
+
+    private ArcDesignTokens PaintTokens => Analytics ? ArcSpecialAiParts.ExampleTokens : ArcThemeManager.PeekTokens();
 
     private static float AvailWidth(in DrawingSurfaceMeasureContext ctx)
         => ctx.Constraints.Width.IsDefinite ? ctx.Constraints.Width.Value : float.PositiveInfinity;
@@ -321,7 +330,7 @@ public sealed partial class AskYourData : Component
             if (IsMounted && GenerateSql is null && StreamSql is null && RunQuery is null)
             {
                 ResetToIdle();
-                if (EffectiveAutoRun) Ask();
+                if (EffectiveAutoRun) AskWhenVisible();
             }
         }
     }
@@ -479,6 +488,20 @@ public sealed partial class AskYourData : Component
         }
     }
 
+    private bool Analytics => EffectiveSimulation is { Weekly: true };
+    private QueryInput? _queryInput;
+    private readonly Ref<Element> _retryButton = new();
+
+    // Reconcile just the input when a suggestion replaces the user's question.
+    private sealed partial class QueryInput : Component
+    {
+        public required AskYourData Owner { get; init; }
+        protected override void OnMount() => Owner._queryInput = this;
+        protected override void OnUnmount() => Owner._queryInput = null;
+        internal void Refresh() => Invalidate();
+        protected override Node Build() => Owner.CreateInput();
+    }
+
     internal bool IsSimulated =>
         EffectiveSimulation is not null && GenerateSql is null && StreamSql is null && RunQuery is null && QueryHandler is null;
 
@@ -539,7 +562,11 @@ public sealed partial class AskYourData : Component
         OnReady?.Invoke(this);
         if (_stage == AskYourDataStage.Idle && EffectiveAutoRun && !string.IsNullOrWhiteSpace(EffectiveQuestion))
         {
-            Ask();
+            int run = _runId;
+            Root?.RequestAfterLayout(() =>
+            {
+                if (run == _runId && IsMounted) AskWhenVisible();
+            });
         }
         else
         {
@@ -633,7 +660,11 @@ public sealed partial class AskYourData : Component
         _questionText = question ?? string.Empty;
         _questionProp = _questionText;
         OnQuestionChanged?.Invoke(_questionText);
-        if (IsMounted) SyncInputAndAskButton();
+        if (IsMounted)
+        {
+            _queryInput?.Refresh();
+            SyncInputAndAskButton();
+        }
         Ask();
     }
 
@@ -647,6 +678,11 @@ public sealed partial class AskYourData : Component
             string shown = _sqlEngine.FullText[.._sqlEngine.RevealedLength];
             _sql = shown;
             _sqlEngine.SetText(shown, shown.Length);
+        }
+        if (Analytics)
+        {
+            _errorMessage = _sqlWritten ? EffectiveLabels.QueryStopped : EffectiveLabels.SqlIncomplete;
+            _errorEngine.SetText(_errorMessage, _errorMessage.Length);
         }
         SetStage(AskYourDataStage.Stopped);
         _skeletonEngine.SetActive(false);
@@ -710,6 +746,7 @@ public sealed partial class AskYourData : Component
     public void CopySql()
     {
         if (string.IsNullOrEmpty(_sql)) return;
+        if (Root?.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(_sql);
         OnCopySql?.Invoke(_sql);
         _copyEngine.Trigger(EffectiveMotionLevel);
         InvalidateSurface(_copySqlSurfaceRef);
@@ -729,8 +766,19 @@ public sealed partial class AskYourData : Component
 
     // ------------------------------------------------------------------ Run Orchestration
 
+    private void AskWhenVisible()
+    {
+        _autoRunWait?.Dispose();
+        _autoRunWait = null;
+        if (_stage != AskYourDataStage.Idle || !EffectiveAutoRun) return;
+        if (!AiVisibleTimer.WaitIfHidden(_rootRef, AskWhenVisible, out _autoRunWait, minimum: .35f))
+            Ask();
+    }
+
     private void CancelActiveRun()
     {
+        _autoRunWait?.Dispose();
+        _autoRunWait = null;
         _runId++;
         _runCts?.Cancel();
         _runCts?.Dispose();
@@ -744,7 +792,7 @@ public sealed partial class AskYourData : Component
         CancelActiveRun();
         int run = _runId;
         _asked = question;
-        _sqlChoice = null;
+        if (!Analytics) _sqlChoice = null;
         _sqlWritten = false;
         _errorMessage = null;
         _rowsShown = 0;
@@ -760,7 +808,7 @@ public sealed partial class AskYourData : Component
 
         SetStage(AskYourDataStage.Writing);
         _skeletonEngine.SetActive(true);
-        SetSqlOpenCore(true, userChoice: false);
+        SetSqlOpenCore(!Analytics || (_sqlChoice ?? _keepSqlOpen), userChoice: false);
         SyncAllImperative(animate: true);
         Announce(EffectiveLabels.WritingSql);
 
@@ -976,6 +1024,7 @@ public sealed partial class AskYourData : Component
         _chartEngine.Configure(result, _view == AskYourDataChartKind.Line ? AskYourDataChartKind.Line : AskYourDataChartKind.Bar, EffectiveLabels);
         _chartEngine.Replay(EffectiveMotionLevel);
         _tableEngine.Configure(result, EffectiveLabels);
+        if (Analytics) _tableScroll.JumpTo(0, 0);
         _legendEngine.SetResult(result);
 
         SetStage(AskYourDataStage.Done);
@@ -1020,9 +1069,12 @@ public sealed partial class AskYourData : Component
         if (motion != ArcMotionLevel.Full)
         {
             _sqlFoldProgress = open ? 1.0 : 0.0;
+            _sqlFoldVelocity = 0;
         }
         if (IsMounted)
         {
+            _rootRef.Current?.SetAttributeOverride("data-sql-open", open ? "true" : "false");
+            _sqlToggleRef.Current?.SetAttributeOverride("aria-expanded", open ? "true" : "false");
             SyncSqlFoldImperative();
             InvalidateSurface(_sqlChevronSurfaceRef);
             UpdateClock();
@@ -1084,6 +1136,7 @@ public sealed partial class AskYourData : Component
         _insightEngine.RevealAll();
         _chartEngine.SnapBuildComplete();
         _sqlFoldProgress = _sqlOpen ? 1.0 : 0.0;
+        _sqlFoldVelocity = 0;
         _chevronEngine.SetOpen(_sqlOpen, ArcMotionLevel.Off);
         if (_simPhase is SimPhase.InsightDelay or SimPhase.RevealInsight)
         {
@@ -1143,6 +1196,21 @@ public sealed partial class AskYourData : Component
             {
                 _sqlFoldProgress = foldTarget;
             }
+            else if (Analytics)
+            {
+                // Critically damped panel. Carry velocity through a reversal during the reveal.
+                const double omega = 20.5;
+                double displacement = _sqlFoldProgress - foldTarget;
+                double c = _sqlFoldVelocity + omega * displacement;
+                double decay = Math.Exp(-omega * dt);
+                _sqlFoldProgress = Math.Clamp(foldTarget + (displacement + c * dt) * decay, 0, 1);
+                _sqlFoldVelocity = (_sqlFoldVelocity - c * omega * dt) * decay;
+                if (Math.Abs(_sqlFoldProgress - foldTarget) <= .002)
+                {
+                    _sqlFoldProgress = foldTarget;
+                    _sqlFoldVelocity = 0;
+                }
+            }
             else
             {
                 double step = dt / AskYourDataToken.SqlFoldDurationSeconds;
@@ -1156,11 +1224,12 @@ public sealed partial class AskYourData : Component
         // 4. Re-schedule or auto-stop clock as soon as everything settles -> 0 idle timers!
         if (NeedsClock() && Root?.Clock is { } nextClock)
         {
-            _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+            // A stage transition may have requested the next frame already.
+            _frameTimer ??= nextClock.Schedule(s_frameInterval, _stepFrameAction);
         }
         else
         {
-            _hasClock = false;
+            StopClock();
         }
     }
 
@@ -1173,9 +1242,16 @@ public sealed partial class AskYourData : Component
         switch (_simPhase)
         {
             case SimPhase.Think:
-                if (_simTimer >= AskYourDataToken.SampleThinkSeconds || motion != ArcMotionLevel.Full)
+                double think = Analytics ? _simPendingSql.Length == 0 ? .65 : .55 : AskYourDataToken.SampleThinkSeconds;
+                if (_simTimer >= think || motion != ArcMotionLevel.Full)
                 {
                     _simTimer = 0.0;
+                    if (Analytics && _simPendingSql.Length == 0)
+                    {
+                        var message = string.Format(CultureInfo.InvariantCulture, EffectiveLabels.UnknownQuery, _asked);
+                        FailRun(new InvalidOperationException(message), AskYourDataErrorStage.Sql, _asked, _runId);
+                        return;
+                    }
                     _sql = _simPendingSql;
                     if (motion != ArcMotionLevel.Full || _sql.Length == 0)
                     {
@@ -1186,6 +1262,7 @@ public sealed partial class AskYourData : Component
                     else
                     {
                         _sqlEngine.SetText(_sql, 0);
+                        if (Analytics && _sqlChoice is null) SetSqlOpenCore(true, userChoice: false);
                         _revealEnds = AskYourDataFormat.TokenEnds(_sql);
                         _revealCursor = AskYourDataToken.TokensPerTick - 1;
                         _revealIsSql = true;
@@ -1198,9 +1275,12 @@ public sealed partial class AskYourData : Component
                 break;
 
             case SimPhase.RevealSql:
-                while (_simTimer >= AskYourDataToken.RevealTickSeconds && _simPhase == SimPhase.RevealSql)
+                double interval = Analytics && _revealEnds is { Count: > 0 } ends
+                    ? .90 / Math.Max(1, (ends.Count - 1) / AskYourDataToken.TokensPerTick)
+                    : AskYourDataToken.RevealTickSeconds;
+                while (_simTimer >= interval && _simPhase == SimPhase.RevealSql)
                 {
-                    _simTimer -= AskYourDataToken.RevealTickSeconds;
+                    _simTimer -= interval;
                     if (!StepRevealTick())
                     {
                         BeginSimulatedQuery(motion);
@@ -1209,9 +1289,27 @@ public sealed partial class AskYourData : Component
                 break;
 
             case SimPhase.RunQuery:
-                while (_simTimer >= AskYourDataToken.SampleStepSeconds && _simPhase == SimPhase.RunQuery)
+                if (Analytics)
                 {
-                    _simTimer -= AskYourDataToken.SampleStepSeconds;
+                    double completed = Math.Clamp(_simTimer / .88, 0, 1);
+                    long displayed = (long)Math.Round(_simTotalRows * (1 - Math.Pow(1 - completed, 5)));
+                    if (_rowsShown != displayed)
+                    {
+                        _rowsShown = displayed;
+                        _rowsEngine.SetTarget(displayed, _simTotalRows, ArcMotionLevel.Off);
+                        InvalidateSurface(_rowsSurfaceRef);
+                    }
+                    if (_simTimer >= 1.05 || motion != ArcMotionLevel.Full)
+                    {
+                        _simPhase = SimPhase.None;
+                        CompleteRunWithResult(_simPendingResult!, _asked, _sql, _isSimulatedRun);
+                    }
+                    break;
+                }
+                double step = AskYourDataToken.SampleStepSeconds;
+                while (_simTimer >= step && _simPhase == SimPhase.RunQuery)
+                {
+                    _simTimer -= step;
                     _simStep++;
                     double t = Math.Clamp(_simStep / (double)AskYourDataToken.SampleSteps, 0.0, 1.0);
                     long rows = (long)Math.Round(_simTotalRows * (1.0 - Math.Pow(1.0 - t, 2.0)));
@@ -1285,6 +1383,7 @@ public sealed partial class AskYourData : Component
         _simTimer = 0.0;
         _rowsShown = 0;
         _rowsEngine.SetTarget(0, _simTotalRows, motion);
+        InvalidateSurface(_rowsSurfaceRef, relayout: true);
         SyncAllImperative(animate: true);
         Announce(EffectiveLabels.RunningQuery);
         _simPhase = SimPhase.RunQuery;
@@ -1302,10 +1401,59 @@ public sealed partial class AskYourData : Component
     private void UpdateBreakpoints(float width)
     {
         if (width <= 1f) return;
-        bool compact = width < AskYourDataToken.CompactWidth;
-        if (compact == _compact) return;
+        bool compact = Analytics ? width <= 520 : width < AskYourDataToken.CompactWidth;
+        bool tight = Analytics && width <= 300;
+        if (compact == _compact && tight == _tight) return;
         _compact = compact;
+        _tight = tight;
+        _rootRef.Current?.SetAttributeOverride("data-compact", _compact ? "true" : "false");
+        if (Analytics)
+        {
+            SyncSqlMeta(animate: false);
+            ApplyAnalyticsLayout();
+        }
         SyncBreakpointsImperative();
+    }
+
+    private void ApplyAnalyticsLayout()
+    {
+        _stageRef.Current?.SetStyleOverride("padding", _tight ? "16px 8px 12px" : _compact ? "16px 12px 12px" : "16px");
+        _stageRef.Current?.SetStyleOverride("min-height", _compact ? "437px" : "389px");
+        _inputRef.Current?.SetStyleOverride("font-size", _compact ? "16px" : "13px");
+        _sqlToggleRef.Current?.SetStyleOverride("padding", _tight ? "0px 8px" : _compact ? "0px 12px 0px 14px" : "0px 12px 0px 16px");
+        _sqlToggleRef.Current?.SetStyleOverride("gap", _tight ? "6px" : "10px");
+        string chartHeight = _compact ? "352px" : "300px";
+        _resultViewRef.Current?.SetStyleOverride("height", chartHeight);
+        _skeletonSurfaceRef.Current?.SetStyleOverride("height", chartHeight);
+    }
+
+    private void SyncSqlMeta(bool animate)
+    {
+        var source = EffectiveSource;
+        string meta = AskYourDataFormat.Meta(
+            source.Dialect,
+            Analytics ? _stage switch
+            {
+                AskYourDataStage.Done => null,
+                _ when _sqlWritten => string.Format(CultureInfo.InvariantCulture, EffectiveLabels.LinesCount, _sql.Split('\n').Length),
+                _ => source.Name,
+            } : _stage == AskYourDataStage.Writing ? EffectiveLabels.WritingMeta : _stage == AskYourDataStage.Running ? EffectiveLabels.RunningMeta : null,
+            _stage is AskYourDataStage.Done or AskYourDataStage.Empty ? _result : null,
+            EffectiveLabels);
+        string visible = Analytics && _compact ? _stage switch
+        {
+            AskYourDataStage.Done or AskYourDataStage.Empty when _result?.RowCount is { } count => EffectiveLabels.Rows(count),
+            _ when _sqlWritten => string.Format(CultureInfo.InvariantCulture, EffectiveLabels.LinesCount, _sql.Split('\n').Length),
+            _ => source.Name,
+        } : meta;
+        _sqlMetaEngine.SetText(visible, EffectiveMotionLevel, animate);
+        InvalidateSurface(_sqlMetaSurfaceRef, relayout: true);
+
+        if (_sqlToggleRef.Current is { } toggle)
+        {
+            toggle.SetAttributeOverride("aria-expanded", _sqlOpen ? "true" : "false");
+            toggle.SetAttributeOverride("aria-label", meta.Length > 0 ? EffectiveLabels.GeneratedSql + ", " + meta : EffectiveLabels.GeneratedSql);
+        }
     }
 
     private void SyncAllImperative(bool animate)
@@ -1338,20 +1486,7 @@ public sealed partial class AskYourData : Component
         _sqlStatusEngine.SetState(ComputeSqlStatus());
         InvalidateSurface(_sqlStatusSurfaceRef);
 
-        string meta = AskYourDataFormat.Meta(
-            source.Dialect,
-            _stage == AskYourDataStage.Writing ? EffectiveLabels.WritingMeta : _stage == AskYourDataStage.Running ? EffectiveLabels.RunningMeta : null,
-            _stage is AskYourDataStage.Done or AskYourDataStage.Empty ? _result : null,
-            EffectiveLabels);
-        _sqlMetaEngine.SetText(meta, motion, animate);
-        InvalidateSurface(_sqlMetaSurfaceRef, relayout: true);
-
-        if (_sqlToggleRef.Current is { } toggle)
-        {
-            toggle.SetAttributeOverride("aria-expanded", _sqlOpen ? "true" : "false");
-            toggle.SetAttributeOverride("aria-label", meta.Length > 0 ? EffectiveLabels.GeneratedSql + ", " + meta : EffectiveLabels.GeneratedSql);
-        }
-
+        SyncSqlMeta(animate);
         SyncSqlCopyButton();
         SyncSqlFoldImperative();
 
@@ -1372,7 +1507,9 @@ public sealed partial class AskYourData : Component
 
         // Body views
         bool hasSuggestions = EffectiveSuggestions.Count > 0;
-        bool showSug = (_stage is AskYourDataStage.Idle or AskYourDataStage.Empty) && hasSuggestions;
+        bool unmatched = Analytics && _isSimulatedRun && _stage == AskYourDataStage.Error;
+        bool showSug = (_stage is AskYourDataStage.Idle or AskYourDataStage.Empty || unmatched) && hasSuggestions;
+        SetDisplay(_retryButton, unmatched ? "none" : "inline-flex");
         bool showRun = _stage is AskYourDataStage.Writing or AskYourDataStage.Running;
         bool showRes = _stage == AskYourDataStage.Done;
         bool showErr = _stage is AskYourDataStage.Error or AskYourDataStage.Stopped;
@@ -1383,8 +1520,9 @@ public sealed partial class AskYourData : Component
         SetDisplay(_rowsRowRef, _stage == AskYourDataStage.Running ? "flex" : "none");
         SetDisplay(_resultViewRef, showRes ? "flex" : "none");
         SetDisplay(_errorViewRef, showErr ? "flex" : "none");
-        SetDisplay(_errorWellRef, _stage == AskYourDataStage.Error && !string.IsNullOrEmpty(_errorMessage) ? "block" : "none");
+        SetDisplay(_errorWellRef, (_stage == AskYourDataStage.Error || Analytics && _stage == AskYourDataStage.Stopped) && !string.IsNullOrEmpty(_errorMessage) ? "block" : "none");
 
+        if (Analytics) ApplyAnalyticsLayout();
         SyncBreakpointsImperative();
         SyncChartViewImperative();
         InvalidateSurface(_legendSurfaceRef, relayout: true);
@@ -1411,13 +1549,33 @@ public sealed partial class AskYourData : Component
 
     private void SyncSqlCopyButton()
     {
-        SetDisplay(_copySqlBtnRef, _sql.Length > 0 ? "inline-flex" : "none");
+        bool hasSql = _sql.Length > 0;
+        _copySqlBtnRef.Current?.SetStyleOverride("display", Analytics || hasSql ? "inline-flex" : "none");
+        _copySqlBtnRef.SetTabStop(hasSql);
+        if (!Analytics) return;
+        if (_copySqlBtnRef.Current is { } button)
+        {
+            button.SetAttributeOverride("aria-disabled", hasSql ? "false" : "true");
+            _sqlToggleRef.SetTabStop(hasSql);
+            button.SetStyleOverride("opacity", hasSql ? "1" : "0.5");
+        }
+        _sqlChevronSurfaceRef.Current?.SetStyleOverride("opacity", hasSql ? "1" : "0.5");
+        _sqlToggleRef.Current?.SetAttributeOverride("aria-disabled", hasSql ? "false" : "true");
     }
 
     private void SyncSqlFoldImperative()
     {
         if (_sqlFoldRef.Current is not { } fold) return;
-        double eased = AskYourDataToken.EaseSqlFold(_sqlFoldProgress);
+        if (Analytics && _measuredSql != _sqlEngine.FullText && Root?.TextEngine is { } engine
+            && _sqlSurfaceRef.Current is { } surface)
+        {
+            _measuredSql = _sqlEngine.FullText;
+            float width = _sqlEngine.Measure(engine, ArcSpecialAiParts.ExampleTokens, 2).Width;
+            surface.SetStyleOverride("min-width", FormattableString.Invariant($"{MathF.Ceiling(width)}px"));
+            InvalidateSurface(_sqlGutterRef, relayout: true);
+            _sqlScroll.JumpTo(0, 0);
+        }
+        double eased = Analytics ? _sqlFoldProgress : AskYourDataToken.EaseSqlFold(_sqlFoldProgress);
         if (eased <= 0.002)
         {
             fold.SetStyleOverride("display", "none");
@@ -1428,7 +1586,7 @@ public sealed partial class AskYourData : Component
         {
             fold.SetStyleOverride("display", "block");
             fold.SetStyleOverride("opacity", FormattableString.Invariant($"{eased:0.###}"));
-            float maxH = MathF.Max(44f, (_sqlEngine.ContentHeight + AskYourDataToken.SqlPaddingY * 2f + 16f));
+            float maxH = MathF.Max(44f, (_sqlEngine.ContentHeight + AskYourDataToken.SqlPaddingY * 2f + (Analytics ? 14f : 16f)));
             float curH = eased >= 0.998 ? 420f : MathF.Ceiling(maxH * (float)eased);
             fold.SetStyleOverride("max-height", FormattableString.Invariant($"{curH:0}px"));
         }
@@ -1447,29 +1605,36 @@ public sealed partial class AskYourData : Component
 
     private void SyncChartViewImperative()
     {
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = PaintTokens;
         bool isTable = _view == AskYourDataChartKind.Table;
 
         SetDisplay(_chartSurfaceRef, isTable ? "none" : "block");
         SetDisplay(_tableSurfaceRef, isTable ? "block" : "none");
+        SetDisplay(_tableViewportRef, isTable ? "block" : "none");
+        if (isTable && Analytics && Root?.TextEngine is { } engine)
+        {
+            var minWidth = _tableEngine.MeasureColumns(engine, ArcSpecialAiParts.ExampleTokens);
+            _tableSurfaceRef.Current?.SetStyleOverride("min-width", FormattableString.Invariant($"{MathF.Ceiling(minWidth)}px"));
+            _tableViewportRef.Current?.SetAttributeOverride("aria-label", $"{_result?.Title}, {EffectiveLabels.Table}");
+        }
 
-        StyleViewTab(_barBtnRef, _view == AskYourDataChartKind.Bar, tokens);
-        StyleViewTab(_lineBtnRef, _view == AskYourDataChartKind.Line, tokens);
-        StyleViewTab(_tableBtnRef, _view == AskYourDataChartKind.Table, tokens);
-        StyleViewTab(_compactBarBtnRef, _view == AskYourDataChartKind.Bar, tokens);
-        StyleViewTab(_compactLineBtnRef, _view == AskYourDataChartKind.Line, tokens);
-        StyleViewTab(_compactTableBtnRef, _view == AskYourDataChartKind.Table, tokens);
+        for (int index = 0; index < _views.Length; index++)
+        {
+            bool active = (int)_view == index;
+            StyleViewTab(_views[index], active, tokens);
+            StyleViewTab(_compactViews[index], active, tokens);
+        }
 
         InvalidateSurface(_chartSurfaceRef);
         InvalidateSurface(_tableSurfaceRef);
     }
 
-    private static void StyleViewTab(Ref<Element> tabRef, bool active, ArcDesignTokens tokens)
+    private void StyleViewTab(AiTabStop tabRef, bool active, ArcDesignTokens tokens)
     {
         if (tabRef.Current is not { } el) return;
-        el.SetAttributeOverride("aria-selected", active ? "true" : "false");
+        tabRef.SetTabStop(active);
         el.SetStyleOverride("background-color", active ? ArcSpecialAiParts.CssColor(tokens.Surface) : "transparent");
-        el.SetStyleOverride("color", active ? ArcSpecialAiParts.CssColor(tokens.Foreground) : ArcSpecialAiParts.CssColor(tokens.TextMuted));
+        el.SetStyleOverride("color", ArcSpecialAiParts.CssColor(active ? Analytics ? tokens.Accent : tokens.Foreground : tokens.TextMuted));
     }
 
     private static void SetDisplay(Ref<Element> elementRef, string display)
@@ -1513,6 +1678,7 @@ public sealed partial class AskYourData : Component
     private AskYourDataGlyphState ComputeSqlStatus() => _stage switch
     {
         AskYourDataStage.Writing => AskYourDataGlyphState.Running,
+        AskYourDataStage.Error when Analytics && !_sqlWritten => AskYourDataGlyphState.None,
         AskYourDataStage.Error when _errorStage == AskYourDataErrorStage.Sql => AskYourDataGlyphState.Error,
         AskYourDataStage.Stopped when !_sqlWritten => AskYourDataGlyphState.Stopped,
         _ => AskYourDataGlyphState.Success,
@@ -1521,7 +1687,7 @@ public sealed partial class AskYourData : Component
     private AskYourDataGlyphState ComputeStageStatus() => _stage switch
     {
         AskYourDataStage.Writing or AskYourDataStage.Running => AskYourDataGlyphState.Running,
-        AskYourDataStage.Done => AskYourDataGlyphState.Success,
+        AskYourDataStage.Done => Analytics ? AskYourDataGlyphState.None : AskYourDataGlyphState.Success,
         AskYourDataStage.Error => AskYourDataGlyphState.Error,
         AskYourDataStage.Stopped => AskYourDataGlyphState.Stopped,
         _ => AskYourDataGlyphState.None,
@@ -1529,6 +1695,10 @@ public sealed partial class AskYourData : Component
 
     internal (string Title, string Subtitle) ComputeHeader() => _stage switch
     {
+        AskYourDataStage.Writing when Analytics => (EffectiveLabels.WritingSql, string.Format(CultureInfo.InvariantCulture, EffectiveLabels.Schema, EffectiveSource.Name)),
+        AskYourDataStage.Running when Analytics => (EffectiveLabels.RunningQuery, string.Format(CultureInfo.InvariantCulture, EffectiveLabels.ReadOnly, EffectiveSource.Name)),
+        AskYourDataStage.Error when Analytics && _isSimulatedRun => (EffectiveLabels.Unmatched, EffectiveLabels.DifferentQuestion),
+        AskYourDataStage.Stopped when Analytics => (EffectiveLabels.Stopped, EffectiveLabels.NothingElse),
         AskYourDataStage.Writing => (EffectiveLabels.WritingSql, _asked),
         AskYourDataStage.Running => (EffectiveLabels.RunningQuery, _asked),
         AskYourDataStage.Done => (_result?.Title ?? string.Empty, _result?.Subtitle ?? string.Empty),
@@ -1560,6 +1730,15 @@ public sealed partial class AskYourData : Component
         {
             SetActiveCategory(null);
         }
+    }
+
+    private static void PanWithKeyboard(KeyEvent e, ScrollController scroll)
+    {
+        if (scroll.MaxOffset.X <= 0) return;
+        int amount = e.Key switch { "ArrowLeft" => -56, "ArrowRight" => 56, _ => 0 };
+        if (amount == 0) return;
+        scroll.JumpTo(Math.Clamp(scroll.OffsetX + amount, 0, scroll.MaxOffset.X), 0);
+        e.PreventDefault();
     }
 
     private void HandleChartKeyDown(KeyEvent e)
@@ -1595,6 +1774,38 @@ public sealed partial class AskYourData : Component
 
     // ------------------------------------------------------------------ Build (Static Structural Shell — 0 per-frame rebuilds!)
 
+    private UIInput CreateInput()
+    {
+        var input = new UIInput
+        {
+            Ref = _inputRef,
+            Value = EffectiveQuestion,
+            Placeholder = Placeholder,
+            AriaLabel = EffectiveLabels.Question,
+            Class = Analytics ? "h-[42px] min-w-0 flex-1 bg-transparent text-[13px] text-foreground placeholder:text-muted outline-none" : "h-9 min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
+            OnInput = e =>
+            {
+                // A draft typed before the preview enters view must wait for explicit submission.
+                if (_stage == AskYourDataStage.Idle) CancelActiveRun();
+                _questionText = e.Value ?? string.Empty;
+                _questionProp = _questionText;
+                OnQuestionChanged?.Invoke(_questionText);
+                SyncInputAndAskButton();
+            },
+            OnSubmit = _ => Ask(),
+            OnKeyDown = e =>
+            {
+                if ((e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal)) && Working)
+                {
+                    e.PreventDefault();
+                    Stop();
+                }
+            },
+        };
+        input.Attributes["data-slot"] = "arc-ask-your-data-input";
+        return input;
+    }
+
     protected override Node Build()
     {
         _buildCount++;
@@ -1603,7 +1814,7 @@ public sealed partial class AskYourData : Component
         SyncEngineLabels(EffectiveLabels);
         if (IsMounted) SyncAllImperative(animate: false);
 
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = PaintTokens;
         var source = EffectiveSource;
         var suggestions = EffectiveSuggestions;
         bool working = Working;
@@ -1622,39 +1833,19 @@ public sealed partial class AskYourData : Component
         widthProbe.Attributes["aria-hidden"] = "true";
 
         // ---- 1. Question Field ----
-        var sourceIcon = ArcSpecialAiParts.Glyph(source.Mark ?? ArcIcons.Database, "size-[15px] shrink-0 text-secondary pointer-events-none");
+        bool analytics = Analytics;
+        _sqlStatusEngine.PlainCheck = _legendEngine.Analytics = _skeletonEngine.Analytics = analytics;
+        _chartEngine.Analytics = _tableEngine.Analytics = _sqlEngine.Analytics = _insightEngine.Analytics = _errorEngine.Analytics = analytics;
+        _titleEngine.SmallTitle = analytics;
+        var sourceIcon = ArcSpecialAiParts.Glyph(analytics ? ArcIcons.Server : source.Mark ?? ArcIcons.Database, "size-[15px] shrink-0 text-secondary pointer-events-none");
         var sourceNameNode = new UIText(source.Name)
         {
             Ref = _sourceNameRef,
-            Class = "text-xs font-medium text-secondary shrink-0",
+            Class = analytics ? "text-[13px] text-secondary shrink-0" : "text-xs font-medium text-secondary shrink-0",
             Style = !_compact && !string.IsNullOrEmpty(source.Name) ? "display:inline;" : "display:none;",
         };
 
-        var input = new UIInput
-        {
-            Ref = _inputRef,
-            Value = EffectiveQuestion,
-            Placeholder = Placeholder,
-            AriaLabel = EffectiveLabels.Question,
-            Class = "h-9 min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
-            OnInput = e =>
-            {
-                _questionText = e.Value ?? string.Empty;
-                _questionProp = _questionText;
-                OnQuestionChanged?.Invoke(_questionText);
-                SyncInputAndAskButton();
-            },
-            OnSubmit = _ => Ask(),
-            OnKeyDown = e =>
-            {
-                if ((e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal)) && Working)
-                {
-                    e.PreventDefault();
-                    Stop();
-                }
-            },
-        };
-        input.Attributes["data-slot"] = "arc-ask-your-data-input";
+        var input = new QueryInput { Owner = this };
 
         var askArrow = new Span
         {
@@ -1668,14 +1859,16 @@ public sealed partial class AskYourData : Component
             Ref = _askStopRef,
             Class = "inline-flex items-center justify-center",
             Style = working ? "display:block;" : "display:none;",
-            Children = [ArcSpecialAiParts.Glyph(ArcIcons.Square, "size-3 text-accent-foreground pointer-events-none")],
+            Children = [analytics ? new Div { Class = "size-2.5 rounded-[2px] bg-white pointer-events-none" }
+                : ArcSpecialAiParts.Glyph(ArcIcons.Square, "size-3 text-accent-foreground pointer-events-none")],
         };
 
         var askBtn = new UIButton
         {
             Ref = _askBtnRef,
             AriaLabel = working ? EffectiveLabels.Stop : EffectiveLabels.Ask,
-            Class = "inline-flex size-8 shrink-0 items-center justify-center rounded-pill border-0 bg-accent text-accent-foreground hover:bg-accent-strong cursor-pointer transition-colors",
+            Class = analytics ? "inline-flex size-8 shrink-0 items-center justify-center rounded-[8px] bg-accent text-accent-foreground cursor-pointer hover:bg-accent-strong"
+                : "inline-flex size-8 shrink-0 items-center justify-center rounded-pill border-0 bg-accent text-accent-foreground hover:bg-accent-strong cursor-pointer transition-colors",
             OnClick = _ =>
             {
                 if (Working) Stop();
@@ -1688,7 +1881,9 @@ public sealed partial class AskYourData : Component
 
         var queryBar = new Div
         {
-            Class = "flex items-center gap-2 rounded-panel border border-border bg-surface px-3 py-1.5",
+            Style = analytics ? "padding:0px 5px 0px 14px" : null,
+            Class = analytics ? "m-3 flex h-11 items-center gap-2 rounded-[14px] border border-border bg-surface-muted/40 pl-3.5 pr-[5px] focus-within:border-accent"
+                : "flex items-center gap-2 rounded-panel border border-border bg-surface px-3 py-1.5",
             Children =
             [
                 new Div
@@ -1722,27 +1917,32 @@ public sealed partial class AskYourData : Component
             Class = "block min-w-0 flex-1 h-[18px] pointer-events-none",
         };
 
+        sqlMetaSurface.Attributes["data-slot"] = "arc-ask-your-data-sql-meta";
         var copySqlSurface = new DrawingSurface(_paintCopy)
         {
             Ref = _copySqlSurfaceRef,
             Role = Role.Image,
             Class = "block size-4 pointer-events-none",
         };
-        var copySqlBtn = new UIButton
+        var copySqlBtn = _copySqlBtnRef.Render("copy-sql", _sql.Length > 0, enabled =>
         {
-            Ref = _copySqlBtnRef,
-            AriaLabel = EffectiveLabels.CopySql,
-            Class = "inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent hover:bg-surface cursor-pointer",
-            Style = _sql.Length > 0 ? "display:inline-flex;" : "display:none;",
-            OnClick = e =>
+            var inner = new UIButton
             {
-                e.StopPropagation();
-                CopySql();
-            },
-            Children = [copySqlSurface],
-        };
-        copySqlBtn.Attributes["type"] = "button";
-        copySqlBtn.Attributes["data-slot"] = "arc-ask-your-data-sql-copy";
+                Disabled = !enabled,
+                AriaLabel = EffectiveLabels.CopySql,
+                Class = "inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent hover:bg-surface cursor-pointer",
+                Style = _sql.Length > 0 ? "display:inline-flex;" : "display:none;",
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    CopySql();
+                },
+                Children = [copySqlSurface],
+            };
+            inner.Attributes["type"] = "button";
+            inner.Attributes["data-slot"] = "arc-ask-your-data-sql-copy";
+            return inner;
+        });
 
         var chevronSurface = new DrawingSurface(_paintChevron)
         {
@@ -1752,23 +1952,28 @@ public sealed partial class AskYourData : Component
         };
         chevronSurface.Attributes["aria-hidden"] = "true";
 
-        var sqlToggleBtn = new UIButton
+        var sqlToggleBtn = _sqlToggleRef.Render("show-sql", !analytics || _sql.Length > 0, enabled =>
         {
-            Ref = _sqlToggleRef,
-            Class = "flex h-10 w-full items-center gap-2 border-0 bg-transparent px-3 text-left hover:bg-surface/60 cursor-pointer transition-colors",
-            OnClick = _ => ToggleSql(),
-            Children =
-            [
-                sqlStatusSurface,
-                new UIText(EffectiveLabels.GeneratedSql) { Class = "text-[13px] font-medium text-foreground shrink-0" },
-                sqlMetaSurface,
-                copySqlBtn,
-                chevronSurface,
-            ],
-        };
-        sqlToggleBtn.Attributes["type"] = "button";
-        sqlToggleBtn.Attributes["aria-expanded"] = _sqlOpen ? "true" : "false";
-        sqlToggleBtn.Attributes["data-slot"] = "arc-ask-your-data-sql-toggle";
+            var inner = new UIButton
+            {
+                Disabled = !enabled,
+                Class = analytics ? "flex h-12 w-full items-center gap-2.5 pl-4 pr-3 text-left hover:bg-surface-muted/50 cursor-pointer transition-colors" : "flex h-10 w-full items-center gap-2 border-0 bg-transparent px-3 text-left hover:bg-surface/60 cursor-pointer transition-colors",
+                OnClick = _ => { if (!analytics || _sql.Length > 0) ToggleSql(); },
+                Children =
+                [
+                    analytics ? ArcSpecialAiParts.Glyph(source.Mark ?? AiMarks.Postgres, "size-4 shrink-0 text-accent") : sqlStatusSurface,
+                    new UIText(EffectiveLabels.GeneratedSql) { Class = "text-[13px] font-medium text-foreground shrink-0" },
+                    sqlMetaSurface,
+                    analytics ? sqlStatusSurface : null,
+                    copySqlBtn,
+                    chevronSurface,
+                ],
+            };
+            inner.Attributes["type"] = "button";
+            inner.Attributes["aria-expanded"] = _sqlOpen ? "true" : "false";
+            inner.Attributes["data-slot"] = "arc-ask-your-data-sql-toggle";
+            return inner;
+        });
 
         var sqlSurface = new DrawingSurface(_paintSql)
         {
@@ -1776,29 +1981,49 @@ public sealed partial class AskYourData : Component
             Measure = _measureSql,
             Role = Role.Image,
             AriaLabel = EffectiveLabels.SqlCode,
-            Class = "block w-full",
+            Class = analytics ? "block shrink-0" : "block w-full",
         };
         sqlSurface.Attributes["data-slot"] = "arc-ask-your-data-sql-view";
 
+        var sqlViewport = new Div
+        {
+            ScrollController = _sqlScroll,
+            OnKeyDown = e => PanWithKeyboard(e, _sqlScroll),
+            Class = analytics ? "min-w-0 flex-1 overflow-x-auto scrollbar-none" : "overflow-x-auto rounded-[10px] border border-border-subtle bg-surface",
+            Children = [sqlSurface],
+        };
+        Div sqlContent = sqlViewport;
+        if (analytics)
+        {
+            var numbers = new DrawingSurface(ctx => _sqlEngine.PaintGutter(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, PaintTokens))
+            {
+                Ref = _sqlGutterRef,
+                Measure = ctx => _sqlEngine.MeasureGutter(ctx.TextEngine, PaintTokens),
+                Class = "block shrink-0",
+            };
+            numbers.Attributes["aria-hidden"] = "true";
+            numbers.Attributes["data-slot"] = "arc-ask-your-data-sql-numbers";
+            sqlContent = new Div
+            {
+                Class = "flex overflow-hidden rounded-[14px] border border-border-subtle bg-surface-muted/70",
+                Children = [numbers, sqlViewport],
+            };
+            sqlViewport.Attributes["data-slot"] = "arc-ask-your-data-sql-viewport";
+            sqlViewport.TabIndex = 0;
+            sqlViewport.Attributes["aria-label"] = EffectiveLabels.GeneratedSql;
+        }
         var sqlFold = new Div
         {
             Ref = _sqlFoldRef,
-            Class = "overflow-hidden px-1.5 pb-1.5",
+            Class = analytics ? "overflow-hidden px-3 pb-3" : "overflow-hidden px-1.5 pb-1.5",
             Style = _sqlOpen ? "display:block;opacity:1;max-height:420px;" : "display:none;opacity:0;max-height:0px;",
-            Children =
-            [
-                new Div
-                {
-                    Class = "overflow-x-auto rounded-[10px] border border-border-subtle bg-surface",
-                    Children = [sqlSurface],
-                },
-            ],
+            Children = [sqlContent],
         };
 
         var sqlBlock = new Div
         {
             Ref = _sqlBlockRef,
-            Class = "flex-col overflow-hidden rounded-[14px] border border-border-subtle bg-surface-muted",
+            Class = analytics ? "flex-col overflow-hidden border-t border-border-subtle" : "flex-col overflow-hidden rounded-[14px] border border-border-subtle bg-surface-muted",
             Style = _stage == AskYourDataStage.Idle ? "display:none;" : "display:flex;",
             Children = [sqlToggleBtn, sqlFold],
         };
@@ -1814,11 +2039,33 @@ public sealed partial class AskYourData : Component
         };
         stageStatusSurface.Attributes["aria-hidden"] = "true";
 
+        var rowsSurface = new DrawingSurface(_paintRows)
+        {
+            Ref = _rowsSurfaceRef,
+            Measure = _measureRows,
+            Role = Role.Image,
+            Class = "block h-5",
+        };
+        rowsSurface.Attributes["data-slot"] = "arc-ask-your-data-rows";
+
+        var progress = new Div
+        {
+            Ref = _rowsRowRef,
+            Class = "items-center gap-1.5 h-5",
+            Style = _stage == AskYourDataStage.Running ? "display:flex;" : "display:none;",
+            Children =
+            [
+                analytics ? new UIText("·") { Class = "text-[13px] text-muted" } : null,
+                rowsSurface,
+                new UIText(analytics ? EffectiveLabels.RowUnit : EffectiveLabels.RowsScanned) { Class = "text-[13px] text-muted" },
+            ],
+        };
+
         var titleSurface = new DrawingSurface(_paintTitle)
         {
             Ref = _titleSurfaceRef,
             Measure = _measureTitle,
-            Class = "block w-full h-[22px]",
+            Class = analytics ? "block min-w-0 h-[22px]" : "block w-full h-[22px]",
         };
         var subtitleSurface = new DrawingSurface(_paintSubtitle)
         {
@@ -1831,26 +2078,30 @@ public sealed partial class AskYourData : Component
         {
             Ref = _switchRef,
             AriaLabel = EffectiveLabels.ChartView,
-            Class = "flex items-center gap-0.5 rounded-pill bg-surface-muted p-0.5 shrink-0",
+            Class = analytics ? "flex h-[38px] items-center gap-0.5 rounded-[14px] border border-border-subtle bg-surface-muted p-[3px] shrink-0" : "flex items-center gap-0.5 rounded-pill bg-surface-muted p-0.5 shrink-0",
             Style = done && !_compact ? "display:flex;" : "display:none;",
-            Children =
-            [
-                MakeViewButton(EffectiveLabels.Bars, _view == AskYourDataChartKind.Bar, "arc-ask-your-data-bar", _barBtnRef, tokens, () => SetChart(AskYourDataChartKind.Bar)),
-                MakeViewButton(EffectiveLabels.Lines, _view == AskYourDataChartKind.Line, "arc-ask-your-data-line", _lineBtnRef, tokens, () => SetChart(AskYourDataChartKind.Line)),
-                MakeViewButton(EffectiveLabels.Table, _view == AskYourDataChartKind.Table, "arc-ask-your-data-table", _tableBtnRef, tokens, () => SetChart(AskYourDataChartKind.Table)),
-            ],
+            Role = Role.Group,
+            Children = BuildViewButtons(_views),
         };
 
         var stageHeader = new Div
         {
-            Class = "flex items-start gap-2.5 min-h-[40px]",
+            Class = analytics ? "flex min-h-11 items-center gap-2" : "flex items-start gap-2.5 min-h-[40px]",
             Children =
             [
                 stageStatusSurface,
                 new Div
                 {
                     Class = "flex min-w-0 flex-1 flex-col gap-0.5",
-                    Children = [titleSurface, subtitleSurface],
+                    Children =
+                    [
+                        analytics ? new Div
+                        {
+                            Class = "flex w-full min-w-0 items-center gap-1.5",
+                            Children = [titleSurface, progress],
+                        } : titleSurface,
+                        subtitleSurface,
+                    ],
                 },
                 desktopSwitch,
             ],
@@ -1866,9 +2117,11 @@ public sealed partial class AskYourData : Component
             var pill = new UIButton(sg)
             {
                 Key = "ayd-sug-" + i.ToString(CultureInfo.InvariantCulture),
-                Class = "inline-flex h-[30px] items-center rounded-pill border border-border-subtle bg-surface-muted/60 px-3 text-xs font-normal text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
+                Class = analytics ? "inline-flex h-10 w-full min-w-0 items-center gap-2 rounded-[12px] text-[13px] hover:bg-surface-muted cursor-pointer" : "inline-flex h-[30px] items-center rounded-pill border border-border-subtle bg-surface-muted/60 px-3 text-xs font-normal text-secondary hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer",
                 OnClick = _ => Ask(sg),
             };
+            if (analytics)
+                pill.Children = [ArcSpecialAiParts.Glyph(ArcIcons.CornerDownRight, "size-4 shrink-0 text-muted"), new UIText(sg) { Class = "min-w-0 flex-1 truncate" }];
             pill.Attributes["type"] = "button";
             pill.Attributes["data-slot"] = "arc-ask-your-data-suggestion";
             sugPills.Add(pill);
@@ -1887,21 +2140,12 @@ public sealed partial class AskYourData : Component
                     Class = "text-xs font-medium text-muted",
                     Style = _stage == AskYourDataStage.Idle ? "display:block;" : "display:none;",
                 },
-                new Div { Class = "flex flex-wrap items-center gap-2", Children = sugPills },
+                new Div { Class = analytics ? "flex flex-col" : "flex flex-wrap items-center gap-2", Children = sugPills },
             ],
         };
         suggestionsView.Attributes["data-slot"] = "arc-ask-your-data-suggestions";
 
         // 4b. Running View (Writing / Running)
-        var rowsSurface = new DrawingSurface(_paintRows)
-        {
-            Ref = _rowsSurfaceRef,
-            Measure = _measureRows,
-            Role = Role.Image,
-            Class = "block h-5",
-        };
-        rowsSurface.Attributes["data-slot"] = "arc-ask-your-data-rows";
-
         var skeletonSurface = new DrawingSurface(_paintSkeleton)
         {
             Ref = _skeletonSurfaceRef,
@@ -1917,17 +2161,7 @@ public sealed partial class AskYourData : Component
             Style = _stage is AskYourDataStage.Writing or AskYourDataStage.Running ? "display:flex;" : "display:none;",
             Children =
             [
-                new Div
-                {
-                    Ref = _rowsRowRef,
-                    Class = "items-center gap-1.5 h-5",
-                    Style = _stage == AskYourDataStage.Running ? "display:flex;" : "display:none;",
-                    Children =
-                    [
-                        rowsSurface,
-                        new UIText(EffectiveLabels.RowsScanned) { Class = "text-[13px] text-muted" },
-                    ],
-                },
+                analytics ? null : progress,
                 skeletonSurface,
             ],
         };
@@ -1937,14 +2171,10 @@ public sealed partial class AskYourData : Component
         {
             Ref = _compactSwitchRef,
             AriaLabel = EffectiveLabels.ChartView,
-            Class = "items-center gap-0.5 rounded-pill bg-surface-muted p-0.5 w-full",
+            Class = analytics ? "h-[38px] shrink-0 items-center gap-0.5 rounded-[14px] border border-border-subtle bg-surface-muted p-[3px] w-full" : "items-center gap-0.5 rounded-pill bg-surface-muted p-0.5 w-full",
             Style = done && _compact ? "display:flex;" : "display:none;",
-            Children =
-            [
-                MakeViewButton(EffectiveLabels.Bars, _view == AskYourDataChartKind.Bar, "arc-ask-your-data-bar-compact", _compactBarBtnRef, tokens, () => SetChart(AskYourDataChartKind.Bar), flex: true),
-                MakeViewButton(EffectiveLabels.Lines, _view == AskYourDataChartKind.Line, "arc-ask-your-data-line-compact", _compactLineBtnRef, tokens, () => SetChart(AskYourDataChartKind.Line), flex: true),
-                MakeViewButton(EffectiveLabels.Table, _view == AskYourDataChartKind.Table, "arc-ask-your-data-table-compact", _compactTableBtnRef, tokens, () => SetChart(AskYourDataChartKind.Table), flex: true),
-            ],
+            Role = Role.Group,
+            Children = BuildViewButtons(_compactViews),
         };
 
         var legendSurface = new DrawingSurface(_paintLegend)
@@ -1952,7 +2182,7 @@ public sealed partial class AskYourData : Component
             Ref = _legendSurfaceRef,
             Measure = _measureLegend,
             Role = Role.Image,
-            Class = "block w-full min-h-[20px]",
+            Class = analytics ? "block w-full shrink-0" : "block w-full min-h-[20px]",
         };
 
         var chartSurface = new DrawingSurface(_paintChart)
@@ -1961,7 +2191,7 @@ public sealed partial class AskYourData : Component
             Role = Role.Image,
             TabIndex = 0,
             AriaLabel = _result is not null ? EffectiveLabels.ChartName(_result.Title) : EffectiveLabels.ChartView,
-            Class = "block w-full h-[200px] outline-none cursor-crosshair",
+            Class = analytics ? "block w-full h-full outline-none cursor-crosshair" : "block w-full h-[200px] outline-none cursor-crosshair",
             Style = _view == AskYourDataChartKind.Table ? "display:none;" : "display:block;",
             OnPointerMove = HandleChartPointerMove,
             OnPointerDown = HandleChartPointerDown,
@@ -1984,11 +2214,12 @@ public sealed partial class AskYourData : Component
         {
             Ref = _tableSurfaceRef,
             Role = Role.Image,
-            Class = "block w-full h-[200px]",
+            Class = analytics ? "block w-full h-full shrink-0" : "block w-full h-[200px]",
             Style = _view == AskYourDataChartKind.Table ? "display:block;" : "display:none;",
             OnWheel = e =>
             {
-                if (_tableEngine.ScrollBy(e.DeltaY, AskYourDataToken.ChartHeight))
+                if (_tableEngine.ScrollBy(e.DeltaY, analytics
+                    ? MathF.Max(1, _tableSurfaceRef.Current?.GetBoundingClientRect().Height ?? 218f) : AskYourDataToken.ChartHeight))
                 {
                     InvalidateSurface(_tableSurfaceRef);
                     e.PreventDefault();
@@ -1997,12 +2228,41 @@ public sealed partial class AskYourData : Component
         };
         tableSurface.Attributes["data-slot"] = "arc-ask-your-data-table-view";
 
+        var tableViewport = new Div
+        {
+            Ref = _tableViewportRef,
+            Class = "h-full min-w-0 w-full overflow-x-auto overflow-y-hidden rounded-[12px] border border-border-subtle",
+            Style = _view == AskYourDataChartKind.Table ? "display:block;" : "display:none;",
+            ScrollController = _tableScroll,
+            OnKeyDown = e =>
+            {
+                PanWithKeyboard(e, _tableScroll);
+                float amount = e.Key switch
+                {
+                    "ArrowUp" => -32,
+                    "ArrowDown" => 32,
+                    "PageUp" => -160,
+                    "PageDown" => 160,
+                    _ => 0,
+                };
+                if (amount != 0 && _tableEngine.ScrollBy(amount, _tableSurfaceRef.Current?.GetBoundingClientRect().Height ?? 218f))
+                {
+                    InvalidateSurface(_tableSurfaceRef);
+                    e.PreventDefault();
+                }
+            },
+            Children = [tableSurface],
+        };
+        tableViewport.Attributes["data-slot"] = "arc-ask-your-data-table-viewport";
+        tableViewport.TabIndex = 0;
+        tableViewport.Attributes["aria-label"] = EffectiveLabels.Table;
+
         var insightSurface = new DrawingSurface(_paintInsight)
         {
             Ref = _insightSurfaceRef,
             Measure = _measureInsight,
             Role = Role.Image,
-            Class = "block w-full min-h-[40px]",
+            Class = analytics ? "block min-w-0 flex-1 min-h-[40px]" : "block w-full min-h-[40px]",
         };
         insightSurface.Attributes["data-slot"] = "arc-ask-your-data-insight";
 
@@ -2017,10 +2277,14 @@ public sealed partial class AskYourData : Component
                 legendSurface,
                 new Div
                 {
-                    Class = "relative h-[200px] w-full",
-                    Children = [chartSurface, tableSurface],
+                    Class = analytics ? "relative min-h-0 w-full flex-1" : "relative h-[200px] w-full",
+                    Children = [chartSurface, analytics ? tableViewport : tableSurface],
                 },
-                insightSurface,
+                analytics ? new Div
+                {
+                    Class = "flex min-w-0 shrink-0 gap-2 items-start",
+                    Children = [ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "mt-[3px] size-3.5 shrink-0 text-accent"), insightSurface],
+                } : insightSurface,
             ],
         };
 
@@ -2034,12 +2298,13 @@ public sealed partial class AskYourData : Component
         var errorWell = new Div
         {
             Ref = _errorWellRef,
-            Class = "rounded-[12px] bg-danger-subtle px-3 py-2.5",
+            Class = analytics ? "min-w-0" : "rounded-[12px] bg-danger-subtle px-3 py-2.5",
             Style = _stage == AskYourDataStage.Error && !string.IsNullOrEmpty(_errorMessage) ? "display:block;" : "display:none;",
             Children = [errorSurface],
         };
-        var retryBtn = new UIButton(EffectiveLabels.TryAgain)
+        var retryBtn = new UIButton(analytics ? EffectiveLabels.RunAgain : EffectiveLabels.TryAgain)
         {
+            Ref = _retryButton,
             Class = "inline-flex h-8 items-center self-start rounded-control border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted cursor-pointer",
             OnClick = _ => Ask(!string.IsNullOrEmpty(_asked) ? _asked : EffectiveQuestion),
         };
@@ -2066,14 +2331,15 @@ public sealed partial class AskYourData : Component
 
         var stage = new Div
         {
-            Class = "flex flex-col gap-3 min-h-[340px]",
+            Ref = _stageRef,
+            Class = analytics ? "flex flex-col gap-3 min-h-[389px] border-t border-border-subtle p-4" : "flex flex-col gap-3 min-h-[340px]",
             Children =
             [
                 stageHeader,
+                errorView,
                 suggestionsView,
                 runningView,
                 resultView,
-                errorView,
             ],
         };
 
@@ -2093,34 +2359,50 @@ public sealed partial class AskYourData : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-ask-your-data",
-            "relative flex w-full flex-col gap-3 rounded-[20px] border border-border bg-surface p-4 shadow-resting text-foreground",
+            analytics ? "relative flex w-full max-w-[720px] flex-col rounded-[20px] border border-border bg-surface text-foreground"
+                : "relative flex w-full flex-col gap-3 rounded-[20px] border border-border bg-surface p-4 shadow-resting text-foreground",
             Class,
             Rest);
     }
 
-    private static UIButton MakeViewButton(
-        string label,
-        bool active,
-        string slot,
-        Ref<Element> btnRef,
-        ArcDesignTokens tokens,
-        Action onClick,
-        bool flex = false)
+    private NodeList BuildViewButtons(AiTabStop[] tabs)
     {
-        var btn = new UIButton(label)
+        bool compact = ReferenceEquals(tabs, _compactViews);
+        var labels = EffectiveLabels;
+        var items = new NodeList(tabs.Length);
+        foreach (var kind in new[] { AskYourDataChartKind.Bar, AskYourDataChartKind.Line, AskYourDataChartKind.Table })
         {
-            Ref = btnRef,
-            Class = ArcSpecialAiParts.Cn(
-                "rounded-pill border-0 px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
-                flex ? "flex-1 text-center" : null),
-            Style = active
-                ? $"background-color:{ArcSpecialAiParts.CssColor(tokens.Surface)};color:{ArcSpecialAiParts.CssColor(tokens.Foreground)};"
-                : $"background-color:transparent;color:{ArcSpecialAiParts.CssColor(tokens.TextMuted)};",
-            OnClick = _ => onClick(),
-        };
-        btn.Attributes["type"] = "button";
-        btn.Attributes["aria-selected"] = active ? "true" : "false";
-        btn.Attributes["data-slot"] = slot;
-        return btn;
+            var label = kind switch
+            {
+                AskYourDataChartKind.Bar => Analytics ? labels.Bar : labels.Bars,
+                AskYourDataChartKind.Line => Analytics ? labels.Line : labels.Lines,
+                _ => labels.Table,
+            };
+            string slot = "arc-ask-your-data-" + kind.ToString().ToLowerInvariant() + (compact ? "-compact" : "");
+            items.Add(tabs[(int)kind].Render(slot, _view == kind, active =>
+            {
+                var btn = new UIButton(label)
+                {
+                    Class = ArcSpecialAiParts.Cn(
+                        Analytics ? "h-[30px] rounded-[10px] border-0 px-3 text-[13px] font-medium transition-colors cursor-pointer"
+                            : "rounded-pill border-0 px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
+                        compact && !Analytics ? "flex-1 text-center" : null),
+                    OnClick = _ => SetChart(kind),
+                    OnKeyDown = e =>
+                    {
+                        int target = AiTabStop.Move(e, (int)kind, tabs.Length);
+                        if (target < 0) return;
+                        SetChart((AskYourDataChartKind)target);
+                        tabs[target].Current?.Focus(new FocusOptions { Origin = FocusOrigin.Keyboard });
+                    },
+                };
+                btn.Attributes["type"] = "button";
+                btn.Attributes["aria-pressed"] = active ? "true" : "false";
+                btn.Attributes["aria-selected"] = active ? "true" : "false";
+                btn.Attributes["data-slot"] = slot;
+                return btn;
+            }));
+        }
+        return items;
     }
 }

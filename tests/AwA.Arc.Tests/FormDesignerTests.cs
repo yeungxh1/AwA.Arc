@@ -209,4 +209,52 @@ public sealed class FormDesignerTests
         Assert.Equal(RecordFieldType.Select, recordFields[2].Type);
         Assert.Equal(RecordFieldType.Boolean, recordFields[3].Type);
     }
+
+    [Fact]
+    public void ResizeHandle_HasHitAreaAndChangesSpanOnPointerDrag()
+    {
+        using var host = new ArcTestHost(1320, 820);
+        var designer = new FormDesigner { Schema = FormSchema.CreateDefault() };
+        host.Mount(designer);
+        var field = designer.CurrentSchema.Fields[1];
+        int span = field.ColumnSpan;
+        designer.SelectField(field.Id);
+        host.Frame();
+        var handle = host.FindBySlot("arc-form-designer-resize-handle")!.GetBoundingClientRect();
+        Assert.True(handle.Width > 0 && handle.Height > 0);
+        var target = new Point(handle.Center.X - 75, handle.Center.Y);
+        host.PointerDown(handle.Center);
+        host.PointerMove(target);
+        host.PointerUp(target);
+        host.Frame();
+        Assert.True(designer.CurrentSchema.Fields[1].ColumnSpan < span);
+        Assert.True(designer.Undo());
+        Assert.Equal(span, designer.CurrentSchema.Fields[1].ColumnSpan);
+    }
+
+    [Fact]
+    public void Renderer_PreservesSparseGridCoordinatesAndSpan()
+    {
+        using var host = new ArcTestHost(1000, 600);
+        host.Mount(new FormSchemaRenderer
+        {
+            Schema = new()
+            {
+                Columns = 12,
+                Fields =
+                [
+                    new() { Key = "a", Label = "A", Column = 0, ColumnSpan = 2 },
+                    new() { Key = "b", Label = "B", Column = 9, ColumnSpan = 2 },
+                    new() { Key = "c", Label = "C", Row = 2, Column = 0, ColumnSpan = 4 },
+                ],
+            },
+        });
+        var boxes = host.FindAllBySlot("arc-form-renderer-field").Select(e => e.GetBoundingClientRect()).ToArray();
+        Assert.Equal(3, boxes.Length);
+        Assert.Equal(boxes[0].Top, boxes[1].Top);
+        Assert.True(boxes[1].Left - boxes[0].Left > 4 * boxes[0].Width, string.Join(";", boxes));
+        Assert.True(boxes[2].Top > boxes[0].Bottom);
+        Assert.Equal(boxes[0].Left, boxes[2].Left);
+        Assert.True(boxes[2].Width >= 2 * boxes[0].Width);
+    }
 }

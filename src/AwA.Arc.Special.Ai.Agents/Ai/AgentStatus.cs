@@ -165,6 +165,7 @@ public sealed partial class AgentStatus : Component
     private bool _hasClock;
     private double _tickAccum;
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private bool _frameTimerIsFast;
     private IDisposable? _settleTimer;
     private IDisposable? _openedTimer;
@@ -629,6 +630,9 @@ public sealed partial class AgentStatus : Component
 
     private AgentRunSimulation? ActiveSim => _simulation is not null && !HasHostData() ? _simulation : null;
 
+    private ArcDesignTokens StatusTokens => ActiveSim?.Scenario.IsExample == true
+        ? ArcSpecialAiParts.ExampleTokens : ArcThemeManager.PeekTokens();
+
     private AgentStatusRunState EffectiveStatus => ActiveSim?.Status ?? _statusProp ?? AgentStatusRunState.Idle;
 
     private AgentStatusActivity? EffectiveActivity
@@ -744,7 +748,9 @@ public sealed partial class AgentStatus : Component
     {
         if (!IsMounted) return;
         _icons.Clear();
+        _hasAppliedFloating = false;
         ApplyMotionLevel();
+        ApplyGeometryImperative();
         RepaintAllSurfaces();
         UpdateClock();
     }
@@ -1160,6 +1166,10 @@ public sealed partial class AgentStatus : Component
                 _compact = nextCompact;
                 RefreshCore(animate: false);
             }
+            else
+            {
+                UpdateSizesImperative(animate: false);
+            }
         }
     }
 
@@ -1190,6 +1200,15 @@ public sealed partial class AgentStatus : Component
         return count > 0 ? w : 0f;
     }
 
+    private float ComputePanelWidth()
+    {
+        // The two demo runs keep a stable 384px panel while the pill changes to a longer label.
+        float width = ActiveSim?.Scenario.IsExample == true
+            ? AgentStatusTokens.PanelMinWidth
+            : MathF.Max(AgentStatusTokens.PanelMinWidth, (float)_pillWidthValue.Target);
+        return float.IsFinite(_availableWidth) ? MathF.Min(_availableWidth, width) : width;
+    }
+
     private float ComputePanelHeight()
     {
         // 2px border + 38px head row + body padding (6 top + 12 bottom = 18)
@@ -1199,7 +1218,7 @@ public sealed partial class AgentStatus : Component
         // Gap + steps/empty area
         float contentH = _showEmpty ? 40f : MathF.Max(AgentStatusTokens.StepRowMinHeight, _stepList.ListHeight);
         bodyHeight += AgentStatusTokens.BodyGap + contentH;
-        // Footer (36px) if any footer button is visible
+        // Footer (32px) if any footer button is visible
         bool anyFooter = (_actions & AgentStatusActions.OpenRun) != 0
             || (_display == AgentStatusRunState.Running && (_actions & (AgentStatusActions.Pause | AgentStatusActions.Stop)) != 0)
             || (_display == AgentStatusRunState.Paused && (_actions & (AgentStatusActions.Resume | AgentStatusActions.Stop)) != 0)
@@ -1229,8 +1248,7 @@ public sealed partial class AgentStatus : Component
 
         if (EffectiveExpanded)
         {
-            float maxW = float.IsFinite(_availableWidth) ? _availableWidth : float.PositiveInfinity;
-            _panelWidth = MathF.Min(maxW, MathF.Max(AgentStatusTokens.PanelMinWidth, (float)_pillWidthValue.Target));
+            _panelWidth = ComputePanelWidth();
         }
         RetargetPanelHeightImperative(animate);
         ApplyGeometryImperative();
@@ -1272,8 +1290,7 @@ public sealed partial class AgentStatus : Component
         bool doAnim = animate && EffectiveMotionLevel != ArcMotionLevel.Off;
         if (expanded)
         {
-            float maxW = float.IsFinite(_availableWidth) ? _availableWidth : float.PositiveInfinity;
-            _panelWidth = MathF.Min(maxW, MathF.Max(AgentStatusTokens.PanelMinWidth, (float)_pillWidthValue.Target));
+            _panelWidth = ComputePanelWidth();
             _bodyVisible = true;
             if (_bodyRef.Current is { } bodyEl)
             {
@@ -1317,8 +1334,7 @@ public sealed partial class AgentStatus : Component
 
     private void SnapPanelOpen()
     {
-        float maxW = float.IsFinite(_availableWidth) ? _availableWidth : float.PositiveInfinity;
-        _panelWidth = MathF.Min(maxW, MathF.Max(AgentStatusTokens.PanelMinWidth, (float)_pillWidthValue.Target));
+        _panelWidth = ComputePanelWidth();
         _bodyVisible = true;
         if (_bodyRef.Current is { } bodyEl)
         {
@@ -1381,6 +1397,10 @@ public sealed partial class AgentStatus : Component
                 _hasAppliedFloating = true;
                 _lastAppliedFloating = floating;
                 surf.SetAttributeOverride("data-floating", floating ? "true" : "false");
+                var tokens = StatusTokens;
+                surf.SetStyleOverride("box-shadow", floating
+                    ? tokens.ShadowFloating
+                    : tokens.ShadowResting);
             }
         }
         if (_clipRef.Current is { } clip)
@@ -1637,6 +1657,7 @@ public sealed partial class AgentStatus : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -1647,6 +1668,13 @@ public sealed partial class AgentStatus : Component
     {
         _frameTimer = null;
         if (!IsMounted || Root?.Clock is not { } clock) return;
+
+        if (DemoViewport.Enabled &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+        {
+            _hasClock = false;
+            return;
+        }
 
         var now = clock.Now;
         double dt = _hasClock ? (now - _lastClock).TotalSeconds : 0.016;
@@ -1721,14 +1749,14 @@ public sealed partial class AgentStatus : Component
     private void PaintFaceSurface(DrawingSurfacePaintContext ctx)
     {
         UpdateAvailableWidth();
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = StatusTokens;
         Color fadeBg = _headHovered && !EffectiveExpanded ? tokens.SurfaceMuted : tokens.Surface;
         _face.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), tokens, _icons, fadeBg);
     }
 
     private void PaintMetaSurface(DrawingSurfacePaintContext ctx)
     {
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = StatusTokens;
         float w = ctx.ContentBox.Width;
         if (w <= 1f) return;
 
@@ -1751,7 +1779,7 @@ public sealed partial class AgentStatus : Component
     }
 
     private void PaintSegmentsSurface(DrawingSurfacePaintContext ctx)
-        => _segments.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        => _segments.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), StatusTokens);
 
     private Size MeasureStepListSurface(DrawingSurfaceMeasureContext ctx)
     {
@@ -1762,7 +1790,7 @@ public sealed partial class AgentStatus : Component
     }
 
     private void PaintStepListSurface(DrawingSurfacePaintContext ctx)
-        => _stepList.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons);
+        => _stepList.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), StatusTokens, _icons);
 
     private Size MeasureEmptySurface(DrawingSurfaceMeasureContext ctx)
     {
@@ -1775,7 +1803,7 @@ public sealed partial class AgentStatus : Component
     private void PaintEmptySurface(DrawingSurfacePaintContext ctx)
     {
         if (!_showEmpty || string.IsNullOrEmpty(_emptyText)) return;
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = StatusTokens;
         var layout = _emptyTextCache.Get(ctx.TextEngine, _emptyText, AgentStatusTokens.LabelFontSize, AgentStatusTokens.LabelLineHeight, ctx.ContentBox.Width, 0f, tabular: false, singleLine: false);
         layout.Paint(ctx.DrawingContext, default, new Paint(tokens.TextMuted));
     }
@@ -1945,7 +1973,7 @@ public sealed partial class AgentStatus : Component
             Ref = _openRunBtnRef,
             Style = "display:none;",
             AriaLabel = labels.OpenRun,
-            Class = "inline-flex h-9 cursor-pointer items-center justify-center rounded-[18px] border-0 bg-transparent px-3 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = "inline-flex h-8 cursor-pointer items-center justify-center rounded-[13px] border-0 bg-transparent px-3 text-[13px] font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = _onOpenRunClick,
             Children = [openNormal, openConfirmed],
         };
@@ -1960,7 +1988,7 @@ public sealed partial class AgentStatus : Component
         var footer = new Div
         {
             Ref = _footerRef,
-            Class = "flex h-9 w-full items-center justify-between gap-2",
+            Class = "flex h-8 w-full items-center justify-between gap-2",
             Children = [footerLeft, openRunBtn],
         };
         footer.Attributes["data-slot"] = "arc-agent-status-footer";
@@ -1985,7 +2013,7 @@ public sealed partial class AgentStatus : Component
         var surface = new Div
         {
             Ref = _surfaceRef,
-            Class = "flex flex-col rounded-[20px] border border-border bg-surface text-foreground shadow-resting",
+            Class = "flex min-w-0 max-w-full flex-col rounded-[20px] border border-border bg-surface text-foreground shadow-resting",
             OnKeyDown = OnSurfaceKeyDown,
             Children = [clip],
         };
@@ -2018,15 +2046,15 @@ public sealed partial class AgentStatus : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-agent-status",
-            "relative flex flex-col " + alignClass,
+            "relative flex min-w-0 max-w-full flex-col " + alignClass,
             Class,
             Rest);
     }
 
     private const string InlinePrimaryBtnClass = "inline-flex h-[30px] rounded-[15px] px-3 shrink-0 cursor-pointer items-center justify-center gap-2 text-xs font-medium transition-colors border border-accent bg-accent text-accent-foreground hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
     private const string InlineSecondaryBtnClass = "inline-flex h-[30px] rounded-[15px] px-3 shrink-0 cursor-pointer items-center justify-center gap-2 text-xs font-medium transition-colors border border-border bg-surface text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
-    private const string PanelPrimaryBtnClass = "inline-flex h-9 rounded-[18px] px-3 shrink-0 cursor-pointer items-center justify-center gap-2 text-xs font-medium transition-colors border border-accent bg-accent text-accent-foreground hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
-    private const string PanelSecondaryBtnClass = "inline-flex h-9 rounded-[18px] px-3 shrink-0 cursor-pointer items-center justify-center gap-2 text-xs font-medium transition-colors border border-border bg-surface text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
+    private const string PanelPrimaryBtnClass = "inline-flex h-8 rounded-[13px] px-3 shrink-0 cursor-pointer items-center justify-center gap-2 text-[13px] font-medium transition-colors border border-accent bg-accent text-accent-foreground hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
+    private const string PanelSecondaryBtnClass = "inline-flex h-8 rounded-[13px] px-3 shrink-0 cursor-pointer items-center justify-center gap-2 text-[13px] font-medium transition-colors border border-border bg-surface text-foreground hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring";
 
     private static UIButton BuildActionButton(
         Ref<Element> btnRef,

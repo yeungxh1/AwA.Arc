@@ -253,6 +253,9 @@ public sealed partial class GenerationStats : Component
     private string? _errorText;
     private bool _allowsRetry = true;
     private bool _isExpanded;
+    private readonly Ref<Element> _detailsClip = new();
+    private float _detailsProgress;
+    private float _detailsHeight;
     private object? _note;
     private GenerationStatsSimulation? _simulation;
     private bool _simulationExplicit;
@@ -265,6 +268,7 @@ public sealed partial class GenerationStats : Component
 
     // Runtime state
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private bool _inStepFrame;
     private TimeSpan _lastClock;
     private bool _hasClock;
@@ -273,6 +277,7 @@ public sealed partial class GenerationStats : Component
     private bool _shown;
     private bool _narrow;
     private bool _compact;
+    private bool _stackedHead;
     private bool _interacted;
     private bool _simulatedSaid;
     private bool _renderedErrorVisible;
@@ -281,6 +286,7 @@ public sealed partial class GenerationStats : Component
     private GenerationStatus? _lastStatus;
     private long _lastOutput;
     private long _lastSampledOutput;
+    private DateTimeOffset? _lastSampledAt;
     private DateTimeOffset? _firstTokenAt;
     private double? _measuredSpeed;
     private double? _smoothed;
@@ -697,6 +703,23 @@ public sealed partial class GenerationStats : Component
 
     // ------------------------------------------------------------------ Internal inspection & test hooks
 
+    /// <summary>Interactive usage and cost tour with four simulated providers and automatic details.</summary>
+    public static GenerationStats CreateExample() => new()
+    {
+        Simulation = GenerationStatsSimulation.CreateTour(),
+        Labels = new GenerationStatsLabels
+        {
+            Output = "Output tokens", SimulatedNote = "Simulated usage and rates",
+            Rate = static price => price + "/M",
+        },
+    };
+
+    private ArcDesignTokens StatsTokens => IsTour
+        ? ArcSpecialAiParts.ExampleTokens
+            with { Series2 = ArcSpecialAiParts.WithAlpha(ArcThemeManager.PeekTokens().Foreground, .30f) }
+        : ArcThemeManager.PeekTokens();
+
+    private bool IsTour => _status is null && _simulation is { Tour: true };
     internal bool IsSample => _status is null && EffectiveSimulation is not null;
 
     internal GenerationStatus DisplayedStatus => _status ?? EffectiveSimulation?.Status ?? GenerationStatus.Idle;
@@ -880,7 +903,10 @@ public sealed partial class GenerationStats : Component
 
         if (IsSample && _autoPlay && motion == ArcMotionLevel.Full)
         {
-            EffectiveSimulation!.Advance(seconds);
+            var sim = EffectiveSimulation!;
+            sim.Advance(seconds);
+            if (sim.Tour && !_interacted)
+                SetExpandedInternal(sim.ShowDetails, fromUser: false);
         }
 
         var status = DisplayedStatus;
@@ -912,6 +938,14 @@ public sealed partial class GenerationStats : Component
         if (_cost.Step(seconds, motion)) InvalidateCostPaint();
 
         if (_detailsBtn.Step(seconds, motion)) InvalidateDetailsPaint();
+        if (IsTour && _detailsProgress != (_isExpanded ? 1 : 0))
+        {
+            _detailsProgress = motion == ArcMotionLevel.Full
+                ? Math.Clamp(_detailsProgress + (float)seconds * (_isExpanded ? 3.8f : -5.2f), 0, 1)
+                : _isExpanded ? 1 : 0;
+            SyncDetailsClip();
+            if (!_isExpanded && _detailsProgress == 0) Invalidate();
+        }
 
         bool wasCopied = _copyIcon.IsCopied;
         if (_copyIcon.Step(seconds) || wasCopied != _copyIcon.IsCopied)
@@ -927,6 +961,16 @@ public sealed partial class GenerationStats : Component
         if (_measuredSpeed is not { } measured || _lastOutput <= _lastSampledOutput)
         {
             return;
+        }
+        // The numeric readout is the average for the run. The demo chart shows the
+        // pace of the latest batch, otherwise the average flattens every fluctuation.
+        if (IsTour && (_lastSampledAt ?? _firstTokenAt) is { } start)
+        {
+            var now = Now;
+            double elapsed = (now - start).TotalSeconds;
+            if (elapsed <= 0) return;
+            measured = (_lastOutput - _lastSampledOutput) / elapsed;
+            _lastSampledAt = now;
         }
         _lastSampledOutput = _lastOutput;
         _smoothed = GenerationStatsFormat.Smooth(_smoothed, measured);
@@ -949,6 +993,7 @@ public sealed partial class GenerationStats : Component
         _firstTokenAt = null;
         _lastOutput = 0;
         _lastSampledOutput = 0;
+        _lastSampledAt = null;
         _sampleInterval = GenerationStatsFormat.SampleInterval.TotalSeconds;
         _sinceSample = 0.0;
         _announcedKey = null;
@@ -1028,6 +1073,8 @@ public sealed partial class GenerationStats : Component
         bool settled = readout.Status is GenerationStatus.Done or GenerationStatus.Stopped;
         string statusText = GenerationStatsFormat.StatusLabel(labels, readout.Status, settled ? readout.Usage.Duration?.TotalMilliseconds : null);
 
+        _header.Tour = _breakdown.Tour = _sparkline.Tour = _detailsBtn.Tour = IsTour;
+        _header.Stacked = _stackedHead;
         _header.Update(readout.Model, modelName, readout.Status, statusText, motion, effectiveInstant);
 
         bool detailsChanged = _detailsBtn.Update(labels.Details, _isExpanded, _compact, motion, effectiveInstant);
@@ -1039,7 +1086,7 @@ public sealed partial class GenerationStats : Component
         // Four counting cells (100ms linear glide under Full motion)
         _ttft.Show(readout.TtftMs is { } ttft ? GenerationStatsFormat.Latency(ttft) : null,
             labels.NoValue, motion, IsMounted, live: readout.TtftLive, instant: effectiveInstant);
-        _speed.Show(readout.SpeedValue is { } speed ? GenerationStatsFormat.Speed(speed, labels.SpeedUnit) : null,
+        _speed.Show(readout.SpeedValue is { } speed ? GenerationStatsFormat.Speed(speed, IsTour ? null : labels.SpeedUnit) : null,
             labels.NoValue, motion, IsMounted, live: false, instant: effectiveInstant);
         _output.Show(readout.Usage.OutputTokens is { } output ? GenerationStatsFormat.Tokens(output, null) : null,
             labels.NoValue, motion, IsMounted, live: false, instant: effectiveInstant);
@@ -1102,7 +1149,7 @@ public sealed partial class GenerationStats : Component
         _isExpanded = expanded;
         if (EffectiveSimulation is { } sim)
         {
-            sim.Hold = expanded;
+            sim.Hold = expanded && (fromUser || _interacted || !sim.Tour);
         }
         if (fromUser)
         {
@@ -1208,7 +1255,8 @@ public sealed partial class GenerationStats : Component
         var motion = EffectiveMotionLevel;
 
         // 1. Transient visual animations
-        if (_header.IsAnimating(motion)
+        if ((IsTour && _detailsProgress != (_isExpanded ? 1 : 0))
+            || _header.IsAnimating(motion)
             || _ttft.IsGliding
             || _speed.IsGliding
             || _output.IsGliding
@@ -1261,6 +1309,7 @@ public sealed partial class GenerationStats : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1274,6 +1323,15 @@ public sealed partial class GenerationStats : Component
             _hasClock = false;
             return;
         }
+        if (!DemoViewport.Enabled && IsSample && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
+
+        if (DemoViewport.Enabled && IsSample && _autoPlay && !_copyIcon.IsCopied &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
         _lastClock = clock.Now;
@@ -1332,19 +1390,24 @@ public sealed partial class GenerationStats : Component
         UpdateClock();
     }
 
-    private void UpdateBreakpoints(float width, bool triggerBuild = true)
+    private bool ApplyBreakpoints(float width)
     {
-        if (width <= 0f) return;
-        bool narrow = width < GenerationStatsTokens.WideWidth;
-        bool compact = width < GenerationStatsTokens.CompactWidth;
-        if (_narrow == narrow && _compact == compact)
-        {
-            return;
-        }
+        // The preview queries its inner width, excluding both 1px card borders.
+        float content = IsTour ? width - 2 : width;
+        bool narrow = IsTour ? content <= GenerationStatsTokens.WideWidth : content < GenerationStatsTokens.WideWidth;
+        bool compact = IsTour ? content <= GenerationStatsTokens.CompactWidth : content < GenerationStatsTokens.CompactWidth;
+        bool stacked = IsTour && content <= 350;
+        if (_narrow == narrow && _compact == compact && _stackedHead == stacked) return false;
         _narrow = narrow;
         _compact = compact;
+        _stackedHead = stacked;
         if (_rt is not null) _rt.CellLines.IsGrid = narrow;
-        if (IsMounted)
+        return true;
+    }
+
+    private void UpdateBreakpoints(float width, bool triggerBuild = true)
+    {
+        if (width > 0 && ApplyBreakpoints(width) && IsMounted)
         {
             Refresh(instant: true);
             if (triggerBuild)
@@ -1364,9 +1427,7 @@ public sealed partial class GenerationStats : Component
         var labels = EffectiveLabels;
         if (_containerWidthOverride is > 0)
         {
-            _narrow = _containerWidthOverride.Value < GenerationStatsTokens.WideWidth;
-            _compact = _containerWidthOverride.Value < GenerationStatsTokens.CompactWidth;
-            _cellLines.IsGrid = _narrow;
+            ApplyBreakpoints((float)_containerWidthOverride.Value);
         }
 
         bool errorVisible = DisplayedStatus == GenerationStatus.Error;
@@ -1403,9 +1464,31 @@ public sealed partial class GenerationStats : Component
             children.Add(BuildErrorRow(readout, labels));
         }
 
-        if (_isExpanded)
+        if (_isExpanded || (IsTour && _detailsProgress > 0))
         {
-            children.Add(BuildBreakdownPanel(labels));
+            var panel = BuildBreakdownPanel(labels);
+            if (IsTour)
+            {
+                panel.Class += " relative shrink-0";
+                panel.Children.Add(new DrawingSurface
+                {
+                    Class = "absolute inset-0 pointer-events-none",
+                    OnContentBoxChanged = (box, _) =>
+                    {
+                        _detailsHeight = box.Height + 1;
+                        SyncDetailsClip();
+                    },
+                });
+                var clip = new Div
+                {
+                    Ref = _detailsClip,
+                    Class = "flex w-full flex-col overflow-hidden",
+                    Children = [panel],
+                };
+                if (_detailsProgress < 1) clip.Style = "height: 0px;";
+                children.Add(clip);
+            }
+            else children.Add(panel);
         }
 
         // Screen reader polite live region
@@ -1423,6 +1506,7 @@ public sealed partial class GenerationStats : Component
 
         string rootClasses = _variant == GenerationStatsVariant.Inline
             ? "flex w-full flex-col bg-transparent"
+            : IsTour ? "flex w-full max-w-[640px] flex-col overflow-hidden rounded-[20px] border border-border bg-surface text-foreground"
             : "flex w-full flex-col overflow-hidden rounded-[16px] border border-border bg-surface text-foreground";
 
         var root = new Div
@@ -1475,9 +1559,11 @@ public sealed partial class GenerationStats : Component
 
         var headRow = new Div
         {
-            Style = FormattableString.Invariant(
+            Style = IsTour ? (_stackedHead ? "height: 56px; padding: 8px 8px 0 16px;"
+                : _compact ? "height: 48px; padding: 8px 8px 0 16px;" : "height: 48px; padding: 8px 8px 0 18px;")
+                : FormattableString.Invariant(
                 $"height: {GenerationStatsTokens.HeadHeight:0}px; padding-left: {GenerationStatsTokens.HeadPadLeft:0}px; padding-right: {GenerationStatsTokens.HeadPadRight:0}px;"),
-            Class = "flex w-full items-center gap-2",
+            Class = IsTour ? (_stackedHead ? "flex w-full items-start" : "flex w-full items-center") : "flex w-full items-center gap-2",
             Children = [headSurface, detailsButton],
         };
 
@@ -1511,7 +1597,7 @@ public sealed partial class GenerationStats : Component
             ClipToBounds = false,
             Role = Role.Image,
             AriaLabel = labels.Speed,
-            Class = "ml-2 shrink-0 self-end mb-[3px] block select-none",
+            Class = IsTour ? "shrink-0 self-end mb-0.5 block select-none" : "ml-2 shrink-0 self-end mb-[3px] block select-none",
         };
         sparklineSurface.Attributes["data-slot"] = "arc-generation-stats-sparkline";
 
@@ -1521,7 +1607,7 @@ public sealed partial class GenerationStats : Component
             labels.Cell(labels.Speed, _speed.DisplayText),
             new Div
             {
-                Class = "flex w-full items-end justify-between",
+                Class = IsTour ? "flex w-full items-end" : "flex w-full items-end justify-between",
                 Children =
                 [
                     new DrawingSurface(_paintSpeedCell)
@@ -1529,7 +1615,7 @@ public sealed partial class GenerationStats : Component
                         Ref = _speedSurfaceRef,
                         Measure = _measureSpeedCell,
                         ClipToBounds = false,
-                        Class = "block min-w-0 flex-1 select-none",
+                        Class = IsTour ? "block w-[74px] shrink-0 select-none" : "block min-w-0 flex-1 select-none",
                     },
                     sparklineSurface,
                 ],
@@ -1561,31 +1647,39 @@ public sealed partial class GenerationStats : Component
 
         var cellsGrid = new Div
         {
-            Class = _narrow ? "grid w-full grid-cols-2" : "grid w-full grid-cols-4",
+            Class = !_narrow ? "grid w-full grid-cols-4" : IsTour ? "grid w-full grid-cols-2 gap-y-3.5" : "grid w-full grid-cols-2",
             Children = [ttftCell, speedCell, outputCell, costCell],
         };
         cellsGrid.Attributes["data-slot"] = "arc-generation-stats-cells";
 
         var cellsWrapper = new Div
         {
-            Class = "relative w-full",
-            Children = [cellsGrid, cellLinesSurface],
+            Class = IsTour ? (_compact ? "relative w-full px-4 pt-2 pb-4" : "relative w-full px-[18px] pt-2 pb-4") : "relative w-full",
+            Children = IsTour ? [cellsGrid] : [cellsGrid, cellLinesSurface],
         };
 
         return new Div
         {
             Class = "flex w-full flex-col",
-            Children = [headRow, divider, cellsWrapper],
+            Children = IsTour ? [headRow, cellsWrapper] : [headRow, divider, cellsWrapper],
         };
     }
 
-    private static Div BuildMetricCell(Ref<Element> cellRef, string slot, string ariaLabel, Node content)
+    private Div BuildMetricCell(Ref<Element> cellRef, string slot, string ariaLabel, Node content)
     {
         var cell = new Div
         {
             Ref = cellRef,
             AriaLabel = ariaLabel,
-            Style = FormattableString.Invariant(
+            Style = IsTour ? slot switch
+            {
+                "arc-generation-stats-cell-ttft" => "padding-right: 16px;",
+                "arc-generation-stats-cell-output" when _narrow => "padding-right: 16px;",
+                "arc-generation-stats-cell-cost" => "border-left: 1px solid var(--arc-border-subtle); padding-left: 16px;",
+                _ when _narrow => "border-left: 1px solid var(--arc-border-subtle); padding-left: 16px;",
+                _ => "border-left: 1px solid var(--arc-border-subtle); padding: 0 16px;",
+            }
+                : FormattableString.Invariant(
                 $"padding: {GenerationStatsTokens.CellPadY:0}px {GenerationStatsTokens.CellPadX:0}px;"),
             Class = "min-w-0",
             Children = [content],
@@ -1689,7 +1783,8 @@ public sealed partial class GenerationStats : Component
         {
             Ref = _detailsBtnRef,
             AriaLabel = _isExpanded ? labels.HideDetails : labels.ShowDetails,
-            Class = "inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-pill bg-transparent p-0 cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = IsTour ? "inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-[13px] bg-transparent p-0 cursor-pointer select-none"
+                : "inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-pill bg-transparent p-0 cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = _ => SetExpandedInternal(!_isExpanded, fromUser: true),
             OnPointerEnter = _ => { _detailsBtn.IsHovered = true; InvalidateDetailsPaint(); },
             OnPointerLeave = _ => { _detailsBtn.IsHovered = false; InvalidateDetailsPaint(); },
@@ -1828,7 +1923,7 @@ public sealed partial class GenerationStats : Component
 
         var panel = new Div
         {
-            Style = FormattableString.Invariant(
+            Style = IsTour ? (_compact ? "padding: 16px 16px 10px;" : "padding: 16px 18px 10px;") : FormattableString.Invariant(
                 $"padding: {GenerationStatsTokens.BreakdownPadTop:0}px {GenerationStatsTokens.BreakdownPadX:0}px {GenerationStatsTokens.BreakdownPadBottom:0}px {GenerationStatsTokens.BreakdownPadX:0}px;"),
             Class = panelClass,
             Children = [breakdownSurface, footerRow],
@@ -1839,11 +1934,11 @@ public sealed partial class GenerationStats : Component
 
     // ------------------------------------------------------------------ Surface Measure & Paint Delegates (Zero DOM Rebuilds)
 
-    private static Size MeasureCardCell(DrawingSurfaceMeasureContext ctx)
+    private Size MeasureCardCell(DrawingSurfaceMeasureContext ctx)
     {
         float w = float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 0f ? ctx.AvailableWidth : 120f;
         // label (16) + 4px gap + value (26) = 46px
-        float h = 16f + GenerationStatsTokens.CellGap + GenerationStatsTokens.CellValueHeight;
+        float h = IsTour ? 42f : 16f + GenerationStatsTokens.CellGap + GenerationStatsTokens.CellValueHeight;
         return new Size(w, h);
     }
 
@@ -1853,7 +1948,7 @@ public sealed partial class GenerationStats : Component
             ctx.DrawingContext,
             ctx.TextEngine,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            StatsTokens,
             EffectiveMotionLevel);
     }
 
@@ -1863,7 +1958,7 @@ public sealed partial class GenerationStats : Component
             ctx.DrawingContext,
             ctx.TextEngine,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens());
+            StatsTokens);
     }
 
     private void PaintInlineStatusSurface(DrawingSurfacePaintContext ctx)
@@ -1872,7 +1967,7 @@ public sealed partial class GenerationStats : Component
             ctx.DrawingContext,
             ctx.TextEngine,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            StatsTokens,
             EffectiveMotionLevel);
     }
 
@@ -1882,7 +1977,7 @@ public sealed partial class GenerationStats : Component
             ctx.DrawingContext,
             ctx.TextEngine,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens());
+            StatsTokens);
     }
 
     private void PaintCellLinesSurface(DrawingSurfacePaintContext ctx)
@@ -1890,7 +1985,7 @@ public sealed partial class GenerationStats : Component
         _cellLines.Paint(
             ctx.DrawingContext,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens().BorderSubtle);
+            StatsTokens.BorderSubtle);
     }
 
     private void PaintTtftCellSurface(DrawingSurfacePaintContext ctx)
@@ -1907,24 +2002,37 @@ public sealed partial class GenerationStats : Component
 
     private void PaintCardCell(DrawingSurfacePaintContext ctx, string label, GenerationStatsNumberEngine number)
     {
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = StatsTokens;
         float w = ctx.ContentBox.Width;
         var labelLayout = GetCellTextLayout(ctx.TextEngine, label, GenerationStatsTokens.CellLabelFontSize, w);
         labelLayout.Paint(ctx.DrawingContext, new Point(0f, 0f), new Paint(tokens.TextMuted));
 
-        float valTop = 16f + GenerationStatsTokens.CellGap;
-        number.Paint(
+        float valTop = IsTour ? 18f : 16f + GenerationStatsTokens.CellGap;
+        float drawn = number.Paint(
             ctx.DrawingContext,
             ctx.TextEngine,
-            new Rect(0f, valTop, w, GenerationStatsTokens.CellValueHeight),
-            GenerationStatsTokens.CellValueFontSize,
+            new Rect(0f, valTop, w, IsTour ? 24 : GenerationStatsTokens.CellValueHeight),
+            IsTour ? 14f : GenerationStatsTokens.CellValueFontSize,
             FontWeight.Medium,
             tokens.Foreground);
+        if (IsTour && ReferenceEquals(number, _speed))
+        {
+            var unit = GetCellTextLayout(ctx.TextEngine, EffectiveLabels.SpeedUnit.Trim(), 13, float.PositiveInfinity);
+            unit.Paint(ctx.DrawingContext, new Point(drawn + 4, valTop + 12 - unit.Height * .5f), new Paint(tokens.TextSecondary));
+        }
+    }
+
+    private void SyncDetailsClip()
+    {
+        if (_detailsClip.Current is not { } clip) return;
+        float eased = 1 - MathF.Pow(1 - _detailsProgress, 3);
+        clip.SetStyleOverride("height", _detailsProgress >= 1 ? "auto" : FormattableString.Invariant($"{eased * _detailsHeight:0.##}px"));
+        clip.SetStyleOverride("opacity", FormattableString.Invariant($"{eased:0.###}"));
     }
 
     private void PaintSparklineSurface(DrawingSurfacePaintContext ctx)
     {
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = StatsTokens;
         Color stroke = DisplayedStatus == GenerationStatus.Error ? tokens.Danger : tokens.Accent;
         _sparkline.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), stroke);
     }
@@ -1941,7 +2049,7 @@ public sealed partial class GenerationStats : Component
 
     private void PaintInlineMetric(DrawingSurfacePaintContext ctx, GenerationStatsNumberEngine number, string? unitSuffix)
     {
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = StatsTokens;
         float h = ctx.ContentBox.Height;
         float cy = h * 0.5f;
 
@@ -1970,7 +2078,7 @@ public sealed partial class GenerationStats : Component
             ctx.DrawingContext,
             ctx.TextEngine,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens());
+            StatsTokens);
     }
 
     private void PaintCopyIconSurface(DrawingSurfacePaintContext ctx)
@@ -1978,7 +2086,7 @@ public sealed partial class GenerationStats : Component
         _copyIcon.Paint(
             ctx.DrawingContext,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens());
+            StatsTokens);
     }
 
     private TextLayout GetCellTextLayout(TextEngine engine, string text, float fontSize, float maxWidth)

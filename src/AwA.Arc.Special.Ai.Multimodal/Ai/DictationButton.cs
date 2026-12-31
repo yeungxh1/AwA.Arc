@@ -115,6 +115,7 @@ public sealed partial class DictationButton : Component
     private PendingFocus _pendingFocus;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _inTick;
@@ -124,7 +125,7 @@ public sealed partial class DictationButton : Component
     private int _fieldPaintVersion;
     private int _fieldLayoutVersion;
     private int _sendPaintVersion;
-    private int _lastLiveLineCount = 1;
+    private double _sentRemaining;
 
     private static readonly ArcDesignTokens s_defaultTokens = ArcDesignTokens.Compute(ArcThemeState.Default);
     private static readonly DictationTokens s_defaultDictationTokens = DictationTokens.Compute(s_defaultTokens);
@@ -164,6 +165,8 @@ public sealed partial class DictationButton : Component
         && ReferenceEquals(_simulation, o._simulation)
         && ReferenceEquals(_labelsOverride, o._labelsOverride)
         && AutoPlay == o.AutoPlay
+        && AccentPreset == o.AccentPreset
+        && MinRows == o.MinRows
         && LoopAutoPlay == o.LoopAutoPlay
         && Disabled == o.Disabled
         && IsPaused == o.IsPaused
@@ -197,6 +200,8 @@ public sealed partial class DictationButton : Component
         _simulation = o._simulation;
         _labelsOverride = o._labelsOverride;
         AutoPlay = o.AutoPlay;
+        AccentPreset = o.AccentPreset;
+        MinRows = o.MinRows;
         LoopAutoPlay = o.LoopAutoPlay;
         Disabled = o.Disabled;
         IsPaused = o.IsPaused;
@@ -330,6 +335,26 @@ public sealed partial class DictationButton : Component
 
     /// <summary>Invoked on mount with this component instance.</summary>
     public Action<DictationButton>? OnReady { get; set; }
+
+    /// <summary>Optional local accent for the retained waveform and buttons.</summary>
+    public ArcAccentPreset? AccentPreset { get; set; }
+
+    private bool IsComposer => Recognizer is null && _simulation?.IsComposer == true;
+    // Reserve the horizontal padding, send button, toolbar gaps and the empty label slot.
+    private float RecordingWidth(double width) => IsComposer && width > 0
+        ? Math.Clamp((float)width - 90f, 150f, DictationTokens.PillWidth)
+        : DictationTokens.PillWidth;
+
+    private ArcDesignTokens ResolveTokens(ArcDesignTokens theme) =>
+        AccentPreset is { } preset
+            ? ArcDesignTokens.Compute(ArcThemeManager.Peek() with { AccentPreset = preset, AccentSeed = null })
+            : IsComposer ? ArcSpecialAiParts.ExampleTokens : theme;
+
+    /// <summary>Minimum visible lines of editable or live speech, from one to six.</summary>
+    public int MinRows { get; set; } = 1;
+
+    private float MinimumFieldHeight => Math.Clamp(MinRows, 1, DictationTokens.FieldMaxLines) * DictationTokens.FieldLineHeight
+        + DictationTokens.FieldPadY * 2;
 
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
@@ -543,7 +568,7 @@ public sealed partial class DictationButton : Component
         }
 
         // No send handler: simulate a 900 ms send driven deterministically by the component clock
-        _simulatedSendRemaining = SimulatedSendDuration.TotalSeconds;
+        _simulatedSendRemaining = IsComposer ? .60 : SimulatedSendDuration.TotalSeconds;
         SetSending(true);
         UpdateLoop();
     }
@@ -589,10 +614,13 @@ public sealed partial class DictationButton : Component
             if (_simulatedSendRemaining <= 0.0)
             {
                 _simulatedSendRemaining = 0.0;
+                _sentRemaining = IsComposer ? 1.4 : 1.35;
                 SetSending(false);
                 CompleteSendClear(_text.Trim(), invokeLegacySend: false);
             }
         }
+
+        if (_sentRemaining > 0 && (_sentRemaining -= dt) <= 0 && IsMounted) Invalidate();
 
         // 5. Advance AutoPlay state machine
         StepAutoPlay(dt);
@@ -605,13 +633,14 @@ public sealed partial class DictationButton : Component
     protected override void OnMount()
     {
         _unmounting = false;
-        _tokens = ArcThemeManager.PeekTokens();
+        _tokens = ResolveTokens(ArcThemeManager.PeekTokens());
         _dTokens = DictationTokens.Compute(_tokens);
         _effectiveMotionLevel = ResolveMotionLevel();
         SyncExternalText();
         SyncRecognizerAndOptions();
         SyncBreakpoints();
 
+        _pill.Composer = IsComposer;
         _pill.Disabled = Disabled;
         _pill.SyncState(_controller.Status, _controller.Error, EffectiveLabels, _controller.Elapsed, _effectiveMotionLevel, instant: true);
         _sendEngine.SyncState(_isSending, _effectiveMotionLevel);
@@ -644,7 +673,7 @@ public sealed partial class DictationButton : Component
     {
         _buildCount++;
         _ = _labelsOverride is null ? DictationButtonLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
-        _tokens = ArcThemeManager.Tokens;
+        _tokens = ResolveTokens(ArcThemeManager.Tokens);
         _dTokens = DictationTokens.Compute(_tokens);
         _effectiveMotionLevel = ResolveMotionLevel();
 
@@ -658,13 +687,15 @@ public sealed partial class DictationButton : Component
         bool processing = status == DictationStatus.Processing;
         bool failed = status is DictationStatus.Denied or DictationStatus.Error;
 
+        _pill.Composer = IsComposer;
         _pill.Disabled = Disabled;
         _pill.SyncState(status, _controller.Error, labels, _controller.Elapsed, _effectiveMotionLevel, instant: !IsMounted);
         _sendEngine.SyncState(_isSending, _effectiveMotionLevel);
 
-        bool sendDisabled = Disabled
+        bool sendDisabled = Disabled || (IsComposer && active)
             || (!_isSending && (status is DictationStatus.Starting or DictationStatus.Processing
                 || (string.IsNullOrWhiteSpace(_text) && status != DictationStatus.Listening)));
+        _sendEngine.DisabledOpacity = IsComposer ? .52f : .45f;
         _sendEngine.Disabled = sendDisabled;
 
         _pillPaintVersion++;
@@ -697,13 +728,14 @@ public sealed partial class DictationButton : Component
             Value = _text,
             Placeholder = active ? string.Empty : (Placeholder ?? string.Empty),
             ReadOnly = active || Disabled,
+            TabIndex = IsComposer && active ? -1 : null,
             Disabled = Disabled,
             Role = Role.TextBox,
             AriaLabel = labels.Field,
             Style = FormattableString.Invariant(
-                $"min-height: {DictationTokens.FieldMinHeight:0}px; max-height: {DictationTokens.FieldMaxHeight:0}px; font-size: {DictationTokens.FieldFontSize:0}px; line-height: {DictationTokens.FieldLineHeight:0}px; padding: {DictationTokens.FieldPadY:0}px {DictationTokens.FieldPadX:0}px; resize: none;"),
+                $"min-height: {MinimumFieldHeight:0}px; max-height: {DictationTokens.FieldMaxHeight:0}px; font-size: {_field.FontSize:0}px; letter-spacing: {_field.LetterSpacing:0.##}px; line-height: {DictationTokens.FieldLineHeight:0}px; padding: {DictationTokens.FieldPadY:0}px {DictationTokens.FieldPadX:0}px; resize: none;"),
             Class = ArcSpecialAiParts.Cn(
-                "w-full border-0 bg-transparent outline-none",
+                "absolute inset-0 h-full w-full border-0 bg-transparent outline-none",
                 active
                     ? "text-transparent placeholder:text-transparent select-none"
                     : "text-foreground placeholder:text-muted"),
@@ -717,6 +749,8 @@ public sealed partial class DictationButton : Component
                 if (!string.Equals(_text, e.Value, StringComparison.Ordinal))
                 {
                     _text = e.Value;
+                    _fieldLayoutVersion++;
+                    _sentRemaining = 0;
                     OnTranscriptChanged?.Invoke(_text);
                     Invalidate();
                 }
@@ -725,26 +759,30 @@ public sealed partial class DictationButton : Component
         };
         fieldInput.Attributes["data-slot"] = "arc-dictation-button-input";
 
-        var fieldChildren = new NodeList { fieldInput };
-        if (active)
+        // The measured paragraph owns the field height. The native textarea covers exactly that area
+        // and handles selection, editing and input methods when the mic is idle.
+        var liveSurface = new DrawingSurface(_fieldPaintDelegate)
         {
-            var liveSurface = new DrawingSurface(_fieldPaintDelegate)
+            Ref = _fieldSurfaceRef,
+            Measure = _fieldMeasureDelegate,
+            OnContentBoxChanged = (box, _) =>
             {
-                Ref = _fieldSurfaceRef,
-                Measure = _fieldMeasureDelegate,
-                ClipToBounds = true,
-                PaintVersion = _fieldPaintVersion,
-                LayoutVersion = _fieldLayoutVersion,
-                Class = "pointer-events-none absolute inset-0 w-full h-full",
-            };
-            liveSurface.Attributes["aria-hidden"] = "true";
-            liveSurface.Attributes["data-slot"] = "arc-dictation-button-interim";
-            fieldChildren.Add(liveSurface);
-        }
+                if (IsComposer && ContainerWidthOverride is null && box.Width > 0 &&
+                    ApplySize(box.Width + 2f * (DictationTokens.CardPadding + 1f)))
+                    Invalidate();
+            },
+            ClipToBounds = true,
+            PaintVersion = _fieldPaintVersion,
+            LayoutVersion = _fieldLayoutVersion,
+            Class = "block w-full pointer-events-none",
+        };
+        liveSurface.Attributes["aria-hidden"] = "true";
+        liveSurface.Attributes["data-slot"] = active ? "arc-dictation-button-interim" : "arc-dictation-button-measure";
+        var fieldChildren = new NodeList { liveSurface, fieldInput };
 
         var fieldContainer = new Div
         {
-            Style = FormattableString.Invariant($"min-height: {DictationTokens.FieldMinHeight:0}px; max-height: {DictationTokens.FieldMaxHeight:0}px;"),
+            Style = FormattableString.Invariant($"min-height: {MinimumFieldHeight:0}px; max-height: {DictationTokens.FieldMaxHeight:0}px;"),
             Class = "relative w-full overflow-hidden",
             Children = fieldChildren,
         };
@@ -754,7 +792,7 @@ public sealed partial class DictationButton : Component
         var labelNode = BuildToolbarLabel(labels, status);
         var labelSlot = new Div
         {
-            Style = FormattableString.Invariant($"margin-left: {DictationTokens.LabelMarginLeft:0}px;"),
+            Style = FormattableString.Invariant($"margin-left: {(IsComposer ? 8f : DictationTokens.LabelMarginLeft):0}px;"),
             Class = "min-w-0 flex-1 overflow-hidden flex items-center",
             Children = labelNode is not null ? [labelNode] : [],
         };
@@ -768,6 +806,7 @@ public sealed partial class DictationButton : Component
             Measure = _pillMeasureDelegate,
             ClipToBounds = false,
             PaintVersion = _pillPaintVersion,
+            Style = IsComposer && !failed ? FormattableString.Invariant($"width:{(active ? _pill.RecordingWidth : _pill.RestWidth):0.##}px") : null,
             Role = Role.Image,
             Class = "block shrink-0 pointer-events-none",
         };
@@ -818,7 +857,7 @@ public sealed partial class DictationButton : Component
                 Ref = _cancelRef,
                 Disabled = Disabled,
                 AriaLabel = labels.Cancel,
-                Style = "right: 184px; top: 4px;",
+                Style = FormattableString.Invariant($"right:{_pill.RecordingWidth - DictationTokens.PillPadding - DictationTokens.PillButtonSize:0.##}px;top:4px;"),
                 Class = "absolute size-[28px] rounded-pill bg-transparent border-0 p-0 cursor-pointer disabled:cursor-default outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = _ =>
                 {
@@ -992,7 +1031,8 @@ public sealed partial class DictationButton : Component
         var root = new Div
         {
             Ref = _rootRef,
-            Style = FormattableString.Invariant($"padding: {DictationTokens.CardPadding:0}px;"),
+            Style = FormattableString.Invariant($"padding: {DictationTokens.CardPadding:0}px;") +
+                (active ? $"border-color:{ArcSpecialAiParts.CssColor(_tokens.Accent, .35f)};" : ""),
             OnKeyDownCapture = OnRootKeyDownCapture,
             OnPointerDownCapture = _ => InterruptAutoPlay(),
             Children = [fieldContainer, toolbar, announcer],
@@ -1010,7 +1050,7 @@ public sealed partial class DictationButton : Component
             root,
             "arc-dictation-button",
             ArcSpecialAiParts.Cn(
-                "flex w-full max-w-xl flex-col rounded-surface border border-border bg-surface text-foreground shadow-resting transition-colors hover:border-border-strong focus-within:border-border-strong",
+                "flex w-full max-w-xl flex-col rounded-[20px] border border-border bg-surface text-foreground transition-colors hover:border-border-strong focus-within:border-border-strong",
                 Disabled ? "opacity-60" : null),
             Class,
             Rest);
@@ -1035,6 +1075,7 @@ public sealed partial class DictationButton : Component
             return panel;
         }
 
+        if (kind == "processing") return new UIText(labels.Transcribing) { Class = "truncate text-[13px] text-secondary" };
         if (kind == "hints")
         {
             var panel = new Div
@@ -1050,6 +1091,15 @@ public sealed partial class DictationButton : Component
             };
             panel.Attributes["data-slot"] = "arc-dictation-button-hints";
             return panel;
+        }
+
+        if (_sentRemaining > 0 && status == DictationStatus.Idle)
+        {
+            return new Div
+            {
+                Class = "flex min-w-0 items-center gap-2 text-[13px] text-secondary",
+                Children = [ArcSpecialAiParts.Glyph(ArcIcons.Check, "size-3.5 text-success"), new UIText(labels.SimulatedSent)],
+            };
         }
 
         if (kind == "model" && EffectiveModel is { } model)
@@ -1089,6 +1139,8 @@ public sealed partial class DictationButton : Component
         {
             return "error";
         }
+        if (IsComposer && active && _isNarrow) return "none";
+        if (IsComposer && status == DictationStatus.Processing) return "processing";
         if (active && _isTiny)
         {
             return "none";
@@ -1273,6 +1325,8 @@ public sealed partial class DictationButton : Component
         {
             _field.SetLive(e.Transcript, _effectiveMotionLevel, IsMounted);
         }
+        _fieldLayoutVersion++;
+        (_fieldSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
         InvalidateFieldPaint();
         UpdateLoop();
         OnLiveTranscriptChanged?.Invoke(e);
@@ -1281,6 +1335,7 @@ public sealed partial class DictationButton : Component
     private void OnControllerCommitted(object? sender, DictationCommittedEventArgs e)
     {
         _field.ClearLive();
+        _fieldLayoutVersion++;
         _text = DictationText.Join(_text, e.Text);
         Announce(EffectiveLabels.InsertedAnnouncement(e.WordCount));
         if (_focusAtStop)
@@ -1431,7 +1486,7 @@ public sealed partial class DictationButton : Component
                         return;
                     }
                     _autoPhase = AutoPlayPhase.BeforeSend;
-                    _autoTimer = AutoPlayBeforeSendDelay.TotalSeconds;
+                    _autoTimer = IsComposer ? .90 : AutoPlayBeforeSendDelay.TotalSeconds;
                 }
                 break;
 
@@ -1458,7 +1513,7 @@ public sealed partial class DictationButton : Component
                 {
                     _autoText = null;
                     _autoPhase = AutoPlayPhase.IdleWait;
-                    _autoTimer = AutoPlayIdleDelay.TotalSeconds;
+                    _autoTimer = IsComposer ? 2.3 : AutoPlayIdleDelay.TotalSeconds;
                 }
                 break;
         }
@@ -1484,7 +1539,8 @@ public sealed partial class DictationButton : Component
     private void CompleteSendClear(string sentMessage, bool invokeLegacySend)
     {
         _text = string.Empty;
-        Announce(EffectiveLabels.SentAnnouncement);
+        _fieldLayoutVersion++;
+        Announce(_sentRemaining > 0 ? EffectiveLabels.SimulatedSent : EffectiveLabels.SentAnnouncement);
         if (IsMounted)
         {
             Invalidate();
@@ -1550,12 +1606,28 @@ public sealed partial class DictationButton : Component
         {
             return;
         }
-        bool narrow = width < DictationTokens.NarrowWidth;
+        ApplySize(width);
+    }
+
+    private bool ApplySize(double width)
+    {
+        float recording = RecordingWidth(width);
+        float fontSize = IsComposer && width <= 522 ? 16 : DictationTokens.FieldFontSize;
+        bool narrow = IsComposer ? width <= DictationTokens.NarrowWidth : width < DictationTokens.NarrowWidth;
         bool compact = width < DictationTokens.CompactWidth;
         bool tiny = width <= DictationTokens.TinyWidth;
+        bool resized = Math.Abs(_pill.RecordingWidth - recording) > .5f || fontSize != _field.FontSize;
+        if (!resized && narrow == _isNarrow && compact == _isCompact && tiny == _isTiny) return false;
+        if (resized)
+        {
+            _field.FontSize = fontSize;
+            _fieldLayoutVersion++;
+            _pill.RecordingWidth = recording;
+        }
         _isNarrow = narrow;
         _isCompact = compact;
         _isTiny = tiny;
+        return true;
     }
 
     private void Announce(string message)
@@ -1615,9 +1687,9 @@ public sealed partial class DictationButton : Component
     {
         float w = _pill.ActiveFace switch
         {
-            DictationPillFace.Recording => DictationTokens.PillWidth,
+            DictationPillFace.Recording => _pill.RecordingWidth,
             DictationPillFace.Retry => _pill.RetryWidth,
-            _ => _pill.IsMoving ? DictationTokens.PillWidth : DictationTokens.ButtonSize,
+            _ => _pill.IsMoving ? _pill.RecordingWidth : _pill.RestWidth,
         };
         return new Size(MathF.Max(DictationTokens.ButtonSize, w), DictationTokens.ButtonSize);
     }
@@ -1631,12 +1703,14 @@ public sealed partial class DictationButton : Component
     {
         float w = float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 0f ? ctx.AvailableWidth : 320f;
         float h = _field.MeasureHeight(ctx.TextEngine, _text, w);
-        return new Size(w, Math.Clamp(h, DictationTokens.FieldMinHeight, DictationTokens.FieldMaxHeight));
+        return new Size(w, Math.Clamp(h, MinimumFieldHeight, DictationTokens.FieldMaxHeight));
     }
 
     private void PaintFieldSurface(DrawingSurfacePaintContext ctx)
     {
-        _field.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _text, Placeholder, _tokens, _dTokens);
+        if (!_controller.IsActive) return;
+        string? hint = IsComposer && !_field.HasLive ? EffectiveLabels.SpeakNow : Placeholder;
+        _field.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _text, hint, _tokens, _dTokens);
     }
 
     private Size MeasureSendSurface(DrawingSurfaceMeasureContext ctx)
@@ -1662,6 +1736,7 @@ public sealed partial class DictationButton : Component
             || _pill.NeedsFrames(_effectiveMotionLevel)
             || _field.NeedsFrames(_effectiveMotionLevel)
             || _sendEngine.NeedsFrames(_effectiveMotionLevel)
+            || _sentRemaining > 0
             || (_isSending && _simulatedSendRemaining > 0.0)
             || _autoPhase != AutoPlayPhase.Stopped;
     }
@@ -1693,6 +1768,7 @@ public sealed partial class DictationButton : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1706,23 +1782,21 @@ public sealed partial class DictationButton : Component
             _hasClock = false;
             return;
         }
+        if (!DemoViewport.Enabled && IsAutoPlaying && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnClockTick, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
+
+        if (DemoViewport.Enabled && Recognizer is null && !_isSending &&
+            _autoPhase != AutoPlayPhase.Stopped &&
+            (_viewport ??= new(_rootRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         // Keep responsive breakpoints synchronized if container resized
         double measuredW = ContainerWidthOverride
             ?? (_rootRef.Current is { } rootEl ? rootEl.GetBoundingClientRect().Width : 0.0);
-        if (measuredW > 0.0)
-        {
-            bool nextNarrow = measuredW < DictationTokens.NarrowWidth;
-            bool nextCompact = measuredW < DictationTokens.CompactWidth;
-            bool nextTiny = measuredW <= DictationTokens.TinyWidth;
-            if (nextNarrow != _isNarrow || nextCompact != _isCompact || nextTiny != _isTiny)
-            {
-                _isNarrow = nextNarrow;
-                _isCompact = nextCompact;
-                _isTiny = nextTiny;
-                Invalidate();
-            }
-        }
+        if (measuredW > 0.0 && ApplySize(measuredW)) Invalidate();
 
         TimeSpan now = clock.Now;
         double dt = _hasClock ? Math.Clamp((now - _lastClock).TotalSeconds, 0.0, 0.1) : 0.016;
@@ -1752,20 +1826,8 @@ public sealed partial class DictationButton : Component
         (_pillSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
-    private void InvalidateFieldPaint()
-    {
-        if (_fieldSurfaceRef.Current is DrawingSurfaceElement el)
-        {
-            el.InvalidatePaint();
-            int estLines = Math.Clamp((_text.Length + _field.LiveWords.Count * 6) / 48 + 1, 1, DictationTokens.FieldMaxLines);
-            if (estLines != _lastLiveLineCount)
-            {
-                _lastLiveLineCount = estLines;
-                _fieldLayoutVersion++;
-                el.InvalidateLayout();
-            }
-        }
-    }
+    private void InvalidateFieldPaint() =>
+        (_fieldSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
 
     private void InvalidateSendPaint()
     {

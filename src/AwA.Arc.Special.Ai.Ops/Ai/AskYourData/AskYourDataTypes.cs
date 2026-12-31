@@ -211,6 +211,126 @@ public sealed class AskYourDataSimulation
     /// <summary>The answer to a question no other answer matches; null writes no SQL and finds no rows.</summary>
     public AskYourDataSimulationAnswer? Fallback { get; set; }
 
+    internal bool Weekly { get; private init; }
+
+    /// <summary>Weekly analytics example with twelve weeks of signups from four subscription plans.</summary>
+    public static AskYourDataSimulation CreateWeeklySignups()
+    {
+        const string sql = """
+            -- Weekly signups by plan, full weeks since August
+            select
+              date_trunc('week', u.created_at)::date as week,
+              p.name as plan,
+              count(*) as signups
+            from users u
+            join subscriptions s on s.user_id = u.id
+            join plans p on p.id = s.plan_id
+            where u.created_at >= date '2026-08-03'
+              and u.created_at < date_trunc('week', now())
+            group by 1, 2
+            order by 1, 2;
+            """;
+        const string title = "Weekly signups by plan";
+        var weekly = new AskYourDataSimulationAnswer
+        {
+            Keywords = ["signup", "sign up", "registration", "注册"],
+            RowsScanned = 1284,
+            Sql = sql,
+            Result = new AskYourDataResult(title, "Aug 3 to Oct 25 · 1,284 signups",
+                ["Aug 3", "Aug 10", "Aug 17", "Aug 24", "Aug 31", "Sep 7", "Sep 14", "Sep 21", "Sep 28", "Oct 5", "Oct 12", "Oct 19"],
+                [
+                    new("free", "Free", [58, 61, 55, 63, 45, 60, 64, 59, 62, 57, 61, 56]),
+                    new("pro", "Pro", [24, 26, 27, 29, 25, 31, 33, 34, 36, 35, 38, 40]),
+                    new("team", "Team", [9, 10, 11, 11, 12, 13, 14, 15, 16, 17, 18, 19]),
+                    new("enterprise", "Enterprise", [2, 2, 3, 2, 3, 3, 4, 3, 4, 4, 5, 5]),
+                ],
+                sql, "Pro signups rose 67% since August.")
+            {
+                Chart = AskYourDataChartKind.Bar,
+                CategoryLabel = "Week",
+                RowCount = 48,
+                DurationMs = 214,
+            },
+        };
+        return new AskYourDataSimulation
+        {
+            Weekly = true,
+            Question = title,
+            Source = new AskYourDataSource { Name = "analytics", Dialect = "PostgreSQL", Mark = AiMarks.Postgres },
+            Suggestions = ["Weekly signups by plan since August", "Monthly recurring revenue by region in 2026", "Monthly churn rate by plan since May"],
+            Answers = [weekly, Revenue(), Churn()],
+        };
+    }
+
+    private static AskYourDataSimulationAnswer Revenue()
+    {
+        const string sql = """
+            -- Monthly recurring revenue by region in 2026
+            select
+              date_trunc('month', i.period_start)::date as month,
+              a.region,
+              round(sum(i.amount_cents) / 100000.0) as mrr_usd_k
+            from invoices i
+            join accounts a on a.id = i.account_id
+            where i.status = 'paid'
+              and i.period_start >= date '2026-01-01'
+              and i.period_start < date '2026-10-01'
+            group by 1, 2
+            order by 1, 2;
+            """;
+        return new()
+        {
+            Keywords = ["revenue", "mrr", "营收", "收入"],
+            RowsScanned = 18402, Sql = sql,
+            Result = new AskYourDataResult("Monthly recurring revenue by region", "Jan to Sep 2026 · $475k in September",
+                ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep"],
+                [
+                    new("na", "North America", [182, 189, 197, 204, 215, 223, 236, 244, 258]),
+                    new("eu", "Europe", [96, 101, 104, 111, 117, 124, 129, 138, 146]),
+                    new("ap", "Asia Pacific", [31, 34, 38, 41, 47, 52, 58, 63, 71]),
+                ], sql, "Asia Pacific revenue more than doubled to $71k.")
+            {
+                LegendValue = AskYourDataLegendValue.Last, Chart = AskYourDataChartKind.Line, CategoryLabel = "Month",
+                FormatValue = static v => "$" + AskYourDataFormat.Value(v) + "k",
+                RowCount = 27, DurationMs = 386,
+            },
+        };
+    }
+
+    private static AskYourDataSimulationAnswer Churn()
+    {
+        const string sql = """
+            -- Monthly churn rate on paid plans since May
+            select
+              m.month,
+              p.name as plan,
+              round(100.0 * sum(m.churned) / nullif(sum(m.active_at_start), 0), 1) as churn_pct
+            from plan_metrics_monthly m
+            join plans p on p.id = m.plan_id
+            where m.month >= date '2026-05-01'
+              and m.month < date '2026-10-01'
+              and p.name <> 'Free'
+            group by 1, 2
+            order by 1, 2;
+            """;
+        return new()
+        {
+            Keywords = ["churn", "流失"], RowsScanned = 3912, Sql = sql,
+            Result = new AskYourDataResult("Monthly churn rate by plan", "May to Sep 2026 · paid plans",
+                ["May", "Jun", "Jul", "Aug", "Sep"],
+                [
+                    new("pro", "Pro", [4.8, 4.6, 4.9, 4.2, 3.9]),
+                    new("team", "Team", [3.1, 2.9, 2.7, 2.6, 2.3]),
+                    new("enterprise", "Enterprise", [1.2, .9, 1.1, .8, .7]),
+                ], sql, "Churn fell across all paid plans.")
+            {
+                Stacked = false, LegendValue = AskYourDataLegendValue.Last, Chart = AskYourDataChartKind.Line,
+                FormatValue = static v => FormattableString.Invariant($"{v:0.0}%"),
+                CategoryLabel = "Month", RowCount = 15, DurationMs = 172,
+            },
+        };
+    }
+
     /// <summary>Built-in realistic analytics simulation with signups, expansion MRR, and API error rate datasets.</summary>
     public static AskYourDataSimulation CreateDefault() => new()
     {

@@ -22,6 +22,7 @@ internal enum AskYourDataGlyphState : byte
 /// </summary>
 internal sealed class AskYourDataSkeletonEngine
 {
+    internal bool Analytics { get; set; }
     private static readonly float[] s_heights = [0.42f, 0.55f, 0.50f, 0.64f, 0.70f, 0.60f, 0.74f, 0.80f, 0.72f, 0.86f, 0.90f, 0.96f];
 
     private double _phase;
@@ -65,6 +66,26 @@ internal sealed class AskYourDataSkeletonEngine
 
         dc.Save();
         dc.Translate(contentBox.X, contentBox.Y);
+
+        if (Analytics)
+        {
+            // Reserve the same legend, plot and insight slots as the finished chart.
+            float chipWidth = MathF.Min(72, (w - 32f) / 3f);
+            for (int i = 0; i < 3; i++)
+                dc.FillRoundRect(new RoundRect(new Rect(i * (chipWidth + 16f), 4f, chipWidth, 8f), 4f), fill);
+            float baseline = h - 72f;
+            float column = (w - 44f) / 12f;
+            ReadOnlySpan<float> heights = [.39f, .53f, .47f, .62f, .45f, .67f, .73f, .65f, .79f, .71f, .85f, .81f];
+            for (int i = 0; i < heights.Length; ++i)
+            {
+                float height = MathF.Round(MathF.Max(1, baseline - 40f) * heights[i]);
+                dc.FillRoundRect(new RoundRect(new Rect(44f + (i + .2f) * column, baseline - height, column * .6f, height), 3f), fill);
+            }
+            dc.DrawLine(new Point(44f, baseline), new Point(w, baseline), tokens.BorderSubtle, new Stroke(1f));
+            dc.FillRoundRect(new RoundRect(new Rect(22f, h - 34f, w * .62f, 8f), 4f), fill);
+            dc.Restore();
+            return;
+        }
 
         int n = s_heights.Length;
         float band = w / n;
@@ -189,6 +210,7 @@ internal sealed class AskYourDataRowsEngine
 /// </summary>
 internal sealed class AskYourDataStatusGlyphEngine
 {
+    internal bool PlainCheck { get; set; }
     private AskYourDataGlyphState _state = AskYourDataGlyphState.None;
     private double _angle;
 
@@ -245,6 +267,12 @@ internal sealed class AskYourDataStatusGlyphEngine
                 break;
 
             case AskYourDataGlyphState.Success:
+                if (PlainCheck)
+                {
+                    dc.DrawLine(new Point(cx - 5, cy), new Point(cx - 1.5f, cy + 3.5f), tokens.Success, stroke);
+                    dc.DrawLine(new Point(cx - 1.5f, cy + 3.5f), new Point(cx + 5, cy - 4), tokens.Success, stroke);
+                    break;
+                }
                 ArcSpecialAiParts.StrokeCircle(dc, cx, cy, r, tokens.Success, new Stroke(1.5f));
                 var chk = new PathBuilder();
                 chk.MoveTo(cx - r * 0.42f, cy + r * 0.04f);

@@ -664,7 +664,15 @@ public sealed partial class FooterMarquee : Component
         Color wordColor = tokens.Foreground, separatorColor = tokens.TextMuted;
         var track = new NodeList
         {
-            new DrawingSurface(ctx => PaintTrack(ctx, wordColor, separatorColor)) { Key = "words", Ref = _surfaceRef, Class = "block h-full w-full" },
+            new DrawingSurface(ctx => PaintTrack(ctx, wordColor, separatorColor))
+            {
+                Key = "words",
+                Ref = _surfaceRef,
+                Class = "block h-full w-full",
+                // The stationary strip clips the entire track, including its transforms.
+                // A second, moving clip would rasterize a fresh mask on every tick.
+                ClipToBounds = false,
+            },
         };
         int stars = animates && UsesStars ? _copies : 0;
         while (_starRefs.Count < stars) _starRefs.Add(new Ref<Element>());

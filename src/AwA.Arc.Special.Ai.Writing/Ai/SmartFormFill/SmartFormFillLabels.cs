@@ -36,6 +36,14 @@ public sealed class SmartFormFillLabels
         {
             PasteHeading = ArcLocalization.Text(localization, "arc.SmartFormFill.PasteHeading", d.PasteHeading),
             PastePlaceholder = ArcLocalization.Text(localization, "arc.SmartFormFill.PastePlaceholder", d.PastePlaceholder),
+            WithFieldsToReview = (filled, first, second) => ArcLocalization.Text(localization,
+                "arc.SmartFormFill.WithFieldsToReview", "Filled {0} fields. Check the {1} and {2}.", filled, first, second),
+            ReadingLines = count => count == 1
+                ? ArcLocalization.Text(localization, "arc.SmartFormFill.ReadingOneLine", "Reading 1 line")
+                : ArcLocalization.Text(localization, "arc.SmartFormFill.ReadingLines", "Reading {0} lines", count),
+            FillProgress = (current, total) => ArcLocalization.Text(localization,
+                "arc.SmartFormFill.FillProgress", "Filling {0} of {1}", current, total),
+            ReadLines = count => ArcLocalization.Text(localization, "arc.SmartFormFill.ReadLines", "to read {0} lines", count),
             PastedText = ArcLocalization.Text(localization, "arc.SmartFormFill.PastedText", d.PastedText),
             ReadBy = model => string.IsNullOrWhiteSpace(model)
                 ? string.Empty
@@ -52,7 +60,7 @@ public sealed class SmartFormFillLabels
             Edited = ArcLocalization.Text(localization, "arc.SmartFormFill.Edited", d.Edited),
             Confidence = confidence => ArcLocalization.Text(localization, "arc.SmartFormFill.Confidence", "{0}%",
                 Math.Round(Math.Clamp(confidence, 0.0, 1.0) * 100.0).ToString(CultureInfo.InvariantCulture)),
-            CheckField = field => ArcLocalization.Text(localization, "arc.SmartFormFill.CheckField", "Mark {0} as checked", field),
+            CheckField = field => ArcLocalization.Text(localization, "arc.SmartFormFill.CheckField", "Mark {0} as correct", field.ToLower(localization.Culture)),
             ClearField = field => ArcLocalization.Text(localization, "arc.SmartFormFill.ClearField", "Clear {0}", field),
             ConfidenceDescription = confidence => ArcLocalization.Text(localization, "arc.SmartFormFill.ConfidenceDescription",
                 "Filled by AI, {0}% confident",
@@ -83,7 +91,7 @@ public sealed class SmartFormFillLabels
             },
             AllChecked = ArcLocalization.Text(localization, "arc.SmartFormFill.AllChecked", d.AllChecked),
             CheckedField = (field, left) => ArcLocalization.Text(
-                localization, "arc.SmartFormFill.CheckedField", "{0} checked, {1} left to review", field, left),
+                localization, "arc.SmartFormFill.CheckedField", "{0} checked. {1} left to review.", field, left),
             NothingFound = ArcLocalization.Text(localization, "arc.SmartFormFill.NothingFound", d.NothingFound),
             Stopped = ArcLocalization.Text(localization, "arc.SmartFormFill.Stopped", d.Stopped),
             ReadFailed = ArcLocalization.Text(localization, "arc.SmartFormFill.ReadFailed", d.ReadFailed),
@@ -99,10 +107,15 @@ public sealed class SmartFormFillLabels
     }
 
     /// <summary>The heading of the paste well.</summary>
+    public Func<int, string, string, string> WithFieldsToReview { get; init; } =
+        (filled, first, second) => $"Filled {filled} fields. Check the {first} and {second}.";
+    public Func<int, string> ReadingLines { get; init; } = count => count == 1 ? "Reading 1 line" : $"Reading {count} lines";
+    public Func<int, int, string> FillProgress { get; init; } = (current, total) => $"Filling {current} of {total}";
+    public Func<int, string> ReadLines { get; init; } = count => $"to read {count} lines";
     public string PasteHeading { get; init; } = "Paste text";
 
     /// <summary>The hint in the empty paste area.</summary>
-    public string PastePlaceholder { get; init; } = "Paste an email signature, a forwarded message or notes";
+    public string PastePlaceholder { get; init; } = "Paste an email signature, a business card or any messy text.";
 
     /// <summary>The accessible name of the paste area and of the pasted text view.</summary>
     public string PastedText { get; init; } = "Pasted text";
@@ -146,9 +159,9 @@ public sealed class SmartFormFillLabels
     public Func<double, string> Confidence { get; init; } =
         confidence => Math.Round(Math.Clamp(confidence, 0.0, 1.0) * 100.0).ToString(CultureInfo.InvariantCulture) + "%";
 
-    /// <summary>The accessible name of a field's check button: "Mark Phone as checked".</summary>
+    /// <summary>The accessible name of a field's check button: "Mark phone as correct".</summary>
     public Func<string, string> CheckField { get; init; } =
-        field => "Mark " + field + " as checked";
+        field => "Mark " + field.ToLowerInvariant() + " as correct";
 
     /// <summary>The accessible name of a field's clear button: "Clear Phone".</summary>
     public Func<string, string> ClearField { get; init; } =
@@ -167,7 +180,7 @@ public sealed class SmartFormFillLabels
     public string ReviewNote { get; init; } = "Low confidence. Check this value.";
 
     /// <summary>The status before anything was read.</summary>
-    public string Ready { get; init; } = "Paste text and AI fills the form";
+    public string Ready { get; init; } = "Paste text to fill the form";
 
     /// <summary>The status while reading: "Reading with Claude Sonnet 4", or "Reading" without a model name.</summary>
     public Func<string, string> Reading { get; init; } =
@@ -186,7 +199,7 @@ public sealed class SmartFormFillLabels
 
     /// <summary>The status when a field was checked and others still ask for review.</summary>
     public Func<string, int, string> CheckedField { get; init; } = (field, left) =>
-        FormattableString.Invariant($"{field} checked, {left} left to review");
+        FormattableString.Invariant($"{field} checked. {left} left to review.");
 
     /// <summary>The status when a read found nothing.</summary>
     public string NothingFound { get; init; } = "No contact details found in the text";
@@ -198,7 +211,7 @@ public sealed class SmartFormFillLabels
     public string ReadFailed { get; init; } = "Couldn't read the text. Try again.";
 
     /// <summary>The status after Undo.</summary>
-    public string Undone { get; init; } = "Restored the previous values";
+    public string Undone { get; init; } = "Restored the previous values.";
 
     /// <summary>The status when Save is pressed while fields still need review.</summary>
     public Func<int, string> SaveBlocked { get; init; } = review =>

@@ -11,20 +11,57 @@ using UITextArea = AwAUI.UI.TextArea;
 
 namespace AwA.Arc.Pro;
 
+/// <summary>Context passed to <see cref="FormSchemaRenderer.FieldTemplate"/> for custom field rendering.</summary>
+public sealed record FormSchemaFieldContext(
+    FormFieldSchema Field,
+    string Key,
+    string? Value,
+    string? Error,
+    EffectiveFieldState State,
+    bool FormReadOnly,
+    IReadOnlyDictionary<string, string?> Values,
+    IReadOnlyDictionary<string, EffectiveFieldState> FieldStates,
+    IReadOnlyList<FieldRuleDiagnostic> RuleDiagnostics,
+    Action<string?> SetValue,
+    Ref<Element> FocusRef)
+{
+    /// <summary>True when the field is currently visible.</summary>
+    public bool IsVisible => State.Visible;
+
+    /// <summary>True when the field is currently disabled by conditional rules.</summary>
+    public bool IsDisabled => !State.Enabled;
+
+    /// <summary>True when the field is currently required.</summary>
+    public bool IsRequired => State.Required;
+
+    /// <summary>True when the field is currently read-only (either form-level or rule/schema-level).</summary>
+    public bool IsReadOnly => FormReadOnly || State.ReadOnly;
+}
+
 /// <summary>
 /// Live interactive form renderer consuming a declarative <see cref="FormSchema"/> produced by
 /// <see cref="FormDesigner"/>. Supports 12-column responsive grid layout, all built-in field kinds
-/// (Text, Number, Date, Select, Checkbox, Switch, TextArea, Lookup, SectionHeader), validation,
-/// controlled or uncontrolled values, and submission callbacks.
+/// (Text, Number, Date, Select, Checkbox, Switch, TextArea, Lookup, SectionHeader), declarative conditional
+/// field rules (Visible, Enabled, Required, ReadOnly, ClearWhenHidden), validation, controlled or uncontrolled
+/// values, custom field templates, focus-on-error, and submission callbacks.
 /// </summary>
 public sealed partial class FormSchemaRenderer : Component
 {
     private readonly State<int> _revision = new(0);
     private readonly Dictionary<string, string?> _internalValues = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Ref<Element>> _fieldRefs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, EffectiveFieldState> _fieldStates = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, string> _errors = new(StringComparer.OrdinalIgnoreCase);
+    private FormSchema? _compiledSchema;
+    private int _compiledRuleHash;
+    private FieldRulePlan? _rulePlan;
+    private IReadOnlyList<FieldRuleDiagnostic> _ruleDiagnostics = Array.Empty<FieldRuleDiagnostic>();
+    private IReadOnlyList<FieldRuleDiagnostic> _lastNotifiedDiagnostics = Array.Empty<FieldRuleDiagnostic>();
     private string? _lastSchemaId;
     private int _lastSchemaFieldCount = -1;
     private bool _defaultsSeeded;
+    private bool _rulesEvaluated;
+    private string? _pendingFocusKey;
 
     /// <summary>Form schema to render.</summary>
     public FormSchema? Schema { get; set; }
@@ -44,8 +81,20 @@ public sealed partial class FormSchemaRenderer : Component
     /// <summary>Invoked when <see cref="Submit"/> fails validation.</summary>
     public Action<IReadOnlyDictionary<string, string>>? OnValidationFailed { get; set; }
 
-    /// <summary>Disables all inputs.</summary>
+    /// <summary>Invoked whenever conditional rule diagnostics change.</summary>
+    public Action<IReadOnlyList<FieldRuleDiagnostic>>? OnRuleDiagnosticsChanged { get; set; }
+
+    /// <summary>Optional custom field renderer override. Return null to fall back to the built-in control.</summary>
+    public Func<FormSchemaFieldContext, Node?>? FieldTemplate { get; set; }
+
+    /// <summary>Disables/locks all inputs as read-only.</summary>
     public bool ReadOnly { get; set; }
+
+    /// <summary>
+    /// When false (default), hidden fields are excluded from the dictionary passed to <see cref="OnSubmit"/>
+    /// while preserving their stored value in <see cref="CurrentValues"/> unless <see cref="FormFieldSchema.ClearWhenHidden"/> is enabled.
+    /// </summary>
+    public bool IncludeHiddenFieldsInSubmit { get; set; }
 
     /// <summary>Shows the bottom Submit/Reset action bar (default true).</summary>
     public bool ShowActions { get; set; } = true;
@@ -56,11 +105,39 @@ public sealed partial class FormSchemaRenderer : Component
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
-    /// <summary>Current effective values snapshot.</summary>
+    /// <summary>Current effective values snapshot (preserves hidden values unless cleared via <see cref="FormFieldSchema.ClearWhenHidden"/>).</summary>
     public IReadOnlyDictionary<string, string?> CurrentValues => BuildSnapshot();
 
     /// <summary>Current validation errors keyed by field key.</summary>
     public IReadOnlyDictionary<string, string> ValidationErrors => _errors;
+
+    /// <summary>Current effective states keyed by field key after evaluating conditional rules.</summary>
+    public IReadOnlyDictionary<string, EffectiveFieldState> FieldStates
+    {
+        get
+        {
+            EnsureEvaluated(BuildSnapshot(), pruneStaleErrors: false);
+            return new Dictionary<string, EffectiveFieldState>(_fieldStates, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>Structured diagnostics reported by conditional field rules.</summary>
+    public IReadOnlyList<FieldRuleDiagnostic> RuleDiagnostics
+    {
+        get
+        {
+            EnsureEvaluated(BuildSnapshot(), pruneStaleErrors: false);
+            return _ruleDiagnostics;
+        }
+    }
+
+    /// <summary>Gets the current effective state for <paramref name="key"/>.</summary>
+    public EffectiveFieldState GetFieldState(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return EffectiveFieldState.Default;
+        EnsureEvaluated(BuildSnapshot(), pruneStaleErrors: false);
+        return _fieldStates.TryGetValue(key, out var state) ? state : EffectiveFieldState.Default;
+    }
 
     /// <summary>Gets the current string value for <paramref name="key"/>.</summary>
     public string? GetValue(string key)
@@ -70,24 +147,108 @@ public sealed partial class FormSchemaRenderer : Component
         return _internalValues.TryGetValue(key, out string? iv) ? iv : null;
     }
 
-    /// <summary>Updates a single field value and triggers <see cref="ValuesChanged"/>.</summary>
+    /// <summary>Updates a single field value, evaluates affected conditional rules, and triggers <see cref="ValuesChanged"/>.</summary>
     public void SetValue(string key, string? value)
     {
         if (ReadOnly || string.IsNullOrWhiteSpace(key)) return;
         EnsureDefaults();
-        var next = BuildSnapshot();
+        var current = BuildSnapshot();
+        EnsureEvaluated(current, pruneStaleErrors: false);
+
+        if (_fieldStates.TryGetValue(key, out var targetState) && (!targetState.Enabled || targetState.ReadOnly))
+        {
+            return;
+        }
+
+        var prevStates = new Dictionary<string, EffectiveFieldState>(_fieldStates, StringComparer.OrdinalIgnoreCase);
+        var next = current;
         next[key] = value;
         if (Values is null)
         {
             _internalValues[key] = value;
         }
+
         _errors.Remove(key);
+
+        if (_rulePlan is { HasAnyRules: true })
+        {
+            _rulePlan.EvaluateIncremental(
+                changedFieldKey: key,
+                isHeaderFieldChangeInRowScope: false,
+                states: _fieldStates,
+                currentScopeValueReader: k => next.TryGetValue(k, out string? v) ? v : null,
+                headerValueReader: null,
+                lineIndex: null,
+                header: null,
+                row: null,
+                document: null,
+                onClearHiddenField: clearKey =>
+                {
+                    next[clearKey] = null;
+                    if (Values is null)
+                    {
+                        _internalValues[clearKey] = null;
+                    }
+                },
+                out var diagnostics,
+                out _);
+
+            UpdateRuleDiagnostics(diagnostics);
+            PruneStaleErrors(prevStates);
+        }
+
         ValuesChanged?.Invoke(next);
         _revision.Value = _revision.Peek() + 1;
     }
 
-    /// <summary>Runs schema validation against current values and updates inline error messages.</summary>
-    public bool Validate()
+    /// <summary>Focuses the control associated with <paramref name="key"/> when mounted.</summary>
+    public bool FocusField(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return false;
+        if (_fieldRefs.TryGetValue(key, out var elRef) && elRef.Current is { IsAttached: true } el)
+        {
+            (FindFocusableElement(el) ?? el).Focus();
+            _pendingFocusKey = null;
+            return true;
+        }
+        if (IsMounted)
+        {
+            _pendingFocusKey = key;
+        }
+        return false;
+    }
+
+    /// <summary>Focuses the first field that currently has a validation error (in schema grid order).</summary>
+    public bool FocusFirstError()
+    {
+        if (_errors.Count == 0) return false;
+        FormSchema? schema = Schema;
+        if (schema is not null)
+        {
+            foreach (FormFieldSchema f in schema.Fields
+                .Where(static x => x.Kind != FormDesignerFieldKind.SectionHeader)
+                .OrderBy(static x => x.Row)
+                .ThenBy(static x => x.Column))
+            {
+                string key = ResolveKey(f);
+                if (_errors.ContainsKey(key))
+                {
+                    return FocusField(key);
+                }
+            }
+        }
+        foreach (string key in _errors.Keys)
+        {
+            return FocusField(key);
+        }
+        return false;
+    }
+
+    /// <summary>Runs schema validation against visible fields, updates inline error messages, and focuses the first invalid field.</summary>
+    public bool Validate() => Validate(focusFirstError: true);
+
+    /// <summary>Runs schema validation against visible fields and optionally focuses the first invalid field.</summary>
+    public bool Validate(bool focusFirstError)
     {
         EnsureDefaults();
         if (Schema is null)
@@ -95,20 +256,46 @@ public sealed partial class FormSchemaRenderer : Component
             _errors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             return true;
         }
-        _errors = Schema.Validate(BuildSnapshot());
+
+        var snapshot = BuildSnapshot();
+        _errors = Schema.Validate(snapshot, out var eval);
+        SyncStateFromEvaluation(eval, pruneStaleErrors: false);
+        _rulesEvaluated = true;
+
+        if (_errors.Count > 0 && focusFirstError)
+        {
+            FocusFirstError();
+        }
+
         _revision.Value = _revision.Peek() + 1;
         return _errors.Count == 0;
     }
 
-    /// <summary>Validates the form and invokes <see cref="OnSubmit"/> or <see cref="OnValidationFailed"/>.</summary>
+    /// <summary>Validates the form and invokes <see cref="OnSubmit"/> (excluding hidden fields by default) or <see cref="OnValidationFailed"/>.</summary>
     public bool Submit()
     {
-        if (!Validate())
+        if (!Validate(focusFirstError: true))
         {
             OnValidationFailed?.Invoke(new Dictionary<string, string>(_errors, StringComparer.OrdinalIgnoreCase));
             return false;
         }
-        OnSubmit?.Invoke(BuildSnapshot());
+
+        var snapshot = BuildSnapshot();
+        if (!IncludeHiddenFieldsInSubmit && _rulePlan is { HasAnyRules: true })
+        {
+            var filtered = new Dictionary<string, string?>(snapshot.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in snapshot)
+            {
+                if (!_fieldStates.TryGetValue(kv.Key, out var st) || st.Visible)
+                {
+                    filtered[kv.Key] = kv.Value;
+                }
+            }
+            OnSubmit?.Invoke(filtered);
+            return true;
+        }
+
+        OnSubmit?.Invoke(snapshot);
         return true;
     }
 
@@ -118,8 +305,11 @@ public sealed partial class FormSchemaRenderer : Component
         _internalValues.Clear();
         _errors.Clear();
         _defaultsSeeded = false;
+        _rulesEvaluated = false;
         EnsureDefaults();
-        ValuesChanged?.Invoke(BuildSnapshot());
+        var snapshot = BuildSnapshot();
+        EvaluateAll(snapshot, pruneStaleErrors: false);
+        ValuesChanged?.Invoke(snapshot);
         _revision.Value = _revision.Peek() + 1;
     }
 
@@ -135,13 +325,14 @@ public sealed partial class FormSchemaRenderer : Component
             _lastSchemaId = schema?.Id;
             _lastSchemaFieldCount = schema?.Fields.Count ?? -1;
             _defaultsSeeded = true;
+            _rulesEvaluated = false;
 
             if (schema is not null)
             {
                 foreach (FormFieldSchema f in schema.Fields)
                 {
                     if (f.Kind == FormDesignerFieldKind.SectionHeader) continue;
-                    string key = string.IsNullOrWhiteSpace(f.Key) ? f.Id : f.Key;
+                    string key = ResolveKey(f);
                     if (!_internalValues.ContainsKey(key) && f.DefaultValue is not null)
                     {
                         _internalValues[key] = f.DefaultValue;
@@ -170,7 +361,7 @@ public sealed partial class FormSchemaRenderer : Component
             foreach (FormFieldSchema f in Schema.Fields)
             {
                 if (f.Kind == FormDesignerFieldKind.SectionHeader) continue;
-                string key = string.IsNullOrWhiteSpace(f.Key) ? f.Id : f.Key;
+                string key = ResolveKey(f);
                 map[key] = f.DefaultValue;
             }
         }
@@ -188,15 +379,130 @@ public sealed partial class FormSchemaRenderer : Component
         return map;
     }
 
+    private bool EnsurePlanCompiled(FormSchema schema)
+    {
+        int hash = ComputeRuleHash(schema);
+        if (_rulePlan is not null && ReferenceEquals(_compiledSchema, schema) && _compiledRuleHash == hash)
+        {
+            return false;
+        }
+
+        _rulePlan = schema.CompileRulePlan();
+        _compiledSchema = schema;
+        _compiledRuleHash = hash;
+        _rulesEvaluated = false;
+        return true;
+    }
+
+    private void EnsureEvaluated(IReadOnlyDictionary<string, string?> values, bool pruneStaleErrors)
+    {
+        FormSchema schema = Schema ?? FormSchema.CreateDefault();
+        bool rebuilt = EnsurePlanCompiled(schema);
+        if (rebuilt || !_rulesEvaluated || Values is not null)
+        {
+            EvaluateAll(values, pruneStaleErrors);
+        }
+    }
+
+    private void EvaluateAll(IReadOnlyDictionary<string, string?> values, bool pruneStaleErrors)
+    {
+        FormSchema schema = Schema ?? FormSchema.CreateDefault();
+        EnsurePlanCompiled(schema);
+        var eval = _rulePlan!.EvaluateAll(key => values.TryGetValue(key, out string? v) ? v : null);
+        SyncStateFromEvaluation(eval, pruneStaleErrors);
+        _rulesEvaluated = true;
+    }
+
+    private void SyncStateFromEvaluation(FieldRuleEvaluationResult eval, bool pruneStaleErrors)
+    {
+        Dictionary<string, EffectiveFieldState>? prevStates = pruneStaleErrors && _errors.Count > 0
+            ? new Dictionary<string, EffectiveFieldState>(_fieldStates, StringComparer.OrdinalIgnoreCase)
+            : null;
+
+        _fieldStates.Clear();
+        foreach (var kv in eval.States)
+        {
+            _fieldStates[kv.Key] = kv.Value;
+        }
+
+        UpdateRuleDiagnostics(eval.Diagnostics);
+
+        if (prevStates is not null)
+        {
+            PruneStaleErrors(prevStates);
+        }
+    }
+
+    private void PruneStaleErrors(Dictionary<string, EffectiveFieldState> prevStates)
+    {
+        if (_errors.Count == 0) return;
+
+        List<string>? toRemove = null;
+        foreach (string errKey in _errors.Keys)
+        {
+            if (!_fieldStates.TryGetValue(errKey, out var next)) continue;
+            bool hadPrev = prevStates.TryGetValue(errKey, out var prev);
+            if (!next.Visible
+                || (hadPrev && ((prev.Required && !next.Required)
+                    || prev.Enabled != next.Enabled
+                    || prev.ReadOnly != next.ReadOnly)))
+            {
+                toRemove ??= new List<string>();
+                toRemove.Add(errKey);
+            }
+        }
+
+        if (toRemove is not null)
+        {
+            for (int i = 0; i < toRemove.Count; i++)
+            {
+                _errors.Remove(toRemove[i]);
+            }
+        }
+    }
+
+    private void UpdateRuleDiagnostics(IReadOnlyList<FieldRuleDiagnostic> diagnostics)
+    {
+        _ruleDiagnostics = diagnostics;
+        if (!DiagnosticsEqual(_lastNotifiedDiagnostics, diagnostics))
+        {
+            _lastNotifiedDiagnostics = diagnostics;
+            OnRuleDiagnosticsChanged?.Invoke(diagnostics);
+        }
+    }
+
+    private Ref<Element> GetOrCreateFieldRef(string key)
+    {
+        if (!_fieldRefs.TryGetValue(key, out var elRef))
+        {
+            elRef = new Ref<Element>();
+            _fieldRefs[key] = elRef;
+        }
+        return elRef;
+    }
+
     protected override Node Build()
     {
-        _ = ArcThemeManager.Tokens;
+        var themeTokens = ArcThemeManager.Tokens;
         _ = _revision.Value;
         EnsureDefaults();
 
         FormSchema schema = Schema ?? FormSchema.CreateDefault();
         int cols = Math.Clamp(schema.Columns, 1, 24);
         var values = BuildSnapshot();
+        EnsureEvaluated(values, pruneStaleErrors: true);
+
+        UseEffect(() =>
+        {
+            if (_pendingFocusKey is { } focusKey
+                && _fieldRefs.TryGetValue(focusKey, out var elRef)
+                && elRef.Current is { IsAttached: true } el)
+            {
+                _pendingFocusKey = null;
+                (FindFocusableElement(el) ?? el).Focus();
+            }
+            return null;
+        });
 
         var ordered = schema.Fields
             .OrderBy(static f => f.Row)
@@ -204,18 +510,47 @@ public sealed partial class FormSchemaRenderer : Component
             .ToList();
 
         var gridItems = new NodeList(ordered.Count);
+        IReadOnlyDictionary<string, EffectiveFieldState>? stateSnapshot = FieldTemplate is not null
+            ? new Dictionary<string, EffectiveFieldState>(_fieldStates, StringComparer.OrdinalIgnoreCase)
+            : null;
+
         foreach (FormFieldSchema f in ordered)
         {
-            int span = Math.Clamp(f.ColumnSpan, 1, cols);
-            var cell = new Div
+            string key = ResolveKey(f);
+            EffectiveFieldState state = _fieldStates.TryGetValue(key, out var st) ? st : EffectiveFieldState.Default;
+            if (!state.Visible)
             {
-                Class = "flex flex-col gap-1",
-                Style = string.Format(CultureInfo.InvariantCulture, "grid-column: span {0} / span {0};", span),
-                Children = [BuildFieldControl(f, values)],
-            };
-            cell.Attributes["data-slot"] = "arc-form-renderer-field";
-            cell.Attributes["data-field-key"] = string.IsNullOrWhiteSpace(f.Key) ? f.Id : f.Key;
-            gridItems.Add(cell);
+                _fieldRefs.Remove(key);
+                continue;
+            }
+
+            int column = Math.Clamp(f.Column, 0, cols - 1);
+            int span = Math.Clamp(f.ColumnSpan, 1, cols - column);
+            long row = Math.Max(0, f.Row) + 1L;
+            values.TryGetValue(key, out string? currentVal);
+            _errors.TryGetValue(key, out string? error);
+            var elRef = GetOrCreateFieldRef(key);
+
+            gridItems.Add(new FormSchemaFieldHost
+            {
+                Key = key,
+                Owner = this,
+                Field = f,
+                FieldKey = key,
+                Value = currentVal,
+                Error = error,
+                EffectiveState = state,
+                FormReadOnly = ReadOnly,
+                Column = column,
+                ColumnSpan = span,
+                Row = row,
+                FocusRef = elRef,
+                ThemeTokens = themeTokens,
+                FieldTemplate = FieldTemplate,
+                AllValues = FieldTemplate is not null ? values : null,
+                AllFieldStates = stateSnapshot,
+                RuleDiagnostics = _ruleDiagnostics,
+            });
         }
 
         var rootKids = new NodeList(4);
@@ -276,7 +611,15 @@ public sealed partial class FormSchemaRenderer : Component
             Rest);
     }
 
-    private Node BuildFieldControl(FormFieldSchema field, IReadOnlyDictionary<string, string?> values)
+    internal static Node BuildFieldControl(
+        FormSchemaRenderer owner,
+        FormFieldSchema field,
+        string key,
+        string? currentVal,
+        string? error,
+        EffectiveFieldState state,
+        bool formReadOnly,
+        Ref<Element> focusRef)
     {
         if (field.Kind == FormDesignerFieldKind.SectionHeader)
         {
@@ -295,17 +638,19 @@ public sealed partial class FormSchemaRenderer : Component
             return hdr;
         }
 
-        string key = string.IsNullOrWhiteSpace(field.Key) ? field.Id : field.Key;
-        values.TryGetValue(key, out string? currentVal);
         string textVal = currentVal ?? string.Empty;
-        bool isDisabled = ReadOnly || field.ReadOnly;
-        _errors.TryGetValue(key, out string? error);
+        bool isDisabled = !state.Enabled;
+        bool isReadOnly = formReadOnly || state.ReadOnly;
+        bool cannotEdit = isDisabled || isReadOnly;
 
         var kids = new NodeList(4);
-        string labelText = field.Validation.Required ? $"{field.Label} *" : field.Label;
+        string labelText = state.Required ? $"{field.Label} *" : field.Label;
         if (field.Kind is not FormDesignerFieldKind.Checkbox and not FormDesignerFieldKind.Switch)
         {
-            kids.Add(new UIText(labelText) { Class = "text-xs font-medium text-foreground" });
+            kids.Add(new UIText(labelText)
+            {
+                Class = ArcProParts.Cn("text-xs font-medium", isDisabled ? "text-muted" : "text-foreground"),
+            });
         }
 
         string borderCls = error is not null ? "border-destructive" : "border-border";
@@ -316,13 +661,19 @@ public sealed partial class FormSchemaRenderer : Component
             {
                 var ta = new UITextArea
                 {
+                    Ref = focusRef,
                     Value = textVal,
                     Placeholder = field.Placeholder ?? string.Empty,
                     Disabled = isDisabled,
-                    Class = ArcProParts.Cn("min-h-[72px] w-full rounded-control border bg-background p-2 text-xs text-foreground outline-none focus:border-accent", borderCls),
-                    OnInput = e => SetValue(key, e.Value),
+                    ReadOnly = isReadOnly,
+                    Class = ArcProParts.Cn("min-h-[72px] w-full rounded-control border bg-background p-2 text-xs text-foreground outline-none focus:border-accent disabled:cursor-not-allowed disabled:opacity-60", borderCls),
+                    OnInput = e => owner.SetValue(key, e.Value),
                 };
                 ta.Attributes["aria-label"] = field.Label;
+                ta.Attributes["data-field-control"] = key;
+                if (state.Required) ta.Attributes["aria-required"] = "true";
+                if (error is not null) ta.Attributes["aria-invalid"] = "true";
+                if (isReadOnly) ta.Attributes["aria-readonly"] = "true";
                 kids.Add(ta);
                 break;
             }
@@ -331,10 +682,11 @@ public sealed partial class FormSchemaRenderer : Component
                 bool isChecked = string.Equals(textVal, "true", StringComparison.OrdinalIgnoreCase);
                 kids.Add(new Checkbox
                 {
+                    Ref = focusRef,
                     Checked = isChecked,
-                    Disabled = isDisabled,
+                    Disabled = cannotEdit,
                     Label = labelText,
-                    CheckedChanged = v => SetValue(key, v ? "true" : "false"),
+                    CheckedChanged = v => owner.SetValue(key, v ? "true" : "false"),
                 });
                 break;
             }
@@ -343,51 +695,62 @@ public sealed partial class FormSchemaRenderer : Component
                 bool isOn = string.Equals(textVal, "true", StringComparison.OrdinalIgnoreCase);
                 kids.Add(new Switch
                 {
+                    Ref = focusRef,
                     Checked = isOn,
-                    Disabled = isDisabled,
+                    Disabled = cannotEdit,
                     Label = labelText,
-                    CheckedChanged = v => SetValue(key, v ? "true" : "false"),
+                    CheckedChanged = v => owner.SetValue(key, v ? "true" : "false"),
                 });
                 break;
             }
             case FormDesignerFieldKind.Select:
             case FormDesignerFieldKind.Lookup:
             {
+                bool hasInput = field.Kind == FormDesignerFieldKind.Lookup || field.Options.Count == 0;
                 var optBtns = new NodeList(Math.Max(1, field.Options.Count));
                 if (field.Options.Count > 0)
                 {
-                    foreach (FormFieldOption opt in field.Options)
+                    for (int i = 0; i < field.Options.Count; i++)
                     {
+                        FormFieldOption opt = field.Options[i];
                         string optVal = opt.Value;
                         bool active = string.Equals(textVal, optVal, StringComparison.OrdinalIgnoreCase);
                         var btn = new UIButton(string.IsNullOrWhiteSpace(opt.Label) ? optVal : opt.Label)
                         {
-                            Disabled = isDisabled,
+                            Ref = !hasInput && i == 0 ? focusRef : null,
+                            Disabled = cannotEdit,
                             Class = ArcProParts.Cn(
-                                "h-7 rounded-control border px-2.5 text-xs font-medium cursor-pointer",
+                                "h-7 rounded-control border px-2.5 text-xs font-medium cursor-pointer disabled:cursor-not-allowed disabled:opacity-50",
                                 active
                                     ? "border-accent bg-accent-subtle text-accent"
                                     : "border-border bg-background text-secondary hover:bg-surface-muted"),
-                            OnClick = _ => SetValue(key, optVal),
+                            OnClick = _ => owner.SetValue(key, optVal),
                         };
                         btn.Attributes["type"] = "button";
                         btn.Attributes["aria-pressed"] = active ? "true" : "false";
+                        if (isReadOnly && !isDisabled) btn.Attributes["aria-readonly"] = "true";
                         optBtns.Add(btn);
                     }
                     kids.Add(new Div { Class = "flex flex-wrap gap-1.5", Children = optBtns });
                 }
 
-                if (field.Kind == FormDesignerFieldKind.Lookup || field.Options.Count == 0)
+                if (hasInput)
                 {
                     var input = new UIInput
                     {
+                        Ref = focusRef,
                         Value = textVal,
                         Placeholder = field.Placeholder ?? (field.Kind == FormDesignerFieldKind.Lookup ? "Search or enter code..." : "Select value..."),
                         Disabled = isDisabled,
-                        Class = ArcProParts.Cn("h-8 w-full rounded-control border bg-background px-2.5 text-xs text-foreground outline-none focus:border-accent", borderCls),
-                        OnInput = e => SetValue(key, e.Value),
+                        ReadOnly = isReadOnly,
+                        Class = ArcProParts.Cn("h-8 w-full rounded-control border bg-background px-2.5 text-xs text-foreground outline-none focus:border-accent disabled:cursor-not-allowed disabled:opacity-60", borderCls),
+                        OnInput = e => owner.SetValue(key, e.Value),
                     };
                     input.Attributes["aria-label"] = field.Label;
+                    input.Attributes["data-field-control"] = key;
+                    if (state.Required) input.Attributes["aria-required"] = "true";
+                    if (error is not null) input.Attributes["aria-invalid"] = "true";
+                    if (isReadOnly) input.Attributes["aria-readonly"] = "true";
                     kids.Add(input);
                 }
                 break;
@@ -396,13 +759,19 @@ public sealed partial class FormSchemaRenderer : Component
             {
                 var input = new UIInput
                 {
+                    Ref = focusRef,
                     Value = textVal,
                     Placeholder = field.Placeholder ?? (field.Kind == FormDesignerFieldKind.Date ? "YYYY-MM-DD" : string.Empty),
                     Disabled = isDisabled,
-                    Class = ArcProParts.Cn("h-8 w-full rounded-control border bg-background px-2.5 text-xs text-foreground outline-none focus:border-accent", borderCls),
-                    OnInput = e => SetValue(key, e.Value),
+                    ReadOnly = isReadOnly,
+                    Class = ArcProParts.Cn("h-8 w-full rounded-control border bg-background px-2.5 text-xs text-foreground outline-none focus:border-accent disabled:cursor-not-allowed disabled:opacity-60", borderCls),
+                    OnInput = e => owner.SetValue(key, e.Value),
                 };
                 input.Attributes["aria-label"] = field.Label;
+                input.Attributes["data-field-control"] = key;
+                if (state.Required) input.Attributes["aria-required"] = "true";
+                if (error is not null) input.Attributes["aria-invalid"] = "true";
+                if (isReadOnly) input.Attributes["aria-readonly"] = "true";
                 kids.Add(input);
                 break;
             }
@@ -421,5 +790,161 @@ public sealed partial class FormSchemaRenderer : Component
         }
 
         return new Div { Class = "flex flex-col gap-1", Children = kids };
+    }
+
+    private static string ResolveKey(FormFieldSchema f)
+        => string.IsNullOrWhiteSpace(f.Key) ? f.Id : f.Key;
+
+    private static int ComputeRuleHash(FormSchema schema)
+    {
+        var h = new HashCode();
+        h.Add(schema.Id, StringComparer.Ordinal);
+        h.Add(schema.Fields.Count);
+        for (int i = 0; i < schema.Fields.Count; i++)
+        {
+            var f = schema.Fields[i];
+            h.Add(ResolveKey(f), StringComparer.OrdinalIgnoreCase);
+            h.Add(f.ReadOnly);
+            h.Add(f.ClearWhenHidden);
+            h.Add(f.Validation.Required);
+            h.Add(f.Rules?.Count ?? 0);
+        }
+        return h.ToHashCode();
+    }
+
+    private static bool DiagnosticsEqual(IReadOnlyList<FieldRuleDiagnostic> a, IReadOnlyList<FieldRuleDiagnostic> b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (a[i] != b[i]) return false;
+        }
+        return true;
+    }
+
+    private static Element? FindFocusableElement(Element root)
+    {
+        if (IsDirectlyFocusable(root)) return root;
+        foreach (var child in root.Children)
+        {
+            var found = FindFocusableElement(child);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private static bool IsDirectlyFocusable(Element el)
+        => el is InputElement
+            || string.Equals(el.Tag, "input", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(el.Tag, "textarea", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(el.Tag, "select", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(el.Tag, "button", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(el.GetAttribute("role"), "combobox", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(el.GetAttribute("role"), "checkbox", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(el.GetAttribute("role"), "switch", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>Keyed memoized field cell host avoiding rebuilds of unaffected fields when another field changes.</summary>
+internal sealed partial class FormSchemaFieldHost : Component
+{
+    public FormSchemaRenderer Owner { get; set; } = null!;
+    public FormFieldSchema Field { get; set; } = null!;
+    public string FieldKey { get; set; } = string.Empty;
+    public string? Value { get; set; }
+    public string? Error { get; set; }
+    public EffectiveFieldState EffectiveState { get; set; }
+    public bool FormReadOnly { get; set; }
+    public int Column { get; set; }
+    public int ColumnSpan { get; set; } = 6;
+    public long Row { get; set; } = 1;
+    public Ref<Element> FocusRef { get; set; } = null!;
+    public object? ThemeTokens { get; set; }
+    public Func<FormSchemaFieldContext, Node?>? FieldTemplate { get; set; }
+    public IReadOnlyDictionary<string, string?>? AllValues { get; set; }
+    public IReadOnlyDictionary<string, EffectiveFieldState>? AllFieldStates { get; set; }
+    public IReadOnlyList<FieldRuleDiagnostic> RuleDiagnostics { get; set; } = Array.Empty<FieldRuleDiagnostic>();
+
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not FormSchemaFieldHost o) return false;
+        if (FieldTemplate is not null || o.FieldTemplate is not null) return false;
+        return ReferenceEquals(Owner, o.Owner)
+            && ReferenceEquals(Field, o.Field)
+            && string.Equals(FieldKey, o.FieldKey, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Value, o.Value, StringComparison.Ordinal)
+            && string.Equals(Error, o.Error, StringComparison.Ordinal)
+            && EffectiveState == o.EffectiveState
+            && FormReadOnly == o.FormReadOnly
+            && Column == o.Column
+            && ColumnSpan == o.ColumnSpan
+            && Row == o.Row
+            && ReferenceEquals(FocusRef, o.FocusRef)
+            && ReferenceEquals(ThemeTokens, o.ThemeTokens);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (FormSchemaFieldHost)other;
+        Owner = o.Owner;
+        Field = o.Field;
+        FieldKey = o.FieldKey;
+        Value = o.Value;
+        Error = o.Error;
+        EffectiveState = o.EffectiveState;
+        FormReadOnly = o.FormReadOnly;
+        Column = o.Column;
+        ColumnSpan = o.ColumnSpan;
+        Row = o.Row;
+        FocusRef = o.FocusRef;
+        ThemeTokens = o.ThemeTokens;
+        FieldTemplate = o.FieldTemplate;
+        AllValues = o.AllValues;
+        AllFieldStates = o.AllFieldStates;
+        RuleDiagnostics = o.RuleDiagnostics;
+    }
+
+    protected override Node Build()
+    {
+        Node? content = null;
+        if (FieldTemplate is not null)
+        {
+            var ctx = new FormSchemaFieldContext(
+                Field,
+                FieldKey,
+                Value,
+                Error,
+                EffectiveState,
+                FormReadOnly,
+                AllValues ?? Owner.CurrentValues,
+                AllFieldStates ?? Owner.FieldStates,
+                RuleDiagnostics,
+                next => Owner.SetValue(FieldKey, next),
+                FocusRef);
+            content = FieldTemplate(ctx);
+        }
+
+        content ??= FormSchemaRenderer.BuildFieldControl(
+            Owner,
+            Field,
+            FieldKey,
+            Value,
+            Error,
+            EffectiveState,
+            FormReadOnly,
+            FocusRef);
+
+        var cell = new Div
+        {
+            Class = "flex flex-col gap-1",
+            Style = FormattableString.Invariant($"grid-column: {Column + 1} / span {ColumnSpan}; grid-row: {Row};"),
+            Children = [content],
+        };
+        cell.Attributes["data-slot"] = "arc-form-renderer-field";
+        cell.Attributes["data-field-key"] = FieldKey;
+        if (EffectiveState.Required) cell.Attributes["data-field-required"] = "true";
+        if (!EffectiveState.Enabled) cell.Attributes["data-field-disabled"] = "true";
+        if (FormReadOnly || EffectiveState.ReadOnly) cell.Attributes["data-field-readonly"] = "true";
+        return cell;
     }
 }

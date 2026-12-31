@@ -24,6 +24,12 @@ internal sealed class ReferralGlyphCache
     private static SvgDocument? s_clock;
     private static SvgDocument? s_circleCheck;
 
+    internal static SvgDocument XPost => field ??= SvgDocument.Parse(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='currentColor' fill-rule='evenodd' d='M2 3h6l5 7 6-7h3l-8 9 8 9h-6l-6-7-6 7H1l8-9zm3 1.5 12 15h2L7 4.5z'/></svg>");
+    internal static SvgDocument LinkedIn => field ??= SvgDocument.Parse(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='22' height='22' x='1' y='1' rx='2' fill='#0a66c2'/>" +
+        "<circle cx='6' cy='6' r='2' fill='#fff'/><path fill='#fff' d='M4 9h4v11H4zM10 9h3.5v1.6c1-2.6 7-3.3 7 2.2V20H17v-6c0-3-3.5-3-3.5.5V20H10z'/></svg>");
+
     public static SvgDocument Gift => s_gift ??= ParseStrokePaths(
         "M4 8h16a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z",
         "M12 8v13",
@@ -328,6 +334,7 @@ internal sealed class ReferralRollingOdometer
 /// </summary>
 internal sealed class ReferralFunnelEngine
 {
+    internal bool Compact { get; set; }
     private readonly ReferralRollingOdometer _invited = new();
     private readonly ReferralRollingOdometer _signedUp = new();
     private readonly ReferralRollingOdometer _earned = new();
@@ -376,7 +383,7 @@ internal sealed class ReferralFunnelEngine
         PaintCount++;
         if (bounds.Width <= 1f || bounds.Height <= 1f) return;
 
-        float gap = 8f;
+        float gap = Compact ? 16f : 8f;
         float colW = (bounds.Width - gap * 2f) / 3f;
         var labelStyle = new ParagraphStyle
         {
@@ -393,10 +400,10 @@ internal sealed class ReferralFunnelEngine
 
         PaintColumn(dc, engine, 0f, colW, _invitedLabel, _invited, tokens.Foreground, labelStyle, labelPaint);
         PaintColumn(dc, engine, colW + gap, colW, _signedUpLabel, _signedUp, tokens.Foreground, labelStyle, labelPaint);
-        PaintColumn(dc, engine, (colW + gap) * 2f, colW, _earnedLabel, _earned, tokens.Success, labelStyle, labelPaint);
+        PaintColumn(dc, engine, (colW + gap) * 2f, colW, _earnedLabel, _earned, Compact ? tokens.Foreground : tokens.Success, labelStyle, labelPaint);
     }
 
-    private static void PaintColumn(
+    private void PaintColumn(
         DrawingContext dc,
         TextEngine engine,
         float x,
@@ -409,7 +416,8 @@ internal sealed class ReferralFunnelEngine
     {
         var labelLayout = engine.CreateLayout(label, labelStyle, width);
         labelLayout.Paint(dc, new Point(x, 0f), labelPaint);
-        wheel.Paint(dc, engine, x, 18f, ReferralCardToken.NumberFontSize, FontWeight.SemiBold, valueColor);
+        wheel.Paint(dc, engine, x, Compact ? 20f : 18f, Compact ? 15f : ReferralCardToken.NumberFontSize,
+            Compact ? FontWeight.Normal : FontWeight.SemiBold, valueColor);
     }
 }
 
@@ -420,6 +428,7 @@ internal sealed class ReferralFunnelEngine
 /// </summary>
 internal sealed class ReferralCopyMorphEngine
 {
+    internal bool Compact { get; set; }
     private bool _copied;
     private double _morph;       // 0 = Copy, 1 = Check
     private double _holdRemaining;
@@ -554,7 +563,8 @@ internal sealed class ReferralCopyMorphEngine
         float m = (float)ReferralCardToken.EaseStandard(_morph);
         Color baseBg = _hovered ? tokens.AccentStrong : tokens.Accent;
         Color bg = ReferralCardToken.LerpColor(baseBg, tokens.SuccessSubtle, m);
-        Color fg = ReferralCardToken.LerpColor(tokens.AccentForeground, tokens.Success, m);
+        Color fg = ReferralCardToken.LerpColor(Compact ? tokens.TextSecondary : tokens.AccentForeground, tokens.Success, m);
+        if (Compact) bg = _hovered ? tokens.Border : Color.Transparent;
 
         dc.Save();
         if (Math.Abs(_pressScale - 1.0) > 0.001)
@@ -564,7 +574,7 @@ internal sealed class ReferralCopyMorphEngine
             dc.Transform(Matrix3x2.CreateScale((float)_pressScale, (float)_pressScale, new Vector2(cx, cy)));
         }
 
-        dc.FillRoundRect(new RoundRect(bounds, 8f), bg);
+        dc.FillRoundRect(new RoundRect(bounds, Compact ? 12f : 8f), bg);
 
         string activeText = m >= 0.5f ? _copiedLabel : _copyLabel;
         var textStyle = new ParagraphStyle
@@ -572,7 +582,7 @@ internal sealed class ReferralCopyMorphEngine
             TextStyle = new TextStyle
             {
                 FontFamilies = ReferralCardToken.UiFonts,
-                FontSize = 12f,
+                FontSize = Compact ? 13f : 12f,
                 FontWeight = FontWeight.Medium,
                 Color = fg,
             },
@@ -656,6 +666,7 @@ internal sealed class ReferralCopyMorphEngine
 /// </summary>
 internal sealed class ReferralShareButtonEngine
 {
+    internal bool Compact { get; set; }
     private readonly ReferralShareChannel _channel;
     private bool _confirmed;
     private double _morph;
@@ -772,8 +783,8 @@ internal sealed class ReferralShareButtonEngine
             dc.Transform(Matrix3x2.CreateScale((float)_pressScale, (float)_pressScale, new Vector2(cx, cy)));
         }
 
-        dc.FillRoundRect(new RoundRect(bounds, 10f), bg);
-        dc.StrokeRoundRect(new RoundRect(new Rect(bounds.X + 0.5f, bounds.Y + 0.5f, bounds.Width - 1f, bounds.Height - 1f), 9.5f), border, new Stroke(1f));
+        dc.FillRoundRect(new RoundRect(bounds, Compact ? 14f : 10f), bg);
+        dc.StrokeRoundRect(new RoundRect(new Rect(bounds.X + 0.5f, bounds.Y + 0.5f, bounds.Width - 1f, bounds.Height - 1f), Compact ? 13.5f : 9.5f), border, new Stroke(1f));
 
         float size = ReferralCardToken.ShareGlyphSize;
         float gx = (bounds.Width - size) * 0.5f;
@@ -782,7 +793,14 @@ internal sealed class ReferralShareButtonEngine
         if (m < 0.98f)
         {
             Color glyphColor = ArcSpecialAiParts.WithAlpha(_hovered ? tokens.Foreground : tokens.TextSecondary, 1f - m);
-            glyphs.Draw(dc, ReferralGlyphCache.ForShare(_channel), new Rect(gx, gy, size, size), glyphColor);
+            var icon = !Compact ? ReferralGlyphCache.ForShare(_channel) : _channel switch
+            {
+                ReferralShareChannel.Post => ReferralGlyphCache.XPost,
+                ReferralShareChannel.Network => ReferralGlyphCache.LinkedIn,
+                _ => ReferralGlyphCache.Mail,
+            };
+            glyphs.Draw(dc, icon, new Rect(gx, gy, size, size), Compact
+                ? ArcSpecialAiParts.WithAlpha(tokens.Foreground, 1f - m) : glyphColor);
         }
         if (m > 0.05f)
         {
@@ -810,6 +828,7 @@ internal sealed class ReferralShareButtonEngine
 /// </summary>
 internal sealed class ReferralSendButtonEngine
 {
+    internal bool Compact { get; set; }
     private bool _sending;
     private double _spinAngle;
     private double _checkProgress;
@@ -898,7 +917,7 @@ internal sealed class ReferralSendButtonEngine
         Color bg = ReferralCardToken.LerpColor(baseBg, tokens.Success, checkT);
         Color fg = tokens.AccentForeground;
 
-        dc.FillRoundRect(new RoundRect(bounds, 10f), bg);
+        dc.FillRoundRect(new RoundRect(bounds, Compact ? 14f : 10f), bg);
 
         if (_sending)
         {
@@ -1238,6 +1257,7 @@ internal sealed class ReferralHintEngine
 /// </summary>
 internal sealed class ReferralMilestoneEngine
 {
+    internal bool Compact { get; set; }
     private int _segments = 5;
     private double _fillTarget;
     private double _fillShown;
@@ -1418,7 +1438,8 @@ internal sealed class ReferralMilestoneEngine
         // 1. Segmented milestone bar
         int count = _segments;
         float gap = ReferralCardToken.SegmentGap;
-        float segH = ReferralCardToken.SegmentHeight;
+        float segH = Compact ? 6f : ReferralCardToken.SegmentHeight;
+        float barY = Compact ? bounds.Height - segH : 0f;
         float segW = (bounds.Width - gap * (count - 1)) / count;
         float radius = MathF.Min(ReferralCardToken.SegmentRadius, segH * 0.5f);
 
@@ -1430,7 +1451,7 @@ internal sealed class ReferralMilestoneEngine
             for (int i = 0; i < count; i++)
             {
                 float sx = i * (segW + gap);
-                var segRect = new Rect(sx, 0f, segW, segH);
+                var segRect = new Rect(sx, barY, segW, segH);
                 var segRound = new RoundRect(segRect, radius);
                 dc.FillRoundRect(segRound, track);
 
@@ -1438,7 +1459,7 @@ internal sealed class ReferralMilestoneEngine
                 if (share > 0.001)
                 {
                     dc.Save();
-                    dc.ClipRect(new Rect(sx, 0f, segW * (float)share, segH));
+                    dc.ClipRect(new Rect(sx, barY, segW * (float)share, segH));
                     dc.FillRoundRect(segRound, fill);
                     dc.Restore();
                 }
@@ -1446,7 +1467,7 @@ internal sealed class ReferralMilestoneEngine
         }
 
         // 2. Milestone status line (10px below segments)
-        float lineY = segH + 10f;
+        float lineY = Compact ? 0 : segH + 10f;
         var lineRect = new Rect(0f, lineY, bounds.Width, MathF.Max(ReferralCardToken.MilestoneLineHeight, bounds.Height - lineY));
 
         if (_lineSwapping && _lineSwapElapsed < ReferralCardToken.SwapOutSeconds)
@@ -1487,11 +1508,17 @@ internal sealed class ReferralMilestoneEngine
         Color glyphColor = ArcSpecialAiParts.WithAlpha(unlocked ? tokens.Success : tokens.TextSecondary, alpha);
         glyphs.Draw(
             dc,
-            unlocked ? ReferralGlyphCache.CircleCheck : ReferralGlyphCache.Gift,
+            unlocked ? (Compact ? ArcIcons.Check : ReferralGlyphCache.CircleCheck) : ReferralGlyphCache.Gift,
             new Rect(rect.X, rect.Y + offsetY + 2f, iconSize, iconSize),
             glyphColor);
 
-        string fullText = unlocked && !string.IsNullOrWhiteSpace(detail)
+        if (Compact && !string.IsNullOrEmpty(detail))
+        {
+            var counter = _countLayout.Get(engine, detail, 13, FontWeight.Normal, 80);
+            counter.Paint(dc, new Point(rect.Right - counter.Width, rect.Y + offsetY + 1),
+                new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, alpha)));
+        }
+        string fullText = !Compact && unlocked && !string.IsNullOrWhiteSpace(detail)
             ? text + " · " + detail.Trim()
             : text;
 
@@ -1502,12 +1529,13 @@ internal sealed class ReferralMilestoneEngine
             fullText,
             13f,
             unlocked ? FontWeight.Medium : FontWeight.Normal,
-            MathF.Max(1f, rect.Width - textX),
+            MathF.Max(1f, rect.Width - textX - (Compact ? 52f : 0f)),
             maxLines: 2);
         layout.Paint(dc, new Point(textX, rect.Y + offsetY + 1f), new Paint(fg));
     }
 
     private ReferralCachedTextLayout _statusLayout;
+    private ReferralCachedTextLayout _countLayout;
 }
 
 internal struct ReferralCachedTextLayout
@@ -1582,6 +1610,22 @@ internal struct ReferralCachedTextLayout
 /// </summary>
 internal sealed class ReferralListEngine
 {
+    internal bool Compact { get; set; }
+    private bool _mobile;
+    private bool _stacked;
+    private float RowScale => _stacked ? 68f / ReferralCardToken.RowHeight : 1f;
+    private float ViewportHeight => Compact ? (_stacked ? 204f : 156f) : ReferralCardToken.ListHeight;
+
+    internal void SetCompactLayout(bool mobile, bool stacked)
+    {
+        // The reveal spring uses the same units at all sizes. Preserve the top visible
+        // friend as the viewport crosses the two-line badge breakpoint.
+        float oldScale = RowScale;
+        _mobile = mobile;
+        _stacked = stacked;
+        if (oldScale != RowScale) _scrollOffset *= RowScale / oldScale;
+    }
+
     private sealed class RowState
     {
         public string Id = string.Empty;
@@ -1634,7 +1678,7 @@ internal sealed class ReferralListEngine
     public void ScrollBy(float deltaY)
     {
         float contentH = TotalContentHeight();
-        float maxScroll = MathF.Max(0f, contentH - ReferralCardToken.ListHeight);
+        float maxScroll = MathF.Max(0f, contentH - ViewportHeight);
         _scrollOffset = Math.Clamp(_scrollOffset + deltaY, 0f, maxScroll);
     }
 
@@ -1724,7 +1768,7 @@ internal sealed class ReferralListEngine
             }
         }
 
-        float maxScroll = MathF.Max(0f, TotalContentHeight() - ReferralCardToken.ListHeight);
+        float maxScroll = MathF.Max(0f, TotalContentHeight() - ViewportHeight);
         if (_scrollOffset > maxScroll) _scrollOffset = maxScroll;
         return true;
     }
@@ -1800,19 +1844,82 @@ internal sealed class ReferralListEngine
         for (int i = 0; i < _ordered.Count; i++)
         {
             var row = _ordered[i];
-            float rowH = (float)row.RevealHeight;
+            float rowH = (float)row.RevealHeight * RowScale;
             if (y + rowH >= 0f && y <= bounds.Height)
             {
                 float alpha = row.Revealing
-                    ? Math.Clamp(rowH / ReferralCardToken.RowHeight, 0f, 1f)
+                    ? Math.Clamp((float)row.RevealHeight / ReferralCardToken.RowHeight, 0f, 1f)
                     : 1f;
-                PaintRow(dc, engine, row, new Rect(0f, y, bounds.Width, rowH), alpha, i > 0, tokens, glyphs, level);
+                var rect = new Rect(0f, y, bounds.Width, rowH);
+                if (Compact) PaintFriend(dc, engine, row, rect, alpha, tokens, glyphs, level);
+                else PaintRow(dc, engine, row, rect, alpha, i > 0, tokens, glyphs, level);
             }
-            y += rowH + ReferralCardToken.ListRowGap;
+            y += rowH + (Compact ? 0 : ReferralCardToken.ListRowGap);
         }
 
         dc.Restore();
     }
+
+    private void PaintFriend(DrawingContext dc, TextEngine engine, RowState row, Rect rect,
+        float alpha, ArcDesignTokens tokens, ReferralGlyphCache glyphs, ArcMotionLevel level)
+    {
+        if (alpha < .01f || rect.Height < 2) return;
+        float cy = rect.Y + rect.Height * .5f;
+        float nameX = _mobile ? 36 : 40;
+        float available = MathF.Max(12, rect.Width - nameX - (_stacked ? 48 : _mobile ? 106 : 124));
+        var entry = row.Entry;
+        dc.Save();
+        dc.ClipRect(rect);
+        dc.FillRect(new Rect(0, rect.Y, rect.Width, 1), tokens.BorderSubtle);
+        PaintAvatar(dc, entry.Id, cy, alpha);
+        var name = row.NameLayout.Get(engine, ReferralCardFormat.Who(entry), 13, FontWeight.Medium, available);
+        name.Paint(dc, new Point(nameX, cy - (_stacked ? 12 : 8) - name.Height / 2), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha)));
+        bool showEmail = !_mobile && !string.IsNullOrEmpty(entry.Name);
+        var date = row.DateLayout.Get(engine, (showEmail ? " · " : "") + row.DateText, 12, FontWeight.Normal, available);
+        var secondary = new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, alpha));
+        if (showEmail)
+        {
+            var email = row.EmailLayout.Get(engine, entry.Email, 12, FontWeight.Normal, MathF.Max(1, available - date.Width));
+            email.Paint(dc, new Point(nameX, cy + 9 - email.Height / 2), secondary);
+            nameX += email.Width + 3;
+        }
+        var dateOrigin = _stacked ? new Point(rect.Right - date.Width, cy - 11 - date.Height / 2)
+            : new Point(nameX, cy + 10 - date.Height / 2);
+        date.Paint(dc, dateOrigin, secondary);
+
+        if (row.StageSwapping && row.StageSwapElapsed < ReferralCardToken.SwapOutSeconds)
+        {
+            float outgoing = 1 - (float)(row.StageSwapElapsed / ReferralCardToken.SwapOutSeconds);
+            Badge(ref row.PrevStageLayout, row.PrevStage, row.PrevStageText, alpha * outgoing, 0);
+        }
+        double progress = row.StageSwapping ? Math.Clamp(row.StageSwapElapsed / ReferralCardToken.SwapInSeconds, 0, 1) : 1;
+        float t = (float)ReferralCardToken.EaseStandard(progress);
+        Badge(ref row.StageLayout, entry.Stage, row.StageText, alpha * t, level == ArcMotionLevel.Full ? 2 * (1 - t) : 0);
+        dc.Restore();
+
+        void Badge(ref ReferralCachedTextLayout cache, ReferralStage stage, string text, float opacity, float offset)
+        {
+            if (opacity <= .01f) return;
+            var (icon, ink) = stage switch
+            {
+                ReferralStage.Earned => (ArcIcons.Check, tokens.Success),
+                ReferralStage.SignedUp => (ReferralGlyphCache.UserCheck, tokens.Accent),
+                _ => (ReferralGlyphCache.Mail, tokens.TextSecondary),
+            };
+            var label = cache.Get(engine, text, 12, FontWeight.Medium, 78);
+            float x = _stacked ? nameX : rect.Right - label.Width - 34;
+            float y = cy + (_stacked ? 11 : 0) + offset;
+            var badge = new RoundRect(new Rect(x + .5f, y - 10.5f, label.Width + 33, 21), 10.5f);
+            dc.FillRoundRect(badge, ArcSpecialAiParts.WithAlpha(ink, (tokens.IsDark ? .10f : .06f) * opacity));
+            dc.StrokeRoundRect(badge, ArcSpecialAiParts.WithAlpha(ink, .12f * opacity), new Stroke(1));
+            var color = ArcSpecialAiParts.WithAlpha(ink, opacity);
+            glyphs.Draw(dc, icon, new Rect(x + 8, y - 7, 14, 14), color);
+            label.Paint(dc, new Point(x + 25, y - label.Height / 2), new Paint(color));
+        }
+    }
+
+    private static void PaintAvatar(DrawingContext dc, string id, float cy, float alpha) =>
+        GrowthMarks.PaintAvatar(dc, id, new Rect(1, cy - 13, 26, 26), alpha);
 
     private static void PaintRow(
         DrawingContext dc,
@@ -1954,8 +2061,8 @@ internal sealed class ReferralListEngine
         float sum = 0f;
         for (int i = 0; i < _ordered.Count; i++)
         {
-            if (i > 0) sum += ReferralCardToken.ListRowGap;
-            sum += (float)_ordered[i].RevealHeight;
+            if (i > 0 && !Compact) sum += ReferralCardToken.ListRowGap;
+            sum += (float)_ordered[i].RevealHeight * RowScale;
         }
         return sum;
     }

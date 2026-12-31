@@ -88,6 +88,7 @@ public sealed partial class GradientMesh : Component
     private Point _lastEmptyClickPos;
 
     private IDisposable? _loopTimer;
+    private DemoViewport? _viewport;
     private IDisposable? _copyFeedbackTimer;
     private IDisposable? _saveFeedbackTimer;
     private TimeSpan _lastFrameTime;
@@ -1660,6 +1661,10 @@ public sealed partial class GradientMesh : Component
     {
         _loopTimer = null;
         if (!IsMounted || Root?.Clock is not { } clk) return;
+        if (DemoViewport.Enabled && _workingAnimated && _draggingIndex < 0 &&
+            (_viewport ??= new(_surfaceRef, EnsureLoopOrStop)).WaitIfHidden(Root))
+            return;
+
         double dt = _hasLastFrameTime ? (clk.Now - _lastFrameTime).TotalSeconds : 0.016;
         _lastFrameTime = clk.Now;
         _hasLastFrameTime = true;
@@ -1672,6 +1677,7 @@ public sealed partial class GradientMesh : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
         _hasLastFrameTime = false;

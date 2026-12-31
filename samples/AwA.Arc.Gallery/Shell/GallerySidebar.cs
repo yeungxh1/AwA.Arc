@@ -21,6 +21,8 @@ namespace AwA.Arc.Gallery.Shell;
 public sealed partial class GallerySidebar : Component
 {
     private readonly ScrollController _scroll = new() { ScrollAnchoring = false };
+    private readonly Ref<Element> _activeEntry = new();
+    private readonly Ref<Element> _list = new();
     private readonly State<string> _query = new("");
     private readonly State<bool> _docsOpen = new(true);
     private readonly State<bool> _componentsOpen = new(true);
@@ -34,6 +36,7 @@ public sealed partial class GallerySidebar : Component
         _lastOpenGroups = null;
     }
 
+    public bool CollapseOnMobile { get; set; }
     public string? SelectedSlug { get; set; }
     public Action<GalleryEntry>? OnSelect { get; set; }
 
@@ -55,6 +58,11 @@ public sealed partial class GallerySidebar : Component
             }
         }
         var expanded = _expandedGroups.Value;
+        UseEffect(() =>
+        {
+            if (selectedEntry?.CategoryCode == "Special.Ai" && !filtering) Root?.RequestAfterLayout(ShowSelected);
+            return null;
+        }, (SelectedSlug, filtering));
 
         // Top: Search box (ArcGallery exact spacing)
         var topBlock = new Div
@@ -213,6 +221,7 @@ public sealed partial class GallerySidebar : Component
 
         var scrollList = new Div
         {
+            Ref = _list,
             Class = "relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-2 pt-1 pb-7",
             ScrollController = _scroll,
             Children = [new Div { Class = "flex flex-col", Children = listNodes }],
@@ -244,7 +253,8 @@ public sealed partial class GallerySidebar : Component
 
         return new Div
         {
-            Class = "flex h-full w-[280px] shrink-0 flex-col border-r border-border-subtle bg-background",
+            Class = "flex h-full w-[280px] shrink-0 flex-col border-r border-border-subtle bg-background"
+                + (CollapseOnMobile ? " gallery-hide-mobile gallery-ai-side" : ""),
             Children = [topBlock, scrollList, footerWrap],
         };
     }
@@ -294,14 +304,15 @@ public sealed partial class GallerySidebar : Component
             Children =
             [
                 Glyph(icon, "size-4 text-secondary pointer-events-none"),
-                new UIText(title) { Class = "flex-1 text-left text-sm font-medium text-foreground" },
-                new UIText(count.ToString(CultureInfo.InvariantCulture)) { Class = "text-xs text-muted" },
+                GalleryShell.ButtonText(title, "flex-1 text-left text-sm font-medium text-foreground"),
+                GalleryShell.ButtonText(count.ToString(CultureInfo.InvariantCulture), "text-xs text-muted"),
                 Glyph(ArcIcons.ChevronDown, expanded
                     ? "size-3.5 text-muted pointer-events-none transition-transform duration-200 rotate-0"
                     : "size-3.5 text-muted pointer-events-none transition-transform duration-200 -rotate-90"),
             ],
         };
         btn.Attributes["type"] = "button";
+        btn.Attributes["aria-expanded"] = expanded ? "true" : "false";
         return btn;
     }
 
@@ -317,15 +328,16 @@ public sealed partial class GallerySidebar : Component
                 Glyph(ArcIcons.ChevronRight, expanded
                     ? "size-3.5 text-muted pointer-events-none transition-transform duration-200 rotate-90"
                     : "size-3.5 text-muted pointer-events-none transition-transform duration-200 rotate-0"),
-                new UIText(cat.Title) { Class = "flex-1 min-w-0 truncate text-left text-sm font-normal text-foreground" },
+                GalleryShell.ButtonText(cat.Title, "flex-1 min-w-0 truncate text-left text-sm font-normal text-foreground"),
                 new Span
                 {
                     Class = "inline-flex items-center justify-center rounded-full bg-surface-muted px-[7px] py-[1px] text-[11px] text-muted",
-                    Children = [new UIText(count.ToString(CultureInfo.InvariantCulture))],
+                    Children = [GalleryShell.ButtonText(count.ToString(CultureInfo.InvariantCulture))],
                 },
             ],
         };
         btn.Attributes["type"] = "button";
+        btn.Attributes["aria-expanded"] = expanded ? "true" : "false";
         return btn;
     }
 
@@ -333,12 +345,13 @@ public sealed partial class GallerySidebar : Component
     {
         var rowChildren = new NodeList
         {
-            new UIText(entry.Title) { Class = "flex-1 truncate text-left" },
+            GalleryShell.ButtonText(entry.Title, "flex-1 truncate text-left"),
         };
 
         var btn = new UIButton
         {
             Key = entry.Slug,
+            Ref = selected ? _activeEntry : null,
             Class = selected
                 ? "relative flex h-8 w-full items-center justify-start rounded-r-[calc(var(--arc-radius-control)*0.45)] pl-3.5 pr-2 text-left text-[13px] font-medium text-foreground bg-surface-muted/70 transition-colors cursor-pointer outline-none"
                 : "relative flex h-8 w-full items-center justify-start rounded-r-[calc(var(--arc-radius-control)*0.45)] pl-3.5 pr-2 text-left text-[13px] font-normal text-secondary hover:text-foreground hover:bg-surface-muted/50 transition-colors cursor-pointer outline-none",
@@ -346,7 +359,17 @@ public sealed partial class GallerySidebar : Component
             Children = rowChildren,
         };
         btn.Attributes["type"] = "button";
+        if (selected) btn.Attributes["aria-current"] = "page";
         return btn;
+    }
+
+    private void ShowSelected()
+    {
+        if (_activeEntry.Current is not { } button || _list.Current is not { } list) return;
+        var row = button.GetBoundingClientRect();
+        var viewport = list.GetBoundingClientRect();
+        if (viewport.Height > 0 && (row.Top < viewport.Top || row.Bottom > viewport.Bottom))
+            _scroll.JumpTo(0, _scroll.Offset.Y + row.Center.Y - viewport.Center.Y);
     }
 
     private static Node BuildRail(NodeList rows, int selectedIndex, string marginClass)

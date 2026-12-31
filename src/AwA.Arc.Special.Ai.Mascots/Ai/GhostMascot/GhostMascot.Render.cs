@@ -446,7 +446,11 @@ public sealed partial class GhostMascot
 
         dc.Save();
         dc.ClipPath(body);
-        DrawEllipseFast(dc, 66f, 66f, 18f, 25f, _shadeColor);
+        // Keep the shade along the moving hem and right edge of the sheet.
+        dc.Translate(1.2f, 3f);
+        dc.FillPath(body, _shadeColor);
+        dc.Translate(-2.4f, -6f);
+        dc.FillPath(body, _bodyColor);
         dc.Restore();
 
         if (_hasHairline)
@@ -475,7 +479,7 @@ public sealed partial class GhostMascot
         // The shadow shrinks and fades as the ghost rises (lift is negative going up).
         var rise = Math.Clamp(-lift, -4.0, 10.0);
         var opacity = Math.Min(1.0, Math.Clamp(1.0 - 0.06 * rise, 0.2, 1.2) * 0.85);
-        var radius = (float)(17.0 * Math.Clamp(1.0 - 0.035 * rise, 0.6, 1.15));
+        var radius = (float)(19.5 * Math.Clamp(1.0 - 0.035 * rise, 0.6, 1.15));
         Color color = MultiplyAlpha(_groundColor, (float)opacity);
         DrawEllipseFast(dc, 50f + (float)(shift * 0.5), 93f, radius, 2.6f, color);
     }
@@ -683,16 +687,23 @@ public sealed partial class GhostMascot
             var b = Math.Min(GhostMascotPose.WordEnds[i], written);
             if (b > a + 0.002)
             {
-                dc.DrawLine(
-                    new Point((float)(layout.LineStart + length * a), lineY),
-                    new Point((float)(layout.LineStart + length * b), lineY),
-                    mark,
-                    _markStroke);
+                // Trace each word progressively, lifting between strokes.
+                Color ink = MultiplyAlpha(mark, 0.55f);
+                float x0 = (float)(layout.LineStart + length * a);
+                float x1 = (float)(layout.LineStart + length * b);
+                var start = new Point(x0, lineY);
+                for (float x = x0; x < x1; x += 0.75f)
+                {
+                    float next = Math.Min(x + 0.75f, x1);
+                    var endPoint = new Point(next, lineY - MathF.Sin((next - x0) * 1.4f) * 1.2f);
+                    dc.DrawLine(start, endPoint, ink, _markStroke);
+                    start = endPoint;
+                }
             }
         }
 
-        // A tiny pen leaning up and back toward the ghost from its tip.
-        const double dx = -0.42;
+        // A tiny pen leaning up and away from its tip.
+        const double dx = 0.42;
         const double dy = -0.907;
         var tip = new Point((float)tipX, (float)tipY);
         var nib = new Point((float)(tipX + dx * 2.6), (float)(tipY + dy * 2.6));

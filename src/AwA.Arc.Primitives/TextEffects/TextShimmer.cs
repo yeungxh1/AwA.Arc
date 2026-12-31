@@ -33,6 +33,7 @@ public sealed partial class TextShimmer : Component
     private Ref<Element> _surfaceRef => field ??= new();
 
     private IDisposable? _loopTimer;
+    private DemoViewport? _viewport;
     private bool _loopOnSharedClock;
     private bool _suspendedWhileHidden;
     private Action? _frameTick;
@@ -516,6 +517,7 @@ public sealed partial class TextShimmer : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
         _hasLastTickTime = false;
@@ -547,6 +549,10 @@ public sealed partial class TextShimmer : Component
             ApplyImperativeState();
             return;
         }
+
+        if (DemoViewport.Enabled && !_engine.IsTransitioning &&
+            (_viewport ??= new(_rootRef, EnsureLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 1.0 / 60.0;
         _lastTickTime = clock.Now;

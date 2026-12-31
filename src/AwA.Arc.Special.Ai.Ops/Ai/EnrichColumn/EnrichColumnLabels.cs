@@ -54,6 +54,12 @@ public sealed class EnrichColumnLabels
                 : ArcLocalization.Text(localization, "arc.EnrichColumn.SaveHint", "Ctrl + Enter to save and run"),
             SaveAndRun = ArcLocalization.Text(localization, "arc.EnrichColumn.SaveAndRun", d.SaveAndRun),
             Cancel = ArcLocalization.Text(localization, "arc.EnrichColumn.Cancel", d.Cancel),
+            RerunColumn = ArcLocalization.Text(localization, "arc.EnrichColumn.RerunColumn", d.RerunColumn),
+            NotRunYet = ArcLocalization.Text(localization, "arc.EnrichColumn.NotRunYet", d.NotRunYet),
+            Retry = ArcLocalization.Text(localization, "arc.EnrichColumn.Retry", d.Retry),
+            SaveAllHint = ArcLocalization.Text(localization, "arc.EnrichColumn.SaveAllHint", d.SaveAllHint),
+            DoneCount = (done, total) => ArcLocalization.Text(localization, "arc.EnrichColumn.DoneCount",
+                "{0} of {1} done", done, total),
             NotRun = ArcLocalization.Text(localization, "arc.EnrichColumn.NotRun", d.NotRun),
             Queued = ArcLocalization.Text(localization, "arc.EnrichColumn.Queued", d.Queued),
             Working = row => ArcLocalization.Text(localization, "arc.EnrichColumn.Working", "Researching {0}", row.Primary),
@@ -125,6 +131,13 @@ public sealed class EnrichColumnLabels
 
     /// <summary>A cell that has not run, for screen readers (the cell shows a dash).</summary>
     public string NotRun { get; init; } = "Not run";
+
+    public string RerunColumn { get; init; } = "Re-run column";
+    public string NotRunYet { get; init; } = "Not run yet";
+    public string Retry { get; init; } = "Retry";
+    public string SaveAllHint { get; init; } = "Saving re-runs every row";
+    public Func<int, int, string> DoneCount { get; init; } = static (done, total) =>
+        string.Format(s_invariant, "{0} of {1} done", done, total);
 
     /// <summary>A cell waiting for a worker.</summary>
     public string Queued { get; init; } = "Queued";

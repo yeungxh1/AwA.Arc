@@ -17,6 +17,21 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed partial class AiMascotFidelityTests
 {
+    [Theory]
+    [InlineData(ArcAppearance.Light, 15, 103, 224)]
+    [InlineData(ArcAppearance.Dark, 41, 124, 239)]
+    public void Atlas_UsesTheExampleAccentAndBrightEyes(ArcAppearance appearance, byte r, byte g, byte b)
+    {
+        using var host = new SpecialTestHost();
+        ArcThemeManager.Apply(ArcThemeState.Default with { Appearance = appearance });
+        var atlas = AiMascotSamples.CreateAtlas(AiMascotStatus.Listening);
+        host.Mount(atlas);
+        Assert.Equal(Color.FromRgb(r, g, b), atlas.ResolvedColors.Body);
+        Assert.Equal(Color.White, atlas.ResolvedColors.Eye);
+        Assert.Empty(host.Diagnostics);
+    }
+
+
     private sealed partial class MascotHarness : Component
     {
         public readonly State<AiMascotStatus?> Status = new((AiMascotStatus?)null);

@@ -29,6 +29,7 @@ public sealed partial class PadlockToggle : Component
     private readonly PadlockToggleRenderer _renderer = new();
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
     private bool _initialized;
@@ -802,6 +803,7 @@ public sealed partial class PadlockToggle : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasLastTickTime = false;
@@ -811,6 +813,13 @@ public sealed partial class PadlockToggle : Component
     {
         _timer = null;
         if (!IsMounted)
+        {
+            _hasLastTickTime = false;
+            return;
+        }
+
+        if (DemoViewport.Enabled && !_drag.IsTracking && _physics.IsSettledForIdle(CurrentLocked, _focusVisible) &&
+            (_viewport ??= new(_surfaceRef, Kick)).WaitIfHidden(Root))
         {
             _hasLastTickTime = false;
             return;

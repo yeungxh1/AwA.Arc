@@ -30,6 +30,7 @@ public sealed partial class AiSpark : Component
     private AiSparkLabelEngine? _labelEngine;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _hovered;
@@ -621,6 +622,7 @@ public sealed partial class AiSpark : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -633,6 +635,15 @@ public sealed partial class AiSpark : Component
         {
             return;
         }
+        if (!DemoViewport.Enabled && _rootRef is not null && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnTick, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
+
+        if (DemoViewport.Enabled && _rootRef is { } view &&
+            (_viewport ??= new(view, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         TimeSpan now = clock.Now;
         double dt = _hasClock ? (now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;

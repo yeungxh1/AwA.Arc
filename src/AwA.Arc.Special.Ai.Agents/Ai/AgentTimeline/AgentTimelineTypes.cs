@@ -188,6 +188,8 @@ public readonly record struct AgentTimelinePlaybackEvent(AgentTimelinePlaybackAc
 /// </summary>
 public sealed class AgentTimelineRun
 {
+    internal bool IsSimulatedStream { get; init; }
+
     /// <summary>An empty run with zero agents, spans, and handoffs.</summary>
     public static AgentTimelineRun Empty { get; } = new();
 
@@ -245,6 +247,82 @@ public sealed class AgentTimelineRun
 
     /// <summary>Manually signals attached timelines to rebuild from mutated lists.</summary>
     public void NotifyChanged() => Changed?.Invoke();
+
+    /// <summary>Five-agent investigation with parallel checks, a retried query and eight handoffs.</summary>
+    public static AgentTimelineRun CreateCheckoutRun()
+    {
+        var run = new AgentTimelineRun { Title = "Checkout conversion drop on Oct 14" };
+        const string lead = "orchestrator", check = "checker", code = "researcher", data = "analyst", draft = "writer";
+        run.Agents.AddRange(
+        [
+            new(lead, "Orchestrator", "Claude Opus 5.5", new Color(0.09f, 0.40f, 0.90f, 1f))
+                { Price = 8, ModelMark = AiMarks.Claude, Role = "Coordinates the investigation" },
+            new(check, "Checker", "GPT-6 Luna", new Color(0.33f, 0.33f, 0.33f, 1f))
+                { Price = 2.6, ModelMark = AiMarks.OpenAi, Role = "Rules out outside causes" },
+            new(code, "Researcher", "Claude Sonnet 5.5")
+                { Price = 2.5, ModelMark = AiMarks.Claude, Role = "Reads the checkout history" },
+            new(data, "Analyst", "Claude Haiku 5.5")
+                { Price = 0.8, ModelMark = AiMarks.Claude, Role = "Measures conversion" },
+            new(draft, "Writer", "Gemini 3.8 Flash")
+                { Price = 0.6, ModelMark = AiMarks.Gemini, Role = "Drafts the summary" },
+        ]);
+
+        void Think(string lane, double start, double end, string label, int tokens)
+            => run.Spans.Add(new($"step-{run.Spans.Count}", lane, label, AgentTimelineSpanKind.Thinking, start, end, tokens));
+        void Tool(string lane, double start, double end, string label, int tokens, string tool, SvgDocument mark,
+            AgentTimelineSpanStatus status = AgentTimelineSpanStatus.Ok, bool retry = false)
+            => run.Spans.Add(new($"step-{run.Spans.Count}", lane, label, AgentTimelineSpanKind.Tool, start, end, tokens, status)
+            {
+                Tool = tool, ToolMark = mark, IsRetry = retry,
+            });
+
+        Think(lead, 0, 2, "Split the investigation into three tracks", 1920);
+        run.Spans.Add(new("checks", lead, "Waiting on the analyst, researcher and checker", AgentTimelineSpanKind.Waiting, 2, 14.6, 0));
+        Think(lead, 14.6, 16.8, "Merged findings: PR #4812 broke address autofill in Safari", 4380);
+        run.Spans.Add(new("report", lead, "Waiting on the writer", AgentTimelineSpanKind.Waiting, 16.8, 23, 0));
+        Think(lead, 23, 25.2, "Reviewed the draft and tightened the timeline", 3140);
+        Tool(lead, 25.2, 26.4, "Published the summary to the incidents page", 260, "Notion", ArcIcons.BookOpen);
+
+        Think(check, 3.5, 4.1, "Listed outside causes to rule out", 480);
+        Tool(check, 4.1, 5.6, "Searched for payment provider incidents on Oct 14", 3920, "Web search", ArcIcons.Globe);
+        Think(check, 5.6, 6.3, "Checked browser releases next", 610);
+        Tool(check, 6.3, 7.7, "Searched browser release notes for autofill changes", 4460, "Web search", ArcIcons.Globe);
+        Think(check, 7.7, 9.1, "Ruled out causes outside the codebase", 1180);
+
+        Think(code, 2.9, 3.5, "Planned the code search", 620);
+        Tool(code, 3.5, 4.8, "Listed 14 merged PRs touching checkout since Oct 10", 2140, "GitHub", AiMarks.GitHub);
+        Think(code, 4.8, 5.5, "Narrowed to 3 PRs shipped Oct 13 and 14", 980);
+        Tool(code, 5.5, 7.5, "Read the diff of PR #4812, an address autofill refactor", 6850, "GitHub", AiMarks.GitHub);
+        Think(code, 7.5, 8.5, "Traced the change to the Safari autofill path", 1410);
+        Tool(code, 8.5, 9.7, "Checked deploys: #4812 shipped Oct 13 at 21:40", 1760, "GitHub", AiMarks.GitHub);
+        Think(code, 9.7, 11.9, "Wrote up the suspect change with evidence", 2230);
+
+        Think(data, 2.3, 3, "Wrote a conversion query for Oct 7 to 15", 540);
+        Tool(data, 3, 5.1, "Conversion query timed out", 410, "PostgreSQL", ArcIcons.Database, AgentTimelineSpanStatus.Failed);
+        Think(data, 5.1, 5.7, "Rewrote the query to use the date index", 380);
+        Tool(data, 5.7, 7.3, "Retried: conversion by day and platform", 1960, "PostgreSQL", ArcIcons.Database, retry: true);
+        Think(data, 7.3, 8.3, "Found the drop is Safari only, down 9.2%", 720);
+        Tool(data, 8.3, 9.9, "Pulled checkout errors by step for Safari", 2310, "PostgreSQL", ArcIcons.Database);
+        Think(data, 9.9, 11.8, "Traced the failures to the address step", 860);
+        Tool(data, 11.8, 13, "Counted affected orders: 1,284", 1140, "PostgreSQL", ArcIcons.Database);
+        Think(data, 13, 14.3, "Summarized the numbers", 640);
+
+        Think(draft, 17.1, 17.9, "Read the merged findings", 1850);
+        Tool(draft, 17.9, 18.8, "Pulled the PR #4812 description for context", 1120, "GitHub", AiMarks.GitHub);
+        Think(draft, 18.8, 22.7, "Drafted the incident summary, 412 words", 2940);
+        run.Handoffs.AddRange(
+        [
+            new(lead, data, 2, "Measure the conversion drop"),
+            new(lead, code, 2.6, "Review checkout changes"),
+            new(lead, check, 3.2, "Check external incidents"),
+            new(check, lead, 9.4, "No outside changes"),
+            new(code, lead, 12.2, "PR #4812 changed Safari autofill"),
+            new(data, lead, 14.6, "1,284 orders affected"),
+            new(lead, draft, 16.8, "Draft the incident summary"),
+            new(draft, lead, 23, "Review the draft"),
+        ]);
+        return run;
+    }
 
     /// <summary>
     /// The canonical 1:1 official Arc sample run, "Signup emails bouncing since Mar 3":

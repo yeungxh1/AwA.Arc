@@ -39,6 +39,7 @@ public sealed partial class GalleryDemoView : Component
     private readonly State<string> _viewport = new("fit");
     private readonly State<string> _codeLang = new("awaui");
     private readonly State<bool> _fullscreen = new(false);
+    private readonly State<bool> _playgroundOpen = new(false);
     private readonly State<int> _knobVersion = new(0);
     private Dictionary<string, object>? _knobValues;
     private ComponentPlaygroundSpec? _boundPlayground;
@@ -46,6 +47,7 @@ public sealed partial class GalleryDemoView : Component
     public ComponentDemoSection? Section { get; set; }
     public ToastStore? Toasts { get; set; }
     public bool ShowHeading { get; set; }
+    public GalleryEntry? Entry { get; set; }
 
     protected override void OnUnmount()
     {
@@ -63,7 +65,18 @@ public sealed partial class GalleryDemoView : Component
         bool isAwaui = _codeLang.Value == "awaui";
         _ = _knobVersion.Value;
 
+        // AI showcases include their own scenario controls, clocks and replay actions. Keep
+        // the configurable instance separate so it cannot replace the live example on entry.
+        bool ai = Entry?.CategoryCode == "Special.Ai";
+        bool showcase = ai && section.IsHero;
+        bool inset = showcase && UsesInsetCanvas(Entry!.ClassName);
+        bool showPlayground = !ai || _playgroundOpen.Value;
+        var playground = showPlayground ? section.Playground : null;
         EnsurePlaygroundValues(section.Playground);
+
+        Node Preview() => playground is not null && _knobValues is not null
+            ? playground.CreatePreview(_knobValues, toasts)
+            : section.CreatePreview(toasts);
 
         var nodes = new NodeList();
 
@@ -85,8 +98,9 @@ public sealed partial class GalleryDemoView : Component
         // Top toolbar: [Preview | Code]   ...   Live preview   [Fit | Mobile]  [Fullscreen]
         var tabsLeft = new SegmentedControl
         {
-            Size = ControlSize.Medium,
-            Options = s_tabOptions,
+            Size = showcase ? ControlSize.Small : ControlSize.Medium,
+            Options = showcase ? s_showcaseTabs : s_tabOptions,
+            Class = showcase ? "gallery-ai-tabs" : null,
             Value = _tab.Value,
             ValueChanged = v => _tab.Value = v,
         };
@@ -94,8 +108,26 @@ public sealed partial class GalleryDemoView : Component
         var rightTools = new NodeList();
         if (!showCode)
         {
-            rightTools.Add(new UIText("Live preview") { Class = "text-[13px] text-muted" });
-            if (section.IsHero)
+            if (showcase)
+            {
+                if (section.Playground is not null)
+                {
+                    var configure = IconButton(ArcIcons.SlidersHorizontal, "Playground",
+                        () => _playgroundOpen.Value = !showPlayground, showPlayground);
+                    configure.Attributes["data-slot"] = "gallery-toggle-playground";
+                    rightTools.Add(configure);
+                }
+                rightTools.Add(IconButton(FitIcon, "Fit", () => _viewport.Value = "fit", !mobile));
+                rightTools.Add(IconButton(ArcIcons.Smartphone, "Mobile", () => _viewport.Value = "mobile", mobile));
+                var expand = IconButton(ArcIcons.Maximize2, "Open fullscreen preview", () => _fullscreen.Value = true);
+                expand.Ref = _fullscreenTrigger;
+                rightTools.Add(expand);
+            }
+            else
+            {
+                rightTools.Add(new UIText("Live preview") { Class = "text-[13px] text-muted" });
+            }
+            if (section.IsHero && !showcase)
             {
                 rightTools.Add(new SegmentedControl
                 {
@@ -133,9 +165,10 @@ public sealed partial class GalleryDemoView : Component
             Children =
             [
                 tabsLeft,
-                new Div { Class = "flex items-center gap-2.5", Children = rightTools },
+                new Div { Class = showcase ? "flex items-center gap-0.5" : "flex items-center gap-2.5", Children = rightTools },
             ],
         };
+        if (showcase) bar.Attributes["data-slot"] = "gallery-ai-toolbar";
         nodes.Add(bar);
 
         // Body: Preview stage (+ optional side-by-side Playground panel) OR dual-language CodeBlock
@@ -145,14 +178,14 @@ public sealed partial class GalleryDemoView : Component
             // When fullscreen overlay is active, skip mounting a duplicate live background instance (halves memory & active timers)
             Node stageChild = isFullscreen
                 ? new UIText("Viewing in fullscreen…") { Class = "text-xs text-muted" }
-                : WrapViewport(
-                    section.Playground is { } pg && _knobValues is not null
-                        ? pg.CreatePreview(_knobValues, toasts)
-                        : section.CreatePreview(toasts),
-                    mobile);
+                : showcase ? ShowcaseViewport(Preview(), mobile, inset, false)
+                : WrapViewport(Preview(), mobile);
 
-            bool hasPlayground = section.IsHero && section.Playground is not null;
-            string stageClass = hasPlayground
+            bool hasPlayground = section.IsHero && playground is not null;
+            string stageClass = showcase
+                ? "gallery-ai-stage relative flex w-full min-w-0 items-center justify-center rounded-[24px] border border-border "
+                    + (inset || mobile ? "bg-surface-muted" : "bg-surface")
+                : hasPlayground
                 ? "relative flex min-h-[360px] w-full items-center justify-center rounded-panel border border-border-subtle bg-surface-muted px-8 py-10"
                 : section.IsHero
                     ? "relative flex min-h-[340px] w-full items-center justify-center rounded-panel border border-border-subtle bg-surface-muted px-8 py-10"
@@ -163,6 +196,12 @@ public sealed partial class GalleryDemoView : Component
                 Class = stageClass,
                 Children = [stageChild],
             };
+            stage.Attributes["data-slot"] = "gallery-preview-stage";
+            if (showcase)
+            {
+                stage.Attributes["data-phone"] = mobile ? "true" : "false";
+                ApplyPreviewTheme(stage, inset, mobile);
+            }
 
             if (hasPlayground && _knobValues is not null)
             {
@@ -186,7 +225,9 @@ public sealed partial class GalleryDemoView : Component
 
                 nodes.Add(new Div
                 {
-                    Class = "grid w-full grid-cols-1 xl:grid-cols-[minmax(0,1fr)_280px] gap-4 items-start",
+                    Class = ai
+                        ? "flex w-full min-w-0 flex-col gap-4"
+                        : "grid w-full grid-cols-1 xl:grid-cols-[minmax(0,1fr)_280px] gap-4 items-start",
                     Children = [stage, panel],
                 });
             }
@@ -206,7 +247,7 @@ public sealed partial class GalleryDemoView : Component
             {
                 fileName = $"{baseFile}Demo.awaui";
                 language = "awaui";
-                if (section.Playground is { } pg && _knobValues is not null)
+                if (playground is { } pg && _knobValues is not null)
                 {
                     codeText = pg.BuildAwaui(_knobValues);
                 }
@@ -216,14 +257,14 @@ public sealed partial class GalleryDemoView : Component
                 }
                 else
                 {
-                    codeText = BuildFallbackAwaui(section.Code);
+                    codeText = BuildFallbackAwaui(section.Code, ai);
                 }
             }
             else
             {
                 fileName = $"{baseFile}Demo.cs";
                 language = "csharp";
-                codeText = section.Playground is { } pg && _knobValues is not null
+                codeText = playground is { } pg && _knobValues is not null
                     ? pg.BuildCSharp(_knobValues)
                     : section.Code;
             }
@@ -239,11 +280,13 @@ public sealed partial class GalleryDemoView : Component
         }
 
         // Optional Fullscreen preview overlay (matching ArcGallery GalleryPreviewFullscreen)
-        if (isFullscreen)
+        if (isFullscreen && showcase)
         {
-            var fsPreview = section.Playground is { } pg && _knobValues is not null
-                ? pg.CreatePreview(_knobValues, toasts)
-                : section.CreatePreview(toasts);
+            nodes.Add(FullscreenShowcase(Preview(), Entry!.Title, mobile, inset));
+        }
+        else if (isFullscreen)
+        {
+            var fsPreview = Preview();
 
             var closeBtn = new UIButton
             {
@@ -284,7 +327,7 @@ public sealed partial class GalleryDemoView : Component
                     },
                     new Div
                     {
-                        Class = "relative flex flex-1 min-h-0 items-center justify-center rounded-panel border border-border-subtle bg-surface-muted p-10 overflow-auto overscroll-contain",
+                        Class = "relative flex flex-1 min-h-0 flex-col items-center rounded-panel border border-border-subtle bg-surface-muted p-10 overflow-auto overscroll-contain",
                         Children = [WrapViewport(fsPreview, mobile)],
                     },
                 ],
@@ -295,7 +338,7 @@ public sealed partial class GalleryDemoView : Component
 
         return new Div
         {
-            Class = "flex w-full flex-col gap-3",
+            Class = showcase ? "flex w-full min-w-0 flex-col gap-[18px]" : "flex w-full flex-col gap-3",
             Children = nodes,
         };
     }
@@ -330,7 +373,7 @@ public sealed partial class GalleryDemoView : Component
     private static Node WrapViewport(Node previewNode, bool mobile) => mobile
         ? new Div
         {
-            Class = "mx-auto flex w-[390px] max-w-full flex-col rounded-[36px] border-2 border-border-strong bg-background p-5 shadow-floating transition-all duration-200",
+            Class = "m-auto flex w-[390px] shrink-0 max-w-full flex-col rounded-[36px] border-2 border-border-strong bg-background p-5 shadow-floating transition-all duration-200",
             Children =
             [
                 new Div { Class = "mx-auto mb-4 h-1.5 w-20 rounded-full bg-border-strong" },
@@ -339,7 +382,7 @@ public sealed partial class GalleryDemoView : Component
         }
         : new Div
         {
-            Class = "flex w-full items-center justify-center",
+            Class = "my-auto flex w-full min-w-0 shrink-0 items-center justify-center",
             Children = [previewNode],
         };
 
@@ -360,20 +403,33 @@ public sealed partial class GalleryDemoView : Component
     /// <summary>
     /// Synthesizes clean idiomatic .awaui declarative markup when a demo section only supplies C# code.
     /// </summary>
-    private static string BuildFallbackAwaui(string csharpCode)
+    internal static string BuildFallbackAwaui(string csharpCode, bool isAi)
     {
         var sb = new StringBuilder();
+        if (isAi)
+        {
+            sb.AppendLine("@using System");
+            if (csharpCode.Contains(".First(", StringComparison.Ordinal) ||
+                csharpCode.Contains(".Select(", StringComparison.Ordinal))
+                sb.AppendLine("@using System.Linq");
+            if (csharpCode.Contains("Task.", StringComparison.Ordinal)) sb.AppendLine("@using System.Threading.Tasks");
+            if (csharpCode.Contains("Color.", StringComparison.Ordinal)) sb.AppendLine("@using AwAUI");
+        }
         sb.AppendLine("@using AwA.Arc");
+        if (isAi) sb.AppendLine("@using AwA.Arc.Special.Ai");
         sb.AppendLine();
-        sb.AppendLine("<div class=\"flex flex-wrap items-center justify-center gap-3\">");
+        sb.AppendLine(isAi
+            ? "<div class=\"flex w-full items-center justify-center\">"
+            : "<div class=\"flex flex-wrap items-center justify-center gap-3\">");
         sb.AppendLine("    @(BuildExample())");
         sb.AppendLine("</div>");
         sb.AppendLine();
         sb.AppendLine("@code {");
-        sb.AppendLine("    Node BuildExample() =>");
+        bool method = isAi && csharpCode.StartsWith("Node BuildExample()", StringComparison.Ordinal);
+        if (!method) sb.AppendLine("    Node BuildExample() =>");
         foreach (var rawLine in csharpCode.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
-            sb.Append("        ").AppendLine(rawLine);
+            sb.Append(method ? "    " : "        ").AppendLine(rawLine);
         }
         sb.Append('}');
         return sb.ToString();

@@ -426,9 +426,11 @@ internal static class LayeredGraphLayout
         double half = (horizontal ? container.Height : container.Width) * 0.5;
         for (int i = 0; i < ports.Count; i++) ports[i].Offset = CrossOnScreen(level.Vertices[portVertex[i]].Cross) - half;
 
-        foreach (var (route, e, kind) in legs)
+        var bendMainBySeg = ComputeGapBendTracks();
+        for (int i = 0; i < legs.Count; i++)
         {
-            var points = TraceRoute(route);
+            var (route, e, kind) = legs[i];
+            var points = TraceRoute(i, route, bendMainBySeg);
             if (!route.Forward) points.Reverse();
             container.Legs.Add(new Leg(e, kind, points));
             var edge = context.Edges[e];
@@ -446,6 +448,100 @@ internal static class LayeredGraphLayout
         }
         TraceLoops();
         return;
+
+        Dictionary<(int LegIndex, int SegIndex), double> ComputeGapBendTracks()
+        {
+            var byGap = new Dictionary<int, List<(int Leg, int Seg, double FromCross, double ToCross)>>();
+            for (int legIndex = 0; legIndex < legs.Count; legIndex++)
+            {
+                var route = legs[legIndex].Route;
+                int segCount = route.Via.Length + 1;
+                int prev = route.From;
+                double prevCross = level.Vertices[prev].Kind == LayoutLevel.VertexKind.StartPort
+                    ? level.Vertices[prev].Cross
+                    : level.Vertices[prev].Cross + route.FromOffset;
+                for (int seg = 0; seg < segCount; seg++)
+                {
+                    int next = seg == route.Via.Length ? route.To : route.Via[seg];
+                    double nextCross = seg == route.Via.Length && level.Vertices[next].Kind != LayoutLevel.VertexKind.EndPort
+                        ? level.Vertices[next].Cross + route.ToOffset
+                        : level.Vertices[next].Cross;
+                    int prevLayer = level.Vertices[prev].Layer;
+                    int nextLayer = level.Vertices[next].Layer;
+                    if (nextLayer == prevLayer + 1 && Math.Abs(prevCross - nextCross) >= 0.5)
+                    {
+                        double gapLen = level.LayerStart[nextLayer] - level.LayerEnd[prevLayer];
+                        if (gapLen >= 12.0)
+                        {
+                            if (!byGap.TryGetValue(prevLayer, out var list)) byGap[prevLayer] = list = [];
+                            list.Add((legIndex, seg, prevCross, nextCross));
+                        }
+                    }
+                    prev = next;
+                    prevCross = nextCross;
+                }
+            }
+
+            var result = new Dictionary<(int, int), double>();
+            foreach (var (gapLayer, segs) in byGap)
+            {
+                double gapStart = level.LayerEnd[gapLayer];
+                double gapEnd = level.LayerStart[gapLayer + 1];
+                double gapLen = gapEnd - gapStart;
+                double middle = (gapStart + gapEnd) * 0.5;
+                if (segs.Count == 1)
+                {
+                    result[(segs[0].Leg, segs[0].Seg)] = middle;
+                    continue;
+                }
+
+                // Order nested turns so concentric elbows into a shared target never cross each other
+                segs.Sort(static (a, b) =>
+                {
+                    bool aRight = a.ToCross > a.FromCross;
+                    bool bRight = b.ToCross > b.FromCross;
+                    if (aRight != bRight) return aRight ? -1 : 1;
+                    int c = aRight ? b.FromCross.CompareTo(a.FromCross) : a.FromCross.CompareTo(b.FromCross);
+                    return c != 0 ? c : (aRight ? b.ToCross.CompareTo(a.ToCross) : a.ToCross.CompareTo(b.ToCross));
+                });
+
+                List<List<(double Min, double Max)>> tracks = [];
+                var assigned = new int[segs.Count];
+                for (int s = 0; s < segs.Count; s++)
+                {
+                    double lo = Math.Min(segs[s].FromCross, segs[s].ToCross) - 6.0;
+                    double hi = Math.Max(segs[s].FromCross, segs[s].ToCross) + 6.0;
+                    int track = 0;
+                    for (; track < tracks.Count; track++)
+                    {
+                        bool overlaps = false;
+                        foreach (var (tLo, tHi) in tracks[track])
+                        {
+                            if (lo < tHi && tLo < hi)
+                            {
+                                overlaps = true;
+                                break;
+                            }
+                        }
+                        if (!overlaps) break;
+                    }
+                    if (track == tracks.Count) tracks.Add([]);
+                    tracks[track].Add((lo, hi));
+                    assigned[s] = track;
+                }
+
+                int trackCount = tracks.Count;
+                double margin = Math.Min(8.0, gapLen * 0.28);
+                double usable = Math.Max(0, gapLen - margin * 2);
+                double step = trackCount > 1 ? Math.Min(8.0, usable / (trackCount - 1)) : 0;
+                double firstTrack = middle - (trackCount - 1) * step * 0.5;
+                for (int s = 0; s < segs.Count; s++)
+                {
+                    result[(segs[s].Leg, segs[s].Seg)] = firstTrack + assigned[s] * step;
+                }
+            }
+            return result;
+        }
 
         int AddPort(bool atStart)
         {
@@ -470,36 +566,54 @@ internal static class LayeredGraphLayout
             legs.Add((route, e, kind));
         }
 
-        List<(double X, double Y)> TraceRoute(LayoutLevel.Edge route)
+        List<(double X, double Y)> TraceRoute(int legIndex, LayoutLevel.Edge route, Dictionary<(int, int), double> bendTracks)
         {
             // Most bends of a long edge lie on one straight line, which needs two points only
-            List<(double X, double Y)> points = [with(capacity: Math.Min(4 + route.Via.Length * 2, 8))];
+            List<(double X, double Y)> points = [with(capacity: Math.Min(4 + route.Via.Length * 2, 12))];
             ref readonly var from = ref level.Vertices[route.From];
             ref readonly var to = ref level.Vertices[route.To];
+            double prevCross;
             if (from.Kind == LayoutLevel.VertexKind.StartPort)
             {
-                AddPoint(points, MapBorder(from.Cross, true));
+                prevCross = from.Cross;
+                AddPoint(points, MapBorder(prevCross, true));
             }
             else
             {
-                double cross = from.Cross + route.FromOffset;
+                prevCross = from.Cross + route.FromOffset;
                 double middle = (level.LayerStart[from.Layer] + level.LayerEnd[from.Layer]) * 0.5;
-                AddPoint(points, Map(cross, middle + from.MainSize * 0.5 - Inset(route.From, false, route.FromOffset)));
-                AddPoint(points, Map(cross, level.LayerEnd[from.Layer]));
+                AddPoint(points, Map(prevCross, middle + from.MainSize * 0.5 - Inset(route.From, false, route.FromOffset)));
+                AddPoint(points, Map(prevCross, level.LayerEnd[from.Layer]));
             }
-            foreach (int via in route.Via)
+            for (int seg = 0; seg < route.Via.Length; seg++)
             {
-                ref readonly var v = ref level.Vertices[via];
+                ref readonly var v = ref level.Vertices[route.Via[seg]];
+                if (bendTracks.TryGetValue((legIndex, seg), out double bendMain))
+                {
+                    AddPoint(points, Map(prevCross, bendMain));
+                    AddPoint(points, Map(v.Cross, bendMain));
+                }
                 AddPoint(points, Map(v.Cross, level.LayerStart[v.Layer]));
                 AddPoint(points, Map(v.Cross, level.LayerEnd[v.Layer]));
+                prevCross = v.Cross;
             }
             if (to.Kind == LayoutLevel.VertexKind.EndPort)
             {
+                if (bendTracks.TryGetValue((legIndex, route.Via.Length), out double bendMain))
+                {
+                    AddPoint(points, Map(prevCross, bendMain));
+                    AddPoint(points, Map(to.Cross, bendMain));
+                }
                 AddPoint(points, MapBorder(to.Cross, false));
             }
             else
             {
                 double cross = to.Cross + route.ToOffset;
+                if (bendTracks.TryGetValue((legIndex, route.Via.Length), out double bendMain))
+                {
+                    AddPoint(points, Map(prevCross, bendMain));
+                    AddPoint(points, Map(cross, bendMain));
+                }
                 double middle = (level.LayerStart[to.Layer] + level.LayerEnd[to.Layer]) * 0.5;
                 AddPoint(points, Map(cross, level.LayerStart[to.Layer]));
                 AddPoint(points, Map(cross, middle - to.MainSize * 0.5 + Inset(route.To, true, route.ToOffset)));
@@ -512,7 +626,7 @@ internal static class LayeredGraphLayout
             if (points.Count > 0 && points[^1] is var last)
             {
                 if (Math.Abs(last.X - p.X) < 0.05 && Math.Abs(last.Y - p.Y) < 0.05) return;
-                if (points.Count > 1 && points[^2] is var before && IsAligned(before, last) && IsAligned(before, p))
+                if (points.Count > 1 && points[^2] is var before && IsCollinearAxis(before, last, p))
                 {
                     points[^1] = p;
                     return;
@@ -521,7 +635,9 @@ internal static class LayeredGraphLayout
             points.Add(p);
         }
 
-        bool IsAligned((double X, double Y) a, (double X, double Y) b) => Math.Abs(horizontal ? a.Y - b.Y : a.X - b.X) < 0.05;
+        static bool IsCollinearAxis((double X, double Y) a, (double X, double Y) b, (double X, double Y) c) =>
+            (Math.Abs(a.X - b.X) < 0.05 && Math.Abs(b.X - c.X) < 0.05)
+            || (Math.Abs(a.Y - b.Y) < 0.05 && Math.Abs(b.Y - c.Y) < 0.05);
 
         double Inset(int vertex, bool atStart, double offset)
         {
@@ -655,6 +771,9 @@ internal static class LayeredGraphLayout
         return sb.ToString();
     }
 
+    private const double MaxCornerRadius = 6.0;
+    private const double ArcKappa = 0.55228475;
+
     public static void AppendEdgePath(StringBuilder sb, LayoutEdge edge, bool rounded)
     {
         var points = CollectionsMarshal.AsSpan(edge.Points);
@@ -672,31 +791,98 @@ internal static class LayeredGraphLayout
             return;
         }
 
+        // Expand any remaining diagonal gap transitions into orthogonal segments and merge collinear runs
+        List<(double X, double Y)> poly = [with(capacity: points.Length + 4)];
+        AppendPolyPoint(poly, points[0]);
         for (int i = 1; i < points.Length; i++)
         {
-            var (a, b) = (points[i - 1], points[i]);
-            if (Math.Abs(edge.Horizontal ? a.Y - b.Y : a.X - b.X) < 0.5)
+            var a = poly[^1];
+            var b = points[i];
+            if (Math.Abs(a.X - b.X) < 0.5 || Math.Abs(a.Y - b.Y) < 0.5)
             {
-                // Merge runs of collinear points, which remain where the legs of two containers meet
-                while (i + 1 < points.Length && Math.Abs(edge.Horizontal ? points[i + 1].Y - b.Y : points[i + 1].X - b.X) < 0.05) b = points[++i];
-                Line(b);
+                AppendPolyPoint(poly, b);
                 continue;
             }
             double middle = edge.Horizontal ? (a.X + b.X) * 0.5 : (a.Y + b.Y) * 0.5;
-            var c1 = edge.Horizontal ? (middle, a.Y) : (a.X, middle);
-            var c2 = edge.Horizontal ? (middle, b.Y) : (b.X, middle);
-            if (rounded)
+            AppendPolyPoint(poly, edge.Horizontal ? (middle, a.Y) : (a.X, middle));
+            AppendPolyPoint(poly, edge.Horizontal ? (middle, b.Y) : (b.X, middle));
+            AppendPolyPoint(poly, b);
+        }
+
+        if (poly.Count < 2) return;
+        if (!rounded || poly.Count == 2)
+        {
+            for (int i = 1; i < poly.Count; i++) Line(poly[i]);
+            return;
+        }
+
+        // Round real corners with small-radius circular-arc cubic fillets (clamped to half the shorter adjacent segment)
+        var current = poly[0];
+        for (int i = 1; i + 1 < poly.Count; i++)
+        {
+            var prev = poly[i - 1];
+            var corner = poly[i];
+            var next = poly[i + 1];
+            double dx1 = corner.X - prev.X, dy1 = corner.Y - prev.Y;
+            double dx2 = next.X - corner.X, dy2 = next.Y - corner.Y;
+            double len1 = Math.Sqrt(dx1 * dx1 + dy1 * dy1);
+            double len2 = Math.Sqrt(dx2 * dx2 + dy2 * dy2);
+            if (len1 < 0.5 || len2 < 0.5)
             {
-                Curve(c1, c2, b);
+                Line(corner);
+                current = corner;
                 continue;
             }
-            Line(c1);
-            Line(c2);
-            Line(b);
+
+            double ux1 = dx1 / len1, uy1 = dy1 / len1;
+            double ux2 = dx2 / len2, uy2 = dy2 / len2;
+            double dot = ux1 * ux2 + uy1 * uy2;
+            double r = Math.Min(MaxCornerRadius, Math.Min(len1, len2) * 0.5);
+            if (dot > 0.98 || dot < -0.98 || r < 0.5)
+            {
+                Line(corner);
+                current = corner;
+                continue;
+            }
+
+            var pIn = (X: corner.X - ux1 * r, Y: corner.Y - uy1 * r);
+            var pOut = (X: corner.X + ux2 * r, Y: corner.Y + uy2 * r);
+            if (Dist(pIn, current) > 0.05) Line(pIn);
+            var c1 = (pIn.X + (corner.X - pIn.X) * ArcKappa, pIn.Y + (corner.Y - pIn.Y) * ArcKappa);
+            var c2 = (pOut.X + (corner.X - pOut.X) * ArcKappa, pOut.Y + (corner.Y - pOut.Y) * ArcKappa);
+            Curve(c1, c2, pOut);
+            current = pOut;
         }
+
+        var last = poly[^1];
+        if (Dist(last, current) > 0.05) Line(last);
+
+        static double Dist((double X, double Y) a, (double X, double Y) b) =>
+            Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
 
         void Line((double X, double Y) p) => sb.Append($" L {SvgBuilder.F(p.X)} {SvgBuilder.F(p.Y)}");
         void Curve((double X, double Y) c1, (double X, double Y) c2, (double X, double Y) p) =>
             sb.Append($" C {SvgBuilder.F(c1.X)} {SvgBuilder.F(c1.Y)}, {SvgBuilder.F(c2.X)} {SvgBuilder.F(c2.Y)}, {SvgBuilder.F(p.X)} {SvgBuilder.F(p.Y)}");
+
+        static void AppendPolyPoint(List<(double X, double Y)> list, (double X, double Y) p)
+        {
+            if (list.Count > 0)
+            {
+                var prev = list[^1];
+                if (Math.Abs(prev.X - p.X) < 0.05 && Math.Abs(prev.Y - p.Y) < 0.05) return;
+                if (list.Count > 1)
+                {
+                    var before = list[^2];
+                    bool sameX = Math.Abs(before.X - prev.X) < 0.1 && Math.Abs(prev.X - p.X) < 0.1;
+                    bool sameY = Math.Abs(before.Y - prev.Y) < 0.1 && Math.Abs(prev.Y - p.Y) < 0.1;
+                    if (sameX || sameY)
+                    {
+                        list[^1] = p;
+                        return;
+                    }
+                }
+            }
+            list.Add(p);
+        }
     }
 }

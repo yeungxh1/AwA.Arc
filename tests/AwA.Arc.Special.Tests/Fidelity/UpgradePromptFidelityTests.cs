@@ -25,6 +25,63 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed partial class UpgradePromptFidelityTests
 {
+    [Theory]
+    [InlineData(599, false)]
+    [InlineData(410, false)]
+    [InlineData(409, true)]
+    [InlineData(372, true)]
+    [InlineData(335, true)]
+    [InlineData(334, true)]
+    [InlineData(304, true)]
+    [InlineData(275, true)]
+    [InlineData(274, true)]
+    public void ExportsDemoKeepsTheCardStableDuringReminderAndSimulatedCheckout(int width, bool narrow)
+    {
+        using var host = new SpecialTestHost(width: width, height: 860);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Full });
+        var prompt = UpgradePrompt.CreateExports();
+        host.Mount(prompt);
+        host.AdvanceClock(850);
+        var card = host.FindBySlot("arc-upgrade-prompt")!;
+        float height = card.GetBoundingClientRect().Height;
+        Assert.Equal(narrow, prompt.IsNarrow);
+        var dismiss = host.FindBySlot("arc-upgrade-prompt-dismiss")!.GetBoundingClientRect();
+        var upgrade = host.FindBySlot("arc-upgrade-prompt-upgrade")!.GetBoundingClientRect();
+        Assert.Equal(width <= 334 ? 21 : 25, dismiss.Left - card.GetBoundingClientRect().Left);
+        if (width <= 274) Assert.Equal(8, upgrade.Top - dismiss.Bottom);
+        else Assert.Equal(8, upgrade.Left - dismiss.Right);
+        Assert.Equal(192m, prompt.CurrentSelection.Amount);
+        Assert.Equal("50 of 50", prompt.MeterEngine.MeterCount);
+        host.Click(host.FindBySlot("arc-upgrade-prompt-dismiss")!);
+        host.AdvanceClock(550);
+        Assert.Equal(UpgradePromptState.Reminder, prompt.State);
+        Assert.Equal("You've used all 50 exports", prompt.HeaderEngine.Title);
+        Assert.Equal(height, card.GetBoundingClientRect().Height, 1f);
+        host.Click(host.FindBySlot("arc-upgrade-prompt-reopen")!);
+        host.AdvanceClock(550);
+        Assert.Equal(UpgradePromptState.Offer, prompt.State);
+        prompt.SetInterval(UpgradePromptInterval.Monthly);
+        host.AdvanceClock(520);
+        Assert.Equal(20m, prompt.CurrentSelection.Amount);
+        host.Click(host.FindBySlot("arc-upgrade-prompt-upgrade")!);
+        host.AdvanceClock(420);
+        Assert.Equal(UpgradePromptState.Processing, prompt.State);
+        host.AdvanceClock(850);
+        Assert.Equal(UpgradePromptState.Success, prompt.State);
+        Assert.Equal(.025, prompt.MeterEngine.TargetFill, 3);
+        Assert.InRange(prompt.MeterEngine.ShownFill, .026, .999);
+        host.AdvanceClock(1400);
+        Assert.Equal(.025, prompt.MeterEngine.ShownFill, 3);
+        Assert.Equal("1,950 exports left", prompt.MeterEngine.StatusText);
+        Assert.Equal(height, card.GetBoundingClientRect().Height, 1f);
+        host.Click(host.FindBySlot("arc-upgrade-prompt-continue")!);
+        host.AdvanceClock(1400);
+        Assert.Equal(UpgradePromptState.Offer, prompt.State);
+        Assert.Equal(1, prompt.BuildCount);
+        Assert.False(prompt.HasActiveLoop);
+        Assert.Empty(host.Diagnostics);
+    }
+
     private static (SpecialTestHost Host, UpgradePrompt Prompt) MountPrompt(
         ArcMotionLevel level = ArcMotionLevel.Full,
         ArcAppearance appearance = ArcAppearance.Light,
@@ -148,6 +205,56 @@ public sealed partial class UpgradePromptFidelityTests
     }
 
     // ---- 3. Gliding Toggle & Rolling Odometer: Strictly 0 Per-Frame DOM Rebuilds ----
+
+    [Fact]
+    public void ExportBillingWrapsUsingArrowKeysWithOneFocusableOption()
+    {
+        using var host = new SpecialTestHost(599, 760);
+        var prompt = UpgradePrompt.CreateExports();
+        host.Mount(prompt);
+        var buttons = host.FindBySlot("arc-upgrade-prompt-interval")!.Children;
+        Assert.Same(buttons[1], Assert.Single(buttons, b => b.IsTabStop));
+        host.KeyDown(buttons[1], "ArrowDown");
+        Assert.Equal(UpgradePromptInterval.Monthly, prompt.Interval);
+        Assert.True(buttons[0].IsFocused);
+        Assert.Same(buttons[0], Assert.Single(buttons, b => b.IsTabStop));
+        host.KeyDown(buttons[0], "End");
+        Assert.Equal(UpgradePromptInterval.Yearly, prompt.Interval);
+        Assert.True(buttons[1].IsFocused);
+        Assert.Equal(1, prompt.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Price_Reels_StartTogether_RetainVelocity_AndSnapWithReducedMotion()
+    {
+        var engine = new UpgradePromptPriceEngine { Compact = true };
+        void Set(decimal price) =>
+            engine.Update("Pro", "$", price, 0, "/ month", true, ArcMotionLevel.Full);
+        engine.Update("Pro", "$", 16, 0, "/ month", false, ArcMotionLevel.Full);
+        Set(20);
+        engine.Step(.125, ArcMotionLevel.Full);
+        double tens = engine.ReelPosition(1);
+        Assert.InRange(tens, 1.61, 1.67);
+        Assert.Equal((tens - 1) * 4, engine.ReelPosition(0) - 16, 5);
+        Set(16);
+        Assert.Equal(tens, engine.ReelPosition(1));
+        engine.Step(.005, ArcMotionLevel.Full);
+        Assert.True(engine.ReelPosition(1) > tens);
+        engine.Step(.35, ArcMotionLevel.Full);
+        Assert.InRange(engine.ReelPosition(1), 1, 1.04);
+        engine.Step(.016, ArcMotionLevel.Reduced);
+        Assert.False(engine.IsRolling);
+        Assert.Equal(1, engine.ReelPosition(1));
+        Assert.Equal(16, engine.ReelPosition(0));
+
+        Set(20);
+        engine.Step(.60, ArcMotionLevel.Full);
+        Assert.InRange(engine.ReelPosition(0), 19.99, 20);
+        engine.Update("Pro", "$", 9.95m, 2, "/ month", true, ArcMotionLevel.Off);
+        Assert.Equal("$9.95", engine.DisplayText);
+        Assert.False(engine.IsRolling);
+    }
 
     [Fact]
     public void Interval_Toggle_Glides_Pill_And_Rolls_Odometer_With_Zero_DOM_Rebuilds()

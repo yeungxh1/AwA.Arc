@@ -5,6 +5,7 @@ using AwAUI;
 using AwAUI.Css;
 using AwAUI.Css.Values;
 using AwAUI.Platform;
+using AwAUI.Text.Testing;
 using AwAUI.UI;
 
 namespace AwA.Arc.Tests;
@@ -232,10 +233,15 @@ public sealed class ArcMotionFidelityTests
         Assert.Contains("Demo.cs", host.Root.RootElement.TextContent, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void GalleryPlaygroundPanel_RendersLiveKnobs_AndUpdatesPreviewAndSnippet()
+    [Theory]
+    [InlineData(550, true)]
+    [InlineData(1000, false)]
+    public void GalleryPlaygroundPanel_RendersLiveKnobs_AndUpdatesPreviewAndSnippet(int advance, bool segmented)
     {
         using var host = new ArcTestHost(width: 1380f, height: 860f);
+        // The same labels fit with a compact face, but not with full-em glyphs.
+        var engine = Assert.IsType<TestTextEngine>(host.Pipeline.TextEngine);
+        engine.Collection.Register(new BoxFontFace("Geist", advance: advance));
         var buttonEntry = GalleryCatalog.FindBySlug("button");
         Assert.NotNull(buttonEntry);
 
@@ -257,11 +263,29 @@ public sealed class ArcMotionFidelityTests
             for (int frame = 0; frame < 12; frame++) host.AdvanceClock(16);
         }
 
-        // Click the "Large" Size segmented button inside the playground panel
-        var largeBtn = FindDescendants(panel!).First(e => e.Tag == "button" && e.TextContent == "Large");
-        host.Click(largeBtn);
+        Element Preview() => host.FindAllBySlot("arc-button").First(e => e.TextContent == "Save changes");
+        Assert.Equal("md", Preview().GetAttribute("data-size"));
+        var largeBtn = FindDescendants(panel).FirstOrDefault(e => e.Tag == "button" && e.TextContent == "Large");
+        if (segmented)
+        {
+            Assert.NotNull(largeBtn);
+            host.Click(largeBtn);
+        }
+        else
+        {
+            Assert.Null(largeBtn);
+            var select = Assert.Single(host.FindAllBySlot("arc-select-trigger"),
+                e => e.GetAttribute("aria-label") == "Size");
+            host.Click(select);
+            host.AdvanceClock(300);
+            var list = host.FindBySlot("arc-select-list");
+            Assert.NotNull(list);
+            host.KeyDown(list, "ArrowDown");
+            host.KeyDown(list, "Enter");
+        }
+        host.AdvanceClock(300);
 
-        // Both the live .awaui snippet and changed badge ("· 1") should reflect the update
+        Assert.Equal("lg", Preview().GetAttribute("data-size"));
         Assert.Contains("ControlSize.Large", panel!.TextContent, StringComparison.Ordinal);
         Assert.Contains("· 1", panel.TextContent, StringComparison.Ordinal);
     }

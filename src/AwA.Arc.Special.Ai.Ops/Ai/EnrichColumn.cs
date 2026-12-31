@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIInput = AwAUI.UI.Input;
@@ -32,6 +33,9 @@ public sealed partial class EnrichColumn : Component
         public required EnrichColumnStatusGlyphEngine StatusEngine { get; init; }
         public required EnrichColumnCellEngine CellEngine { get; init; }
         public required EnrichColumnSourceButtonEngine SourceEngine { get; init; }
+        public bool Hovering;
+        public readonly Ref<Element> ResultRef = new();
+        public readonly Ref<Element> RetryLabel = new();
         public required Ref<Element> RowRef { get; init; }
         public required Ref<Element> LogoSurfaceRef { get; init; }
         public required Ref<Element> StatusSurfaceRef { get; init; }
@@ -126,6 +130,69 @@ public sealed partial class EnrichColumn : Component
     private EnrichColumnUIClock _uiClock => Rt.UiClock;
     private EnrichColumnRunner _runner => Rt.Runner;
 
+    private EditorFields? _fields;
+
+    // Reset unsaved edits without rebuilding the table or interrupting the workers.
+    private sealed partial class EditorFields : Component
+    {
+        public required EnrichColumn Owner { get; init; }
+        private readonly Ref<Element> _nameRef = new();
+        private readonly Ref<Element> _promptRef = new();
+
+        protected override void OnMount() => Owner._fields = this;
+        protected override void OnUnmount() => Owner._fields = null;
+        internal void FocusPrompt() => _promptRef.Current?.Focus();
+
+        internal void ResetFields()
+        {
+            ArcSpecialAiParts.SyncInput(_nameRef.Current, Owner._nameDraft);
+            ArcSpecialAiParts.SyncInput(_promptRef.Current, Owner._promptDraft);
+            Invalidate();
+        }
+
+        protected override Node Build()
+        {
+            var labels = Owner.EffectiveLabels;
+            bool accounts = Owner.Accounts;
+            var col = Owner.EffectiveColumn;
+            string fieldClass = accounts
+                ? "w-full rounded-[14px] border border-border bg-background px-3 py-2 text-[13px] leading-5 text-foreground focus:border-accent"
+                : "w-full rounded-control border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none";
+            if (Owner.StackedAccounts)
+                fieldClass = "w-full rounded-[14px] border border-border bg-background px-3 py-2 text-[16px] leading-6 text-foreground focus:border-accent";
+            string labelClass = accounts ? "text-[13px] font-medium" : "text-[11px] font-medium text-muted";
+            var name = new UIInput
+            {
+                Ref = _nameRef,
+                Value = Owner._isEditing ? Owner._nameDraft : col.Name,
+                Placeholder = labels.ColumnName,
+                Class = accounts ? fieldClass + " h-[38px]" : fieldClass,
+                OnInput = e => Owner._nameDraft = e.Value,
+                OnSubmit = _ => Owner.SaveEdit(),
+            };
+            name.Attributes["data-slot"] = "arc-enrich-column-name-input";
+            name.Attributes["aria-label"] = labels.ColumnName;
+            UIInput prompt = accounts ? new TextArea() : new UIInput();
+            prompt.Ref = _promptRef;
+            prompt.Value = Owner._isEditing ? Owner._promptDraft : col.Prompt;
+            prompt.Placeholder = labels.Prompt;
+            prompt.Class = accounts ? fieldClass + " h-16 min-h-16" : fieldClass;
+            prompt.OnInput = e => Owner._promptDraft = e.Value;
+            if (!accounts) prompt.OnSubmit = _ => Owner.SaveEdit();
+            prompt.Attributes["data-slot"] = "arc-enrich-column-prompt-input";
+            prompt.Attributes["aria-label"] = labels.Prompt;
+            return new Div
+            {
+                Class = "flex flex-col gap-2.5",
+                Children =
+                [
+                    new Div { Class = "flex flex-col gap-1.5", Children = [new UIText(labels.ColumnName) { Class = labelClass }, name] },
+                    new Div { Class = "flex flex-col gap-1.5", Children = [new UIText(labels.Prompt) { Class = labelClass }, prompt] },
+                ],
+            };
+        }
+    }
+
     // ---- Explicit-set backing fields for 100% backward compat + Simulation fallback ----
     private string _title = "Prospects";
     private bool _titleExplicit;
@@ -151,7 +218,18 @@ public sealed partial class EnrichColumn : Component
     private string _promptDraft = string.Empty;
     private bool _didAutoRun;
     private bool _simulatedRun;
+    private bool Accounts => ShowsSimulation && EffectiveSimulation!.IsAccounts;
+    private ArcDesignTokens Tokens => Accounts
+        ? ArcSpecialAiParts.ExampleTokens
+        : ArcThemeManager.PeekTokens();
     private EnrichColumnDensity _density = EnrichColumnDensity.Regular;
+    // A forced regular row still needs room for the value and both row actions.
+    private EnrichColumnDensity SourceDensity => !Accounts && _density != EnrichColumnDensity.Regular
+        ? EnrichColumnDensity.Compact : EffectiveDensity;
+    private bool _touchTargets;
+    private bool _wrapPrompt;
+    private bool StackedAccounts => Accounts && EffectiveDensity != EnrichColumnDensity.Regular;
+
 
     // Editor height spring animation
     private double _editorProgress;
@@ -469,17 +547,26 @@ public sealed partial class EnrichColumn : Component
         _nameDraft = col.Name;
         _promptDraft = col.Prompt;
         _isEditing = true;
+        _fields?.ResetFields();
         AnimateEditor(expand: true);
         SyncChromeImperative();
+        _fields?.FocusPrompt();
     }
 
     /// <summary>Closes the inline column editor without saving.</summary>
     public void CancelEdit()
     {
         if (!_isEditing) return;
-        _isEditing = false;
-        AnimateEditor(expand: false);
+        CloseEditor();
         SyncChromeImperative();
+    }
+
+    private void CloseEditor()
+    {
+        if (!_isEditing) return;
+        _isEditing = false;
+        _editBtnRef.Current?.Focus();
+        AnimateEditor(expand: false);
     }
 
     /// <summary>Saves the edited column name/prompt, notifies callbacks, and re-runs every row.</summary>
@@ -494,8 +581,7 @@ public sealed partial class EnrichColumn : Component
             string.IsNullOrEmpty(rawPrompt) ? old.Prompt : rawPrompt);
 
         _editedColumn = next;
-        _isEditing = false;
-        AnimateEditor(expand: false);
+        CloseEditor();
 
         OnPromptChanged?.Invoke(next.Prompt);
         OnColumnChanged?.Invoke(next);
@@ -865,7 +951,7 @@ public sealed partial class EnrichColumn : Component
         if (el is null) return;
         bool visible = _editorProgress > 0.005 || _isEditing;
         el.SetStyleOverride("display", visible ? "flex" : "none");
-        el.SetStyleOverride("height", FormattableString.Invariant($"{EnrichColumnTokens.EditorExpandedHeight * _editorProgress:0.##}px"));
+        el.SetStyleOverride("height", FormattableString.Invariant($"{(Accounts ? (_touchTargets ? 243f : 231f) : EnrichColumnTokens.EditorExpandedHeight) * _editorProgress:0.##}px"));
         el.SetStyleOverride("opacity", FormattableString.Invariant($"{Math.Clamp(_editorProgress * 1.2, 0.0, 1.0):0.###}"));
         el.SetAttributeOverride("aria-hidden", _isEditing ? "false" : "true");
     }
@@ -878,7 +964,7 @@ public sealed partial class EnrichColumn : Component
         bool running = IsRunning;
         bool hasValues = done > 0 || failed > 0;
         var level = EffectiveMotionLevel;
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = Tokens;
 
         if (_rootRef.Current is { } root)
         {
@@ -891,7 +977,8 @@ public sealed partial class EnrichColumn : Component
         if (_runBtnRef.Current is { } runBtn)
         {
             bool enabled = running || (CanRun && total > 0);
-            string label = running ? EffectiveLabels.Stop : hasValues ? EffectiveLabels.Rerun : EffectiveLabels.RunColumn;
+            string label = running ? EffectiveLabels.Stop : hasValues ? (Accounts ? EffectiveLabels.RerunColumn : EffectiveLabels.Rerun) : EffectiveLabels.RunColumn;
+            if (Accounts) runBtn.SetStyleOverride("width", hasValues ? "140px" : "134px");
             runBtn.SetAttributeOverride("aria-label", label);
             runBtn.SetAttributeOverride("aria-disabled", enabled ? "false" : "true");
             runBtn.SetStyleOverride("opacity", enabled ? "1" : "0.45");
@@ -903,17 +990,18 @@ public sealed partial class EnrichColumn : Component
                 ? ArcSpecialAiParts.CssColor(tokens.Border)
                 : "transparent");
         }
+        (_runSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
         InvalidateSurface(_runSurfaceRef);
 
         if (_resetBtnRef.Current is { } resetBtn)
         {
-            bool showReset = hasValues && !running;
+            bool showReset = !Accounts && hasValues && !running;
             resetBtn.SetStyleOverride("display", showReset ? "inline-flex" : "none");
         }
 
         if (_retryFailedBtnRef.Current is { } retryFailedBtn)
         {
-            bool showRetry = failed > 0 && !running && CanRun;
+            bool showRetry = !Accounts && failed > 0 && !running && CanRun;
             retryFailedBtn.SetStyleOverride("display", showRetry ? "inline-flex" : "none");
         }
 
@@ -928,6 +1016,10 @@ public sealed partial class EnrichColumn : Component
         _progressEngine.SetTarget(done, failed, total, running, level);
         InvalidateSurface(_progressSurfaceRef);
 
+        bool idle = !running && !hasValues;
+        if (_counterEngine.Done != done || _counterEngine.Failed != failed || _counterEngine.ShowIdle != idle)
+            (_counterSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
+        _counterEngine.ShowIdle = idle;
         _counterEngine.Update(done, failed, total, level);
         InvalidateSurface(_counterSurfaceRef);
     }
@@ -963,6 +1055,16 @@ public sealed partial class EnrichColumn : Component
 
         if (ctrl.RowRef.Current is { } rowEl)
         {
+            if (Accounts)
+            {
+                string fill = cell.Status switch
+                {
+                    EnrichColumnCellStatus.Running => ArcSpecialAiParts.CssColor(ArcSpecialAiParts.WithAlpha(Tokens.Accent, 0.05f)),
+                    EnrichColumnCellStatus.Failed => ArcSpecialAiParts.CssColor(ArcSpecialAiParts.WithAlpha(Tokens.Danger, 0.045f)),
+                    _ => "transparent",
+                };
+                ctrl.ResultRef.Current?.SetStyleOverride("background-color", fill);
+            }
             rowEl.SetAttributeOverride("data-status", cell.Status.ToString().ToLowerInvariant());
             rowEl.SetAttributeOverride("aria-label", ctrl.Row.Primary + ": " + SpokenStatus(cell, ctrl.Row));
         }
@@ -978,15 +1080,26 @@ public sealed partial class EnrichColumn : Component
                 srcBtn.SetAttributeOverride("title", cell.Source.Href);
             }
         }
+        if (hasSource) (ctrl.SourceSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
         InvalidateSurface(ctrl.SourceSurfaceRef);
 
-        // Per-row action (Run / Re-run / Retry)
+        SyncRowAction(ctrl);
+    }
+
+    private void SyncRowAction(RowController ctrl)
+    {
+        var cell = ctrl.Cell;
         bool busy = cell.Status is EnrichColumnCellStatus.Queued or EnrichColumnCellStatus.Running;
         bool failed = cell.Status == EnrichColumnCellStatus.Failed;
         if (ctrl.ActionBtnRef.Current is { } actBtn)
         {
             bool visible = !busy && CanRun;
-            actBtn.SetStyleOverride("opacity", visible ? (failed ? "1" : "0.75") : "0");
+            if (Accounts)
+            {
+                ctrl.RetryLabel.Current?.SetStyleOverride("display", failed && !StackedAccounts ? "flex" : "none");
+                actBtn.SetStyleOverride("opacity", visible && (failed || ctrl.Hovering) ? "1" : "0");
+            }
+            else actBtn.SetStyleOverride("opacity", visible ? (failed ? "1" : "0.75") : "0");
             actBtn.SetStyleOverride("pointer-events", visible ? "auto" : "none");
             actBtn.SetAttributeOverride("aria-label", failed ? EffectiveLabels.RetryRow(ctrl.Row.Primary) : EffectiveLabels.RunRow(ctrl.Row.Primary));
             actBtn.SetAttributeOverride("data-action", failed ? "retry" : "run");
@@ -1053,6 +1166,7 @@ public sealed partial class EnrichColumn : Component
             if (row is null || !seen.Add(row.Id)) continue;
             if (_byId.TryGetValue(row.Id, out var existing))
             {
+                existing.CellEngine.Accounts = existing.StatusEngine.Accounts = Accounts;
                 existing.Row = row;
                 existing.Cell = _runner.Get(row.Id);
                 existing.CellEngine.Update(row, existing.Cell, EffectiveLabels, EffectiveDensity, EffectiveMotionLevel, instant: true);
@@ -1064,8 +1178,8 @@ public sealed partial class EnrichColumn : Component
                 {
                     Row = row,
                     LogoEngine = new EnrichColumnLogoEngine(),
-                    StatusEngine = new EnrichColumnStatusGlyphEngine(),
-                    CellEngine = new EnrichColumnCellEngine(),
+                    StatusEngine = new EnrichColumnStatusGlyphEngine { Accounts = Accounts },
+                    CellEngine = new EnrichColumnCellEngine { Accounts = Accounts },
                     SourceEngine = new EnrichColumnSourceButtonEngine(),
                     RowRef = new Ref<Element>(),
                     LogoSurfaceRef = new Ref<Element>(),
@@ -1113,7 +1227,15 @@ public sealed partial class EnrichColumn : Component
         bool running = IsRunning;
         bool hasValues = done > 0 || failed > 0;
         var density = EffectiveDensity;
-        string gutterClass = density == EnrichColumnDensity.Narrow ? "px-4" : "px-5";
+        bool narrow = density == EnrichColumnDensity.Narrow;
+        bool accounts = Accounts;
+        bool stacked = StackedAccounts;
+        bool touch = stacked && _touchTargets;
+        bool wrapPrompt = stacked && _wrapPrompt;
+        string? columns = accounts && !stacked ? "grid-template-columns:minmax(0,3fr) minmax(0,7fr)" : null;
+        _counterEngine.Accounts = _runBtnEngine.Accounts = accounts;
+        _counterEngine.ShowIdle = !running && !hasValues;
+        string gutterClass = stacked || narrow ? "px-4" : "px-5";
         var col = EffectiveColumn;
         var model = EffectiveModel;
         string? note = Note ?? (IsSimulated ? EffectiveLabels.SampleNote : null);
@@ -1130,7 +1252,7 @@ public sealed partial class EnrichColumn : Component
             var (d, f, _) = Counts();
             _runBtnEngine.Paint(
                 ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-                IsRunning, d > 0 || f > 0, EffectiveLabels, ArcThemeManager.PeekTokens(), _iconCache);
+                IsRunning, d > 0 || f > 0, EffectiveLabels, Tokens, _iconCache);
         })
         {
             Ref = _runSurfaceRef,
@@ -1146,7 +1268,9 @@ public sealed partial class EnrichColumn : Component
         var runBtn = new UIButton
         {
             Ref = _runBtnRef,
-            Class = "inline-flex h-[30px] items-center justify-center rounded-pill border border-transparent bg-accent px-3 text-xs font-medium cursor-pointer transition-colors",
+            Class = accounts ? "inline-flex w-[134px] shrink-0 items-center justify-center rounded-[13px] border border-transparent bg-accent cursor-pointer transition-colors "
+                + (touch ? "h-11" : "h-8")
+                : "inline-flex h-[30px] items-center justify-center rounded-pill border border-transparent bg-accent px-3 text-xs font-medium cursor-pointer transition-colors",
             OnClick = _ =>
             {
                 if (IsRunning) Stop();
@@ -1155,13 +1279,13 @@ public sealed partial class EnrichColumn : Component
             Children = [runSurface],
         };
         runBtn.Attributes["data-slot"] = "arc-enrich-column-run";
-        runBtn.Attributes["aria-label"] = running ? EffectiveLabels.Stop : hasValues ? EffectiveLabels.Rerun : EffectiveLabels.RunColumn;
+        runBtn.Attributes["aria-label"] = running ? EffectiveLabels.Stop : hasValues ? (Accounts ? EffectiveLabels.RerunColumn : EffectiveLabels.Rerun) : EffectiveLabels.RunColumn;
 
         var retryFailedBtn = new UIButton
         {
             Ref = _retryFailedBtnRef,
             Class = "inline-flex h-[30px] items-center gap-1 rounded-pill border border-danger/30 bg-danger-subtle px-2.5 text-xs font-medium text-danger cursor-pointer",
-            Style = (failed > 0 && !running && CanRun) ? "display:inline-flex" : "display:none",
+            Style = (!Accounts && failed > 0 && !running && CanRun) ? "display:inline-flex" : "display:none",
             OnClick = _ => RetryFailed(),
             Children =
             [
@@ -1175,7 +1299,7 @@ public sealed partial class EnrichColumn : Component
         {
             Ref = _resetBtnRef,
             Class = "inline-flex h-[30px] items-center gap-1 rounded-pill border border-border-subtle bg-surface px-2.5 text-xs font-medium text-secondary hover:text-foreground cursor-pointer",
-            Style = (hasValues && !running) ? "display:inline-flex" : "display:none",
+            Style = (!Accounts && hasValues && !running) ? "display:inline-flex" : "display:none",
             OnClick = _ => Reset(),
             Children = [new UIText(EffectiveLabels.Reset)],
         };
@@ -1183,7 +1307,9 @@ public sealed partial class EnrichColumn : Component
 
         var topBar = new Div
         {
-            Class = ArcSpecialAiParts.Cn("flex h-[56px] items-center justify-between gap-3", gutterClass),
+            Class = accounts
+                ? "flex items-center justify-between gap-2 pr-3 " + (touch ? "h-[68px] pl-3" : stacked ? "h-[60px] pl-3" : "h-[60px] pl-5")
+                : ArcSpecialAiParts.Cn("flex h-[56px] items-center justify-between gap-3", gutterClass),
             Children =
             [
                 new Div
@@ -1191,9 +1317,9 @@ public sealed partial class EnrichColumn : Component
                     Class = "flex min-w-0 items-center gap-2",
                     Children =
                     [
-                        ArcSpecialAiParts.Glyph(ArcIcons.Table, "size-4 shrink-0 text-muted"),
+                        accounts ? null : ArcSpecialAiParts.Glyph(ArcIcons.Table, "size-4 shrink-0 text-muted"),
                         new UIText(DisplayedTitle) { Class = "truncate text-sm font-medium text-foreground" },
-                        new UIText(metaText) { Class = "truncate text-xs text-muted tabular-nums" },
+                        stacked ? null : new UIText(metaText) { Class = "truncate text-xs text-muted tabular-nums" },
                     ],
                 },
                 new Div
@@ -1207,12 +1333,12 @@ public sealed partial class EnrichColumn : Component
         // ---- 2. Column Header Row ----
         var headerTextSurface = new DrawingSurface(ctx =>
         {
-            _headerTextEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), EffectiveColumn, ArcThemeManager.PeekTokens());
+            _headerTextEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), EffectiveColumn, Tokens, wrapPrompt);
         })
         {
             Ref = _headerTextSurfaceRef,
-            Class = "block min-w-0 flex-1 h-[36px] pointer-events-none",
-            Measure = ctx => new Size(float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 1f ? ctx.AvailableWidth : 240f, 36f),
+            Class = "block min-w-0 flex-1 pointer-events-none",
+            Measure = ctx => new Size(float.IsFinite(ctx.AvailableWidth) && ctx.AvailableWidth > 1f ? ctx.AvailableWidth : 240f, wrapPrompt ? 52f : 36f),
             Role = Role.Image,
         };
         headerTextSurface.Attributes["aria-label"] = col.Name + ": " + col.Prompt;
@@ -1220,7 +1346,8 @@ public sealed partial class EnrichColumn : Component
         var editBtn = new UIButton
         {
             Ref = _editBtnRef,
-            Class = "inline-flex size-[26px] shrink-0 items-center justify-center rounded-[8px] text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            Class = "inline-flex shrink-0 items-center justify-center text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer "
+                + (touch ? "size-11 rounded-[13px]" : "size-[26px] rounded-[8px]"),
             Style = IsEditable ? "display:inline-flex" : "display:none",
             OnClick = _ =>
             {
@@ -1234,15 +1361,19 @@ public sealed partial class EnrichColumn : Component
 
         var headerRow = new Div
         {
-            Class = ArcSpecialAiParts.Cn(
+            Style = columns,
+            Class = stacked ? "flex items-center border-t border-border-subtle " + (wrapPrompt ? "h-[69px]" : touch ? "h-[61px]" : "h-[53px]")
+                : accounts ? "grid h-[61px] items-center border-t border-border-subtle"
+                : ArcSpecialAiParts.Cn(
                 "grid h-[52px] grid-cols-[2fr_3fr] items-center gap-4 border-t border-border-subtle bg-surface-muted/70",
                 gutterClass),
             Children =
             [
-                new UIText(EffectiveLabels.RowHeader) { Class = "truncate text-xs font-medium text-muted" },
+                stacked ? null : new UIText(EffectiveLabels.RowHeader) { Class = accounts ? "pl-5 truncate text-xs text-muted" : "truncate text-xs font-medium text-muted" },
                 new Div
                 {
-                    Class = "flex min-w-0 items-center gap-2",
+                    Class = stacked ? "flex h-full w-full min-w-0 items-center gap-2 px-3"
+                        : accounts ? "flex h-full min-w-0 items-center gap-2 border-l border-border-subtle pl-3 pr-2" : "flex min-w-0 items-center gap-2",
                     Children =
                     [
                         ArcSpecialAiParts.Glyph(ArcIcons.Sparkles, "size-4 shrink-0 text-accent"),
@@ -1254,31 +1385,9 @@ public sealed partial class EnrichColumn : Component
         };
 
         // ---- 3. Fold-Down Column Editor (0 DOM rebuilds on open/close/save) ----
-        var nameInput = new UIInput
-        {
-            Value = col.Name,
-            Placeholder = EffectiveLabels.ColumnName,
-            Class = "w-full rounded-control border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none",
-            OnInput = e => _nameDraft = e.Value,
-            OnSubmit = _ => SaveEdit(),
-        };
-        nameInput.Attributes["data-slot"] = "arc-enrich-column-name-input";
-        nameInput.Attributes["aria-label"] = EffectiveLabels.ColumnName;
-
-        var promptInput = new UIInput
-        {
-            Value = col.Prompt,
-            Placeholder = EffectiveLabels.Prompt,
-            Class = "w-full rounded-control border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none",
-            OnInput = e => _promptDraft = e.Value,
-            OnSubmit = _ => SaveEdit(),
-        };
-        promptInput.Attributes["data-slot"] = "arc-enrich-column-prompt-input";
-        promptInput.Attributes["aria-label"] = EffectiveLabels.Prompt;
-
         var cancelBtn = new UIButton
         {
-            Class = "inline-flex h-[30px] items-center rounded-pill px-3 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            Class = accounts ? "inline-flex items-center rounded-[14px] border border-border-subtle px-3 text-[13px] font-medium cursor-pointer " + (touch ? "h-11" : "h-8") : "inline-flex h-[30px] items-center rounded-pill px-3 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
             OnClick = _ => CancelEdit(),
             Children = [new UIText(EffectiveLabels.Cancel)],
         };
@@ -1286,7 +1395,7 @@ public sealed partial class EnrichColumn : Component
 
         var saveBtn = new UIButton
         {
-            Class = "inline-flex h-[30px] items-center rounded-pill bg-accent px-3 text-xs font-medium text-accent-foreground cursor-pointer",
+            Class = accounts ? "inline-flex items-center rounded-[14px] bg-accent px-3 text-[13px] font-medium text-accent-foreground cursor-pointer " + (touch ? "h-11" : "h-8") : "inline-flex h-[30px] items-center rounded-pill bg-accent px-3 text-xs font-medium text-accent-foreground cursor-pointer",
             OnClick = _ => SaveEdit(),
             Children = [new UIText(EffectiveLabels.SaveAndRun)],
         };
@@ -1295,36 +1404,29 @@ public sealed partial class EnrichColumn : Component
         var editorPanel = new Div
         {
             Ref = _editorRef,
+            OnKeyDown = e =>
+            {
+                if (!_isEditing) return;
+                if (e.PhysicalKey == PhysicalKey.Escape) CancelEdit();
+                else if (e.PhysicalKey == PhysicalKey.Enter && (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0) SaveEdit();
+                else return;
+                e.PreventDefault();
+                e.StopPropagation();
+            },
             Class = ArcSpecialAiParts.Cn(
-                "flex-col justify-center gap-2.5 overflow-hidden border-t border-border-subtle bg-surface-muted/35 py-3.5",
+                accounts ? "flex-col justify-center gap-3 overflow-hidden pb-4"
+                    : "flex-col justify-center gap-2.5 overflow-hidden border-t border-border-subtle bg-surface-muted/35 py-3.5",
                 gutterClass),
             Style = "display:none;height:0px",
             Children =
             [
+                new EditorFields { Owner = this },
                 new Div
                 {
-                    Class = "flex flex-col gap-1",
+                    Class = stacked ? "flex items-center justify-end pt-0.5" : "flex items-center justify-between gap-3 pt-0.5",
                     Children =
                     [
-                        new UIText(EffectiveLabels.ColumnName) { Class = "text-[11px] font-medium text-muted" },
-                        nameInput,
-                    ],
-                },
-                new Div
-                {
-                    Class = "flex flex-col gap-1",
-                    Children =
-                    [
-                        new UIText(EffectiveLabels.Prompt) { Class = "text-[11px] font-medium text-muted" },
-                        promptInput,
-                    ],
-                },
-                new Div
-                {
-                    Class = "flex items-center justify-between gap-3 pt-0.5",
-                    Children =
-                    [
-                        new UIText(EffectiveLabels.SaveHint) { Class = "truncate text-xs text-muted" },
+                        stacked ? null : new UIText(accounts ? EffectiveLabels.SaveAllHint : EffectiveLabels.SaveHint) { Class = "truncate text-xs text-muted" },
                         new Div
                         {
                             Class = "flex shrink-0 items-center gap-2",
@@ -1339,7 +1441,7 @@ public sealed partial class EnrichColumn : Component
         // ---- 4. Progress Hairline (2 px retained DrawingSurface) ----
         var progressSurface = new DrawingSurface(ctx =>
         {
-            _progressEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+            _progressEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), Tokens, EffectiveMotionLevel);
         })
         {
             Ref = _progressSurfaceRef,
@@ -1351,8 +1453,8 @@ public sealed partial class EnrichColumn : Component
 
         // ---- 5. Rows ----
         var rowNodes = new NodeList();
-        string rowHeightClass = density == EnrichColumnDensity.Narrow ? "h-[60px]" : "h-[44px]";
-        float cellSurfaceHeight = density == EnrichColumnDensity.Narrow ? 38f : 22f;
+        string rowHeightClass = narrow ? "h-[60px]" : accounts ? "h-[45px]" : "h-[44px]";
+        float cellSurfaceHeight = narrow || stacked ? 38f : 22f;
 
         for (int i = 0; i < _rowControllers.Count; i++)
         {
@@ -1361,7 +1463,7 @@ public sealed partial class EnrichColumn : Component
 
             var logoSurface = new DrawingSurface(ctx =>
             {
-                ctrl.LogoEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ctrl.Row, ArcThemeManager.PeekTokens(), _iconCache);
+                ctrl.LogoEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ctrl.Row, Tokens, _iconCache);
             })
             {
                 Ref = ctrl.LogoSurfaceRef,
@@ -1372,7 +1474,7 @@ public sealed partial class EnrichColumn : Component
 
             var statusSurface = new DrawingSurface(ctx =>
             {
-                ctrl.StatusEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _iconCache);
+                ctrl.StatusEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), Tokens, _iconCache);
             })
             {
                 Ref = ctrl.StatusSurfaceRef,
@@ -1384,7 +1486,7 @@ public sealed partial class EnrichColumn : Component
 
             var cellSurface = new DrawingSurface(ctx =>
             {
-                ctrl.CellEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+                ctrl.CellEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), Tokens, EffectiveMotionLevel);
             })
             {
                 Ref = ctrl.CellSurfaceRef,
@@ -1396,19 +1498,21 @@ public sealed partial class EnrichColumn : Component
 
             var sourceSurface = new DrawingSurface(ctx =>
             {
-                ctrl.SourceEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ctrl.Cell.Source, EffectiveDensity, ArcThemeManager.PeekTokens(), _iconCache);
+                ctrl.SourceEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ctrl.Cell.Source, SourceDensity, Tokens, _iconCache);
             })
             {
                 Ref = ctrl.SourceSurfaceRef,
                 Class = "block shrink-0 pointer-events-none",
-                Measure = ctx => ctrl.SourceEngine.Measure(ctx.TextEngine, ctrl.Cell.Source, EffectiveDensity),
+                Measure = ctx => ctrl.SourceEngine.Measure(ctx.TextEngine, ctrl.Cell.Source, SourceDensity),
             };
             sourceSurface.Attributes["aria-hidden"] = "true";
 
             var sourceBtn = new UIButton
             {
                 Ref = ctrl.SourceBtnRef,
-                Class = "inline-flex shrink-0 items-center rounded-[6px] px-1 py-0.5 text-muted hover:text-accent cursor-pointer",
+                Class = stacked ? "inline-flex size-11 shrink-0 items-center justify-center rounded-[13px] text-muted hover:text-accent cursor-pointer"
+                    : accounts ? "inline-flex shrink-0 items-center rounded-[6px] py-0.5 text-muted hover:text-accent cursor-pointer"
+                    : "inline-flex shrink-0 items-center rounded-[6px] px-1 py-0.5 text-muted hover:text-accent cursor-pointer",
                 Style = (ctrl.Cell.Status == EnrichColumnCellStatus.Done && ctrl.Cell.Source is not null) ? "display:inline-flex" : "display:none",
                 OnClick = _ =>
                 {
@@ -1423,14 +1527,14 @@ public sealed partial class EnrichColumn : Component
 
             var actionSurface = new DrawingSurface(ctx =>
             {
-                var tokens = ArcThemeManager.PeekTokens();
+                var tokens = Tokens;
                 var st = ctrl.Cell.Status;
                 var icon = st == EnrichColumnCellStatus.Failed
                     ? ArcIcons.RotateCcw
                     : st == EnrichColumnCellStatus.Done
                         ? ArcIcons.RefreshCw
                         : ArcIcons.Play;
-                var colInk = st == EnrichColumnCellStatus.Failed ? tokens.Danger : tokens.TextMuted;
+                var colInk = !accounts && st == EnrichColumnCellStatus.Failed ? tokens.Danger : tokens.TextMuted;
                 _iconCache.Draw(ctx.DrawingContext, icon, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), colInk);
             })
             {
@@ -1443,9 +1547,18 @@ public sealed partial class EnrichColumn : Component
             var actionBtn = new UIButton
             {
                 Ref = ctrl.ActionBtnRef,
-                Class = "inline-flex size-[26px] shrink-0 items-center justify-center rounded-[8px] text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer transition-opacity",
+                Class = stacked ? "inline-flex shrink-0 items-center justify-center rounded-[13px] text-secondary hover:bg-surface-muted cursor-pointer transition-opacity " + (touch ? "size-11" : "size-8")
+                    : accounts ? "inline-flex h-[26px] shrink-0 items-center justify-center gap-2 rounded-[8px] text-secondary text-xs hover:bg-surface-muted cursor-pointer transition-opacity"
+                    : "inline-flex size-[26px] shrink-0 items-center justify-center rounded-[8px] text-muted hover:bg-surface-muted hover:text-foreground cursor-pointer transition-opacity",
                 OnClick = _ => RunRow(ctrl.Row.Id),
-                Children = [actionSurface],
+                OnFocus = _ => { ctrl.Hovering = true; SyncRowAction(ctrl); },
+                OnBlur = _ => { ctrl.Hovering = false; SyncRowAction(ctrl); },
+                Children = [actionSurface, accounts ? new Div
+                {
+                    Ref = ctrl.RetryLabel,
+                    Class = "hidden",
+                    Children = [new UIText(EffectiveLabels.Retry)],
+                } : null],
             };
             actionBtn.Attributes["data-slot"] = "arc-enrich-column-retry";
             actionBtn.Attributes["aria-label"] = EffectiveLabels.RunRow(row.Primary);
@@ -1463,7 +1576,12 @@ public sealed partial class EnrichColumn : Component
             {
                 Key = "enrich-row-" + row.Id,
                 Ref = ctrl.RowRef,
-                Class = ArcSpecialAiParts.Cn(
+                OnPointerEnter = _ => { ctrl.Hovering = true; SyncRowAction(ctrl); },
+                OnPointerLeave = _ => { ctrl.Hovering = false; SyncRowAction(ctrl); },
+                Style = columns,
+                Class = stacked ? "flex flex-col h-[79px] border-t border-border-subtle"
+                    : accounts ? $"grid items-center border-t border-border-subtle {rowHeightClass}"
+                    : ArcSpecialAiParts.Cn(
                     "grid grid-cols-[2fr_3fr] items-center gap-4 border-t border-border-subtle hover:bg-surface-muted/45 transition-colors",
                     rowHeightClass,
                     gutterClass),
@@ -1471,7 +1589,9 @@ public sealed partial class EnrichColumn : Component
                 [
                     new Div
                     {
-                        Class = "flex min-w-0 items-center gap-2",
+                        Class = stacked ? "flex h-[30px] min-w-0 items-center gap-2 pl-3 pt-2.5"
+                            : accounts ? "flex min-w-0 items-center gap-3 pl-5"
+                            : "flex min-w-0 items-center gap-2",
                         Children =
                         [
                             logoSurface,
@@ -1484,7 +1604,10 @@ public sealed partial class EnrichColumn : Component
                     },
                     new Div
                     {
-                        Class = "flex min-w-0 items-center gap-2",
+                        Ref = ctrl.ResultRef,
+                        Class = stacked ? "flex min-w-0 h-12 items-center gap-1 px-3 pb-1 transition-colors"
+                            : accounts ? "flex min-w-0 h-full items-center gap-2 border-l border-border-subtle pl-3 pr-4 transition-colors"
+                            : "flex min-w-0 items-center gap-2",
                         Children =
                         [
                             statusSurface,
@@ -1515,7 +1638,7 @@ public sealed partial class EnrichColumn : Component
 
         var counterSurface = new DrawingSurface(ctx =>
         {
-            _counterEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), EffectiveLabels, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+            _counterEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), EffectiveLabels, Tokens, EffectiveMotionLevel, _iconCache);
         })
         {
             Ref = _counterSurfaceRef,
@@ -1529,7 +1652,7 @@ public sealed partial class EnrichColumn : Component
         {
             Class = ArcSpecialAiParts.Cn(
                 "flex h-[44px] items-center justify-between gap-3 border-t border-border-subtle",
-                gutterClass),
+                stacked ? "px-3" : gutterClass),
             Children =
             [
                 new Div
@@ -1551,10 +1674,32 @@ public sealed partial class EnrichColumn : Component
             Ref = _rootRef,
             Children =
             [
+                new DrawingSurface
+                {
+                    Class = "absolute inset-x-0 top-0 h-px pointer-events-none",
+                    OnContentBoxChanged = (box, _) =>
+                    {
+                        if (box.Width <= 0 || (Accounts && DensityOverride.HasValue)) return;
+                        float width = box.Width + 2f;
+                        // The accounts example puts the company above its result before the
+                        // two cells would begin truncating. Keep the base table density API.
+                        bool largeTargets = Accounts && width < 555;
+                        bool twoLines = Accounts && width < 356;
+                        var next = Accounts
+                            ? width <= 560 ? EnrichColumnDensity.Narrow : EnrichColumnDensity.Regular
+                            : EnrichColumnTokens.DensityFor(box.Width);
+                        if (next == _density && _touchTargets == largeTargets && _wrapPrompt == twoLines) return;
+                        _density = next;
+                        _touchTargets = largeTargets;
+                        _wrapPrompt = twoLines;
+                        _structuralRevision.Value = _structuralRevision.Peek() + 1;
+                    },
+                },
                 topBar,
+                accounts ? editorPanel : null,
                 headerRow,
-                editorPanel,
-                progressSurface,
+                accounts ? null : editorPanel,
+                accounts ? null : progressSurface,
                 new Div { Class = "flex flex-col", Children = rowNodes },
                 footer,
                 announcer,
@@ -1569,7 +1714,8 @@ public sealed partial class EnrichColumn : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-enrich-column",
-            "flex w-full max-w-[680px] flex-col overflow-hidden rounded-[16px] border border-border bg-surface shadow-resting",
+            accounts ? "relative flex w-full max-w-[760px] flex-col overflow-hidden rounded-[20px] border border-border bg-surface"
+                : "relative flex w-full max-w-[680px] flex-col overflow-hidden rounded-[16px] border border-border bg-surface shadow-resting",
             Class,
             Rest);
     }

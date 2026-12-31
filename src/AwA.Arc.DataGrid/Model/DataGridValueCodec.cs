@@ -549,7 +549,16 @@ public static class DataGridValueFormat
     public const string MinusSign = "−";
 
     public static string Format(object? value, DataGridColumn column, CultureInfo? culture = null)
-        => Format(value, column.CellFormat, culture);
+        => Format(value, column, row: null, culture);
+
+    public static string Format(object? value, DataGridColumn column, DataGridRow? row, CultureInfo? culture = null)
+    {
+        if (column.LookupEditor is { } lookupOpts)
+        {
+            return lookupOpts.ResolveDisplayText(value, row);
+        }
+        return Format(value, column.CellFormat, culture);
+    }
 
     public static string Format(object? value, DataGridCellFormat format, CultureInfo? culture = null)
     {

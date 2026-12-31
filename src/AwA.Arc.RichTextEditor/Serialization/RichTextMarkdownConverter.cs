@@ -368,12 +368,20 @@ public static partial class RichTextMarkdownConverter
 
             if ((run.Marks & RichTextMarks.InlineCode) != 0)
             {
-                string delim = text.Contains('`') ? "``" : "`";
-                string inner = text.StartsWith('`') || text.EndsWith('`') ? $" {text} " : text;
+                int longest = 0, consecutive = 0;
+                foreach (char ch in text)
+                {
+                    consecutive = ch == '`' ? consecutive + 1 : 0;
+                    longest = Math.Max(longest, consecutive);
+                }
+                string delim = new('`', longest + 1);
+                bool pad = text.StartsWith('`') || text.EndsWith('`') || (text.StartsWith(' ') && text.EndsWith(' ') && text.Trim(' ').Length > 0);
+                string inner = pad ? $" {text} " : text;
                 text = $"{delim}{inner}{delim}";
             }
             else
             {
+                text = MarkdownLiteralRegex().Replace(text, @"\$0");
                 if ((run.Marks & RichTextMarks.Bold) != 0) text = $"**{text}**";
                 if ((run.Marks & RichTextMarks.Italic) != 0) text = $"*{text}*";
                 if ((run.Marks & RichTextMarks.Strikethrough) != 0) text = $"~~{text}~~";
@@ -447,13 +455,24 @@ public static partial class RichTextMarkdownConverter
         }
 
         // Convert Markdown inline syntax to clean HTML and parse via RichTextHtmlConverter so nested marks work reliably.
+        // Protect escaped punctuation and code spans together, before applying inline marks.
         var codeSlots = new List<string>();
-        string html = InlineCodeRegex().Replace(RichTextHtmlConverter.Escape(text), match =>
+        string html = ProtectedInlineRegex().Replace(text, match =>
         {
-            codeSlots.Add(match.Groups[1].Value);
+            if (match.Groups[1].Success)
+            {
+                codeSlots.Add(RichTextHtmlConverter.Escape(match.Groups[1].Value));
+            }
+            else
+            {
+                string code = match.Groups[3].Value;
+                if (code.StartsWith(' ') && code.EndsWith(' ') && code.Trim(' ').Length > 0) code = code[1..^1];
+                codeSlots.Add("<code>" + RichTextHtmlConverter.Escape(code) + "</code>");
+            }
             return "\u0000" + (codeSlots.Count - 1).ToString(CultureInfo.InvariantCulture) + "\u0000";
         });
 
+        html = RichTextHtmlConverter.Escape(html);
         html = LinkRegex().Replace(html, match =>
         {
             string label = match.Groups[1].Value;
@@ -476,8 +495,8 @@ public static partial class RichTextMarkdownConverter
 
         html = CodeSlotRegex().Replace(html, match =>
         {
-            int idx = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-            return "<code>" + codeSlots[idx] + "</code>";
+            return int.TryParse(match.Groups[1].Value, CultureInfo.InvariantCulture, out int idx) && idx < codeSlots.Count
+                ? codeSlots[idx] : match.Value;
         });
 
         var doc = RichTextHtmlConverter.FromHtml("<p>" + html + "</p>");
@@ -564,7 +583,7 @@ public static partial class RichTextMarkdownConverter
         return result;
     }
 
-    [GeneratedRegex(@"^\s*(`{3,}|~{3,})(.*)$")]
+    [GeneratedRegex(@"^\s*(`{3,}(?!`)(?!.*`)|~{3,})(.*)$")]
     private static partial Regex FenceOpenRegex();
 
     [GeneratedRegex(@"^\s{0,3}(#{1,6})\s+(.*)$")]
@@ -594,8 +613,11 @@ public static partial class RichTextMarkdownConverter
     [GeneratedRegex(@"^:?-+:?$")]
     private static partial Regex TableCellRuleRegex();
 
-    [GeneratedRegex(@"`([^`]+)`")]
-    private static partial Regex InlineCodeRegex();
+    [GeneratedRegex(@"[\\`*_~\[\]<>#|]|(?m:(?<=^\s*)[-+]|(?<=\d)\.(?=\s))")]
+    private static partial Regex MarkdownLiteralRegex();
+
+    [GeneratedRegex(@"\\([!-/:-@\[-`{-~])|(?<!`)(`+)(?!`)(.+?)(?<!`)\2(?!`)")]
+    private static partial Regex ProtectedInlineRegex();
 
     [GeneratedRegex(@"\[([^\]]+)\]\(([^)\s]+)\)")]
     private static partial Regex LinkRegex();

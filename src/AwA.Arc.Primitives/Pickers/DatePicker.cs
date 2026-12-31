@@ -32,6 +32,9 @@ public sealed partial class DatePicker : Component
     /// <summary>Callback invoked when the user chooses a date.</summary>
     public Action<DateOnly>? SelectedDateChanged { get; set; }
 
+    /// <summary>Optional callback supplying holiday or schedule metadata forwarded to the popover <see cref="Calendar"/>. Leave <c>null</c> for standard rendering.</summary>
+    public Func<DateOnly, CalendarHolidayInfo?>? HolidayProvider { get; set; }
+
     /// <summary>Placeholder text displayed when no date is selected (default <c>"Pick a date"</c>).</summary>
     public string Placeholder { get; set; } = "Pick a date";
 
@@ -54,6 +57,7 @@ public sealed partial class DatePicker : Component
             && _selectedDate == o._selectedDate
             && DefaultDate == o.DefaultDate
             && Equals(SelectedDateChanged, o.SelectedDateChanged)
+            && Equals(HolidayProvider, o.HolidayProvider)
             && string.Equals(Placeholder, o.Placeholder, StringComparison.Ordinal)
             && string.Equals(Format, o.Format, StringComparison.Ordinal)
             && Size == o.Size
@@ -68,6 +72,7 @@ public sealed partial class DatePicker : Component
         _selectedDate = o._selectedDate;
         DefaultDate = o.DefaultDate;
         SelectedDateChanged = o.SelectedDateChanged;
+        HolidayProvider = o.HolidayProvider;
         Placeholder = o.Placeholder;
         Format = o.Format;
         Size = o.Size;
@@ -91,6 +96,14 @@ public sealed partial class DatePicker : Component
             });
 
         bool isOpen = !Disabled && _open.Value;
+        UseEffect(() =>
+        {
+            if (Disabled && _open.Peek())
+            {
+                _open.Value = false;
+            }
+            return null;
+        }, Disabled);
         string displayText = selected.HasValue
             ? selected.Value.ToString(Format, CultureInfo.InvariantCulture)
             : Placeholder;
@@ -167,6 +180,7 @@ public sealed partial class DatePicker : Component
                                 {
                                     SelectedDate = selected,
                                     DisplayMonth = selected,
+                                    HolidayProvider = HolidayProvider,
                                     SelectedDateChanged = picked =>
                                     {
                                         _selected.Set(picked);

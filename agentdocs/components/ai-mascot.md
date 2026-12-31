@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Mascots`
 - Gallery: https://awaui.com/arc/ai/ai-mascot
 - Canonical markdown: https://awaui.com/arc/components/ai-mascot.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -43,14 +43,7 @@ Use the narrow package shown above when trimming/package granularity matters. Th
 The following gallery snippet is written for a C# node-producing method. Add the appropriate `using AwA.Arc...` and `using AwAUI.UI` directives for your package.
 
 ````csharp
-using AwA.Arc.Special.Ai;
-
-// Self-playing tour across Idle -> Listening -> Thinking -> Writing -> Done -> Error
-new AiMascot
-{
-    Size = 112f,
-    OnStatusChanged = status => UpdateCaption(status),
-};
+AiMascotSamples.CreateAtlas();
 ````
 
 ## API reference
@@ -180,14 +173,7 @@ Use AiMascot to communicate live AI assistant phases without cluttering the layo
 Leave Status unset to play through every state on a loop, or pick any status to watch the 420 ms critically damped pose blend. Move the pointer across the mascot for spring-driven gaze tracking, or click it for a tactile bounce.
 
 ````csharp
-using AwA.Arc.Special.Ai;
-
-// Self-playing tour across Idle -> Listening -> Thinking -> Writing -> Done -> Error
-new AiMascot
-{
-    Size = 112f,
-    OnStatusChanged = status => UpdateCaption(status),
-};
+AiMascotSamples.CreateAtlas();
 ````
 
 ### All states
@@ -195,12 +181,19 @@ new AiMascot
 Each assistant phase has its own continuous kinematics: Idle breathing & glances, Listening voice-level pulse, Thinking dual-layer orbit, seamless Writing pen cycle, Done happy squint & sparkle, and Error decaying shake with worried brows.
 
 ````csharp
-new AiMascot { Status = AiMascotStatus.Idle, Size = 84f };
-new AiMascot { Status = AiMascotStatus.Listening, Size = 84f };
-new AiMascot { Status = AiMascotStatus.Thinking, Size = 84f };
-new AiMascot { Status = AiMascotStatus.Writing, Size = 84f };
-new AiMascot { Status = AiMascotStatus.Done, Size = 84f };
-new AiMascot { Status = AiMascotStatus.Error, Size = 84f };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new AiMascot { Status = AiMascotStatus.Idle, Size = 84f },
+        new AiMascot { Status = AiMascotStatus.Listening, Size = 84f },
+        new AiMascot { Status = AiMascotStatus.Thinking, Size = 84f },
+        new AiMascot { Status = AiMascotStatus.Writing, Size = 84f },
+        new AiMascot { Status = AiMascotStatus.Done, Size = 84f },
+        new AiMascot { Status = AiMascotStatus.Error, Size = 84f },
+    ],
+};
 ````
 
 ### Sizes & compact framing
@@ -208,11 +201,18 @@ new AiMascot { Status = AiMascotStatus.Error, Size = 84f };
 The mascot is a fixed square of Size px that never reflows its parent. Below 56 px the compact framing takes over: tighter crop around the body, enlarged eyes/dot/sparkle, and no ground shadow.
 
 ````csharp
-new AiMascot { Status = AiMascotStatus.Idle, Size = 24f };   // inline compact
-new AiMascot { Status = AiMascotStatus.Thinking, Size = 40f }; // compact
-new AiMascot { Status = AiMascotStatus.Writing, Size = 56f };  // regular threshold
-new AiMascot { Status = AiMascotStatus.Listening, Size = 96f };
-new AiMascot { Status = AiMascotStatus.Done, Size = 144f };    // empty-state hero
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new AiMascot { Status = AiMascotStatus.Idle, Size = 24f },   // inline compact
+        new AiMascot { Status = AiMascotStatus.Thinking, Size = 40f }, // compact
+        new AiMascot { Status = AiMascotStatus.Writing, Size = 56f },  // regular threshold
+        new AiMascot { Status = AiMascotStatus.Listening, Size = 96f },
+        new AiMascot { Status = AiMascotStatus.Done, Size = 144f },    // empty-state hero
+    ],
+};
 ````
 
 ### Tones & custom colors
@@ -220,16 +220,23 @@ new AiMascot { Status = AiMascotStatus.Done, Size = 144f };    // empty-state he
 Choose Accent, Ink, or Soft (muted surface with a 1 px hairline border), or pass BodyColor to automatically derive high-contrast OKLab dark-mixed eyes.
 
 ````csharp
-new AiMascot { Status = AiMascotStatus.Idle, Tone = AiMascotTone.Accent };
-new AiMascot { Status = AiMascotStatus.Idle, Tone = AiMascotTone.Ink };
-new AiMascot { Status = AiMascotStatus.Idle, Tone = AiMascotTone.Soft };
-new AiMascot { Status = AiMascotStatus.Done, BodyColor = Color.Parse("#7747FF") };
-new AiMascot
+new Div
 {
-    Status = AiMascotStatus.Thinking,
-    BodyColor = Color.Parse("#14B8A6"),
-    EyeColor = Color.White,
-    DotColor = Color.Parse("#F59E0B"),
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new AiMascot { Status = AiMascotStatus.Idle, Tone = AiMascotTone.Accent },
+        new AiMascot { Status = AiMascotStatus.Idle, Tone = AiMascotTone.Ink },
+        new AiMascot { Status = AiMascotStatus.Idle, Tone = AiMascotTone.Soft },
+        new AiMascot { Status = AiMascotStatus.Done, BodyColor = Color.FromRgb(0x77, 0x47, 0xFF) },
+        new AiMascot
+        {
+            Status = AiMascotStatus.Thinking,
+            BodyColor = Color.FromRgb(0x14, 0xB8, 0xA6),
+            EyeColor = Color.White,
+            DotColor = Color.FromRgb(0xF5, 0x9E, 0x0B),
+        },
+    ],
 };
 ````
 
@@ -238,8 +245,15 @@ new AiMascot
 Eyes follow the pointer on a critically damped spring (except during Thinking and Writing, which keep their own focus). Under Reduced motion, each state snaps in place to its crisp still representative pose.
 
 ````csharp
-new AiMascot { Status = AiMascotStatus.Idle, FollowPointer = AiMascotPointerFollow.Page };
-new AiMascot { Status = AiMascotStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Reduced };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new AiMascot { Status = AiMascotStatus.Idle, FollowPointer = AiMascotPointerFollow.Page },
+        new AiMascot { Status = AiMascotStatus.Thinking, MotionLevelOverride = ArcMotionLevel.Reduced },
+    ],
+};
 ````
 
 ## Related
@@ -256,4 +270,4 @@ new AiMascot { Status = AiMascotStatus.Thinking, MotionLevelOverride = ArcMotion
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

@@ -90,6 +90,7 @@ public sealed partial class GestureOnboarding : Component
     private readonly GestureOnboardingStageRenderer _renderer = new();
 
     private IDisposable? _loopTimer;
+    private DemoViewport? _viewport;
     private Action? _loopTickDelegate;
     private IDisposable? _advanceTimer;
     private bool _syncedOnce;
@@ -1065,6 +1066,7 @@ public sealed partial class GestureOnboarding : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
     }
@@ -1073,6 +1075,10 @@ public sealed partial class GestureOnboarding : Component
     {
         _loopTimer = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && !_sim.NeedsLoop(fullMotion: false, coachAnimates: false) &&
+            (_viewport ??= new(_rootRef, KickLoop)).WaitIfHidden(Root))
+            return;
 
         bool keepRunning = _sim.Step(
             s_frameTick.TotalSeconds,

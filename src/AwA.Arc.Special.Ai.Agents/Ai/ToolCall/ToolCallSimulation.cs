@@ -233,6 +233,8 @@ public sealed class ToolCallSimulation : IDisposable
     private List<ToolCallSimulationStep> _script;
     private IToolCallScheduler? _scheduler;
     private IDisposable? _timer;
+    private bool _drainingImmediate;
+    private Action? _immediate;
     private int _generation;
     private int _next;
     private string? _waitingId;
@@ -381,6 +383,81 @@ public sealed class ToolCallSimulation : IDisposable
     /// failure-with-Retry, and Approval gate with Allow/Deny.
     /// </summary>
     public static ToolCallSimulation CreateDefault() => new(CreateDefaultScript());
+
+    internal bool IsReleaseReview { get; private init; }
+
+    /// <summary>Release review with a recoverable migration timeout and an entirely simulated Slack approval.</summary>
+    public static ToolCallSimulation CreateRelease()
+    {
+        var issues = new ToolCallItem("issues", "GitHub", "Searched web issues", ToolCallStatus.Success,
+            [new("repo", "arc-ui/web"), new("query", "is:open label:release-blocker milestone:2.8"), new("sort", "updated")],
+            DurationMs: 1200)
+        {
+            ToolMark = AiMarks.GitHub,
+            RunningTitle = "Searching web issues",
+            StructuredOutput = new ToolCallListOutput(
+            [
+                new("#1284", "Checkout button stays disabled after a coupon is removed", "checkout"),
+                new("#1291", "Webhook retry posts a second charge after a 504", "billing"),
+                new("#1302", "Session is lost after SSO sign in on iPad", "auth"),
+                new("#1306", "Release notes page returns 404 on docs preview", "docs"),
+            ]),
+        };
+        var project = new ToolCallItem("project", "Linear", "Read Web 2.8 project", ToolCallStatus.Success,
+            [new("project", "Web 2.8 release"), new("team", "WEB"), new("include", "issues, milestones")],
+            Summary: "2 blocked", DurationMs: 760)
+        {
+            ToolMark = AiMarks.Linear,
+            RunningTitle = "Reading Web 2.8 project",
+            StructuredOutput = ToolCallJsonOutput.Parse("""
+                {
+                  "project": "Web 2.8 release", "lead": "Maya Chen", "target": "2026-10-23",
+                  "progress": 0.86, "health": "at risk",
+                  "milestones": [
+                    { "name": "Code freeze", "date": "2026-10-20", "done": true },
+                    { "name": "Release candidate", "date": "2026-10-22", "done": false }
+                  ],
+                  "blocked": [
+                    { "id": "WEB-412", "title": "Ship the coupon fix to checkout", "assignee": "Daniel Okafor", "blockedBy": "arc-ui/web#1284" },
+                    { "id": "WEB-418", "title": "Run migration 0047 on production", "assignee": "Priya Raman", "blockedBy": null }
+                  ],
+                  "openIssues": 7, "doneIssues": 43
+                }
+                """),
+        };
+        var query = new ToolCallItem("migrations", "PostgreSQL", "Checked migrations", ToolCallStatus.Error,
+            [new("database", "app_production"), new("sql", "select version, name, applied_at from schema_migrations where applied_at is null order by version")],
+            Message: "Connection to app_production timed out after 5s", DurationMs: 420)
+        {
+            ToolMark = AiMarks.Postgres,
+            RunningTitle = "Checking migrations",
+            ErrorTitle = "Migration query failed",
+            StructuredOutput = new ToolCallTableOutput(
+                ["version", "name", "applied_at"],
+                [["0047", "add_coupon_redemptions_index", null], ["0048", "backfill_invoice_currency", null]]),
+        };
+        var post = new ToolCallItem("post", "Slack", "Posted to #release", ToolCallStatus.Approval,
+            [new("channel", "#release"), new("message", "Checkout bug #1284 and migration 0047 are blocking 2.8.")],
+            Summary: "1 message", Message: "Sends as Arc agent to 48 people in #release", DurationMs: 610)
+        {
+            ToolMark = AiMarks.Slack,
+            RunningTitle = "Posting to #release",
+            ApprovalTitle = "Post to #release",
+            StructuredOutput = new ToolCallTextOutput("Simulated a post to #release."),
+        };
+
+        // Open at the decision point. Only the retry and approval run in real time.
+        return new ToolCallSimulation(
+        [
+            new(issues) { Delay = TimeSpan.Zero, RunFor = TimeSpan.Zero },
+            new(project) { Delay = TimeSpan.Zero, RunFor = TimeSpan.Zero },
+            new(query, ToolCallSimulationOutcome.FailsUntilRetried)
+            {
+                Delay = TimeSpan.Zero, RunFor = TimeSpan.Zero, RetryRunFor = TimeSpan.FromMilliseconds(420),
+            },
+            new(post, ToolCallSimulationOutcome.NeedsApproval) { RunFor = TimeSpan.FromMilliseconds(610) },
+        ]) { IsReleaseReview = true };
+    }
 
     internal static ToolCallSimulation CreateDefault(IToolCallScheduler scheduler) => new(CreateDefaultScript(), scheduler);
 
@@ -620,6 +697,28 @@ public sealed class ToolCallSimulation : IDisposable
         {
             return;
         }
+        // A zero-length step describes an already known result. Publish it before
+        // the first paint. Drain iteratively so long scripts never recurse.
+        if (delay == TimeSpan.Zero && _scheduler is ToolCallUiClockScheduler)
+        {
+            _immediate = action;
+            if (_drainingImmediate) return;
+            _drainingImmediate = true;
+            try
+            {
+                while (_immediate is { } next)
+                {
+                    _immediate = null;
+                    next();
+                }
+            }
+            finally
+            {
+                _drainingImmediate = false;
+                _immediate = null;
+            }
+            return;
+        }
         int generation = _generation;
         _timer = _scheduler.Schedule(delay, () =>
         {
@@ -634,6 +733,7 @@ public sealed class ToolCallSimulation : IDisposable
     private void Cancel()
     {
         _generation++;
+        _immediate = null;
         _timer?.Dispose();
         _timer = null;
     }

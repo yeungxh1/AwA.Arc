@@ -211,7 +211,7 @@ public sealed partial class FilterMenu : Component
                         continue;
                     }
 
-                    bool isApplied = IsOptionApplied(field.Id, opt.Text);
+                    bool isApplied = IsOptionApplied(field.Id, opt.Value);
                     var optChildren = new NodeList(4);
                     if (opt.Icon is not null)
                     {
@@ -236,7 +236,7 @@ public sealed partial class FilterMenu : Component
                             isApplied ? "bg-accent-subtle/70 font-medium" : "hover:bg-surface-muted"),
                         OnClick = _ =>
                         {
-                            OnSelectFilter?.Invoke(new FilterChip(field.Id, field.Label, capturedOpt.Text));
+                            OnSelectFilter?.Invoke(new FilterChip(field.Id, field.Label, capturedOpt.Value));
                             CloseMenu();
                         },
                         Children = optChildren,
@@ -244,6 +244,7 @@ public sealed partial class FilterMenu : Component
                     optBtn.Attributes["type"] = "button";
                     optBtn.Attributes["data-slot"] = "arc-filter-menu-option";
                     optBtn.Attributes["data-value"] = capturedOpt.Value;
+                    if (isApplied) optBtn.Attributes["data-applied"] = "true";
                     listItems.Add(optBtn);
                 }
             }
@@ -283,14 +284,14 @@ public sealed partial class FilterMenu : Component
             Rest);
     }
 
-    private bool IsOptionApplied(string fieldId, string optionText)
+    private bool IsOptionApplied(string fieldId, string optionValue)
     {
         if (ActiveFilters is null) return false;
         for (int i = 0; i < ActiveFilters.Count; i++)
         {
             var chip = ActiveFilters[i];
             if (string.Equals(chip.Id, fieldId, StringComparison.Ordinal) &&
-                string.Equals(chip.Value, optionText, StringComparison.Ordinal))
+                string.Equals(chip.Value, optionValue, StringComparison.Ordinal))
             {
                 return true;
             }
@@ -630,6 +631,7 @@ public sealed partial class FilterToolbar : Component
         {
             var chip = active[i];
             string chipId = chip.Id;
+            string? displayValue = ResolveDisplayValue(chip);
             bool isNewChip = animateNew && !_knownChipIds.Contains(chipId);
             var removeBtn = new UIButton
             {
@@ -639,7 +641,7 @@ public sealed partial class FilterToolbar : Component
                 Children = [ArcParts.Glyph(ArcIcons.X, "size-3 pointer-events-none")],
             };
             removeBtn.Attributes["type"] = "button";
-            removeBtn.Attributes["aria-label"] = "Remove " + chip.Text;
+            removeBtn.Attributes["aria-label"] = "Remove " + (chip with { Value = displayValue }).Text;
             removeBtn.Attributes["data-slot"] = "arc-filter-chip-remove";
 
             var chipEl = new Div
@@ -652,7 +654,7 @@ public sealed partial class FilterToolbar : Component
                 Children =
                 [
                     new Span(chip.Label) { Class = "font-medium text-secondary" },
-                    new Span(string.IsNullOrEmpty(chip.Value) ? "" : ": " + chip.Value) { Class = "font-medium text-foreground" },
+                    new Span(string.IsNullOrEmpty(displayValue) ? "" : ": " + displayValue) { Class = "font-medium text-foreground" },
                     removeBtn,
                 ],
             };
@@ -771,5 +773,18 @@ public sealed partial class FilterToolbar : Component
             _internalQuery.Value = value;
         }
         SearchQueryChanged?.Invoke(value);
+    }
+
+    private string? ResolveDisplayValue(FilterChip chip)
+    {
+        foreach (var field in Fields)
+        {
+            if (field.Id != chip.Id) continue;
+            foreach (var option in field.Options)
+            {
+                if (option.Value == chip.Value) return option.Text;
+            }
+        }
+        return chip.Value;
     }
 }

@@ -9,11 +9,15 @@ internal static class FlowchartDiagram
         var nodeOrder = chart.Nodes;
         var edges = chart.Edges;
 
-        // Build layout nodes
+        // Build layout nodes (wrapping long labels once for consistent measurement and drawing)
+        var nodeLines = new string[nodeOrder.Count][];
         List<LayoutNode> layoutNodes = [with(capacity: nodeOrder.Count)];
-        foreach (var n in nodeOrder)
+        for (int i = 0; i < nodeOrder.Count; i++)
         {
-            var (w, h) = NodeSize(n.Shape, n.Label, svg.FontSize);
+            var n = nodeOrder[i];
+            var lines = SvgBuilder.LayoutLabelLines(n.Label, svg.FontSize, svg.Options.MaxNodeLabelWidth);
+            nodeLines[i] = lines;
+            var (w, h) = NodeSize(n.Shape, lines, svg.FontSize);
             layoutNodes.Add(new LayoutNode { Id = n.Id, Width = w, Height = h, SubgraphId = n.SubgraphId, Shape = n.Shape });
         }
 
@@ -57,7 +61,7 @@ internal static class FlowchartDiagram
             {
                 Fill = "none",
                 Stroke = svg.Palette.LineHex,
-                Text = svg.Palette.TextHex,
+                Text = svg.Palette.EdgeLabelTextHex,
                 StrokeWidth = link.Line == FlowchartLine.Thick ? 2.6 : 1.5,
                 Dash = link.Line == FlowchartLine.Dotted ? "5,4" : null,
             };
@@ -72,8 +76,9 @@ internal static class FlowchartDiagram
         svg.ClusterTitles(layout.Subgraphs, Math.Max(12, svg.FontSize - 1), svg.Palette.TextHex, centered: true, styles: chart.Styles);
 
         // Draw nodes
-        foreach (var n in nodeOrder)
+        for (int i = 0; i < nodeOrder.Count; i++)
         {
+            var n = nodeOrder[i];
             if (!layout.Nodes.TryGetValue(n.Id, out var ln)) continue;
 
             var style = new ShapeStyle { Fill = svg.Palette.NodeFillHex, Stroke = svg.Palette.NodeBorderHex, Text = svg.Palette.TextHex, StrokeWidth = 1.5 };
@@ -81,7 +86,7 @@ internal static class FlowchartDiagram
 
             svg.OpenGroup("node");
             svg.DrawNodeShape(n.Shape, ln.X, ln.Y, ln.Width, ln.Height, style.Fill, style.Stroke, style.StrokeWidth, style.Dash);
-            svg.MultilineText(ln.CenterX, ln.CenterY, n.Label, svg.FontSize, style.Text, "middle", "500");
+            svg.DrawDecodedLines(ln.CenterX, ln.CenterY, nodeLines[i], svg.FontSize, style.Text, "middle", "500");
             svg.CloseGroup();
         }
 
@@ -92,7 +97,18 @@ internal static class FlowchartDiagram
     public static (double Width, double Height) NodeSize(FlowchartNodeShape shape, string label, double fontSize)
     {
         var (tw, th) = SvgBuilder.MeasureMultiline(label, fontSize);
-        double w = Math.Max(76, tw + 28), h = Math.Max(38, th + 18);
+        return NodeSizeForText(shape, tw, th);
+    }
+
+    private static (double Width, double Height) NodeSize(FlowchartNodeShape shape, string[] lines, double fontSize)
+    {
+        var (tw, th) = SvgBuilder.MeasureLines(lines, fontSize);
+        return NodeSizeForText(shape, tw, th);
+    }
+
+    private static (double Width, double Height) NodeSizeForText(FlowchartNodeShape shape, double tw, double th)
+    {
+        double w = Math.Max(76, tw + 28), h = Math.Max(38, th + 20);
         switch (shape)
         {
             case FlowchartNodeShape.Diamond:

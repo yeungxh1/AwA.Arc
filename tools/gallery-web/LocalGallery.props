@@ -1,0 +1,9 @@
+<Project>
+  <!-- Only used by build-local.sh. Align the other AwAUI references with the
+       checkout used for the locally packed libraries. -->
+  <Import Project="$(MSBuildThisFileDirectory)../../Directory.Packages.props" />
+  <ItemGroup>
+    <PackageVersion Update="AwAUI.*" Version="$(GalleryBaseVersion)" />
+    <PackageVersion Update="AwAUI.UI;AwAUI.Render" Version="$(GalleryLocalVersion)" />
+  </ItemGroup>
+</Project>

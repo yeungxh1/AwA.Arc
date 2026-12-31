@@ -45,6 +45,9 @@
   <!-- Ai / Special bundle packages -->
   <ItemGroup Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Ai'">
     <ProjectReference Include="../../src/AwA.Arc.Special/AwA.Arc.Special.csproj" />
+    <EmbeddedResource Include="Assets/Fonts/Inter/*.ttf" LogicalName="AwA.Arc.Gallery.Inter.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Assets/Fonts/Inter/LICENSE.txt" LogicalName="AwA.Arc.Gallery.Inter.LICENSE.txt" />
+    <EmbeddedResource Include="Assets/Ai/*.webp" LogicalName="AwA.Arc.Gallery.Ai.%(Filename)%(Extension)" />
     <ProjectReference Include="../../src/AwA.Arc.Special.Ai/AwA.Arc.Special.Ai.csproj" />
   </ItemGroup>
 

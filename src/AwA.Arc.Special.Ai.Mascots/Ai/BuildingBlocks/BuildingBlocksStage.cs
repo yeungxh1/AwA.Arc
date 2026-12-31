@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using AwA.Arc.Motion;
 using AwAUI;
@@ -122,6 +123,9 @@ internal sealed class BuildingBlocksStage
     private Color _portrait1To;
     private Color _portrait2From;
     private Color _portrait2To;
+
+    internal Bitmap? ProductImage { get; set; }
+    internal IReadOnlyList<Bitmap>? Portraits { get; set; }
 
     private Paint _photoPaint;
     private Paint _navPortraitPaint;
@@ -721,7 +725,7 @@ internal sealed class BuildingBlocksStage
             if (pushed) dc.PushLayer(new LayerOptions(styled));
             dc.FillRoundRect(in logoRr, _tint);
             DrawBar(dc, _tint, x, cy - bh * 0.5f, first * drawn, bh);
-            DrawPortrait(dc, _navAvatarRect, _navPortraitPaint);
+            DrawPortrait(dc, _navAvatarRect, _navPortraitPaint, 0);
             if (pushed) dc.PopLayer();
         }
     }
@@ -756,15 +760,18 @@ internal sealed class BuildingBlocksStage
             bool pushed = styled < 0.999f;
             if (pushed) dc.PushLayer(new LayerOptions(styled));
 
-            // Generated gradient product photo with sun & hills, clipped to its rounded frame.
+            // Keep the vector fallback available when an application supplies no image.
             dc.Save();
             dc.ClipRoundRect(in photoRr);
-            dc.FillRect(photo, _photoPaint);
-            float sunR = photo.Height * 0.10f;
-            FillCircle(dc, photo.X + photo.Width * 0.72f, photo.Y + photo.Height * 0.30f, sunR, _sun);
-            if (_hills is not null)
+            if (!DrawCover(dc, ProductImage, photo))
             {
-                dc.FillPath(_hills, _hill);
+                dc.FillRect(photo, _photoPaint);
+                float sunR = photo.Height * 0.10f;
+                FillCircle(dc, photo.X + photo.Width * 0.72f, photo.Y + photo.Height * 0.30f, sunR, _sun);
+                if (_hills is not null)
+                {
+                    dc.FillPath(_hills, _hill);
+                }
             }
             dc.Restore();
 
@@ -825,7 +832,7 @@ internal sealed class BuildingBlocksStage
             {
                 bool pushed = styled < 0.999f;
                 if (pushed) dc.PushLayer(new LayerOptions(styled));
-                DrawPortrait(dc, rect, _portraitPaints[k]);
+                DrawPortrait(dc, rect, _portraitPaints[k], k);
                 if (pushed) dc.PopLayer();
             }
         }
@@ -886,16 +893,28 @@ internal sealed class BuildingBlocksStage
     }
 
     /// <summary>A generated portrait: a gradient circle with a head and shoulders, zero allocations per frame.</summary>
-    private void DrawPortrait(DrawingContext dc, Rect rect, Paint brush)
+    private static bool DrawCover(DrawingContext dc, Bitmap? image, Rect box)
+    {
+        if (image is not { IsDisposed: false, Width: > 0, Height: > 0 }) return false;
+        float scale = MathF.Max(box.Width / image.Width, box.Height / image.Height);
+        float w = image.Width * scale, h = image.Height * scale;
+        dc.DrawImage(image, new Rect(box.Center.X - w / 2f, box.Center.Y - h / 2f, w, h), ImageSampling.Linear, 1f);
+        return true;
+    }
+
+    private void DrawPortrait(DrawingContext dc, Rect rect, Paint brush, int index)
     {
         float d = rect.Width;
         var clipRr = new RoundRect(rect, d * 0.5f);
         dc.Save();
         dc.ClipRoundRect(in clipRr);
-        dc.FillRect(rect, brush);
-        float cx = rect.X + d * 0.5f;
-        FillCircle(dc, cx, rect.Y + d * 0.40f, d * 0.18f, _sun);
-        FillEllipse(dc, cx, rect.Bottom + d * 0.08f, d * 0.34f, d * 0.26f, _sun);
+        if (!(Portraits is { } people && index < people.Count && DrawCover(dc, people[index], rect)))
+        {
+            dc.FillRect(rect, brush);
+            float cx = rect.X + d * 0.5f;
+            FillCircle(dc, cx, rect.Y + d * 0.40f, d * 0.18f, _sun);
+            FillEllipse(dc, cx, rect.Bottom + d * 0.08f, d * 0.34f, d * 0.26f, _sun);
+        }
         dc.Restore();
     }
 

@@ -57,6 +57,8 @@ public sealed record MermaidRenderOptions
     public string? ClusterFill { get; init; }
     public string? ClusterBorder { get; init; }
     public string? EdgeLabelBg { get; init; }
+    public string? EdgeLabelBorder { get; init; }
+    public string? EdgeLabelText { get; init; }
 
     public string Font { get; init; } = "Inter, -apple-system, BlinkMacSystemFont, sans-serif";
     public string MonoFont { get; init; } = "JetBrains Mono, ui-monospace, monospace";
@@ -64,6 +66,8 @@ public sealed record MermaidRenderOptions
     public double Padding { get; init; } = 24.0;
     public double NodeSpacing { get; init; } = 36.0;
     public double LayerSpacing { get; init; } = 56.0;
+    /// <summary>Maximum width in pixels for auto-wrapped flowchart node labels. Values &lt;= 0 disable auto-wrapping.</summary>
+    public double MaxNodeLabelWidth { get; init; } = 200.0;
     public bool RoundedEdges { get; init; } = true;
     public bool Transparent { get; init; } = true;
 

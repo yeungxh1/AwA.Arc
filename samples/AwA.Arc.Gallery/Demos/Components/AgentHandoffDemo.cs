@@ -29,14 +29,42 @@ public static partial class AgentHandoffDemo
             new SpecialDemoItem(
                 "AgentHandoff",
                 "1:1 Arc AI-to-human escalation conversation: crossfading header avatar & status pill, 24 px left timeline rail with animated 1.6 s travelling Accent dot & transfer beam, 140 ms per-chunk streaming text fade, shimmering Thinking & breathing typing dots, spring-animated collapsible context summary, and live scripted simulation.",
-                static () => new AgentHandoff
-                {
-                    Title = "Invoice #INV-4821",
-                    Subtitle = "Northwind Labs billing support",
-                    ReplyEstimate = "2 min",
-                    Simulation = AgentHandoffSimulation.CreateDefault(),
-                }));
+                Preview));
     }
+
+    private static Node Preview() => new AiPreview.Scenarios
+    {
+        Names = ["Available", "Unavailable"],
+        Class = "flex w-full min-w-0 flex-col items-center gap-4",
+        Example = index => new AgentHandoff
+        {
+            AssistantName = "Assistant",
+            AssistantModel = "Claude Sonnet 5.5",
+            AssistantMark = AiMarks.Claude,
+            AssistantMarkColor = Color.FromRgb(238, 97, 64),
+            ProviderName = "Intercom",
+            ProviderMark = AiMarks.Intercom,
+            ReplyEstimate = "2 min",
+            Title = "Order NW-48213",
+            Subtitle = "Northwind",
+            Simulation = AgentHandoffSimulation.CreateOrderSupport(index == 0
+                ? AgentHandoffScenario.Handoff : AgentHandoffScenario.Unavailable),
+            Labels = new AgentHandoffLabels
+            {
+                AssistantStatus = "Assistant",
+                Unavailable = "Unavailable",
+                CardTransferring = "Transferring to a person",
+                TypicalReply = estimate => "Intercom · typical reply in " + estimate,
+                CardConnected = (name, _) => "Transferred to " + name,
+                ViaProvider = provider => provider + " · summary read",
+                UnavailableHint = "Intercom · the team replies by email",
+                SummaryShared = "Shared summary",
+                PlaceholderAssistant = "Message the assistant",
+                PlaceholderTransferring = "Add details for the team",
+                PlaceholderUnavailable = "Leave a message for the team",
+            },
+        },
+    };
 
     public static ComponentPageSpec BuildSpec()
     {
@@ -144,6 +172,7 @@ public static partial class AgentHandoffDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<AgentHandoff");
@@ -200,27 +229,17 @@ public static partial class AgentHandoffDemo
                 new ComponentDemoSection(
                     "Live AI-to-human escalation simulation",
                     "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: watch the assistant stream answers in 3–8 word chunks (140 ms linear fade), hand off with a collapsible summary and animated 1.6 s travelling Accent dot + beam, connect a human specialist with breathing typing dots, and resolve the thread—or jump in at any point with Talk to a person, Cancel, Try again, or the composer.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new AgentHandoff
-                            {
-                                Title = "Invoice #INV-4821",
-                                Subtitle = "Northwind Labs billing support",
-                                ReplyEstimate = "2 min",
-                                Simulation = AgentHandoffSimulation.CreateDefault(),
-                            },
-                        ],
-                    },
+                    _ => Preview(),
                     """
                     new AgentHandoff
                     {
-                        Title = "Invoice #INV-4821",
-                        Subtitle = "Northwind Labs billing support",
+                        Title = "Order NW-48213",
+                        Subtitle = "Northwind",
+                        AssistantName = "Assistant",
+                        AssistantModel = "Claude Sonnet 5.5",
+                        ProviderName = "Intercom",
                         ReplyEstimate = "2 min",
-                        Simulation = AgentHandoffSimulation.CreateDefault(),
+                        Simulation = AgentHandoffSimulation.CreateOrderSupport(),
                     };
                     """,
                     IsHero: true,
@@ -230,17 +249,24 @@ public static partial class AgentHandoffDemo
                     "Drive every stage from your support backend by setting Stage explicitly. Switch stages below or interact with Talk to a person, Cancel, Try again, summary collapse, and composer send.",
                     _ => new ControlledAgentHandoffDemo(),
                     """
-                    new AgentHandoff
+                    Node BuildExample()
                     {
-                        Stage = currentStage,
-                        Title = "Order NW-48213",
-                        Subtitle = "Northwind Home support",
-                        Agent = new AgentHandoffAgent("Jordan Reyes", "Support specialist", "14:05"),
-                        Summary = summary,
-                        OnHumanRequested = () => Escalate(),
-                        OnCancelTransfer = () => CancelEscalation(),
-                        OnRetry = () => Escalate(),
-                    };
+                        var handoff = new AgentHandoff
+                        {
+                            Stage = AgentHandoffStage.Assistant,
+                            Title = "Invoice #INV-4821",
+                            Subtitle = "Northwind Home support",
+                            Agent = new AgentHandoffAgent("Jordan Reyes", "Support specialist", "14:05"),
+                            Summary = new AgentHandoffSummary(
+                                "Duplicate $240 charge on invoice #INV-4821.",
+                                new AgentHandoffSummaryField("Workspace", "Northwind Labs (Pro)"),
+                                new AgentHandoffSummaryField("Priority", "Refund approval")),
+                        };
+                        handoff.OnHumanRequested = () => handoff.Stage = AgentHandoffStage.Transferring;
+                        handoff.OnCancelTransfer = () => handoff.Stage = AgentHandoffStage.Assistant;
+                        handoff.OnRetry = () => handoff.Stage = AgentHandoffStage.Transferring;
+                        return handoff;
+                    }
                     """),
                 new ComponentDemoSection(
                     "Compact responsive card (< 400 px)",

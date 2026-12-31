@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Mascots`
 - Gallery: https://awaui.com/arc/ai/ghost-mascot
 - Canonical markdown: https://awaui.com/arc/components/ghost-mascot.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -43,12 +43,7 @@ Use the narrow package shown above when trimming/package granularity matters. Th
 The following gallery snippet is written for a C# node-producing method. Add the appropriate `using AwA.Arc...` and `using AwAUI.UI` directives for your package.
 
 ````csharp
-new GhostMascot
-{
-    Size = 120f,
-    Tone = GhostMascotTone.Accent,
-    AssistantName = "Atlas",
-};
+new GhostMascot { Size = 152, AssistantName = "Atlas", ShowStatusLabel = false };
 ````
 
 Equivalent `.awaui` markup when authoring in an AwAUI markup file:
@@ -56,7 +51,7 @@ Equivalent `.awaui` markup when authoring in an AwAUI markup file:
 ````xml
 @using AwA.Arc.Special.Ai
 
-<GhostMascot Size="120" Tone="GhostMascotTone.Accent" AssistantName="Atlas" />
+<GhostMascot Size="152" AssistantName="Atlas" ShowStatusLabel="false" />
 ````
 
 ## API reference
@@ -228,12 +223,7 @@ A floating ghost mascot that shows what an assistant is doing (1:1 port of offic
 Hover over the mascot so its critically damped eyes follow your cursor, tap to bounce, or switch statuses to watch every pose value blend over 400ms on a velocity-preserving cubic Hermite with zero per-frame DOM rebuilds.
 
 ````csharp
-new GhostMascot
-{
-    Size = 120f,
-    Tone = GhostMascotTone.Accent,
-    AssistantName = "Atlas",
-};
+new GhostMascot { Size = 152, AssistantName = "Atlas", ShowStatusLabel = false };
 ````
 
 `.awaui` form:
@@ -241,7 +231,7 @@ new GhostMascot
 ````xml
 @using AwA.Arc.Special.Ai
 
-<GhostMascot Size="120" Tone="GhostMascotTone.Accent" AssistantName="Atlas" />
+<GhostMascot Size="152" AssistantName="Atlas" ShowStatusLabel="false" />
 ````
 
 ### All Assistant States
@@ -249,9 +239,16 @@ new GhostMascot
 Idle floats and glances, Listening leans forward with wide eyes, Thinking drifts translucent toward an inward spiral swirl, Writing tracks a tiny pen word by word, Done smiles with twin four-point sparkles, Error wobbles once and droops, and Sleeping rests with rising Z marks.
 
 ````csharp
-new GhostMascot { Status = GhostMascotStatus.Thinking, Size = 88f };
-new GhostMascot { Status = GhostMascotStatus.Writing, Size = 88f };
-new GhostMascot { Status = GhostMascotStatus.Done, Size = 88f };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new GhostMascot { Status = GhostMascotStatus.Thinking, Size = 88f },
+        new GhostMascot { Status = GhostMascotStatus.Writing, Size = 88f },
+        new GhostMascot { Status = GhostMascotStatus.Done, Size = 88f },
+    ],
+};
 ````
 
 ### Tones & Custom OKLab Palette
@@ -259,8 +256,15 @@ new GhostMascot { Status = GhostMascotStatus.Done, Size = 88f };
 Choose Accent, classic pale Sheet (with 1px hairline border), Ink, or Muted — or pass any custom SheetColor and let OKLab automatically derive high-contrast eyes and clipped form shade.
 
 ````csharp
-new GhostMascot { Tone = GhostMascotTone.Sheet, Status = GhostMascotStatus.Thinking };
-new GhostMascot { SheetColor = Color.FromRgb(0x63, 0x66, 0xF1), MarkColor = Color.FromRgb(0xF5, 0x9E, 0x0B) };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new GhostMascot { Tone = GhostMascotTone.Sheet, Status = GhostMascotStatus.Thinking },
+        new GhostMascot { SheetColor = Color.FromRgb(0x63, 0x66, 0xF1), MarkColor = Color.FromRgb(0xF5, 0x9E, 0x0B) },
+    ],
+};
 ````
 
 ### Sizes & Compact Mode (< 56 px)
@@ -268,8 +272,15 @@ new GhostMascot { SheetColor = Color.FromRgb(0x63, 0x66, 0xF1), MarkColor = Colo
 Below 56 px, GhostMascot switches to its compact framing: 1.2x zoom around the head, 1.35x eye scale, 1.75x mark strokes, gentler motion, and no ground shadow so 24 px inline badges stay crisp.
 
 ````csharp
-new GhostMascot { Size = 24f, Status = GhostMascotStatus.Thinking, ShowStatusLabel = false };
-new GhostMascot { Size = 96f, Status = GhostMascotStatus.Thinking };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new GhostMascot { Size = 24f, Status = GhostMascotStatus.Thinking, ShowStatusLabel = false },
+        new GhostMascot { Size = 96f, Status = GhostMascotStatus.Thinking },
+    ],
+};
 ````
 
 ### Motion Levels (Full / Reduced / Off)
@@ -294,4 +305,4 @@ new GhostMascot { Status = GhostMascotStatus.Writing, MotionLevelOverride = ArcM
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

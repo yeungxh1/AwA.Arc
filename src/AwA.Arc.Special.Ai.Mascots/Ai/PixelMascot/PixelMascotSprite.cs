@@ -165,6 +165,67 @@ public static class PixelMascotSprite
         }
     }
 
+    /// <summary>Floating display variant, using the same pose, timing and palette as the full robot.</summary>
+    internal static void ComposeHead(in PixelMascotPose pose, Span<byte> grid)
+    {
+        grid.Clear();
+        int ox = pose.X;
+        int y = 11 + pose.Y;
+        int lift = Math.Clamp(-pose.Y / 2, 0, 2);
+        Fill(grid, 7 + lift, 22, 10 - lift * 2, 1, Shadow);
+        Fill(grid, 11 + ox, y - 2, 2, 1, pose.Antenna ? Accent : Shade);
+        Fill(grid, 11 + ox, y - 1, 2, 1, Outline);
+        Fill(grid, 4 + ox, y + 4, 16, 2, Outline);
+        Box(grid, 5 + ox, y, 14, 10);
+        Fill(grid, 6 + ox, y + 8, 12, 1, Shade);
+        Fill(grid, 17 + ox, y + 1, 1, 7, Shade);
+        byte screen = pose.Tint switch { 1 => ScreenTintHalf, >= 2 => ScreenTintFull, _ => Screen };
+        Fill(grid, 7 + ox, y + 2, 10, 5, screen);
+        for (int side = 7; side <= 16; side += 9)
+        {
+            Set(grid, side + ox, y + 2, Shell);
+            Set(grid, side + ox, y + 6, Shell);
+        }
+
+        if (pose.Eyes == PixelMascotEyes.Open)
+        {
+            int rows = pose.Lid > 0 ? 1 : pose.Bubble > 0 || pose.Keyboard > 0 ? 2 : 3;
+            int eyeY = y + 3 + pose.EyeY + (pose.Lid > 0 ? 1 : 0);
+            byte ink = pose.Lid >= 2 ? EyeDim : Eye;
+            Fill(grid, 9 + ox + pose.EyeX, eyeY, 2, rows, ink);
+            Fill(grid, 13 + ox + pose.EyeX, eyeY, 2, rows, ink);
+        }
+        else
+        {
+            DrawEyes(grid, in pose, ox, y - 5);
+        }
+
+        if (pose.Bubble > 0) Set(grid, 15 + ox, y - 3, Outline);
+        if (pose.Bubble > 1) Set(grid, 16 + ox, y - 5, Outline);
+        if (pose.Bubble >= 3)
+        {
+            Rows(grid, s_bubble, 14 + ox, y - 11);
+            for (int i = 0; i < 3; i++)
+                Set(grid, 16 + ox + 2 * i, y - 9, i + 1 == pose.Dots ? Screen : Shade);
+        }
+
+        // The keyboard slides over the bottom edge of the shell. A key darkens on each tap.
+        if (pose.Keyboard > 0)
+        {
+            int keyY = 20 + PixelMascotPose.KeyboardIn - pose.Keyboard;
+            Box(grid, 4, keyY, 16, 3);
+            for (int key = 0; key < 7; key++)
+                Set(grid, 5 + key * 2, keyY + 1, key == pose.Typed - 1 ? Accent : Shade);
+            if (pose.TapLeft) Set(grid, 6, keyY, Shell);
+            if (pose.TapRight) Set(grid, 16, keyY, Shell);
+        }
+        if (pose.Sparkle > 0)
+        {
+            Sparkle(grid, 5, 6, pose.Sparkle);
+            Sparkle(grid, 19, 5, pose.Sparkle);
+        }
+    }
+
     private static void DrawEyes(Span<byte> grid, in PixelMascotPose pose, int ox, int oy)
     {
         var (shape, left, right, top, color) = pose.Eyes switch

@@ -81,8 +81,8 @@ internal static class UpgradePromptTokens
     /// <summary>The usage bar fill spring: visual duration 0.5s, no bounce (1:1 TKCode.Arc).</summary>
     public static readonly SpringSpec FillSpring = SpringSpec.FromVisual(0.50, 0.0);
 
-    /// <summary>The rolling price odometer spring: visual duration 0.28s, no bounce (1:1 TKCode.Arc).</summary>
-    public static readonly SpringSpec PriceRollSpring = SpringSpec.FromVisual(0.28, 0.0);
+    /// <summary>The price reels travel roughly 96% in 300 ms and settle in about 600 ms.</summary>
+    public static readonly SpringSpec PriceRollSpring = SpringSpec.FromVisual(0.30, 0.0);
 
     /// <summary>The Monthly ↔ Yearly gliding pill spring: visual duration 0.24s, no bounce.</summary>
     public static readonly SpringSpec ToggleGlideSpring = SpringSpec.FromVisual(0.24, 0.0);

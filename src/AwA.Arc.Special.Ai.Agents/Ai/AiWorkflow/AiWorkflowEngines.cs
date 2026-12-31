@@ -255,7 +255,7 @@ internal sealed class AiWorkflowRailEngine
         }
     }
 
-    public void Paint(DrawingContext dc, ArcDesignTokens tokens, ArcMotionLevel level)
+    public void Paint(DrawingContext dc, ArcDesignTokens tokens, ArcMotionLevel level, Color? accent = null)
     {
         if (_marks.Count < 2)
         {
@@ -264,7 +264,7 @@ internal sealed class AiWorkflowRailEngine
         float x = AiWorkflowMetrics.MarkSize * 0.5f;
         float half = AiWorkflowMetrics.MarkSize * 0.5f;
         Color lineColor = tokens.Border;
-        Color fillColor = tokens.Accent;
+        Color fillColor = accent ?? tokens.Accent;
 
         for (int i = 1; i < _marks.Count; i++)
         {
@@ -518,6 +518,7 @@ internal sealed class AiWorkflowStatusEngine
     private double _spinAngle;
     private double _pulsePhase;
 
+    public string IdleText { get; set; } = string.Empty;
     public AiWorkflowStepStatus Status => _status;
     public string Label => _label;
     public double SpinAngle => _spinAngle;
@@ -537,7 +538,7 @@ internal sealed class AiWorkflowStatusEngine
             AiWorkflowStepStatus.Done => duration is { } d ? labels.Duration(d) : string.Empty,
             AiWorkflowStepStatus.Failed => labels.Failed,
             AiWorkflowStepStatus.Skipped => labels.Skipped,
-            _ => string.Empty,
+            _ => IdleText,
         };
 
         if (_status == status && string.Equals(_label, nextLabel, StringComparison.Ordinal))
@@ -615,11 +616,11 @@ internal sealed class AiWorkflowStatusEngine
         }
         float fadeT = _hasPrev ? (float)AiWorkflowMetrics.StandardEase(Math.Clamp(_fadeElapsed / AiWorkflowMetrics.StatusFadeSec, 0.0, 1.0)) : 1f;
 
-        if (_hasPrev && _prevStatus != AiWorkflowStepStatus.Idle && fadeT < 0.999f)
+        if (_hasPrev && (_prevStatus != AiWorkflowStepStatus.Idle || _prevLabel.Length > 0) && fadeT < 0.999f)
         {
             DrawStatus(dc, engine, size, tokens, icons, level, _prevStatus, _prevLabel, ref _prevTextCache, 1f - fadeT);
         }
-        if (_status != AiWorkflowStepStatus.Idle)
+        if (_status != AiWorkflowStepStatus.Idle || _label.Length > 0)
         {
             DrawStatus(dc, engine, size, tokens, icons, level, _status, _label, ref _textCache, fadeT);
         }
@@ -923,6 +924,7 @@ internal sealed class AiWorkflowStreamEngine
 /// </summary>
 internal sealed class AiWorkflowOutputEngine
 {
+    public bool ActivityLog { get; set; }
     private const float BottomGap = 8f;
     private static readonly Stroke s_chipBorderStroke = new(1f, StrokeCap.Butt, StrokeJoin.Miter);
 
@@ -1105,9 +1107,10 @@ internal sealed class AiWorkflowOutputEngine
             case AiWorkflowEmailOutput email:
             {
                 float h = lh;
+                if (ActivityLog && !string.IsNullOrEmpty(email.Subject)) h += lh + 2f;
                 if (!string.IsNullOrEmpty(email.Preview))
                 {
-                    var preview = _line2.Get(engine, email.Preview, AiWorkflowMetrics.OutputFontSize, lh, FontWeight.Normal, width, maxLines: 2);
+                    var preview = _line2.Get(engine, email.Preview, AiWorkflowMetrics.OutputFontSize, lh, FontWeight.Normal, width, maxLines: ActivityLog ? 1 : 2);
                     h += 2f + preview.Height;
                 }
                 return h + BottomGap;
@@ -1187,41 +1190,57 @@ internal sealed class AiWorkflowOutputEngine
             {
                 float x = 0f;
                 var fromLayout = _line1A.Get(engine, email.From, sz, lh, FontWeight.Medium, size.Width);
-                fromLayout.Paint(dc, new Point(x, 0f), new Paint(secondary));
-                x += fromLayout.Width;
+                fromLayout.Paint(dc, new Point(x, 0f), new Paint(ActivityLog ? fg : secondary));
+                x += fromLayout.Width + (ActivityLog ? 8 : 0);
 
-                string addrText = string.IsNullOrEmpty(email.Address) ? "  " : " <" + email.Address + ">  ";
+                string addrText = ActivityLog ? email.Address ?? string.Empty : string.IsNullOrEmpty(email.Address) ? "  " : " <" + email.Address + ">  ";
                 if (x < size.Width - 16f)
                 {
-                    var addrLayout = _line1B.Get(engine, addrText, sz, lh, FontWeight.Normal, MathF.Max(8f, size.Width - x));
+                    var addrLayout = _line1B.Get(engine, addrText, sz, lh, FontWeight.Normal, MathF.Max(8f, size.Width - x), mono: ActivityLog);
                     addrLayout.Paint(dc, new Point(x, 0f), new Paint(muted));
                     x += addrLayout.Width;
+                }
+                float y = 0;
+                if (ActivityLog && !string.IsNullOrEmpty(email.Subject))
+                {
+                    x = 0;
+                    y += lh + 2;
                 }
                 if (!string.IsNullOrEmpty(email.Subject) && x < size.Width - 12f)
                 {
                     var subLayout = _line1C.Get(engine, email.Subject, sz, lh, FontWeight.Normal, MathF.Max(8f, size.Width - x));
-                    subLayout.Paint(dc, new Point(x, 0f), new Paint(secondary));
+                    subLayout.Paint(dc, new Point(x, y), new Paint(ActivityLog ? fg : secondary));
                 }
                 if (!string.IsNullOrEmpty(email.Preview))
                 {
-                    var prevLayout = _line2.Get(engine, email.Preview, sz, lh, FontWeight.Normal, size.Width, maxLines: 2);
-                    prevLayout.Paint(dc, new Point(0f, lh + 2f), new Paint(muted));
+                    var prevLayout = _line2.Get(engine, email.Preview, sz, lh, FontWeight.Normal, size.Width, maxLines: ActivityLog ? 1 : 2);
+                    prevLayout.Paint(dc, new Point(0f, y + lh + 2f), new Paint(muted));
                 }
                 break;
             }
             case AiWorkflowLabelOutput label:
             {
                 var labelLayout = _line1A.Get(engine, label.Label, sz, 16f, FontWeight.Medium, MathF.Max(24f, size.Width - 80f));
-                float chipW = 7f + 6f + 6f + labelLayout.Width + 8f;
+                float chipW = (ActivityLog ? 18 : 27) + labelLayout.Width;
                 var chipRect = new Rect(0.5f, 0.5f, chipW - 1f, 19f);
-                dc.StrokeRoundRect(new RoundRect(chipRect, 9.5f), border, s_chipBorderStroke);
-                ArcSpecialAiParts.DrawCircle(dc, 10f, 10f, 3f, accent);
-                labelLayout.Paint(dc, new Point(19f, (20f - labelLayout.Height) * 0.5f), new Paint(fg));
+                if (ActivityLog)
+                {
+                    dc.FillRoundRect(new RoundRect(chipRect, 9.5f), ArcSpecialAiParts.WithAlpha(tokens.Danger, .06f * alpha));
+                    dc.StrokeRoundRect(new RoundRect(chipRect, 9.5f), ArcSpecialAiParts.WithAlpha(tokens.Danger, .2f * alpha), s_chipBorderStroke);
+                }
+                else
+                {
+                    dc.StrokeRoundRect(new RoundRect(chipRect, 9.5f), border, s_chipBorderStroke);
+                    ArcSpecialAiParts.DrawCircle(dc, 10f, 10f, 3f, accent);
+                }
+                labelLayout.Paint(dc, new Point(ActivityLog ? 9 : 19, (20f - labelLayout.Height) * 0.5f),
+                    new Paint(ActivityLog ? ArcSpecialAiParts.WithAlpha(tokens.Danger, alpha) : fg));
 
                 if (label.Confidence is { } confidence)
                 {
                     string confText = AiWorkflowFormat.Confidence(confidence);
-                    var confLayout = _line1B.Get(engine, confText, AiWorkflowMetrics.MonoFontSize, 16f, FontWeight.Normal, 64f, mono: true, tabular: true);
+                    if (ActivityLog) confText = _labels.Confidence(confText);
+                    var confLayout = _line1B.Get(engine, confText, AiWorkflowMetrics.MonoFontSize, 16f, FontWeight.Normal, ActivityLog ? Math.Max(1, size.Width - chipW - 8) : 64f, mono: true, tabular: true);
                     confLayout.Paint(dc, new Point(chipW + 8f, (20f - confLayout.Height) * 0.5f), new Paint(muted));
                 }
                 if (!string.IsNullOrEmpty(label.Reason))
@@ -1261,13 +1280,13 @@ internal sealed class AiWorkflowOutputEngine
             case AiWorkflowMessageOutput message:
             {
                 float x = 0f;
-                var chLayout = _line1A.Get(engine, message.Channel, sz, lh, FontWeight.Medium, size.Width);
-                chLayout.Paint(dc, new Point(x, 0f), new Paint(secondary));
-                x += chLayout.Width;
+                var chLayout = _line1A.Get(engine, ActivityLog ? message.Author : message.Channel, sz, lh, FontWeight.Medium, size.Width);
+                chLayout.Paint(dc, new Point(x, 0f), new Paint(ActivityLog ? fg : secondary));
+                x += chLayout.Width + (ActivityLog ? 8 : 0);
 
                 if (!string.IsNullOrEmpty(message.Author) && x < size.Width - 12f)
                 {
-                    var authorLayout = _line1B.Get(engine, "  " + message.Author, sz, lh, FontWeight.Normal, MathF.Max(8f, size.Width - x));
+                    var authorLayout = _line1B.Get(engine, ActivityLog ? $"{message.Channel}   {_labels.Now}" : "  " + message.Author, sz, lh, FontWeight.Normal, MathF.Max(8f, size.Width - x));
                     authorLayout.Paint(dc, new Point(x, 0f), new Paint(muted));
                 }
                 if (!string.IsNullOrEmpty(message.Text))
@@ -1523,13 +1542,17 @@ internal sealed class AiWorkflowRunButtonEngine
     private AiWorkflowCachedText _textCache;
     private bool _running;
     private string _label = "Test run";
+    private bool _again;
+    private bool _primary;
 
     public bool IsRunning => _running;
     public string Label => _label;
 
-    public bool Configure(bool running, AiWorkflowLabels labels)
+    public bool Configure(bool running, AiWorkflowLabels labels, bool primary = false, bool hasRun = false)
     {
-        string nextLabel = running ? labels.Stop : labels.TestRun;
+        _again = primary && hasRun && !running;
+        _primary = primary;
+        string nextLabel = running ? labels.Stop : _again ? labels.RunAgain : labels.TestRun;
         if (_running == running && string.Equals(_label, nextLabel, StringComparison.Ordinal))
         {
             return false;
@@ -1541,19 +1564,20 @@ internal sealed class AiWorkflowRunButtonEngine
 
     public Size Measure(TextEngine engine)
     {
-        var layout = _textCache.Get(engine, _label, 12f, 16f, FontWeight.Medium, 160f);
+        var layout = _textCache.Get(engine, _label, _primary ? 13f : 12f, 16f, FontWeight.Medium, 160f);
         return new Size(MathF.Ceiling(14f + 6f + layout.Width), 16f);
     }
 
     public void Paint(DrawingContext dc, TextEngine engine, Size size, ArcDesignTokens tokens, AiWorkflowIconCache icons)
     {
-        var doc = _running ? ArcIcons.Square : ArcIcons.Play;
+        var doc = _running ? ArcIcons.Square : _again ? ArcIcons.RotateCcw : ArcIcons.Play;
+        var ink = _primary ? Color.White : tokens.Foreground;
         float glyphY = (size.Height - 14f) * 0.5f;
-        icons.Draw(dc, doc, new Rect(0f, glyphY, 14f, 14f), tokens.Foreground);
+        icons.Draw(dc, doc, new Rect(0f, glyphY, 14f, 14f), ink);
 
-        var layout = _textCache.Get(engine, _label, 12f, 16f, FontWeight.Medium, MathF.Max(20f, size.Width - 20f));
+        var layout = _textCache.Get(engine, _label, _primary ? 13f : 12f, 16f, FontWeight.Medium, MathF.Max(20f, size.Width - 20f));
         float textY = (size.Height - layout.Height) * 0.5f;
-        layout.Paint(dc, new Point(20f, textY), new Paint(tokens.Foreground));
+        layout.Paint(dc, new Point(20f, textY), new Paint(ink));
     }
 }
 
@@ -1578,14 +1602,24 @@ internal sealed class AiWorkflowSummaryEngine
         return true;
     }
 
-    public void Paint(DrawingContext dc, TextEngine engine, Size size, ArcDesignTokens tokens)
+    public void Paint(DrawingContext dc, TextEngine engine, Size size, ArcDesignTokens tokens,
+        bool alignLeft = false, AiWorkflowIconCache? icons = null, AiWorkflowRunStatus? status = null)
     {
         if (string.IsNullOrEmpty(_text) || size.Width <= 1f || size.Height <= 1f)
         {
             return;
         }
-        var layout = _textCache.Get(engine, _text, AiWorkflowMetrics.SummaryFontSize, 18f, FontWeight.Normal, size.Width, tabular: true);
-        float x = MathF.Max(0f, size.Width - layout.Width);
+        float indent = 0;
+        if (alignLeft && icons is not null && status is AiWorkflowRunStatus.Passed or AiWorkflowRunStatus.Failed)
+        {
+            bool passed = status == AiWorkflowRunStatus.Passed;
+            icons.Draw(dc, passed ? ArcIcons.Check : ArcIcons.CircleAlert, new Rect(0, (size.Height - 14) / 2, 14, 14),
+                passed ? tokens.Success : tokens.Danger);
+            indent = 20;
+        }
+        var layout = _textCache.Get(engine, _text, AiWorkflowMetrics.SummaryFontSize, 18f, FontWeight.Normal,
+            Math.Max(1, size.Width - indent), maxLines: alignLeft ? 2 : 1, tabular: true);
+        float x = alignLeft ? indent : MathF.Max(0f, size.Width - layout.Width);
         float y = (size.Height - layout.Height) * 0.5f;
         layout.Paint(dc, new Point(x, y), new Paint(tokens.TextMuted));
     }

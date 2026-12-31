@@ -426,7 +426,7 @@ internal sealed class AiMascotEngine
         if (ground)
         {
             double lift = Math.Max(-2.0, -pose.BodyY);
-            float rx = (float)(21.0 * (1.0 - lift * 0.02) * pose.ScaleX);
+            float rx = (float)(26.0 * (1.0 - lift * 0.02) * pose.ScaleX);
             double shadowAlpha = Math.Clamp(1.0 - lift * 0.05, 0.4, 1.0);
             if (rx > 0.05f)
             {
@@ -493,9 +493,9 @@ internal sealed class AiMascotEngine
     private void DrawBody(DrawingContext dc, in AiMascotFrame frame, in AiMascotPose pose, double gazeX, double gazeY, double blink)
     {
         var body = Matrix3x2.CreateTranslation((float)-AiMascotPose.AnchorX, (float)-AiMascotPose.AnchorY)
-                   * Matrix3x2.CreateScale((float)pose.ScaleX, (float)pose.ScaleY)
+                   * Matrix3x2.CreateScale((float)pose.ScaleX * (frame.Compact ? 1f : 1.03f), (float)pose.ScaleY * (frame.Compact ? 1f : 1.16f))
                    * Matrix3x2.CreateRotation((float)(pose.Tilt * Math.PI / 180.0))
-                   * Matrix3x2.CreateTranslation((float)(AiMascotPose.AnchorX + pose.BodyX), (float)(AiMascotPose.AnchorY + pose.BodyY));
+                   * Matrix3x2.CreateTranslation((float)(AiMascotPose.AnchorX + pose.BodyX), (float)(AiMascotPose.AnchorY + pose.BodyY - (frame.Compact ? 0 : 3)));
 
         dc.Save();
         dc.Transform(body);
@@ -508,10 +508,10 @@ internal sealed class AiMascotEngine
             dc.StrokePath(s_body, _borderColor, _borderStroke);
         }
 
-        double spread = AiMascotPose.EyeSpread * (frame.Compact ? 1.06 : 1.0);
+        double spread = AiMascotPose.EyeSpread * (frame.Compact ? 1.06 : 1.14);
         double shiftX = gazeX * AiMascotPose.GazeRangeX;
         double shiftY = gazeY * AiMascotPose.GazeRangeY;
-        double eyeW = AiMascotPose.EyeWidth * frame.EyeScale * pose.EyeWide;
+        double eyeW = AiMascotPose.EyeWidth * frame.EyeScale * pose.EyeWide * (frame.Compact ? 1 : 1.12);
         double squint = Math.Clamp(pose.Squint, 0.0, 1.0);
 
         // Done passes the eyes through a closed line into the happy squint.

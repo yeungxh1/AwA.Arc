@@ -53,9 +53,9 @@ public sealed partial class DesignToCode : Component
     private readonly Ref<Element> _dropErrorRef = new();
     private readonly Ref<Element> _dragCoverRef = new();
     private readonly Ref<Element> _modelNameRef = new();
-    private readonly Ref<Element> _codeTabRef = new();
-    private readonly Ref<Element> _previewTabRef = new();
-    private readonly Ref<Element> _copyBtnRef = new();
+    private readonly AiTabStop _codeTabRef = new();
+    private readonly AiTabStop _previewTabRef = new();
+    private readonly AiTabStop _copyBtnRef = new();
     private readonly Ref<Element> _copySurfaceRef = new();
     private readonly Ref<Element> _codeLayerRef = new();
     private readonly Ref<Element> _codeSurfaceRef = new();
@@ -63,9 +63,9 @@ public sealed partial class DesignToCode : Component
     private readonly Ref<Element> _previewReadyHostRef = new();
     private readonly Ref<Element> _previewNoteHostRef = new();
     private readonly Ref<Element> _statusSurfaceRef = new();
-    private readonly Ref<Element> _importBtnRef = new();
+    private readonly AiTabStop _importBtnRef = new();
     private readonly Ref<Element> _importLabelRef = new();
-    private readonly Ref<Element> _mainBtnRef = new();
+    private readonly AiTabStop _mainBtnRef = new();
     private readonly Ref<Element> _mainLabelSurfaceRef = new();
     private readonly Ref<Element> _announcerRef = new();
 
@@ -136,7 +136,6 @@ public sealed partial class DesignToCode : Component
     private string? _canvasHover;
     private string? _codeHover;
     private string? _focusRegion;
-    private int _keyboardRegionIndex = -1;
     private bool _isStacked;
     private bool _isCompact;
     private bool _isNarrow;
@@ -781,7 +780,7 @@ public sealed partial class DesignToCode : Component
     {
         if (!IsRunning) return;
         CancelRun();
-        _canvasEngine.RevealAll(animate: false);
+        if (_canvasEngine.RevealAll(animate: false)) RefreshTagButtons();
         EndWritingVisuals();
         SetPhase(DesignToCodePhase.Stopped);
         Announce(EffectiveLabels.AnnounceStopped);
@@ -841,6 +840,7 @@ public sealed partial class DesignToCode : Component
     public async Task ImportDesignFileAsync()
     {
         StopAutoPlay();
+        int version = ++_sourceVersion;
         if (IsRunning) Stop();
 
         if (_designFileImporter is not { } importer)
@@ -871,7 +871,7 @@ public sealed partial class DesignToCode : Component
         try
         {
             var imported = await importer(cts.Token);
-            if (cts.IsCancellationRequested || !ReferenceEquals(_importCts, cts)) return;
+            if (version != _sourceVersion || cts.IsCancellationRequested || !ReferenceEquals(_importCts, cts)) return;
             if (imported is not null)
             {
                 _sourceCleared = false;
@@ -890,7 +890,7 @@ public sealed partial class DesignToCode : Component
         }
         catch (Exception ex)
         {
-            Reject(EffectiveLabels.ImportFailed(ex.Message));
+            if (version == _sourceVersion) Reject(EffectiveLabels.ImportFailed(ex.Message));
         }
     }
 
@@ -1118,6 +1118,9 @@ public sealed partial class DesignToCode : Component
     internal void InvokeRegion(string regionId)
     {
         StopAutoPlay();
+        // A keyboard move should take effect even when the pointer is still on the previous tag.
+        _canvasHover = null;
+        _codeHover = null;
         _focusRegion = regionId;
         UpdateHighlight();
         if (_view != DesignToCodeView.Code)
@@ -1171,6 +1174,9 @@ public sealed partial class DesignToCode : Component
         _importCts?.Cancel();
         _importCts?.Dispose();
         _importCts = null;
+        _sourceVersion++;
+        _loadedImage?.Dispose();
+        _loadedImage = null;
         if (_themeSubscribed)
         {
             ArcThemeManager.Changed -= _onThemeChanged;
@@ -1235,6 +1241,7 @@ public sealed partial class DesignToCode : Component
         {
             _canvasEngine.Reveal(view, animate: _fullMotion);
         }
+        RefreshTagButtons();
         _codeEngine.RefreshRegions();
         RefreshStatus(animate: true);
         InvalidateCanvasSurface();
@@ -1305,7 +1312,7 @@ public sealed partial class DesignToCode : Component
             _canvasEngine.ScanPosition = double.NaN;
             if (_phase == DesignToCodePhase.Analyzing)
             {
-                _canvasEngine.RevealAll(animate: false);
+                if (_canvasEngine.RevealAll(animate: false)) RefreshTagButtons();
             }
             return;
         }
@@ -1318,7 +1325,7 @@ public sealed partial class DesignToCode : Component
             var v = views[i];
             if (!v.IsRevealed && (t >= DesignToCodeToken.SweepSeconds || v.Region.Fraction.Y <= position))
             {
-                _canvasEngine.Reveal(v, animate: true);
+                if (_canvasEngine.Reveal(v, animate: true)) RefreshTagButtons();
             }
         }
     }
@@ -1327,7 +1334,7 @@ public sealed partial class DesignToCode : Component
     {
         SetPhase(DesignToCodePhase.Writing);
         _canvasEngine.ScanPosition = double.NaN;
-        _canvasEngine.RevealAll(animate: _fullMotion);
+        if (_canvasEngine.RevealAll(animate: _fullMotion)) RefreshTagButtons();
         var regionLabels = new List<string>(_detectedRegions.Count);
         for (int i = 0; i < _detectedRegions.Count; i++)
         {
@@ -1421,7 +1428,7 @@ public sealed partial class DesignToCode : Component
     private void Fail(string reason)
     {
         CancelRun();
-        _canvasEngine.RevealAll(animate: false);
+        if (_canvasEngine.RevealAll(animate: false)) RefreshTagButtons();
         EndWritingVisuals();
         _errorMessage = EffectiveLabels.Failed(reason);
         SetPhase(DesignToCodePhase.Error);
@@ -1461,8 +1468,8 @@ public sealed partial class DesignToCode : Component
         _canvasHover = null;
         _codeHover = null;
         _focusRegion = null;
-        _keyboardRegionIndex = -1;
         _canvasEngine.ClearRegions();
+        RefreshTagButtons();
         EndWritingVisuals();
         _code = string.Empty;
         _codeEngine.SetCode(string.Empty, RegionAt, fade: false, isWriting: false);
@@ -1473,7 +1480,13 @@ public sealed partial class DesignToCode : Component
 
     private void ResetRun(bool announce)
     {
+        _sourceVersion++;
         CancelRun();
+        if (_loadedImage is not null && !ReferenceEquals(_loadedImage, _source?.Image))
+        {
+            _loadedImage.Dispose();
+            _loadedImage = null;
+        }
         ClearRunState();
         var src = EffectiveSource;
         _canvasEngine.Source = src;
@@ -1503,6 +1516,7 @@ public sealed partial class DesignToCode : Component
         switch (_autoStage)
         {
             case AutoStage.Idle:
+                if (ProPlan && loops && (_autoClock += dt) < 0.4) break;
                 if (_phase == DesignToCodePhase.Ready && EffectiveSource is not null)
                 {
                     _autoStage = AutoStage.Running;
@@ -1621,6 +1635,7 @@ public sealed partial class DesignToCode : Component
         }
 
         RefreshPreview();
+        SyncRootAttributesImperative();
         SyncViewToggleImperative();
         SyncLayerStylesImperative();
         UpdateClock();
@@ -1768,6 +1783,7 @@ public sealed partial class DesignToCode : Component
     private void SyncCodeActionsImperative()
     {
         bool hasCode = _code.Length > 0;
+        _copyBtnRef.SetTabStop(hasCode);
         if (_copyBtnRef.Current is { } copyBtn)
         {
             copyBtn.SetAttributeOverride("aria-disabled", hasCode ? "false" : "true");
@@ -1786,19 +1802,8 @@ public sealed partial class DesignToCode : Component
 
     private void SyncViewToggleImperative()
     {
-        var tokens = ArcThemeManager.PeekTokens();
-        bool isCode = _view == DesignToCodeView.Code;
-        ApplySegmentStyle(_codeTabRef.Current, isCode, tokens);
-        ApplySegmentStyle(_previewTabRef.Current, !isCode, tokens);
-    }
-
-    private static void ApplySegmentStyle(Element? el, bool active, ArcDesignTokens tokens)
-    {
-        if (el is null) return;
-        el.SetAttributeOverride("aria-selected", active ? "true" : "false");
-        el.SetAttributeOverride("data-state", active ? "active" : "inactive");
-        el.SetStyleOverride("background-color", active ? ArcSpecialAiParts.CssColor(tokens.Surface) : "transparent");
-        el.SetStyleOverride("color", active ? ArcSpecialAiParts.CssColor(tokens.Foreground) : ArcSpecialAiParts.CssColor(tokens.TextMuted));
+        _codeTabRef.SetTabStop(_view == DesignToCodeView.Code);
+        _previewTabRef.SetTabStop(_view == DesignToCodeView.Preview);
     }
 
     private void SyncLayerStylesImperative()
@@ -1806,12 +1811,16 @@ public sealed partial class DesignToCode : Component
         bool showPreview = _view == DesignToCodeView.Preview;
         if (_codeLayerRef.Current is { } cl)
         {
+            cl.SetAttributeOverride("aria-hidden", showPreview ? "true" : "false");
+            cl.SetAttributeOverride("inert", showPreview ? "" : null);
             cl.SetStyleOverride("opacity", FormattableString.Invariant($"{Math.Clamp(_codeLayerOpacity, 0.0, 1.0):0.###}"));
             cl.SetStyleOverride("pointer-events", !showPreview ? "auto" : "none");
             cl.SetStyleOverride("visibility", _codeLayerOpacity <= 0.002 ? "hidden" : "visible");
         }
         if (_previewLayerRef.Current is { } pl)
         {
+            pl.SetAttributeOverride("aria-hidden", showPreview ? "false" : "true");
+            pl.SetAttributeOverride("inert", showPreview ? null : "");
             pl.SetStyleOverride("opacity", FormattableString.Invariant($"{Math.Clamp(_previewLayerOpacity, 0.0, 1.0):0.###}"));
             pl.SetStyleOverride("pointer-events", showPreview ? "auto" : "none");
             pl.SetStyleOverride("visibility", _previewLayerOpacity <= 0.002 ? "hidden" : "visible");
@@ -1855,6 +1864,8 @@ public sealed partial class DesignToCode : Component
                     _isNarrow ? null : EffectiveLabels.DoneMeta(_doneLines, _doneElapsed), DesignToCodeStatusTone.Success, false),
                 DesignToCodePhase.Stopped => new(ArcIcons.Square, EffectiveLabels.StatusStopped, _isCompact ? null : EffectiveFileName,
                     _isNarrow ? null : EffectiveLabels.StoppedMeta, DesignToCodeStatusTone.Muted, false),
+                _ when ProPlan => new(ArcIcons.Image, EffectiveLabels.StatusReady, null,
+                    _isNarrow ? null : "React + Tailwind", DesignToCodeStatusTone.Muted, false),
                 _ => new(ArcIcons.Image, EffectiveLabels.StatusReady, _isCompact ? null : source?.Name, null, DesignToCodeStatusTone.Muted, false),
             };
         }
@@ -1894,6 +1905,7 @@ public sealed partial class DesignToCode : Component
         bool running = IsRunning;
         bool enabled = running || EffectiveSource is not null;
 
+        _mainBtnRef.SetTabStop(enabled);
         if (_mainBtnRef.Current is { } btn)
         {
             btn.SetAttributeOverride("aria-label", _mainLabelEngine.Label);
@@ -1905,6 +1917,7 @@ public sealed partial class DesignToCode : Component
             btn.SetStyleOverride("opacity", enabled ? "1" : "0.45");
             btn.SetStyleOverride("pointer-events", enabled ? "auto" : "none");
         }
+        _importBtnRef.SetTabStop(!running);
         if (_importBtnRef.Current is { } imp)
         {
             imp.SetAttributeOverride("aria-disabled", running ? "true" : "false");
@@ -1913,6 +1926,11 @@ public sealed partial class DesignToCode : Component
         }
     }
 
+    private bool HasRoomForModel => EffectiveModel is not null &&
+        (ProPlan || _cardWidth < DesignToCodeToken.SplitWidth
+            ? _cardWidth
+            : _cardWidth - DesignToCodeToken.DesignPaneWidth) >= DesignToCodeToken.NarrowWidth;
+
     private void UpdateBreakpoints(float width)
     {
         if (width <= 1f) return;
@@ -1920,6 +1938,9 @@ public sealed partial class DesignToCode : Component
         bool stacked = width < DesignToCodeToken.SplitWidth;
         bool compact = width < DesignToCodeToken.CompactWidth;
         bool narrow = width < DesignToCodeToken.NarrowWidth;
+        // The filename and view toggle share the output header. Its width can
+        // be smaller in split mode than it was in a single column.
+        _modelNameRef.Current?.SetStyleOverride("display", HasRoomForModel ? "block" : "none");
         if (stacked == _isStacked && compact == _isCompact && narrow == _isNarrow)
         {
             return;
@@ -1947,17 +1968,20 @@ public sealed partial class DesignToCode : Component
         }
         if (_outputPaneRef.Current is { } op)
         {
+            // A zero flex basis consumes only the header when the split becomes
+            // vertical, leaving no space for either of the absolute code layers.
+            op.SetStyleOverride("flex", _isStacked ? "none" : "1 1 0%");
             string borderColor = ArcSpecialAiParts.CssColor(tokens.Border);
             op.SetStyleOverride("border-left", _isStacked ? "0px solid transparent" : $"1px solid {borderColor}");
             op.SetStyleOverride("border-top", _isStacked ? $"1px solid {borderColor}" : "0px solid transparent");
         }
         if (_sourceNameRef.Current is { } sn)
         {
-            sn.SetStyleOverride("display", _isNarrow || EffectiveSource is null ? "none" : "block");
+            sn.SetStyleOverride("visibility", (_isNarrow && !ProPlan) || EffectiveSource is null ? "hidden" : "visible");
         }
         if (_modelNameRef.Current is { } mn)
         {
-            mn.SetStyleOverride("display", _isNarrow || EffectiveModel is null ? "none" : "block");
+            mn.SetStyleOverride("display", HasRoomForModel ? "block" : "none");
         }
         if (_importLabelRef.Current is { } il)
         {
@@ -2031,6 +2055,11 @@ public sealed partial class DesignToCode : Component
             _hasClock = false;
             return;
         }
+        if (!_autoStopped && EffectiveAutoPlay && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
+        {
+            _hasClock = false;
+            return;
+        }
 
         double dt = 0.016;
         if (Root?.Clock is { } clock)
@@ -2051,7 +2080,8 @@ public sealed partial class DesignToCode : Component
 
         if (NeedsClock() && Root?.Clock is { } nextClock)
         {
-            _frameTimer = nextClock.Schedule(s_frameInterval, _stepFrameAction);
+            // Generate and SetViewCore may have already scheduled the next frame.
+            _frameTimer ??= nextClock.Schedule(s_frameInterval, _stepFrameAction);
         }
         else
         {
@@ -2107,7 +2137,8 @@ public sealed partial class DesignToCode : Component
     private void HandleCanvasPointerMove(PointerEvent e)
     {
         if (_canvasSurfaceRef.Current is not { } el || !el.BoundingRect.IsFinite) return;
-        var local = new Point(e.Position.X - el.BoundingRect.X, e.Position.Y - el.BoundingRect.Y);
+        var rect = el.GetBoundingClientRect();
+        var local = new Point(e.Position.X - rect.X, e.Position.Y - rect.Y);
         string? hit = _canvasEngine.HitTest(local);
         if (!string.Equals(_canvasHover, hit, StringComparison.Ordinal))
         {
@@ -2129,35 +2160,18 @@ public sealed partial class DesignToCode : Component
     {
         StopAutoPlay();
         if (_canvasSurfaceRef.Current is not { } el || !el.BoundingRect.IsFinite) return;
-        var local = new Point(e.Position.X - el.BoundingRect.X, e.Position.Y - el.BoundingRect.Y);
+        var rect = el.GetBoundingClientRect();
+        var local = new Point(e.Position.X - rect.X, e.Position.Y - rect.Y);
         if (_canvasEngine.HitTest(local) is { } regionId)
         {
             InvokeRegion(regionId);
         }
     }
 
-    private void HandleCanvasKeyDown(KeyEvent e)
-    {
-        StopAutoPlay();
-        if (_detectedRegions.Count == 0) return;
-        bool next = e.PhysicalKey == PhysicalKey.ArrowDown || e.PhysicalKey == PhysicalKey.ArrowRight
-            || string.Equals(e.Key, "ArrowDown", StringComparison.Ordinal) || string.Equals(e.Key, "ArrowRight", StringComparison.Ordinal);
-        bool prev = e.PhysicalKey == PhysicalKey.ArrowUp || e.PhysicalKey == PhysicalKey.ArrowLeft
-            || string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal) || string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal);
-        if (next || prev)
-        {
-            _keyboardRegionIndex = next
-                ? (_keyboardRegionIndex + 1) % _detectedRegions.Count
-                : (_keyboardRegionIndex <= 0 ? _detectedRegions.Count - 1 : _keyboardRegionIndex - 1);
-            InvokeRegion(_detectedRegions[_keyboardRegionIndex].Id);
-            e.PreventDefault();
-        }
-    }
-
     private void HandleCodePointerMove(PointerEvent e)
     {
         if (_codeSurfaceRef.Current is not { } el || !el.BoundingRect.IsFinite) return;
-        float localY = e.Position.Y - el.BoundingRect.Y;
+        float localY = e.Position.Y - el.GetBoundingClientRect().Y;
         string? hit = _codeEngine.RegionAtY(localY);
         if (!string.Equals(_codeHover, hit, StringComparison.Ordinal))
         {
@@ -2182,17 +2196,6 @@ public sealed partial class DesignToCode : Component
         {
             InvalidateCodeSurface();
             e.PreventDefault();
-        }
-    }
-
-    private void HandleChooseFileClick()
-    {
-        StopAutoPlay();
-        bool handled = OnChooseFileRequested?.Invoke() ?? false;
-        if (!handled && EffectiveSimulation?.Source is { } sample)
-        {
-            UseSample();
-            Announce(EffectiveLabels.AnnounceSource(sample.Name) + " " + EffectiveLabels.SimulationNote);
         }
     }
 
@@ -2224,7 +2227,7 @@ public sealed partial class DesignToCode : Component
             Class = "pointer-events-none absolute inset-0 block",
             OnContentBoxChanged = (box, _) =>
             {
-                if (box.Width > 1f) UpdateBreakpoints(box.Width);
+                if (box.Width > 1f) UpdateBreakpoints(box.Width + 2f);
             },
         };
         widthProbe.Attributes["aria-hidden"] = "true";
@@ -2252,12 +2255,12 @@ public sealed partial class DesignToCode : Component
         var designHeaderChildren = new NodeList(5)
         {
             ArcSpecialAiParts.Glyph(ArcIcons.Image, "size-4 shrink-0 text-muted pointer-events-none"),
-            new UIText(labels.Design) { Class = "shrink-0 text-[13px] font-medium text-foreground" },
+            new UIText(labels.Design) { Class = "shrink-0 text-[13px] font-medium text-foreground", Style = ProPlan && hasSource ? "display:none;" : null },
             new UIText(source?.Name ?? string.Empty)
             {
                 Ref = _sourceNameRef,
-                Class = "min-w-0 flex-1 truncate text-xs text-secondary",
-                Style = hasSource && !_isNarrow ? "display:block;" : "display:none;",
+                Class = ProPlan ? "min-w-0 flex-1 truncate text-[13px] font-medium text-foreground" : "min-w-0 flex-1 truncate text-xs text-secondary",
+                Style = hasSource && (!_isNarrow || ProPlan) ? "visibility:visible;" : "visibility:hidden;",
             },
         };
         if (kindLabel is not null)
@@ -2265,7 +2268,7 @@ public sealed partial class DesignToCode : Component
             var pill = new Div
             {
                 Ref = _sourceKindPillRef,
-                Class = "shrink-0 rounded-full border border-border bg-surface px-[7px] py-[1px]",
+                Class = ProPlan ? "shrink-0" : "shrink-0 rounded-full border border-border bg-surface px-[7px] py-[1px]",
                 Children = [new UIText(kindLabel) { Ref = _sourceKindTextRef, Class = "text-[11px] text-muted" }],
             };
             designHeaderChildren.Add(pill);
@@ -2283,12 +2286,16 @@ public sealed partial class DesignToCode : Component
             Ref = _canvasSurfaceRef,
             Role = Role.Image,
             AriaLabel = source is not null ? labels.Screenshot(source.Name) : labels.Design,
-            TabIndex = 0,
+            TabIndex = -1,
             Class = "block size-full cursor-pointer outline-none",
             OnPointerMove = HandleCanvasPointerMove,
             OnPointerLeave = HandleCanvasPointerLeave,
             OnPointerDown = HandleCanvasPointerDown,
-            OnKeyDown = HandleCanvasKeyDown,
+            OnContentBoxChanged = (box, _) =>
+            {
+                _canvasEngine.UpdateShotRect(new Size(box.Width, box.Height));
+                RefreshTagButtons();
+            },
         };
         canvasSurface.Attributes["data-slot"] = "arc-design-to-code-canvas";
 
@@ -2297,7 +2304,7 @@ public sealed partial class DesignToCode : Component
             Ref = _canvasWrapRef,
             Class = "relative flex-1 min-h-0 w-full",
             Style = hasSource ? "display:block;" : "display:none;",
-            Children = [canvasSurface],
+            Children = [canvasSurface, new RegionButtons { Owner = this }],
         };
 
         // Drop zone
@@ -2385,47 +2392,11 @@ public sealed partial class DesignToCode : Component
         designPane.Attributes["data-slot"] = "arc-design-to-code-design-pane";
 
         // ---- Right: Output Pane ----
-        var codeTab = new UIButton(labels.Code)
-        {
-            Ref = _codeTabRef,
-            Class = "h-6 cursor-pointer rounded-full border-0 px-2.5 text-xs font-medium transition-colors",
-            Style = isCode
-                ? FormattableString.Invariant($"background-color:{ArcSpecialAiParts.CssColor(tokens.Surface)};color:{ArcSpecialAiParts.CssColor(tokens.Foreground)};")
-                : FormattableString.Invariant($"background-color:transparent;color:{ArcSpecialAiParts.CssColor(tokens.TextMuted)};"),
-            OnClick = _ =>
-            {
-                StopAutoPlay();
-                SetViewCore(DesignToCodeView.Code, animate: true);
-            },
-        };
-        codeTab.Attributes["type"] = "button";
-        codeTab.Attributes["role"] = "tab";
-        codeTab.Attributes["aria-selected"] = isCode ? "true" : "false";
-        codeTab.Attributes["data-slot"] = "arc-design-to-code-view-code";
-
-        var previewTab = new UIButton(labels.Preview)
-        {
-            Ref = _previewTabRef,
-            Class = "h-6 cursor-pointer rounded-full border-0 px-2.5 text-xs font-medium transition-colors",
-            Style = !isCode
-                ? FormattableString.Invariant($"background-color:{ArcSpecialAiParts.CssColor(tokens.Surface)};color:{ArcSpecialAiParts.CssColor(tokens.Foreground)};")
-                : FormattableString.Invariant($"background-color:transparent;color:{ArcSpecialAiParts.CssColor(tokens.TextMuted)};"),
-            OnClick = _ =>
-            {
-                StopAutoPlay();
-                SetViewCore(DesignToCodeView.Preview, animate: true);
-            },
-        };
-        previewTab.Attributes["type"] = "button";
-        previewTab.Attributes["role"] = "tab";
-        previewTab.Attributes["aria-selected"] = !isCode ? "true" : "false";
-        previewTab.Attributes["data-slot"] = "arc-design-to-code-view-preview";
-
         var viewToggle = new Div
         {
             AriaLabel = labels.ViewToggle,
             Class = "inline-flex shrink-0 items-center rounded-full bg-surface-muted p-0.5",
-            Children = [codeTab, previewTab],
+            Children = [ViewTab(DesignToCodeView.Code, labels.Code), ViewTab(DesignToCodeView.Preview, labels.Preview)],
         };
         viewToggle.Attributes["role"] = "tablist";
         viewToggle.Attributes["data-slot"] = "arc-design-to-code-view-toggle";
@@ -2438,25 +2409,35 @@ public sealed partial class DesignToCode : Component
         };
         copySurface.Attributes["aria-hidden"] = "true";
 
-        var copyBtn = new UIButton
+        var copyBtn = _copyBtnRef.Render("copy", _code.Length > 0, enabled =>
         {
-            Ref = _copyBtnRef,
-            AriaLabel = labels.Copy(EffectiveFileName),
-            Class = "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
-            Style = _code.Length > 0 ? "opacity:1;pointer-events:auto;" : "opacity:0.45;pointer-events:none;",
-            OnPointerEnter = _ => { _copyHovered = true; InvalidateCopySurface(); },
-            OnPointerLeave = _ => { _copyHovered = false; InvalidateCopySurface(); },
-            OnClick = _ => CopyCode(),
-            Children = [copySurface],
-        };
-        copyBtn.Attributes["type"] = "button";
-        copyBtn.Attributes["data-slot"] = "arc-design-to-code-copy";
+            var inner = new UIButton
+            {
+                Disabled = !enabled,
+                AriaLabel = labels.Copy(EffectiveFileName),
+                Class = "inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
+                Style = enabled ? "opacity:1;pointer-events:auto;" : "opacity:0.45;pointer-events:none;",
+                OnPointerEnter = _ => { _copyHovered = true; InvalidateCopySurface(); },
+                OnPointerLeave = _ => { _copyHovered = false; InvalidateCopySurface(); },
+                OnClick = _ => CopyCode(),
+                Children = [copySurface],
+            };
+            inner.Attributes["type"] = "button";
+            inner.Attributes["data-slot"] = "arc-design-to-code-copy";
+            return inner;
+        });
 
-        var outHeaderChildren = new NodeList(6)
+        var outHeaderChildren = new NodeList(6);
+        if (ProPlan)
         {
-            ArcSpecialAiParts.Glyph(ArcIcons.FileCode, "size-4 shrink-0 text-muted pointer-events-none"),
-            new UIText(EffectiveFileName) { Class = "min-w-0 flex-1 truncate text-[13px] font-medium text-foreground" },
-        };
+            outHeaderChildren.Add(viewToggle);
+            outHeaderChildren.Add(new Div { Class = "flex-1" });
+        }
+        else
+        {
+            outHeaderChildren.Add(ArcSpecialAiParts.Glyph(ArcIcons.FileCode, "size-4 shrink-0 text-muted pointer-events-none"));
+            outHeaderChildren.Add(new UIText(EffectiveFileName) { Class = "min-w-0 flex-1 truncate text-[13px] font-medium text-foreground" });
+        }
         if (model is not null)
         {
             var markGlyph = ArcSpecialAiParts.Glyph(model.Mark ?? ArcIcons.Sparkles, "size-3.5 shrink-0 text-accent pointer-events-none");
@@ -2468,16 +2449,18 @@ public sealed partial class DesignToCode : Component
             outHeaderChildren.Add(new UIText(model.Name)
             {
                 Ref = _modelNameRef,
-                Class = "-ml-1 shrink-0 text-xs text-muted",
-                Style = _isNarrow ? "display:none;" : "display:block;",
+                Class = ProPlan ? "min-w-0 truncate text-xs text-muted" : "-ml-1 shrink-0 text-xs text-muted",
+                Style = HasRoomForModel ? "display:block;" : "display:none;",
             });
         }
-        outHeaderChildren.Add(viewToggle);
+        if (!ProPlan) outHeaderChildren.Add(viewToggle);
         outHeaderChildren.Add(copyBtn);
 
         var outputHeader = new Div
         {
-            Class = "flex h-[44px] shrink-0 items-center gap-2 border-b border-border-subtle pl-[14px] pr-[8px]",
+            Class = ProPlan
+                ? "flex h-[44px] shrink-0 items-center gap-1 border-b border-border-subtle px-2"
+                : "flex h-[44px] shrink-0 items-center gap-2 border-b border-border-subtle pl-[14px] pr-[8px]",
             Children = outHeaderChildren,
         };
 
@@ -2525,7 +2508,9 @@ public sealed partial class DesignToCode : Component
             OnPointerMove = HandleCodePointerMove,
             OnPointerLeave = HandleCodePointerLeave,
             OnWheel = HandleCodeWheel,
+            OnKeyDown = HandleCodeKeyDown,
         };
+        codeSurface.Attributes["role"] = "region";
         codeSurface.Attributes["data-slot"] = "arc-design-to-code-code-surface";
         codeSurface.Attributes["aria-busy"] = _phase == DesignToCodePhase.Writing ? "true" : "false";
 
@@ -2536,13 +2521,17 @@ public sealed partial class DesignToCode : Component
             Style = FormattableString.Invariant($"opacity:{_codeLayerOpacity:0.###};pointer-events:{(isCode ? "auto" : "none")};visibility:{(_codeLayerOpacity <= 0.002 ? "hidden" : "visible")};"),
             Children = [codeSurface],
         };
+        if (!isCode) codeLayer.Attributes["inert"] = "";
+        codeLayer.Attributes["aria-hidden"] = isCode ? "false" : "true";
         codeLayer.Attributes["data-slot"] = "arc-design-to-code-code-layer";
 
         // Preview Layer (mounted alongside Code layer for zero-cost crossfade)
         bool previewReady = _phase == DesignToCodePhase.Done && source is not null && (_customPreviewNode is not null || _previewFactory is not null || (_simulated && _runSimulation is not null));
         Node readyPreviewContent = _customPreviewNode ?? new DesignToCodePricingPreview
         {
-            Key = "default-pricing-preview",
+            Key = ProPlan ? "pro-pricing-preview" : "default-pricing-preview",
+            ProPlan = ProPlan,
+            Motion = EffectiveMotionLevel,
             OnReady = p => _pricingPreview = p,
         };
         string previewNoteText = _phase == DesignToCodePhase.Done ? labels.PreviewUnavailable : labels.PreviewPending;
@@ -2575,6 +2564,8 @@ public sealed partial class DesignToCode : Component
             Style = FormattableString.Invariant($"opacity:{_previewLayerOpacity:0.###};pointer-events:{(!isCode ? "auto" : "none")};visibility:{(_previewLayerOpacity <= 0.002 ? "hidden" : "visible")};"),
             Children = [previewReadyHost, previewNoteHost],
         };
+        if (isCode) previewLayer.Attributes["inert"] = "";
+        previewLayer.Attributes["aria-hidden"] = isCode ? "true" : "false";
         previewLayer.Attributes["data-slot"] = "arc-design-to-code-preview-layer";
 
         var outputBodyChildren = new NodeList(3) { outputHeader };
@@ -2590,7 +2581,7 @@ public sealed partial class DesignToCode : Component
         {
             Ref = _outputPaneRef,
             AriaLabel = labels.Output,
-            Class = "flex h-[352px] min-w-0 flex-1 flex-col bg-surface",
+            Class = "flex h-[352px] min-h-[352px] min-w-0 flex-1 flex-col bg-surface",
             Style = _isStacked
                 ? $"border-top:1px solid {borderCss};border-left:0px solid transparent;"
                 : $"border-left:1px solid {borderCss};border-top:0px solid transparent;",
@@ -2606,25 +2597,29 @@ public sealed partial class DesignToCode : Component
         };
         statusSurface.Attributes["data-slot"] = "arc-design-to-code-status";
 
-        var importBtn = new UIButton
+        var importBtn = _importBtnRef.Render("import", !running, enabled =>
         {
-            Ref = _importBtnRef,
-            AriaLabel = labels.Import,
-            Class = "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-surface px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted",
-            Style = running ? "opacity:0.45;pointer-events:none;" : "opacity:1;pointer-events:auto;",
-            OnClick = e => { _ = ImportDesignFileAsync(); },
-            Children =
-            [
-                ArcSpecialAiParts.Glyph(ArcIcons.LayoutTemplate, "size-4 shrink-0 pointer-events-none"),
-                new Span(labels.Import)
-                {
-                    Ref = _importLabelRef,
-                    Style = _isCompact ? "display:none;" : "display:inline;",
-                },
-            ],
-        };
-        importBtn.Attributes["type"] = "button";
-        importBtn.Attributes["data-slot"] = "arc-design-to-code-import";
+            var inner = new UIButton
+            {
+                Disabled = !enabled,
+                AriaLabel = labels.Import,
+                Class = "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-border bg-surface px-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted",
+                Style = !enabled ? "opacity:0.45;pointer-events:none;" : "opacity:1;pointer-events:auto;",
+                OnClick = e => { _ = ImportDesignFileAsync(); },
+                Children =
+                [
+                    ArcSpecialAiParts.Glyph(ProPlan ? AiMarks.Figma : ArcIcons.LayoutTemplate, "size-4 shrink-0 pointer-events-none"),
+                    new Span(labels.Import)
+                    {
+                        Ref = _importLabelRef,
+                        Style = _isCompact ? "display:none;" : "display:inline;",
+                    },
+                ],
+            };
+            inner.Attributes["type"] = "button";
+            inner.Attributes["data-slot"] = "arc-design-to-code-import";
+            return inner;
+        });
 
         var mainLabelSurface = new DrawingSurface(_paintMainLabel)
         {
@@ -2635,26 +2630,30 @@ public sealed partial class DesignToCode : Component
         mainLabelSurface.Attributes["aria-hidden"] = "true";
 
         bool mainEnabled = running || hasSource;
-        var mainBtn = new UIButton
+        var mainBtn = _mainBtnRef.Render("run", mainEnabled, enabled =>
         {
-            Ref = _mainBtnRef,
-            AriaLabel = _mainLabelEngine.Label,
-            Class = "inline-flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-control border px-3.5 text-[13px] font-medium transition-colors",
-            Style =
-                $"background-color:{ArcSpecialAiParts.CssColor(running ? tokens.Surface : tokens.Accent)};" +
-                $"color:{ArcSpecialAiParts.CssColor(running ? tokens.Foreground : tokens.AccentForeground)};" +
-                $"border-color:{(running ? ArcSpecialAiParts.CssColor(tokens.Border) : "transparent")};" +
-                $"opacity:{(mainEnabled ? "1" : "0.45")};pointer-events:{(mainEnabled ? "auto" : "none")};",
-            OnClick = _ =>
+            var inner = new UIButton
             {
-                StopAutoPlay();
-                if (IsRunning) Stop();
-                else Generate();
-            },
-            Children = [mainLabelSurface],
-        };
-        mainBtn.Attributes["type"] = "button";
-        mainBtn.Attributes["data-slot"] = "arc-design-to-code-run";
+                Disabled = !enabled,
+                AriaLabel = _mainLabelEngine.Label,
+                Class = "inline-flex h-9 shrink-0 cursor-pointer items-center justify-center rounded-control border px-3.5 text-[13px] font-medium transition-colors",
+                Style =
+                    $"background-color:{ArcSpecialAiParts.CssColor(IsRunning ? tokens.Surface : tokens.Accent)};" +
+                    $"color:{ArcSpecialAiParts.CssColor(IsRunning ? tokens.Foreground : tokens.AccentForeground)};" +
+                    $"border-color:{(IsRunning ? ArcSpecialAiParts.CssColor(tokens.Border) : "transparent")};" +
+                    $"opacity:{(enabled ? "1" : "0.45")};pointer-events:{(enabled ? "auto" : "none")};",
+                OnClick = _ =>
+                {
+                    StopAutoPlay();
+                    if (IsRunning) Stop();
+                    else Generate();
+                },
+                Children = [mainLabelSurface],
+            };
+            inner.Attributes["type"] = "button";
+            inner.Attributes["data-slot"] = "arc-design-to-code-run";
+            return inner;
+        });
 
         var footer = new Div
         {
@@ -2687,6 +2686,10 @@ public sealed partial class DesignToCode : Component
                 AriaLabel = labels.Title,
                 OnPointerDown = HandleRootPointerDown,
                 OnKeyDown = HandleRootKeyDown,
+                OnDragEnter = HandleFileDrag,
+                OnDragOver = HandleFileDrag,
+                OnDragLeave = _ => SetDragging(false),
+                OnDrop = HandleFileDrop,
                 Children = [widthProbe, split, footer, announcer],
             },
             "arc-design-to-code",

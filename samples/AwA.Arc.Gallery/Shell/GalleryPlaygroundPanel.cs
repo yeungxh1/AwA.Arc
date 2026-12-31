@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using AwA.Arc.Gallery.Catalog;
+using AwAUI.Graphics.Text;
 using AwAUI.Svg;
+using AwAUI.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UISvg = AwAUI.UI.Svg;
@@ -196,12 +198,51 @@ public sealed partial class GalleryPlaygroundPanel : Component
         };
     }
 
+    private static readonly ParagraphStyle s_segmentLabel = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = ["Geist", "Inter", "SF Pro Display", "Segoe UI", "system-ui", "sans-serif"],
+            FontSize = 12f,
+            FontWeight = FontWeight.Medium,
+        },
+        MaxLines = 1,
+    };
+    private Dictionary<string, float>? _labelWidths;
+
+    private bool FitsChoiceRow(IReadOnlyList<PlaygroundChoice> choices)
+    {
+        if (choices.Count > 4) return false;
+        if (Root?.Pipeline is not RenderPipeline pipeline) return true;
+
+        // Use the narrow two-column layout as the budget, even when the panel
+        // stacks. A resize must not replace a focused radio group with a select.
+        const float available = 280 - 2 * (16 + 1); // panel padding and border
+        float width = 8 + 2 * (choices.Count - 1); // track padding, border and gaps
+        var widths = _labelWidths ??= new(StringComparer.Ordinal);
+        for (int i = 0; i < choices.Count; ++i)
+        {
+            var label = choices[i].Label;
+            if (!widths.TryGetValue(label, out float advance))
+            {
+                // Intrinsic width needs shaping only, not line layout. Reuse it
+                // when other knobs (especially sliders) change in this panel.
+                var builder = new ParagraphBuilder(s_segmentLabel, pipeline.TextEngine);
+                builder.AddText(label);
+                widths[label] = advance = MathF.Ceiling(builder.Build().MaxIntrinsicWidth);
+            }
+            width += advance + 22; // small segment padding and border
+            if (width > available) return false;
+        }
+        return true;
+    }
+
     private Node BuildChoiceEditor(PlaygroundKnob knob, object current)
     {
         var choices = knob.Choices ?? Array.Empty<PlaygroundChoice>();
         string val = current?.ToString() ?? string.Empty;
 
-        if (choices.Count <= 4)
+        if (FitsChoiceRow(choices))
         {
             var opts = new SegmentedOption[choices.Count];
             for (int i = 0; i < choices.Count; i++)
@@ -227,6 +268,7 @@ public sealed partial class GalleryPlaygroundPanel : Component
         {
             Size = ControlSize.Small,
             Options = selectOpts,
+            Rest = new AttributeDictionary { ["aria-label"] = knob.Name },
             Value = val,
             ValueChanged = next => OnChange?.Invoke(knob.Name, next),
         };

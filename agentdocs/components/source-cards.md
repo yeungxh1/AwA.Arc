@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Writing`
 - Gallery: https://awaui.com/arc/ai/source-cards
 - Canonical markdown: https://awaui.com/arc/components/source-cards.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -45,22 +45,7 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 new SourceCards
 {
-    Sources = sources,
-    Duration = TimeSpan.FromMilliseconds(2100),
-    Content = new Div
-    {
-        Class = "flex flex-wrap items-baseline gap-y-0.5 text-sm leading-[22px]",
-        Children =
-        [
-            new Text("Read the raw body before parsing "),
-            new SourceCitation { Number = 1 },
-            new SourceCitation { Number = 2 },
-            new Text(" and compare HMAC digests in constant time "),
-            new SourceCitation { Number = 3 },
-            new SourceCitation { Number = 6 },
-            new Text("."),
-        ],
-    },
+    Simulation = SourceCardsSimulation.CreateWebhook(),
 };
 ````
 
@@ -96,26 +81,6 @@ new SourceCards
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
 
 Shared shell properties use AwA.Arc conventions: `Class` merges utility classes, `Rest` forwards unmatched attributes, `Ref` exposes the root element, and `Children` is a `NodeList` content slot. Callback properties are C# delegates, not DOM/React event names.
-
-## Composition part APIs
-
-These public component classes are part of this item's composition pattern. They are documented inside this page rather than as separate selectable catalog items; use them in the structure shown by the examples.
-
-### `SourceCitation`
-
-Full type: `AwA.Arc.Special.Ai.SourceCitation`
-
-An inline `[n]` citation pill for AI answer text (1:1 port of official `TKCode.Arc.SourceCitation`), styled like the number chip on each card of a SourceCards. Inside a SourceCards answer (Content or simulated answer), it automatically connects via component context, names its source for screen readers (`"Source 2: Request: text() method, webref.dev"`), turns accent while its card is highlighted, highlights its card on hover (when HoverHighlight is true), and pressing it highlights the card for 2.6s (opening the stack when the card is inside it). Its transparent hit area reaches 4px horizontally and 6px vertically past the 16px chip without pushing surrounding text apart. Outside a SourceCards, it behaves as a plain interactive citation button.
-
-| Property | Type | Default | Access | Kind | Description |
-| --- | --- | --- | --- | --- | --- |
-| `HoverHighlight` | `bool` | `true` | `set` | `configuration` | When `true` (default), hovering the citation highlights its linked card while the pointer rests on it. |
-| `Number` | `int` | `1` | `set` | `configuration` | The 1-based number of the source it cites. |
-| `OnClick` | `Action<int>?` | `null` | `set` | `callback` | Optional click callback invoked before the owning SourceCards highlights the card. |
-| `OnReady` | `Action<SourceCitation>?` | `null` | `set` | `callback` | Optional callback invoked after mount with this component instance. |
-| `Class` | `string?` | `null` | `set` | `shared` | Optional extra CSS classes on the outer button. |
-| `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
-| `NumberText` | `string` | `not extracted` | `get` | `read-only` | Read-only number text state exposed by the component. |
 
 ## Supporting API models
 
@@ -198,6 +163,7 @@ One cited web or documentation source rendered by SourceCards. Sources are numbe
 | `Published` | `string?` | `` | Text data supplied by the consuming application. |
 | `Id` | `string?` | `` | A stable key; Url when not set. |
 | `Icon` | `SvgDocument?` | `` | The site's mark as a 24 × 24 stroked glyph (Lucide style), drawn at 14px on the card and 16px in the preview. Without it the card draws a lettered disc. |
+| `DisplayDomain` | `string?` | `` | Optional compact hostname on the card. Does not change preview or link targets. |
 | `Relevance` | `double?` | `` | Optional relevance score (0..1) shown as a quiet badge in the preview when provided. |
 
 ### `SourceCardsStatus` (enum)
@@ -213,7 +179,7 @@ Where the search behind a SourceCards stands.
 
 ## Implementation notes
 
-Grounded citation cards for AI answers (1:1 fidelity rebuild of official `TKCode.Arc.SourceCards`) built on retained DrawingSurface layers and imperative style/attribute overrides driven by a single UIClock loop with 0 per-frame DOM rebuilds and 0 idle timers: Status line: retained SourceCardsStatusLineEngine with 14px crossfading status icon (450°/s spinner, globe, circle-alert, search-x), shimmering `"Searching"` word, rolling tabular count (`"3 of 7"` / `"7 sources"`), and crossfading muted meta (query / `"· 2.1s"` / error detail), paired with `Retry` / `Search again` and `Show all` / `Show less` pill toggles. Answer box: hosts user Content or live streaming SourceCardsSimulation answer with inline SourceCitation pills automatically linked via component context. Responsive card grid (`Max + 1` columns at `&gt;= 540px`, 2 columns below 540px): 78px cards with 14px site mark/monogram, domain, citation chip, 2-line title, 4px entrance rise, 160ms hover wash, and 2px accent highlight outline; pulsing 1.6s reserved skeleton slots while searching; and overlapping ringed favicon stack tile (`"+4 more"`) with rolling count. Interactive hover/focus preview (SourceCardsPreviewEngine): 320ms hover intent, immediate switch + glide between cards, 90ms exit grace, instant keyboard focus open, `Escape` dismiss, and automatic left/right edge alignment.
+Grounded citation cards for AI answers (1:1 fidelity rebuild of official `TKCode.Arc.SourceCards`) built on retained DrawingSurface layers and imperative style/attribute overrides driven by a single UIClock loop with 0 per-frame DOM rebuilds and 0 idle timers: Status line: retained SourceCardsStatusLineEngine with 14px crossfading status icon (450°/s spinner, globe, circle-alert, search-x), shimmering `"Searching"` word, rolling tabular count (`"3 of 7"` / `"7 sources"`), and crossfading muted meta (query / `"· 2.1s"` / error detail), paired with `Retry` / `Search again` and `Show all` / `Show less` pill toggles. Answer box: hosts user Content or live streaming SourceCardsSimulation answer with inline SourceCitation pills automatically linked via component context. Responsive card grid (`Max + 1` columns at `&gt;= 540px`, 2 columns below 540px): 84px cards with 14px site mark/monogram, domain, citation chip, 2-line title, 4px entrance rise, 160ms hover wash, and 2px accent highlight outline; pulsing 1.6s reserved skeleton slots while searching; and overlapping ringed favicon stack tile (`"+4 more"`) with rolling count. Interactive hover/focus preview (SourceCardsPreviewEngine): 320ms hover intent, immediate switch + glide between cards, 90ms exit grace, instant keyboard focus open, `Escape` dismiss, and automatic left/right edge alignment.
 
 Place SourceCards directly beneath a grounded AI answer (or pass the answer into Content with inline SourceCitation pills) so readers can verify claims via linked highlights, hover/focus passage previews, and overlapping overflow stacks.
 
@@ -228,7 +194,7 @@ Place SourceCards directly beneath a grounded AI answer (or pass the answer into
 
 ## Responsive and platform behavior
 
-- Responsive card grid (`Max + 1` columns at `&gt;= 540px`, 2 columns below 540px): 78px cards with 14px site mark/monogram, domain, citation chip, 2-line title, 4px entrance rise, 160ms hover wash, and 2px accent highlight outline; pulsing 1.6s reserved skeleton slots while searching; and overlapping ringed favicon stack tile (`"+4 more"`) with rolling count.
+- Responsive card grid (`Max + 1` columns at `&gt;= 540px`, 2 columns below 540px): 84px cards with 14px site mark/monogram, domain, citation chip, 2-line title, 4px entrance rise, 160ms hover wash, and 2px accent highlight outline; pulsing 1.6s reserved skeleton slots while searching; and overlapping ringed favicon stack tile (`"+4 more"`) with rolling count.
 - Interactive hover/focus preview (SourceCardsPreviewEngine): 320ms hover intent, immediate switch + glide between cards, 90ms exit grace, instant keyboard focus open, `Escape` dismiss, and automatic left/right edge alignment.
 - Place SourceCards directly beneath a grounded AI answer (or pass the answer into Content with inline SourceCitation pills) so readers can verify claims via linked highlights, hover/focus passage previews, and overlapping overflow stacks.
 
@@ -245,27 +211,12 @@ Place SourceCards directly beneath a grounded AI answer (or pass the answer into
 
 ### Grounded AI answer with inline SourceCitation pills
 
-Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: hover or click inline [n] citations to highlight their card (auto-expanding the overlapping +3 more favicon stack for citations [4]–[6]), hover/focus any card for the floating excerpt preview, and toggle Show all / Show less.
+Follow a simulated search, inspect the cited sources or switch to a timeout or empty result.
 
 ````csharp
 new SourceCards
 {
-    Sources = sources,
-    Duration = TimeSpan.FromMilliseconds(2100),
-    Content = new Div
-    {
-        Class = "flex flex-wrap items-baseline gap-y-0.5 text-sm leading-[22px]",
-        Children =
-        [
-            new Text("Read the raw body before parsing "),
-            new SourceCitation { Number = 1 },
-            new SourceCitation { Number = 2 },
-            new Text(" and compare HMAC digests in constant time "),
-            new SourceCitation { Number = 3 },
-            new SourceCitation { Number = 6 },
-            new Text("."),
-        ],
-    },
+    Simulation = SourceCardsSimulation.CreateWebhook(),
 };
 ````
 
@@ -287,7 +238,72 @@ All official lifecycle states: shimmering 'Searching' with synchronized 1.6s pul
 ````csharp
 new SourceCards
 {
-    Sources = partialSources,
+    Sources = ((SourceCardsSource[])[
+        new(
+            "Verify webhook signatures",
+            "https://docs.ledgerpay.dev/webhooks/signatures",
+            "Ledgerpay Docs",
+            "Compute an HMAC-SHA256 digest over the exact raw request bytes before any middleware parses or normalizes JSON whitespace.",
+            "Oct 9, 2026")
+        {
+            Id = "ledgerpay-webhooks",
+            Icon = ArcIcons.ShieldCheck,
+            Relevance = 0.98,
+        },
+        new(
+            "Request: text() method — Web APIs",
+            "https://webref.dev/api/request/text",
+            "WebRef",
+            "Calling request.text() reads the stream as UTF-8 without mutating key ordering, making it safe for cryptographic signature checks.",
+            "Sep 28, 2026")
+        {
+            Id = "webref-request-text",
+            Icon = ArcIcons.BookOpen,
+            Relevance = 0.95,
+        },
+        new(
+            "Constant-time comparison in .NET & JS",
+            "https://cryptonotes.io/posts/constant-time-compare",
+            "CryptoNotes",
+            "Use CryptographicOperations.FixedTimeEquals or timingSafeEqual so response latency never leaks matching prefix bytes.",
+            "Sep 14, 2026")
+        {
+            Id = "cryptonotes-compare",
+            Icon = ArcIcons.Lock,
+            Relevance = 0.93,
+        },
+        new(
+            "Why does my webhook HMAC never match in production?",
+            "https://devanswers.net/q/webhook-hmac-mismatch",
+            "DevAnswers",
+            "Re-serializing a parsed body alters floating-point formatting and escaped unicode characters, invalidating the upstream digest.",
+            "Aug 30, 2026")
+        {
+            Id = "devanswers-mismatch",
+            Relevance = 0.89,
+        },
+        new(
+            "Preserving raw request bodies in edge functions",
+            "https://edgehost.app/docs/raw-body",
+            "Edgehost Docs",
+            "Disable automatic body parsing on the webhook route handler so the worker passes the original byte buffer directly to the verifier.",
+            "Oct 2, 2026")
+        {
+            Id = "edgehost-raw-body",
+            Icon = ArcIcons.Zap,
+            Relevance = 0.91,
+        },
+        new(
+            "HMAC — Keyed-Hash Message Authentication Code",
+            "https://wikiref.org/wiki/HMAC",
+            "WikiRef",
+            "HMAC combines a cryptographic hash function with a secret key and is resistant to length-extension attacks when verified in constant time.",
+            "Jul 19, 2026")
+        {
+            Id = "wikiref-hmac",
+            Relevance = 0.86,
+        },
+    ])[..2],
     Status = SourceCardsStatus.Searching,
     Total = 6,
     Query = "webhook signature verification",
@@ -308,4 +324,4 @@ new SourceCards
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

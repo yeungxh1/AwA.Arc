@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Threading;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Svg;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -50,6 +51,10 @@ internal sealed class ConnectorSetupRowController
     // Element refs for zero-DOM-rebuild imperative updates
     public Ref<Element> RowRef { get; } = new();
     public Ref<Element> DividerRef { get; } = new();
+    private readonly Ref<Element> _connectedLabel = new();
+    private readonly Ref<Element> _rowMain = new();
+    private readonly Ref<Element> _initialSync = new();
+    private readonly Ref<Element> _newSync = new();
     public Ref<Element> MarkSurfaceRef { get; } = new();
     public Ref<Element> StatusSurfaceRef { get; } = new();
     public Ref<Element> HairlineSurfaceRef { get; } = new();
@@ -93,6 +98,12 @@ internal sealed class ConnectorSetupRowController
         PaintMark = ctx =>
         {
             var glyph = App.Glyph ?? ConnectorMark.GlyphOf(App.Kind);
+            if (Owner.Workspace && glyph is not null)
+            {
+                glyph.Draw(ctx.DrawingContext, new Rect(0, 0, 20, 20),
+                    new SvgRenderOptions { CurrentColor = ArcThemeManager.PeekTokens().Foreground });
+                return;
+            }
             ConnectorMark.PaintTile(
                 ctx.DrawingContext,
                 ctx.TextEngine,
@@ -389,6 +400,23 @@ internal sealed class ConnectorSetupRowController
         }
 
         StatusText = text;
+        if (Owner.Workspace)
+        {
+            Owner.SyncConsent(this);
+            bool narrow = Owner.CompactWorkspace;
+            if (narrow && Phase == ConnectorPhase.Connected && !string.IsNullOrEmpty(Account))
+            {
+                text = Account!;
+                key = "connected:" + text;
+            }
+            _connectedLabel.Current?.SetStyleOverride("display", narrow ? "none" : "flex");
+            _rowMain.Current?.SetStyleOverride("gap", narrow ? "8px" : "12px");
+            _rowMain.Current?.SetStyleOverride("padding", narrow ? "0px 6px" : "0px 12px");
+            _initialSync.Current?.SetStyleOverride("display", Run == 0 ? "block" : "none");
+            _newSync.Current?.SetStyleOverride("display", Run > 0 ? "block" : "none");
+            RowRef.Current?.SetStyleOverride("background-color", IsExpanded
+                ? ArcSpecialAiParts.CssColor(ArcSpecialAiParts.ExampleTokens.Foreground, .025f) : null);
+        }
         StatusEngine.Configure(key, Phase, text, syncPrefix, syncCountText, syncReserveText, syncNounText, level, animate);
 
         // 2. Imperative DOM updates (zero Build() calls)
@@ -401,11 +429,11 @@ internal sealed class ConnectorSetupRowController
         }
         if (DividerRef.Current is { } divEl)
         {
-            divEl.SetStyleOverride("display", IsFirstVisible ? "none" : "block");
+            divEl.SetStyleOverride("display", Owner.Workspace || IsFirstVisible ? "none" : "block");
         }
         if (StatusSurfaceRef.Current is DrawingSurfaceElement statusSurface)
         {
-            statusSurface.SetAttributeOverride("aria-label", text);
+            statusSurface.SetAttributeOverride("aria-label", StatusText);
             statusSurface.InvalidatePaint();
         }
         (HairlineSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
@@ -425,6 +453,8 @@ internal sealed class ConnectorSetupRowController
         if (ConnectedBtnRef.Current is { } connBtn)
         {
             connBtn.SetStyleOverride("display", showConnected ? "inline-flex" : "none");
+            if (Owner.Workspace) connBtn.SetStyleOverride("background-color", IsExpanded
+                ? ArcSpecialAiParts.CssColor(ArcSpecialAiParts.ExampleTokens.Foreground, .05f) : null);
             connBtn.SetAttributeOverride("data-slot", showConnected ? "arc-connector-setup-connected" : "arc-connector-setup-connected-hidden");
             connBtn.SetAttributeOverride("aria-expanded", IsExpanded ? "true" : "false");
             connBtn.SetAttributeOverride("aria-label", IsExpanded ? labels.HideAccess(App.Name) : labels.ShowAccess(App.Name));
@@ -528,7 +558,7 @@ internal sealed class ConnectorSetupRowController
             Measure = MeasureMark,
             ClipToBounds = false,
             Role = Role.Image,
-            Class = "block size-9 shrink-0 pointer-events-none select-none",
+            Class = Owner.Workspace ? "block size-5 shrink-0 pointer-events-none select-none" : "block size-9 shrink-0 pointer-events-none select-none",
         };
         markSurface.Attributes["aria-hidden"] = "true";
 
@@ -551,7 +581,7 @@ internal sealed class ConnectorSetupRowController
             OnClick = _ =>
             {
                 Owner.StopAutoPlay();
-                Owner.StartConnect(App.Id);
+                Owner.RequestAccess(this);
             },
         };
         connectBtn.Attributes["type"] = "button";
@@ -563,7 +593,7 @@ internal sealed class ConnectorSetupRowController
             OnClick = _ =>
             {
                 Owner.StopAutoPlay();
-                Owner.StartConnect(App.Id);
+                Owner.RequestAccess(this);
             },
         };
         retryBtn.Attributes["type"] = "button";
@@ -615,10 +645,20 @@ internal sealed class ConnectorSetupRowController
             Children =
             [
                 checkSurface,
-                new UIText(labels.Connected) { Class = "leading-none" },
+                new Div
+                {
+                    Ref = _connectedLabel,
+                    Class = "flex items-center",
+                    Children = [new UIText(labels.Connected) { Class = "leading-none" }],
+                },
                 chevronSurface,
             ],
         };
+        if (Owner.Workspace)
+        {
+            connectBtn.Class = retryBtn.Class = "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-[12px] border border-border-subtle bg-surface px-3 text-[13px] font-medium hover:bg-surface-muted";
+            connectedBtn.Class = "inline-flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-[12px] px-2 text-[13px] text-secondary font-medium hover:bg-surface-muted";
+        }
         connectedBtn.Attributes["type"] = "button";
 
         // 2px progress hairline along the bottom edge of the 60px row
@@ -636,12 +676,13 @@ internal sealed class ConnectorSetupRowController
         // 60px main row band
         var mainBand = new Div
         {
-            Class = "relative flex h-[60px] w-full flex-col justify-between",
+            Class = Owner.Workspace ? "relative flex h-[62px] w-full flex-col justify-between" : "relative flex h-[60px] w-full flex-col justify-between",
             Children =
             [
                 divider,
                 new Div
                 {
+                    Ref = _rowMain,
                     Class = "flex flex-1 items-center gap-3 min-w-0",
                     Children =
                     [
@@ -651,7 +692,7 @@ internal sealed class ConnectorSetupRowController
                             Class = "flex min-w-0 flex-1 flex-col justify-center gap-0.5",
                             Children =
                             [
-                                new UIText(App.Name) { Class = "truncate text-sm font-medium leading-5 text-foreground" },
+                                new UIText(App.Name) { Class = Owner.Workspace ? "truncate text-[13px] font-medium leading-[18px]" : "truncate text-sm font-medium leading-5 text-foreground" },
                                 statusSurface,
                             ],
                         },
@@ -683,8 +724,8 @@ internal sealed class ConnectorSetupRowController
                     Class = "flex items-start gap-2",
                     Children =
                     [
-                        ArcSpecialAiParts.Glyph(ArcIcons.Check, "mt-[3px] size-3.5 shrink-0 text-success pointer-events-none"),
-                        new UIText(Scopes[i]) { Class = "text-[13px] leading-5 text-secondary" },
+                        ArcSpecialAiParts.Glyph(ArcIcons.Check, "mt-0.5 size-4 shrink-0 text-success pointer-events-none"),
+                        new UIText(Scopes[i]) { Class = "min-w-0 flex-1 text-[13px] leading-5 text-secondary" },
                     ],
                 });
             }
@@ -697,9 +738,14 @@ internal sealed class ConnectorSetupRowController
             OnClick = _ =>
             {
                 Owner.StopAutoPlay();
-                SetConfirming(true, focusCancel: true);
+                Owner.RequestDisconnect(this);
             },
         };
+        if (Owner.Workspace)
+        {
+            disconnectBtn.Class = "inline-flex h-8 shrink-0 cursor-pointer items-center rounded-[12px] border border-border-subtle bg-surface px-3 text-[13px] font-medium text-foreground hover:bg-surface-muted";
+            disconnectBtn.Attributes["aria-label"] = labels.Disconnect + " " + App.Name;
+        }
         disconnectBtn.Attributes["type"] = "button";
 
         var confirmCancelBtn = new UIButton(labels.Cancel)
@@ -748,7 +794,8 @@ internal sealed class ConnectorSetupRowController
         var detailsInner = new Div
         {
             Ref = DetailsInnerRef,
-            Class = "flex flex-col gap-1.5 pl-12 pb-3.5",
+            Style = Owner.Workspace ? "padding:0px 12px 12px 44px" : null,
+            Class = Owner.Workspace ? "flex flex-col gap-1.5" : "flex flex-col gap-1.5 pl-12 pb-3.5",
             Children =
             [
                 new UIText(labels.ScopesHeading(assistant))
@@ -757,13 +804,19 @@ internal sealed class ConnectorSetupRowController
                 },
                 new Div
                 {
-                    Class = "flex flex-col gap-0.5",
+                    Class = Owner.Workspace ? "flex flex-col gap-1" : "flex flex-col gap-0.5",
                     Children = scopeNodes,
                 },
                 new Div
                 {
-                    Class = "mt-2 flex items-center",
-                    Children = [disconnectBtn, confirmWrap],
+                    Class = Owner.Workspace ? "mt-1.5 flex flex-wrap items-center justify-between gap-1 border-t border-border-subtle pt-3"
+                        : "mt-2 flex flex-wrap items-center justify-between gap-1",
+                    Children = Owner.Workspace
+                        ? [
+                            new UIText("Synced 12 min ago") { Ref = _initialSync, Class = "text-xs text-muted" },
+                            new UIText("Synced just now") { Ref = _newSync, Class = "text-xs text-muted" },
+                            disconnectBtn, confirmWrap,
+                        ] : [disconnectBtn, confirmWrap],
                 },
             ],
         };
@@ -780,7 +833,7 @@ internal sealed class ConnectorSetupRowController
         {
             Key = "conn-row-" + App.Id + "-" + index.ToString(CultureInfo.InvariantCulture),
             Ref = RowRef,
-            Class = "flex w-full flex-col",
+            Class = Owner.Workspace ? "flex w-full flex-col rounded-[14px] hover:bg-surface-muted" : "flex w-full flex-col",
             OnKeyDown = e =>
             {
                 if (string.Equals(e.Key, "Escape", StringComparison.Ordinal) && IsConfirming)

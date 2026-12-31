@@ -258,6 +258,9 @@ public sealed partial class ModelCard : Component
 
     // ------------------------------------------------------------------ Public API (100% backward compatible + 1:1 TKCode.Arc)
 
+    /// <summary>Use the overview to compare models on all three benchmark axes at once.</summary>
+    public ModelCardLayout Layout { get; init; }
+
     /// <summary>Primary model displayed in the card. When null and <see cref="AllowEmpty"/> is false, displays the default sample model.</summary>
     public ModelCardModel? Model
     {
@@ -754,7 +757,7 @@ public sealed partial class ModelCard : Component
             ArcThemeManager.Changed += _onThemeChanged;
         }
         RefreshAll(animate: false);
-        RevealBenchmarkBars();
+        if (Layout == ModelCardLayout.Standard) RevealBenchmarkBars();
         OnReady?.Invoke(this);
     }
 
@@ -775,6 +778,8 @@ public sealed partial class ModelCard : Component
     {
         _buildCount++;
         _ = _labels is null ? ModelCardLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+
+        if (Layout == ModelCardLayout.Overview) return BuildOverview();
 
         var root = new Div
         {
@@ -1328,6 +1333,13 @@ public sealed partial class ModelCard : Component
             OnClick = _ => TriggerCopyId(),
             Children = [copyGlyphSurf, copyLabelSurf],
         };
+        if (Layout == ModelCardLayout.Overview)
+        {
+            copyBtn.Class = (LargeTargets ? "h-11 " : "h-8 ") + "inline-flex items-center justify-center gap-2 rounded-[13px] border border-border bg-surface px-3 text-[13px] font-medium text-foreground hover:bg-surface-muted cursor-pointer";
+            copyBtn.Disabled = string.IsNullOrEmpty(ShownModel.Id);
+            copyBtn.Style = "min-width:139px";
+            copyBtn.AriaLabel = _copied ? EffectiveLabels.Copied : EffectiveLabels.CopyId;
+        }
         copyBtn.Attributes["data-slot"] = "arc-model-card-copy-id";
 
         var selectGlyphSurf = new DrawingSurface(ctx =>
@@ -1356,11 +1368,14 @@ public sealed partial class ModelCard : Component
             OnClick = _ => TriggerSelectModel(),
             Children = [selectGlyphSurf, selectLabelSurf],
         };
+        if (Layout == ModelCardLayout.Overview && !CanSelect) selectBtn.Style = "display:none;";
         selectBtn.Attributes["data-slot"] = "arc-model-card-select";
 
         return new Div
         {
-            Class = "flex flex-wrap items-center justify-between gap-2",
+            Class = Layout == ModelCardLayout.Overview && _overviewWidth.Value < 296
+                ? "flex flex-col items-start gap-2" : "flex flex-wrap items-center justify-between gap-2",
+            Style = Layout == ModelCardLayout.Overview && _overviewWidth.Value < 296 ? "min-height:69px" : null,
             Children =
             [
                 idSurface,
@@ -1555,6 +1570,15 @@ public sealed partial class ModelCard : Component
         var labels = EffectiveLabels;
         var level = EffectiveMotionLevel;
         bool anim = animate && IsMounted && level == ArcMotionLevel.Full;
+
+        if (Layout == ModelCardLayout.Overview)
+        {
+            _idEngine.Show(model.Id, level, IsMounted, anim);
+            InvalidateSurface(_idSurfaceRef);
+            Invalidate();
+            EnsureClockRunningIfNeeded();
+            return;
+        }
 
         // Header
         _markEngine.Configure(model, level, IsMounted, anim);
@@ -1944,6 +1968,11 @@ public sealed partial class ModelCard : Component
             _hasLastTick = false;
             return;
         }
+        if (AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _clockTimer))
+        {
+            _hasLastTick = false;
+            return;
+        }
         double dt = 0.016;
         if (Root?.Clock is { } clock)
         {
@@ -2161,7 +2190,7 @@ public sealed partial class ModelCard : Component
         layout.Paint(dc, new Point(0f, MathF.Max(0f, (bounds.Height - layout.Height) * 0.5f)), new Paint(color));
     }
 
-    private static Size MeasureFooterLabel(TextEngine engine, string text)
+    private Size MeasureFooterLabel(TextEngine engine, string text)
     {
         if (string.IsNullOrEmpty(text)) return new Size(0f, 16f);
         var para = new ParagraphStyle
@@ -2169,7 +2198,7 @@ public sealed partial class ModelCard : Component
             TextStyle = new TextStyle
             {
                 FontFamilies = ToolCallTokens.UiFonts,
-                FontSize = 12f,
+                FontSize = Layout == ModelCardLayout.Overview ? 13f : 12f,
                 FontWeight = FontWeight.Medium,
                 Color = Color.Black,
                 LineHeight = new LineHeight(new PixelLineHeight(16f)),
@@ -2181,7 +2210,7 @@ public sealed partial class ModelCard : Component
         return new Size(MathF.Ceiling(layout.Width), 16f);
     }
 
-    private static void PaintFooterLabel(DrawingContext dc, TextEngine engine, Size bounds, string text, bool isPrimary)
+    private void PaintFooterLabel(DrawingContext dc, TextEngine engine, Size bounds, string text, bool isPrimary)
     {
         if (string.IsNullOrEmpty(text)) return;
         var tokens = ArcThemeManager.PeekTokens();
@@ -2190,7 +2219,7 @@ public sealed partial class ModelCard : Component
             TextStyle = new TextStyle
             {
                 FontFamilies = ToolCallTokens.UiFonts,
-                FontSize = 12f,
+                FontSize = Layout == ModelCardLayout.Overview ? 13f : 12f,
                 FontWeight = FontWeight.Medium,
                 Color = Color.Black,
                 LineHeight = new LineHeight(new PixelLineHeight(16f)),
@@ -2199,7 +2228,7 @@ public sealed partial class ModelCard : Component
             WhiteSpace = WhiteSpace.NoWrap,
         };
         var layout = engine.CreateLayout(text, para, float.PositiveInfinity);
-        Color color = isPrimary ? tokens.AccentForeground : tokens.TextSecondary;
+        Color color = isPrimary ? tokens.AccentForeground : Layout == ModelCardLayout.Overview ? tokens.Foreground : tokens.TextSecondary;
         layout.Paint(dc, new Point(0f, MathF.Max(0f, (bounds.Height - layout.Height) * 0.5f)), new Paint(color));
     }
 

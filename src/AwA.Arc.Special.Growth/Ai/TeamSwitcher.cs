@@ -45,6 +45,8 @@ public sealed partial class TeamSwitcher : Component
         public required int FullIndex { get; init; }
         public Ref<Element> RowRef { get; } = new();
         public Ref<Element> CheckRef { get; } = new();
+        public Ref<Element> KeycapRef { get; } = new();
+        public Ref<Element> NameRef { get; } = new();
         public TeamSwitcherCheckEngine CheckEngine { get; } = new();
         public bool IsVisible { get; set; } = true;
     }
@@ -380,6 +382,11 @@ public sealed partial class TeamSwitcher : Component
 
     protected override void OnMount()
     {
+        if (_directory && Root is { } root)
+        {
+            _directoryRoot = root;
+            root.Input.PreviewPointerDown += OnOutsidePointer;
+        }
         if (!_themeSubscribed)
         {
             ArcThemeManager.Changed += _onThemeChanged;
@@ -409,6 +416,11 @@ public sealed partial class TeamSwitcher : Component
 
     protected override void OnUnmount()
     {
+        if (_directoryRoot is { } root)
+        {
+            root.Input.PreviewPointerDown -= OnOutsidePointer;
+            _directoryRoot = null;
+        }
         StopLoop();
         CancelSwitch();
         CancelForm();
@@ -458,6 +470,9 @@ public sealed partial class TeamSwitcher : Component
             _rows.Add(slot);
         }
 
+        _faceEngine.Compact = _directory;
+        _chevronEngine.Compact = _directory;
+        _highlightEngine.Compact = _directory;
         // Initialize face & chevron engines synchronously before first paint
         string planText = _pending is not null
             ? labels.Switching
@@ -494,7 +509,9 @@ public sealed partial class TeamSwitcher : Component
         var trigger = new UIButton
         {
             Ref = _triggerRef,
-            Class = "flex w-full h-[52px] items-center justify-between gap-2.5 rounded-[14px] border border-border bg-transparent hover:bg-surface-muted pl-2 pr-3 text-left transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring outline-none",
+            Class = _directory
+                ? "flex w-full h-14 shrink-0 items-center justify-between gap-3 rounded-[14px] border border-border bg-surface hover:bg-surface-muted pl-3 pr-4 text-left transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring"
+                : "flex w-full h-[52px] items-center justify-between gap-2.5 rounded-[14px] border border-border bg-transparent hover:bg-surface-muted pl-2 pr-3 text-left transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-focus-ring outline-none",
             OnClick = _ => ToggleOpen(),
             OnKeyDown = OnTriggerKeyDown,
             Children = [faceSurface, chevronSurface],
@@ -503,7 +520,7 @@ public sealed partial class TeamSwitcher : Component
         trigger.Attributes["aria-haspopup"] = "dialog";
         trigger.Attributes["aria-expanded"] = _isOpen ? "true" : "false";
         trigger.Attributes["aria-busy"] = _pending is not null ? "true" : "false";
-        trigger.Attributes["aria-label"] = shown is null ? labels.NoWorkspace : labels.Trigger(shown.Name, shown.Plan);
+        trigger.Attributes["aria-label"] = DirectoryTrigger(shown);
         trigger.Attributes["data-slot"] = "arc-team-switcher-trigger";
 
         // 2. Menu Popover (always mounted, shown/hidden imperatively via SetStyleOverride for 0 DOM rebuilds)
@@ -517,7 +534,7 @@ public sealed partial class TeamSwitcher : Component
             Ref = _searchInputRef,
             Value = _searchQuery,
             Placeholder = labels.Search,
-            Class = "w-full min-w-0 bg-transparent text-[13px] text-foreground placeholder:text-muted outline-none",
+            Class = "min-w-0 flex-1 bg-transparent text-[13px] text-foreground placeholder:text-muted outline-none",
             OnInput = e => SetSearchQuery(e.Value ?? string.Empty),
             OnKeyDown = OnSearchKeyDown,
         };
@@ -526,7 +543,9 @@ public sealed partial class TeamSwitcher : Component
 
         var searchWrap = new Div
         {
-            Class = "mb-1 flex h-[32px] items-center gap-2 rounded-[10px] border border-border-subtle bg-surface-muted/40 px-2.5 focus-within:border-accent",
+            Class = _directory
+                ? "flex h-12 shrink-0 items-center gap-4 border-b border-border-subtle px-[18px]"
+                : "mb-1 flex h-[32px] items-center gap-2 rounded-[10px] border border-border-subtle bg-surface-muted/40 px-2.5 focus-within:border-accent",
             Children =
             [
                 ArcSpecialAiParts.Glyph(ArcIcons.Search, "size-3.5 shrink-0 text-muted pointer-events-none"),
@@ -563,7 +582,7 @@ public sealed partial class TeamSwitcher : Component
 
             var checkSurface = new DrawingSurface(ctx =>
             {
-                slot.CheckEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+                slot.CheckEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), Palette, EffectiveMotionLevel);
             })
             {
                 Ref = slot.CheckRef,
@@ -572,6 +591,7 @@ public sealed partial class TeamSwitcher : Component
                 Class = "block size-4 shrink-0 pointer-events-none select-none",
             };
             checkSurface.Attributes["aria-hidden"] = "true";
+            if (_directory && !slot.CheckEngine.IsCurrent) checkSurface.Style = "display:none";
 
             var rowChildren = new NodeList(5)
             {
@@ -586,7 +606,13 @@ public sealed partial class TeamSwitcher : Component
                     Class = "flex min-w-0 flex-1 flex-col justify-center",
                     Children =
                     [
-                        new UIText(ws.Name) { Class = "truncate text-[14px] leading-[18px] font-medium text-foreground" },
+                        new UIText(ws.Name)
+                        {
+                            Ref = slot.NameRef,
+                            Class = _directory ? "truncate text-[13px] leading-[18px] font-medium"
+                                : "truncate text-[14px] leading-[18px] font-medium text-foreground",
+                            Style = _directory && slot.CheckEngine.IsCurrent ? "color:var(--arc-accent)" : "",
+                        },
                         new UIText(planLine) { Class = "truncate text-[12px] leading-[16px] text-muted" },
                     ],
                 },
@@ -597,7 +623,21 @@ public sealed partial class TeamSwitcher : Component
                 rowChildren.Add(new UIText(ws.Role) { Class = "shrink-0 text-[12px] text-secondary" });
             }
 
-            if (shortcut is not null)
+            if (_directory)
+            {
+                var keys = new Div
+                {
+                    Ref = slot.KeycapRef,
+                    Style = slot.CheckEngine.IsCurrent ? "display:none" : "display:flex",
+                    Children = [i < 9 ? ShortcutCaps(i + 1) : null],
+                };
+                rowChildren.Add(new Div
+                {
+                    Class = "flex w-10 shrink-0 items-center justify-end",
+                    Children = [keys, checkSurface],
+                });
+            }
+            else if (shortcut is not null)
             {
                 var keycap = new Div
                 {
@@ -608,13 +648,16 @@ public sealed partial class TeamSwitcher : Component
                 rowChildren.Add(keycap);
             }
 
-            rowChildren.Add(checkSurface);
+            if (!_directory) rowChildren.Add(checkSurface);
 
             var rowBtn = new UIButton
             {
                 Key = "row-" + ws.Id,
                 Ref = slot.RowRef,
-                Class = "relative z-10 flex h-[48px] w-full items-center gap-2.5 rounded-[12px] bg-transparent px-2.5 text-left cursor-pointer outline-none",
+                TabIndex = _directory ? -1 : null,
+                Class = _directory
+                    ? "relative z-10 flex h-12 shrink-0 w-full items-center gap-3 rounded-[14px] bg-transparent px-2 text-left cursor-pointer outline-none"
+                    : "relative z-10 flex h-[48px] w-full items-center gap-2.5 rounded-[12px] bg-transparent px-2.5 text-left cursor-pointer outline-none",
                 OnPointerEnter = _ => OnRowPointerEnter(rowIdx),
                 OnClick = _ => Choose(ws),
                 Children = rowChildren,
@@ -650,7 +693,9 @@ public sealed partial class TeamSwitcher : Component
         var listArea = new Div
         {
             Ref = _listRef,
-            Class = "relative z-10 flex flex-col overflow-y-auto",
+            Class = "relative z-10 flex shrink-0 flex-col overflow-y-auto" + (_directory ? " scrollbar-none" : ""),
+            ScrollController = _directory ? _directoryScroll : null,
+            OnScroll = _ => UpdateScrolledHighlight(),
             Style = FormattableString.Invariant($"height:{listAreaHeight:0.##}px;"),
             Children = rowNodes,
         };
@@ -662,14 +707,17 @@ public sealed partial class TeamSwitcher : Component
 
         if (AllowCreate || AllowJoin)
         {
-            stackChildren.Add(new Div { Class = "relative z-10 mx-1 my-1 h-px bg-border" });
+            stackChildren.Add(new Div { Class = _directory ? "my-1 h-px bg-border-subtle" : "relative z-10 mx-1 my-1 h-px bg-border" });
 
             if (AllowCreate)
             {
                 var createBtn = new UIButton
                 {
                     Ref = _createRowRef,
-                    Class = "relative z-10 flex h-[40px] w-full items-center gap-2.5 rounded-[12px] bg-transparent px-2.5 text-left text-[13px] font-medium text-foreground cursor-pointer outline-none",
+                    TabIndex = _directory ? -1 : null,
+                    Class = _directory
+                        ? "relative z-10 flex h-10 shrink-0 w-full items-center justify-start gap-3 rounded-[14px] bg-transparent px-2 text-[13px] text-secondary cursor-pointer"
+                        : "relative z-10 flex h-[40px] w-full items-center gap-2.5 rounded-[12px] bg-transparent px-2.5 text-left text-[13px] font-medium text-foreground cursor-pointer outline-none",
                     OnPointerEnter = _ => OnActionPointerEnter(NavItemKind.CreateAction),
                     OnClick = _ => OpenForm(TeamSwitcherView.Create),
                     Children =
@@ -692,7 +740,10 @@ public sealed partial class TeamSwitcher : Component
                 var joinBtn = new UIButton
                 {
                     Ref = _joinRowRef,
-                    Class = "relative z-10 flex h-[40px] w-full items-center gap-2.5 rounded-[12px] bg-transparent px-2.5 text-left text-[13px] font-medium text-foreground cursor-pointer outline-none",
+                    TabIndex = _directory ? -1 : null,
+                    Class = _directory
+                        ? "relative z-10 flex h-10 shrink-0 w-full items-center justify-start gap-3 rounded-[14px] bg-transparent px-2 text-[13px] text-secondary cursor-pointer"
+                        : "relative z-10 flex h-[40px] w-full items-center gap-2.5 rounded-[12px] bg-transparent px-2.5 text-left text-[13px] font-medium text-foreground cursor-pointer outline-none",
                     OnPointerEnter = _ => OnActionPointerEnter(NavItemKind.JoinAction),
                     OnClick = _ => OpenForm(TeamSwitcherView.Join),
                     Children =
@@ -713,7 +764,7 @@ public sealed partial class TeamSwitcher : Component
 
         var interactiveStack = new Div
         {
-            Class = "relative flex flex-col",
+            Class = _directory ? "relative mx-1 mt-1 flex flex-col" : "relative flex flex-col",
             Style = FormattableString.Invariant($"min-height:{highlightAreaHeight:0.##}px;"),
             Children = stackChildren,
         };
@@ -722,7 +773,7 @@ public sealed partial class TeamSwitcher : Component
         {
             Ref = _listViewRef,
             Class = "flex w-full flex-col",
-            Children = [searchWrap, sectionHeading, interactiveStack],
+            Children = [searchWrap, _directory ? null : sectionHeading, interactiveStack],
         };
         listView.Attributes["data-slot"] = "arc-team-switcher-list-view";
 
@@ -772,14 +823,16 @@ public sealed partial class TeamSwitcher : Component
 
         var viewsStage = new Div
         {
-            Class = "relative overflow-hidden",
+            Class = _directory ? "relative h-[432px] w-full overflow-hidden" : "relative overflow-hidden",
             Children = [listView, createView, joinView],
         };
 
         var menu = new Div
         {
             Ref = _menuRef,
-            Class = "w-full min-w-[288px] rounded-[18px] border border-border bg-surface-raised p-1.5 shadow-raised",
+            Class = _directory
+                ? "w-full h-[434px] shrink-0 overflow-hidden rounded-[20px] border border-border bg-surface shadow-raised"
+                : "w-full min-w-[288px] rounded-[18px] border border-border bg-surface-raised p-1.5 shadow-raised",
             Style = _isOpen ? "display:block;opacity:1;" : "display:none;opacity:0;pointer-events:none;",
             Children = [viewsStage],
         };
@@ -807,7 +860,8 @@ public sealed partial class TeamSwitcher : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-team-switcher",
-            "flex w-full max-w-[360px] flex-col gap-1.5 text-foreground",
+            _directory ? "flex w-full max-w-[360px] flex-col gap-2 text-foreground"
+                : "flex w-full max-w-[360px] flex-col gap-1.5 text-foreground",
             Class,
             Rest);
     }
@@ -831,6 +885,18 @@ public sealed partial class TeamSwitcher : Component
         string submitSlot,
         string viewSlot)
     {
+        if (_directory)
+        {
+            var form = new Div
+            {
+                Ref = viewRef,
+                Class = "absolute inset-0 flex flex-col bg-surface",
+                Style = "display:none;opacity:0;pointer-events:none",
+                Children = [new WorkspaceForm { Owner = this, Creating = isCreate }],
+            };
+            form.Attributes["data-slot"] = viewSlot;
+            return form;
+        }
         var backBtn = new UIButton
         {
             Class = "flex size-8 shrink-0 items-center justify-center rounded-[10px] text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer outline-none",
@@ -951,6 +1017,7 @@ public sealed partial class TeamSwitcher : Component
             return;
         }
         _isOpen = true;
+        if (_directory) _triggerRef.Current?.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(Palette.SurfaceMuted));
         _menuPresenceTarget = 1.0;
         if (EffectiveMotionLevel == ArcMotionLevel.Off)
         {
@@ -965,7 +1032,7 @@ public sealed partial class TeamSwitcher : Component
         _viewJoinPresence = 0.0;
         _viewTransitioning = false;
         _searchQuery = string.Empty;
-        _searchInputRef.Current?.SetAttributeOverride("value", string.Empty);
+        ArcSpecialAiParts.SyncInput(_searchInputRef.Current, string.Empty);
 
         ApplyFilter(resetHighlight: false, animateHighlight: false);
         var current = CurrentWorkspace;
@@ -976,6 +1043,15 @@ public sealed partial class TeamSwitcher : Component
         _chevronEngine.SetState(isOpen: true, isSwitching: _pending is not null, EffectiveMotionLevel);
         ApplyMenuPresenceStyles();
         ApplyViewStyles();
+        // A hidden menu still has the previous scroll extent until the next layout.
+        if (_directory && startIdx >= TeamSwitcherTokens.VisibleRows)
+        {
+            Root?.RequestAfterLayout(() =>
+            {
+                if (IsMounted && _isOpen && _highlightIndex == startIdx && _view == TeamSwitcherView.List)
+                    MoveHighlightTo(startIdx, animate: false);
+            });
+        }
         InvalidateAllSurfaces();
         EnsureLoopIfNeeded();
 
@@ -994,6 +1070,7 @@ public sealed partial class TeamSwitcher : Component
             return;
         }
         _isOpen = false;
+        if (_directory) _triggerRef.Current?.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(Palette.Surface));
         _menuPresenceTarget = 0.0;
         if (EffectiveMotionLevel == ArcMotionLevel.Off)
         {
@@ -1056,7 +1133,8 @@ public sealed partial class TeamSwitcher : Component
             return;
         }
         _searchQuery = next;
-        _searchInputRef.Current?.SetAttributeOverride("value", next);
+        if (_directory) _directoryScroll.JumpTo(0, 0);
+        ArcSpecialAiParts.SyncInput(_searchInputRef.Current, next);
         ApplyFilter(resetHighlight: true, animateHighlight: true);
         EnsureLoopIfNeeded();
     }
@@ -1072,13 +1150,13 @@ public sealed partial class TeamSwitcher : Component
         if (view == TeamSwitcherView.Create)
         {
             _createInput = _searchQuery.Trim();
-            _nameInputRef.Current?.SetAttributeOverride("value", _createInput);
+            ArcSpecialAiParts.SyncInput(_nameInputRef.Current, _createInput);
             SetFormError(TeamSwitcherView.Create, null);
         }
         else
         {
             _joinInput = string.Empty;
-            _inviteInputRef.Current?.SetAttributeOverride("value", string.Empty);
+            ArcSpecialAiParts.SyncInput(_inviteInputRef.Current, string.Empty);
             SetFormError(TeamSwitcherView.Join, null);
         }
 
@@ -1106,16 +1184,18 @@ public sealed partial class TeamSwitcher : Component
     public void SetCreateName(string name)
     {
         _createInput = name ?? string.Empty;
-        _nameInputRef.Current?.SetAttributeOverride("value", _createInput);
+        ArcSpecialAiParts.SyncInput(_nameInputRef.Current, _createInput);
         if (_createError is not null) SetFormError(TeamSwitcherView.Create, null);
+        else _createForm?.Refresh();
     }
 
     /// <summary>Sets the Join form invite code/link text (useful for imperative tests &amp; demos).</summary>
     public void SetJoinInvite(string invite)
     {
         _joinInput = invite ?? string.Empty;
-        _inviteInputRef.Current?.SetAttributeOverride("value", _joinInput);
+        ArcSpecialAiParts.SyncInput(_inviteInputRef.Current, _joinInput);
         if (_joinError is not null) SetFormError(TeamSwitcherView.Join, null);
+        else _joinForm?.Refresh();
     }
 
     /// <summary>Submits the currently open Create or Join form.</summary>
@@ -1148,6 +1228,7 @@ public sealed partial class TeamSwitcher : Component
                 return Task.CompletedTask;
             }
             _isSubmitting = true;
+            (isCreate ? _createForm : _joinForm)?.Refresh();
             _simFormKind = kind;
             _simFormText = trimmed;
             _simFormRemaining = SimulatedDelay.TotalSeconds;
@@ -1292,7 +1373,9 @@ public sealed partial class TeamSwitcher : Component
         _errorRemaining = 0.0;
         _activeId = workspace.Id;
         SyncFaceAndChecks(animate: true);
-        Announce(EffectiveLabels.WithSimulated(EffectiveLabels.SwitchedTo(workspace.Name), simulated));
+        Announce(_directory && simulated
+            ? $"Switched to {workspace.Name}. Simulated, nothing was loaded."
+            : EffectiveLabels.WithSimulated(EffectiveLabels.SwitchedTo(workspace.Name), simulated));
         OnSwitch?.Invoke(workspace);
         OnValueChanged?.Invoke(new TeamSwitcherValueChangedEventArgs(workspace, previous));
         EnsureLoopIfNeeded();
@@ -1325,7 +1408,7 @@ public sealed partial class TeamSwitcher : Component
         try
         {
             var existing = EffectiveWorkspaces;
-            var made = kind == TeamSwitcherAddKind.Created
+            var made = _directory ? DirectorySubmission(kind, trimmed) : kind == TeamSwitcherAddKind.Created
                 ? TeamSwitcherLogic.Create(trimmed, existing, labels, EffectiveSimulation?.CreatedPlan, EffectiveSimulation?.CreatedRole)
                 : TeamSwitcherLogic.Join(trimmed, existing, labels, SimulatedInvites);
             FinishAdded(made, kind, simulated: true);
@@ -1422,11 +1505,13 @@ public sealed partial class TeamSwitcher : Component
         if (view == TeamSwitcherView.Create)
         {
             _createError = message;
+            _createForm?.Refresh();
             (_createErrorSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
         else if (view == TeamSwitcherView.Join)
         {
             _joinError = message;
+            _joinForm?.Refresh();
             (_joinErrorSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
     }
@@ -1644,6 +1729,13 @@ public sealed partial class TeamSwitcher : Component
             // Visible workspace rows are stacked tightly at RowHeight
             y = index * TeamSwitcherTokens.RowHeight;
             h = TeamSwitcherTokens.RowHeight;
+            if (_directory)
+            {
+                double top = _directoryScroll.OffsetY;
+                if (y < top) _directoryScroll.JumpTo(0, y);
+                else if (y + h > top + listH) _directoryScroll.JumpTo(0, y + h - listH);
+                y -= _directoryScroll.OffsetY;
+            }
         }
         else if (item.Kind == NavItemKind.CreateAction)
         {
@@ -1656,6 +1748,17 @@ public sealed partial class TeamSwitcher : Component
             h = TeamSwitcherTokens.ActionHeight;
         }
         _highlightEngine.MoveTo(y, h, animate, EffectiveMotionLevel);
+        (_highlightRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private bool HighlightIsInDirectory => _directory && (uint)_highlightIndex < (uint)_navItems.Count &&
+        _navItems[_highlightIndex].Kind == NavItemKind.Workspace;
+
+    private void UpdateScrolledHighlight()
+    {
+        if (!HighlightIsInDirectory) return;
+        double position = _highlightIndex * TeamSwitcherTokens.RowHeight - _directoryScroll.OffsetY;
+        _highlightEngine.MoveTo(position, TeamSwitcherTokens.RowHeight, false, EffectiveMotionLevel);
         (_highlightRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     }
 
@@ -1804,7 +1907,7 @@ public sealed partial class TeamSwitcher : Component
 
         if (_triggerRef.Current is { } trig)
         {
-            trig.SetAttributeOverride("aria-label", shown is null ? labels.NoWorkspace : labels.Trigger(shown.Name, shown.Plan));
+            trig.SetAttributeOverride("aria-label", DirectoryTrigger(shown));
             trig.SetAttributeOverride("aria-busy", _pending is not null ? "true" : "false");
         }
 
@@ -1812,6 +1915,13 @@ public sealed partial class TeamSwitcher : Component
         {
             bool isCur = current is not null && string.Equals(_rows[i].Workspace.Id, current.Id, StringComparison.Ordinal);
             _rows[i].CheckEngine.SetCurrent(isCur, animate, motion);
+            if (_directory)
+            {
+                _rows[i].NameRef.Current?.SetStyleOverride("color",
+                    ArcSpecialAiParts.CssColor(isCur ? Palette.Accent : Palette.Foreground));
+                _rows[i].CheckRef.Current?.SetStyleOverride("display", isCur ? "block" : "none");
+                _rows[i].KeycapRef.Current?.SetStyleOverride("display", isCur ? "none" : "flex");
+            }
             _rows[i].RowRef.Current?.SetAttributeOverride("aria-selected", isCur ? "true" : "false");
             (_rows[i].CheckRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         }
@@ -2022,7 +2132,7 @@ public sealed partial class TeamSwitcher : Component
             ctx.DrawingContext,
             ctx.TextEngine,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            Palette,
             _iconCache,
             EffectiveMotionLevel);
     }
@@ -2032,23 +2142,31 @@ public sealed partial class TeamSwitcher : Component
         _chevronEngine.Paint(
             ctx.DrawingContext,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            Palette,
             _iconCache,
             EffectiveMotionLevel);
     }
 
     private void PaintHighlight(DrawingSurfacePaintContext ctx)
     {
+        var drawing = ctx.DrawingContext;
+        bool clip = HighlightIsInDirectory;
+        if (clip)
+        {
+            drawing.Save();
+            drawing.ClipRect(new Rect(0, 0, ctx.ContentBox.Width, ComputeListAreaHeight()));
+        }
         _highlightEngine.Paint(
             ctx.DrawingContext,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens());
+            Palette);
+        if (clip) drawing.Restore();
     }
 
     private void PaintEmpty(DrawingSurfacePaintContext ctx)
     {
         if (ctx.TextEngine is null || ctx.ContentBox.Width <= 1f) return;
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = Palette;
         var labels = EffectiveLabels;
         string trimmed = _searchQuery.Trim();
         string primary = trimmed.Length > 0 ? labels.NoMatches(trimmed) : labels.NoWorkspace;
@@ -2104,7 +2222,7 @@ public sealed partial class TeamSwitcher : Component
     private void PaintFormError(DrawingSurfacePaintContext ctx, string? error)
     {
         if (string.IsNullOrEmpty(error) || ctx.TextEngine is null || ctx.ContentBox.Width <= 1f) return;
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = Palette;
         const float glyphSize = 14f;
         const float gap = 6f;
         float gy = (ctx.ContentBox.Height - glyphSize) * 0.5f;

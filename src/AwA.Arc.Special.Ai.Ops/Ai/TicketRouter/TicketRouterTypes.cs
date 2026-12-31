@@ -234,6 +234,7 @@ public sealed class TicketRouterLabels
             CaughtUpHint = ArcLocalization.Text(localization, "arc.TicketRouter.CaughtUpHint", d.CaughtUpHint),
             Empty = ArcLocalization.Text(localization, "arc.TicketRouter.Empty", d.Empty),
             EmptyHint = ArcLocalization.Text(localization, "arc.TicketRouter.EmptyHint", d.EmptyHint),
+            RoutedToday = ArcLocalization.Text(localization, "arc.TicketRouter.RoutedToday", d.RoutedToday),
             Pause = ArcLocalization.Text(localization, "arc.TicketRouter.Pause", d.Pause),
             Resume = ArcLocalization.Text(localization, "arc.TicketRouter.Resume", d.Resume),
             RouteNext = ArcLocalization.Text(localization, "arc.TicketRouter.RouteNext", d.RouteNext),
@@ -243,6 +244,11 @@ public sealed class TicketRouterLabels
             BillingLane = ArcLocalization.Text(localization, "arc.TicketRouter.BillingLane", d.BillingLane),
             EngineeringLane = ArcLocalization.Text(localization, "arc.TicketRouter.EngineeringLane", d.EngineeringLane),
             SuccessLane = ArcLocalization.Text(localization, "arc.TicketRouter.SuccessLane", d.SuccessLane),
+            ReadingTicket = ArcLocalization.Text(localization, "arc.TicketRouter.ReadingTicket", d.ReadingTicket),
+            Frustrated = ArcLocalization.Text(localization, "arc.TicketRouter.Frustrated", d.Frustrated),
+            Bug = ArcLocalization.Text(localization, "arc.TicketRouter.Bug", d.Bug),
+            NoTickets = ArcLocalization.Text(localization, "arc.TicketRouter.NoTickets", d.NoTickets),
+            Now = ArcLocalization.Text(localization, "arc.TicketRouter.Now", d.Now),
             Classifying = ArcLocalization.Text(localization, "arc.TicketRouter.Classifying", d.Classifying),
             Failed = ArcLocalization.Text(localization, "arc.TicketRouter.Failed", d.Failed),
             Retry = ArcLocalization.Text(localization, "arc.TicketRouter.Retry", d.Retry),
@@ -341,6 +347,7 @@ public sealed class TicketRouterLabels
     public string CaughtUpHint { get; init; } = "New messages are routed as they arrive.";
     public string Empty { get; init; } = "No tickets yet";
     public string EmptyHint { get; init; } = "Incoming messages appear here one at a time.";
+    public string RoutedToday { get; init; } = "routed today";
     public string Pause { get; init; } = "Pause";
     public string Resume { get; init; } = "Resume";
     public string RouteNext { get; init; } = "Route next";
@@ -351,6 +358,11 @@ public sealed class TicketRouterLabels
     public string BillingLane { get; init; } = "Billing";
     public string EngineeringLane { get; init; } = "Engineering";
     public string SuccessLane { get; init; } = "Success";
+    public string ReadingTicket { get; init; } = "Classifying ticket";
+    public string Frustrated { get; init; } = "Frustrated";
+    public string Bug { get; init; } = "Bug";
+    public string NoTickets { get; init; } = "No tickets yet";
+    public string Now { get; init; } = "now";
     public string Classifying { get; init; } = "Classifying";
     public string Failed { get; init; } = "Couldn't classify";
     public string Retry { get; init; } = "Retry";
@@ -429,6 +441,74 @@ public sealed class TicketRouterSimulation
 
     /// <summary>Tickets already in the lanes when the inbox opens, newest first.</summary>
     public IReadOnlyList<RoutedTicket>? Routed { get; set; }
+
+    internal bool Inbox { get; private init; }
+
+    /// <summary>Live inbox with a seeded review queue, nine incoming tickets and rotating assignees.</summary>
+    public static TicketRouterSimulation CreateInbox()
+    {
+        const string billing = TicketRouter.BillingLaneId;
+        const string engineering = TicketRouter.EngineeringLaneId;
+        const string success = TicketRouter.SuccessLaneId;
+        const string review = TicketRouter.ReviewLaneId;
+        return new TicketRouterSimulation
+        {
+            Inbox = true,
+            Model = "Claude Haiku 5.5",
+            Lanes =
+            [
+                new(billing, "Billing") { Count = 12, Assignees = ["Andre Williams", "Sofia Ramirez"] },
+                new(engineering, "Engineering") { Count = 7, Assignees = ["Daniel Kim", "Olivia Bennett"] },
+                new(success, "Success") { Count = 5, Assignees = ["Hannah Walsh", "Jordan Reyes"] },
+                new(review, "Needs review", IsReview: true),
+            ],
+            Tickets =
+            [
+                new("duplicate", TicketChannel.Email, "Priya Raman", "Northwind Logistics", "Duplicate charge",
+                    "Our October invoice was charged twice. Can you reverse one payment?",
+                    new(TicketIntent.Billing, TicketSentiment.Negative, .97)) { ReceivedAt = "9:41" },
+                new("export", TicketChannel.Chat, "Lukas Meyer", "Fernhill", "CSV export",
+                    "Exports over 10,000 rows time out. Smaller files work fine.",
+                    new(TicketIntent.Bug, TicketSentiment.Negative, .94)) { ReceivedAt = "9:42" },
+                new("okta", TicketChannel.Messages, "Aiko Tanaka", "Brightline", "Okta sync",
+                    "Can we sync Okta groups before adding 140 seats?",
+                    new(TicketIntent.Feature, TicketSentiment.Positive, .91)) { ReceivedAt = "9:42" },
+                new("seats", TicketChannel.Email, "Marco Bellini", "Atelier Nove", "Seat refund",
+                    "We removed 13 seats on Oct 3. Can you refund the difference?",
+                    new(TicketIntent.Refund, TicketSentiment.Neutral, .89)) { ReceivedAt = "9:43" },
+                new("reminders", TicketChannel.HelpDesk, "Grace Okafor", "Lumen Health", "Reminders",
+                    "Some patients got late reminders yesterday. Can you check?",
+                    new(TicketIntent.Bug, TicketSentiment.Neutral, .54)) { ReceivedAt = "9:44" },
+                new("webhooks", TicketChannel.Messages, "Tom Becker", "Parcelwise", "Webhooks",
+                    "Each order update now sends two identical webhooks.",
+                    new(TicketIntent.Bug, TicketSentiment.Negative, .95)) { ReceivedAt = "9:44" },
+                new("weekly", TicketChannel.Chat, "Elena Petrova", "Quill & Co", "Weekly PDF",
+                    "Could we send a PDF of the new dashboard every Monday?",
+                    new(TicketIntent.Feature, TicketSentiment.Positive, .88)) { ReceivedAt = "9:45" },
+                new("vat", TicketChannel.Email, "Sam Whitfield", "Harbor Labs", "VAT number",
+                    "Please reissue our October invoice with VAT ID GB 293 4471 09.",
+                    new(TicketIntent.Billing, TicketSentiment.Neutral, .93)) { ReceivedAt = "9:46" },
+                new("plan", TicketChannel.Email, "Nina Alvarez", "Orbital", "Plan change",
+                    "We picked annual billing by mistake. Can we switch to monthly?",
+                    new(TicketIntent.Refund, TicketSentiment.Neutral, .62)) { ReceivedAt = "9:46" },
+            ],
+            Routed =
+            [
+                new(new("receipt", TicketChannel.Email, "", "", "Receipt", "",
+                    new(TicketIntent.Billing, TicketSentiment.Neutral, .92)), billing, false) { Assignee = "Andre Williams" },
+                new(new("card", TicketChannel.Email, "", "", "New card", "",
+                    new(TicketIntent.Billing, TicketSentiment.Neutral, .96)), billing, false) { Assignee = "Sofia Ramirez" },
+                new(new("limit", TicketChannel.HelpDesk, "", "", "API limit", "",
+                    new(TicketIntent.Bug, TicketSentiment.Neutral, .93)), engineering, false) { Assignee = "Daniel Kim" },
+                new(new("safari", TicketChannel.Messages, "", "", "Safari SSO", "",
+                    new(TicketIntent.Bug, TicketSentiment.Negative, .95)), engineering, false) { Assignee = "Olivia Bennett" },
+                new(new("dark", TicketChannel.Chat, "", "", "Dark mode", "",
+                    new(TicketIntent.Feature, TicketSentiment.Positive, .90)), success, false) { Assignee = "Jordan Reyes" },
+                new(new("help", TicketChannel.Email, "Ines Duarte", "", "Plan help", "",
+                    new(TicketIntent.Question, TicketSentiment.Neutral, .48)), review, true) { SuggestedLaneId = success },
+            ],
+        };
+    }
 
     /// <summary>Creates the default 4-lane support inbox simulation.</summary>
     public static TicketRouterSimulation CreateDefault()
@@ -527,6 +607,7 @@ public sealed class TicketRouterSimulation
     {
         if (ReferenceEquals(a, b)) return true;
         if (a is null || b is null) return false;
+        if (a.Inbox != b.Inbox) return false;
         if (!string.Equals(a.Model, b.Model, StringComparison.Ordinal)) return false;
         if (!LanesEqual(a.Lanes, b.Lanes)) return false;
         if (!TicketsEqual(a.Tickets, b.Tickets)) return false;

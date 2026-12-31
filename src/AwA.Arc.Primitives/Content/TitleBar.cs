@@ -1,4 +1,5 @@
 using System;
+using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
 using UIText = AwAUI.UI.Text;
@@ -11,6 +12,13 @@ namespace AwA.Arc;
 /// </summary>
 public sealed partial class TitleBar : Component
 {
+    private State<bool> _hostIsMaximized => field ??= new(false);
+    private Action _hostMinimizeAction => field ??= HandleHostMinimize;
+    private Action _hostMaximizeRestoreAction => field ??= HandleHostMaximizeRestore;
+    private Action _hostCloseAction => field ??= HandleHostClose;
+    private Window? _subscribedHostWindow;
+    private Action<Window>? _hostStateChangedHandler;
+
     /// <summary>Primary window title.</summary>
     public string Title { get; set; } = "";
 
@@ -32,6 +40,15 @@ public sealed partial class TitleBar : Component
     /// <summary>Shows the window caption buttons (default true).</summary>
     public bool ShowCaptionButtons { get; set; } = true;
 
+    /// <summary>Shows the minimize caption button when <see cref="ShowCaptionButtons"/> is true (default true).</summary>
+    public bool CanMinimize { get; set; } = true;
+
+    /// <summary>Shows the maximize/restore caption button when <see cref="ShowCaptionButtons"/> is true (default true).</summary>
+    public bool CanMaximize { get; set; } = true;
+
+    /// <summary>Shows the close caption button when <see cref="ShowCaptionButtons"/> is true (default true).</summary>
+    public bool CanClose { get; set; } = true;
+
     /// <summary>Platform chrome style for the caption buttons.</summary>
     public WindowCaptionStyle CaptionStyle { get; set; } = WindowCaptionStyle.Windows;
 
@@ -40,6 +57,26 @@ public sealed partial class TitleBar : Component
 
     /// <summary>Compact height variant (36px vs 44px).</summary>
     public bool Compact { get; set; }
+
+    /// <summary>
+    /// Emits <c>data-window-region="caption"</c> on the title bar root element for
+    /// <c>WindowDecorations.ExtendClientArea</c> dragging and double-click maximize (default true).
+    /// </summary>
+    public bool EnableWindowRegion { get; set; } = true;
+
+    /// <summary>
+    /// Forwarded to <see cref="WindowCaptionButtons.EnableWindowRegion"/> so minimize/maximize/close
+    /// buttons emit <c>data-window-region</c> hit-test attributes (default true).
+    /// </summary>
+    public bool EnableCaptionButtonsWindowRegion { get; set; } = true;
+
+    /// <summary>
+    /// When true (default), caption button clicks without an explicit <see cref="OnMinimize"/>,
+    /// <see cref="OnMaximizeRestore"/>, or <see cref="OnClose"/> callback fall back to
+    /// <see cref="Component.HostWindow"/> (<c>Minimize()</c>, <c>ToggleMaximize()</c>, <c>Close()</c>).
+    /// Explicit callbacks always take precedence.
+    /// </summary>
+    public bool UseHostWindowActions { get; set; } = true;
 
     /// <summary>Invoked when Minimize is clicked.</summary>
     public Action? OnMinimize { get; set; }
@@ -55,17 +92,78 @@ public sealed partial class TitleBar : Component
 
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
 
+    protected override void OnMount()
+    {
+        DetachHostWindow();
+
+        var hostWindow = HostWindow;
+        if (hostWindow is null)
+        {
+            return;
+        }
+
+        _subscribedHostWindow = hostWindow;
+        _hostStateChangedHandler = OnHostWindowStateChanged;
+        hostWindow.StateChanged += _hostStateChangedHandler;
+        SyncHostWindowState(hostWindow);
+    }
+
+    protected override void OnUnmount()
+    {
+        DetachHostWindow();
+    }
+
+    private void DetachHostWindow()
+    {
+        if (_subscribedHostWindow is not null && _hostStateChangedHandler is not null)
+        {
+            _subscribedHostWindow.StateChanged -= _hostStateChangedHandler;
+        }
+        _subscribedHostWindow = null;
+        _hostStateChangedHandler = null;
+    }
+
+    private void OnHostWindowStateChanged(Window window)
+    {
+        SyncHostWindowState(window);
+    }
+
+    private void SyncHostWindowState(Window window)
+        => SyncHostWindowMaximized(window.IsMaximized || window.WindowState == WindowState.Maximized);
+
+    internal void SyncHostWindowMaximized(bool maximized)
+    {
+        if (_hostIsMaximized.Value != maximized)
+        {
+            _hostIsMaximized.Value = maximized;
+        }
+    }
+
+    internal static Action? ResolveCaptionAction(Action? explicitAction, bool useHostWindowActions, Action hostFallback)
+        => explicitAction ?? (useHostWindowActions ? hostFallback : null);
+
+    private void HandleHostMinimize() => HostWindow?.Minimize();
+
+    private void HandleHostMaximizeRestore() => HostWindow?.ToggleMaximize();
+
+    private void HandleHostClose() => HostWindow?.Close();
+
     protected override Node Build()
     {
+        bool isMaximized = IsMaximized || _hostIsMaximized.Value;
         bool macLeading = ShowCaptionButtons && CaptionStyle == WindowCaptionStyle.MacOS;
         var captions = ShowCaptionButtons
             ? new WindowCaptionButtons
             {
                 StyleMode = CaptionStyle,
-                IsMaximized = IsMaximized,
-                OnMinimize = OnMinimize,
-                OnMaximizeRestore = OnMaximizeRestore,
-                OnClose = OnClose,
+                IsMaximized = isMaximized,
+                CanMinimize = CanMinimize,
+                CanMaximize = CanMaximize,
+                CanClose = CanClose,
+                EnableWindowRegion = EnableCaptionButtonsWindowRegion,
+                OnMinimize = ResolveCaptionAction(OnMinimize, UseHostWindowActions, _hostMinimizeAction),
+                OnMaximizeRestore = ResolveCaptionAction(OnMaximizeRestore, UseHostWindowActions, _hostMaximizeRestoreAction),
+                OnClose = ResolveCaptionAction(OnClose, UseHostWindowActions, _hostCloseAction),
             }
             : null;
 
@@ -123,6 +221,11 @@ public sealed partial class TitleBar : Component
             Children = rowChildren,
         };
         bar.Attributes["data-compact"] = Compact ? "true" : "false";
+        bar.Attributes["data-window-state"] = isMaximized ? "maximized" : "normal";
+        if (EnableWindowRegion)
+        {
+            bar.Attributes["data-window-region"] = "caption";
+        }
 
         return ArcParts.Style(
             bar,

@@ -457,4 +457,22 @@ public sealed class DockTests
             AwAUI.Platform.KeyModifiers.None, TimeSpan.FromMilliseconds(1300)));
         host.Frame();
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FloatGroup_RestoresMaximizedPaneOrGroup(bool byGroup)
+    {
+        var group = new DockGroup(DockGroupKind.Tool, new DockPane("p", "Pane"));
+        var workspace = new DockWorkspace { Root = group };
+        Assert.True(byGroup ? workspace.MaximizeGroup(group.Id) : workspace.MaximizePane("p"));
+        using var host = new ProductivityHost(1000, 720);
+        host.Mount(new DockLayout { Workspace = workspace, Class = "w-full h-full" });
+        Assert.NotNull(workspace.FloatGroup(group));
+        host.Frame();
+        Assert.Single(host.FindAllBySlot("arc-dock-group"));
+        Assert.False(workspace.IsMaximized);
+        Assert.Null(workspace.MaximizedPaneId);
+        Assert.Null(workspace.MaximizedGroupId);
+    }
 }

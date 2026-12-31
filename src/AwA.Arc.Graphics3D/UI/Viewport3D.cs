@@ -84,6 +84,7 @@ public sealed partial class Viewport3D : Component
     private bool _presenterInitialized;
 
     private long _lastFrameTicks;
+    private DemoViewport? _visibility;
     private bool _hasActivePointer;
     private long _primaryPointerId = -1;
     private PointerButtons _downButton;
@@ -142,6 +143,7 @@ public sealed partial class Viewport3D : Component
 
     protected override void OnUnmount()
     {
+        _visibility?.Cancel();
         DisposePresenter();
         _viewportElement = null;
         _surface = null;
@@ -355,6 +357,7 @@ public sealed partial class Viewport3D : Component
 
     private void OnViewportContextLost()
     {
+        _visibility?.Cancel();
         DisposePresenter();
         _needsRender = true;
     }
@@ -521,6 +524,22 @@ public sealed partial class Viewport3D : Component
             }
         }
 
+        // An animated software viewport can be completely outside a scroll port.
+        // Keep its clock and controls advancing, but reuse the last bitmap until
+        // it is visible again. Always draw the first, explicitly requested and
+        // final frames. Snapshot rendering is independent of the host viewport.
+        if (keepAnimating && !_needsRender && _fallbackBitmap is not null
+            && Presentation == Viewport3DPresentation.Software
+            && _viewportElement is { Root.Host: not null } element)
+        {
+            var bounds = element.GetBoundingClientRect();
+            if (bounds.IsFinite && !bounds.IsEmpty && bounds.Intersect(element.GetClippingRect()).IsEmpty)
+            {
+                ScheduleNextIfNeeded(true);
+                return;
+            }
+        }
+
         _needsRender = false;
 
         if (Scene is null || Camera is null)
@@ -664,10 +683,19 @@ public sealed partial class Viewport3D : Component
     {
         if (keepAnimating && _viewportElement is { Root.Host: not null } el)
         {
+            // Only the opt-in Gallery may suspend automatic follow-up frames.
+            // Explicit invalidation, continuous renderers and dragging keep their semantics.
+            if (DemoViewport.Enabled && RenderMode == Viewport3DRenderMode.OnDemand && !_hasActivePointer &&
+                (_visibility ??= new(_viewportRef, RequestRender)).WaitIfHidden(Root))
+            {
+                _lastFrameTicks = 0;
+                return;
+            }
             el.RequestRender();
         }
         else if (!keepAnimating)
         {
+            _visibility?.Cancel();
             // Reset clock anchor when idle so the next animation start doesn't receive a stale delta.
             _lastFrameTicks = 0;
         }

@@ -134,6 +134,60 @@ public sealed partial class ContextWindowFidelityTests
         Assert.Equal(expected, ContextWindowFormat.Tokens(value));
     }
 
+    [Theory]
+    [InlineData(304, true, true)]
+    [InlineData(372, true, true)]
+    [InlineData(599, true, false)]
+    [InlineData(744, false, false)]
+    public void Billing_Preview_Preserves_Grid_And_Controls_At_Actual_Widths(int width, bool stacked, bool compact)
+    {
+        using var host = new SpecialTestHost(width: width, height: 900f);
+        var card = ContextWindowPresets.CreateBilling();
+        host.Mount(card);
+        Assert.Equal(stacked, card.IsStacked);
+        Assert.Equal(compact, card.IsCompactHeader);
+        var grid = host.FindBySlot("arc-context-window-grid")!.GetBoundingClientRect();
+        var legend = host.FindBySlot("arc-context-window-legend")!.GetBoundingClientRect();
+        Assert.True(grid.Width >= 260f);
+        Assert.True(legend.Right <= width);
+        Assert.True(stacked ? legend.Y >= grid.Bottom : legend.X >= grid.Right);
+        var send = host.FindBySlot("arc-context-window-add-turn")!;
+        var compactButton = host.FindBySlot("arc-context-window-compact")!;
+        var compactBounds = compactButton.GetBoundingClientRect();
+        Assert.True(compactBounds.Right <= width);
+        Assert.True(compactBounds.Y >= send.GetBoundingClientRect().Y);
+        host.Click(send);
+        Assert.Equal("459K", ContextWindowFormat.Tokens(card.UsedTokens));
+        host.Click(host.FindBySlot("arc-context-window-pill")!);
+        var menu = host.FindBySlot("arc-context-window-menu")!.GetBoundingClientRect();
+        Assert.InRange(menu.X, 0, width - menu.Width);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Billing_Window_Updates_Readout_And_Compacts_Older_Messages()
+    {
+        using var host = new SpecialTestHost(width: 599f, height: 900f);
+        var timers = new DeterministicTimers();
+        var card = ContextWindowPresets.CreateBilling();
+        card.Timers = timers;
+        card.MotionLevelOverride = ArcMotionLevel.Off;
+        host.Mount(card);
+        Assert.Equal("Claude Opus 5.5", card.ActiveModel?.Name);
+        Assert.Equal("427K", ContextWindowFormat.Tokens(card.UsedTokens));
+        Assert.Equal("509K", ContextWindowFormat.Tokens(card.FreeTokens));
+        Assert.False(card.ShowBudgetBar);
+        card.Send();
+        Assert.Equal("459K", ContextWindowFormat.Tokens(card.UsedTokens));
+        card.Attach();
+        Assert.Equal("523K", ContextWindowFormat.Tokens(card.UsedTokens));
+        card.Compact();
+        timers.Advance(700);
+        Assert.Equal("261K", ContextWindowFormat.Tokens(card.UsedTokens));
+        Assert.Equal("675K", ContextWindowFormat.Tokens(card.FreeTokens));
+        Assert.Equal("Compacted 278K of messages into a 17K summary", card.StatusText);
+    }
+
     [Fact]
     public void Format_TokensKey_Matches_Text_Equality_Exactly()
     {

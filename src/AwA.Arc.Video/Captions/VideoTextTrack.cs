@@ -71,14 +71,17 @@ public sealed class VideoTextTrack
         get => _text;
         set
         {
-            _text = value;
-            if (!string.IsNullOrEmpty(value))
+            if (string.IsNullOrEmpty(value) && _cues.Count == 0 && _warnings.Count == 0)
             {
-                var parsed = VideoCaptionParser.Parse(value);
-                _cues = parsed.Cues;
-                _warnings = parsed.Warnings;
-                CuesChanged?.Invoke(this, EventArgs.Empty);
+                _text = value;
+                return;
             }
+            if (!string.IsNullOrEmpty(value) && value == _text) return;
+            var parsed = VideoCaptionParser.Parse(value ?? string.Empty);
+            _text = value;
+            _cues = parsed.Cues;
+            _warnings = parsed.Warnings;
+            CuesChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -103,6 +106,7 @@ public sealed class VideoTextTrack
 
     public void SetCues(IReadOnlyList<VideoCue> cues)
     {
+        _text = null;
         _cues = cues ?? [];
         _warnings = [];
         CuesChanged?.Invoke(this, EventArgs.Empty);

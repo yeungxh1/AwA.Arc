@@ -158,4 +158,26 @@ public sealed class InteropTests
         Assert.True(restored.Sheets[0].GetStyle(0, 0)?.Bold);
         Assert.Equal(57.0, restored.ActiveSheet.GetValue(0, 0).Number, 9);
     }
+
+    [Fact]
+    public void Xlsx_DefaultDimensionsRoundTripThroughModelAndControl()
+    {
+        var wb = new SpreadsheetWorkbook();
+        wb.ActiveSheet.DefaultColumnWidth = 140;
+        wb.ActiveSheet.DefaultRowHeight = 34;
+        wb.ActiveSheet.SetColumnWidth(1, 175);
+        wb.ActiveSheet.SetRowHeight(1, 48);
+        var bytes = SpreadsheetXlsx.ToBytes(wb);
+        var control = new Spreadsheet();
+        control.ActiveSheet.SetColumnWidth(5, 200);
+        control.ActiveSheet.SetRowHeight(5, 60);
+        control.ImportXlsxBytes(bytes);
+        foreach (var sheet in new[] { SpreadsheetXlsx.FromBytes(bytes).ActiveSheet, control.ActiveSheet })
+        {
+            Assert.Equal(140, sheet.GetColumnWidth(5));
+            Assert.Equal(34, sheet.GetRowHeight(5));
+            Assert.Equal(175, sheet.GetColumnWidth(1));
+            Assert.Equal(48, sheet.GetRowHeight(1));
+        }
+    }
 }

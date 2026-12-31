@@ -615,7 +615,6 @@ public static partial class ComponentDemoRegistry
                                 Label = "Find a dashboard",
                                 Anchor = ExpandingSearchAnchor.Start,
                                 ExpandedWidth = 310,
-                                DefaultExpanded = true,
                                 Items =
                                 [
                                     new("revenue", "Revenue dashboard", "Dashboard · Updated daily", "Dashboards", ArcIcons.ChartBar),

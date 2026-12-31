@@ -634,6 +634,41 @@ public sealed partial class SourceCardsFidelityTests
     // ---- 8. EXTREME PERFORMANCE: 0 Per-Frame DOM Rebuilds & 0 Idle Timers ----
 
     [Fact]
+    public void Webhook_Example_Tracks_Source_Count_And_Reveals_The_Hidden_Citation()
+    {
+        var sim = SourceCardsSimulation.CreateWebhook();
+        using var pair = MountCards(setup: cards => cards.Simulation = sim);
+        Assert.Equal(SourceCardsStatus.Searching, pair.Cards.EffectiveStatus);
+        Assert.False(pair.Cards.StatusEngine.IsSwitchingStatus);
+        void AdvanceTo(double time)
+        {
+            pair.Cards.StepSimulation(time - sim.Time);
+            pair.Host.Frame();
+        }
+        AdvanceTo(.91);
+        var stack = pair.Host.FindBySlot("arc-source-cards-stack");
+        Assert.NotNull(stack);
+        Assert.StartsWith("1 more source", stack.GetAttribute("aria-label"), StringComparison.Ordinal);
+        AdvanceTo(2.8);
+        Assert.Equal("7 sources", pair.Cards.DisplayedCount);
+        Assert.Equal("· 1.6s", pair.Cards.DisplayedMeta);
+        Assert.StartsWith("4 more sources", pair.Host.FindBySlot("arc-source-cards-stack")!.GetAttribute("aria-label"), StringComparison.Ordinal);
+        Assert.Equal([2, 6], pair.Cards.Citations.Select(c => c.Number).OrderBy(n => n));
+        AdvanceTo(3.5);
+        Assert.Equal(2, pair.Cards.Highlighted);
+        Assert.False(pair.Cards.IsExpanded);
+        AdvanceTo(5.1);
+        Assert.Equal(6, pair.Cards.Highlighted);
+        Assert.True(pair.Cards.IsExpanded);
+        AdvanceTo(7.2);
+        Assert.False(pair.Cards.IsExpanded);
+        AdvanceTo(11);
+        Assert.Equal(SourceCardsStatus.Searching, pair.Cards.EffectiveStatus);
+        Assert.Empty(pair.Cards.DisplayedSources);
+        Assert.Empty(pair.Host.Diagnostics);
+    }
+
+    [Fact]
     public void ExtremePerf_ZeroPerFrameDomRebuilds_Across_Searching_Hover_Preview_And_Highlight()
     {
         // A. Searching state: 120 frames of spinner + shimmer + pulsing skeletons -> 0 DOM rebuilds!

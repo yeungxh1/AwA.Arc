@@ -76,10 +76,10 @@ var form = new SmartFormFill
 
 ### Anatomy
 
-1. **Header**: `Title` and optional one-line `Description`.
-2. **Paste well**: `"Read by <ModelName>"` badge with `ModelMark`, sample pills / `Try sample` cycler, editable paste field (pasting or `Cmd/Ctrl + Enter` triggers extraction immediately), highlighted source view (`Edit text` toggles back), and `Fill` / `Stop`.
-3. **2-column form grid**: fields ordered with `Half` or `Full` span (`SmartFormFillFieldKind`: `Text`, `Email`, `Phone`, `Url`, or `Company` with a leading monogram/logo slot). Each filled field shows a 6 px confidence/status badge (`94%`, `Review`, `Checked`, `Edited`), optional Check/Clear buttons, and inline review note when confidence is below `ReviewThreshold`.
-4. **Footer**: icon + status (`Reading`, filled/review count, saved/failed), `Undo`, `Reset`, and `SubmitLabel` (`Save contact`).
+1. The header shows `Title` and an optional `Description`.
+2. Paste a message or press `Cmd/Ctrl + Enter` to extract it. `Try sample` cycles through two contact messages. During the fill, each field highlights its source. Focus or hover a field to find that passage again. `Edit text` restores the editor.
+3. The form uses two columns where space permits and a single column on narrow screens. Each field shows its confidence or review state. Confirm a flagged value with its check button or edit it before saving.
+4. The footer reports progress and pending reviews. `Undo` restores the previous fields and makes the pasted message editable. `ShowAdditionalActions` also exposes sample buttons, individual clear buttons and `Reset`.
 
 ### Invoice & billing extraction
 
@@ -140,6 +140,8 @@ Public properties and callbacks on `SmartFormFill`:
 | `ModelMark` | `SvgDocument?` | `null` | Optional 24 × 24 model icon beside `ModelName` (defaults to `Sparkles`). |
 | `ModelName` | `string?` | `"Claude Sonnet 4"` | Model name credited beside the paste well. |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `null` | Overrides theme `MotionLevel` (`Full`, `Reduced`, `Off`). |
+| `PastePlaceholder` | `string?` | `null` | Replaces the paste hint and the example text. |
+| `ShowAdditionalActions` | `bool?` | `null` | Shows sample buttons, per-field clear buttons and Reset. When unset, these actions appear only without a simulation. |
 | `ReviewThreshold` | `double` | `0.80` | Confidence threshold below which a field flags `Review` and blocks Save until confirmed or edited. |
 | `Simulation` | `SmartFormFillSimulation?` | `null` | Built-in simulation preset played when no extractor is wired. |
 | `SubmitLabel` | `string` | `"Save contact"` | Primary submit button label. |
@@ -267,6 +269,7 @@ Public properties and callbacks on `SmartFormFill`:
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
 | `Samples` | `IReadOnlyList<SmartFormFillSample>?` | `—` | Preset snippets cycled by sample pills and `Try sample`. |
+| `Example` | `string?` | `null` | Example text beneath the hint in the empty editor. |
 | `ModelName` | `string?` | `—` | Model name shown beside the paste well when `SmartFormFill.ModelName` is unset. |
 | `Fields` | `IReadOnlyList<SmartFormFillField>?` | `—` | Optional field schema override for this simulation preset. |
 | `Title` | `string?` | `—` | Optional card title override for this preset. |

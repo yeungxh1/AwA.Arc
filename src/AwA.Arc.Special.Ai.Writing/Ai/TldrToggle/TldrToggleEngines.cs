@@ -127,26 +127,20 @@ internal sealed class TldrToggleModeGlideEngine
 /// </summary>
 internal sealed class TldrToggleLengthEngine
 {
+    internal bool Blog { get; set; }
     private static readonly Stroke s_thumbStroke = new(1.6f);
-    private static readonly ParagraphStyle s_labelPara = new()
+    private static readonly ParagraphStyle s_labelPara = LabelStyle(12f, FontWeight.Medium);
+    private static readonly ParagraphStyle s_valuePara = LabelStyle(12f, FontWeight.Normal);
+    private static readonly ParagraphStyle s_blogLabelPara = LabelStyle(13f, FontWeight.Medium);
+    private static readonly ParagraphStyle s_blogValuePara = LabelStyle(13f, FontWeight.Normal);
+
+    private static ParagraphStyle LabelStyle(float size, FontWeight weight) => new()
     {
         TextStyle = new TextStyle
         {
             FontFamilies = TldrToggleToken.UiFonts,
-            FontSize = 12f,
-            FontWeight = FontWeight.Medium,
-            Color = Color.Black,
-        },
-        MaxLines = 1,
-        WhiteSpace = WhiteSpace.NoWrap,
-    };
-    private static readonly ParagraphStyle s_valuePara = new()
-    {
-        TextStyle = new TextStyle
-        {
-            FontFamilies = TldrToggleToken.UiFonts,
-            FontSize = 12f,
-            FontWeight = FontWeight.Normal,
+            FontSize = size,
+            FontWeight = weight,
             Color = Color.Black,
         },
         MaxLines = 1,
@@ -207,9 +201,8 @@ internal sealed class TldrToggleLengthEngine
     }
 
     /// <summary>Maps a local X coordinate on the slider surface to length 1..5.</summary>
-    public static int HitTestLength(float localX, float width)
+    public static int HitTestLength(float localX, float width, float pad = 8f)
     {
-        const float pad = 8f;
         float trackW = MathF.Max(1f, width - pad * 2f);
         float t = Math.Clamp((localX - pad) / trackW, 0f, 1f);
         int step = (int)MathF.Round(t * (TldrToggleToken.MaxLength - TldrToggleToken.MinLength));
@@ -238,44 +231,48 @@ internal sealed class TldrToggleLengthEngine
             float leftMax = w * 0.5f;
             if (_leftLayout is null || !string.Equals(_cachedLeftText, _label, StringComparison.Ordinal) || MathF.Abs(_cachedLeftW - leftMax) >= 0.5f)
             {
-                _leftLayout = textEngine.CreateLayout(_label, s_labelPara, leftMax);
+                _leftLayout = textEngine.CreateLayout(_label, Blog ? s_blogLabelPara : s_labelPara, leftMax);
                 _cachedLeftText = _label;
                 _cachedLeftW = leftMax;
             }
-            _leftLayout.Paint(dc, new Point(0f, 0f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, alpha)));
+            _leftLayout.Paint(dc, new Point(0f, 0f), new Paint(ArcSpecialAiParts.WithAlpha(Blog ? tokens.Foreground : tokens.TextSecondary, alpha)));
 
             float rightMax = w * 0.65f;
             if (_rightLayout is null || !string.Equals(_cachedRightText, _valueText, StringComparison.Ordinal) || MathF.Abs(_cachedRightW - rightMax) >= 0.5f)
             {
-                _rightLayout = textEngine.CreateLayout(_valueText, s_valuePara, rightMax);
+                _rightLayout = textEngine.CreateLayout(_valueText, Blog ? s_blogValuePara : s_valuePara, rightMax);
                 _cachedRightText = _valueText;
                 _cachedRightW = rightMax;
             }
             float rw = _rightLayout.MaxIntrinsicWidth > 0f ? MathF.Min(rightMax, _rightLayout.MaxIntrinsicWidth) : _rightLayout.Width;
-            _rightLayout.Paint(dc, new Point(MathF.Max(0f, w - rw), 0f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha)));
+            _rightLayout.Paint(dc, new Point(MathF.Max(0f, w - rw), 0f), new Paint(ArcSpecialAiParts.WithAlpha(Blog ? tokens.TextSecondary : tokens.TextMuted, alpha)));
         }
 
         // Bottom row: slider track, ticks, active fill, thumb
-        const float pad = 8f;
-        float trackY = h - 9f;
+        float pad = Blog ? 11f : 8f;
+        float trackY = h - (Blog ? 20f : 9f);
         float trackW = MathF.Max(1f, w - pad * 2f);
-        float trackH = 4f;
+        float trackH = Blog ? 6 : 4;
         var trackRect = new Rect(pad, trackY - trackH * 0.5f, trackW, trackH);
 
-        Color trackBg = ArcSpecialAiParts.WithAlpha(dark ? tokens.Border : tokens.BorderSubtle, dark ? 0.9f * alpha : 1f * alpha);
+        bool night = Blog && dark && !tokens.IsHighContrast;
+        Color trackBg = night ? ArcSpecialAiParts.WithAlpha(Color.FromRgb(53, 53, 53), alpha)
+            : ArcSpecialAiParts.WithAlpha(Blog || dark ? tokens.Border : tokens.BorderSubtle, dark ? 0.9f * alpha : alpha);
         dc.FillRoundRect(new RoundRect(trackRect, trackH * 0.5f), trackBg);
 
         float frac = (float)Math.Clamp(_normalized, 0.0, 1.0);
         float fillW = MathF.Max(trackH, trackW * frac);
         if (fillW > 0.5f)
         {
-            Color fillCol = ArcSpecialAiParts.WithAlpha(_enabled ? tokens.Accent : tokens.TextMuted, alpha);
+            Color fillCol = ArcSpecialAiParts.WithAlpha(night ? Color.FromRgb(134, 134, 134)
+                : _enabled ? tokens.Accent : tokens.TextMuted, alpha);
             dc.FillRoundRect(new RoundRect(new Rect(pad, trackRect.Y, fillW, trackH), trackH * 0.5f), fillCol);
         }
 
         // Subtle 5-step tick dots
         for (int i = 0; i < 5; i++)
         {
+            if (Blog && (i == 0 || i == 4 || i / 4f < frac)) continue;
             float tx = pad + trackW * (i / 4f);
             Color dotCol = i / 4f <= frac + 0.01f
                 ? ArcSpecialAiParts.WithAlpha(tokens.Surface, 0.65f * alpha)
@@ -285,16 +282,16 @@ internal sealed class TldrToggleLengthEngine
 
         // Thumb
         float thumbX = pad + trackW * frac;
-        float thumbR = 6.5f;
+        float thumbR = Blog ? 11 : 6.5f;
         Color shadow = dark ? new Color(0f, 0f, 0f, 0.36f * alpha) : new Color(0f, 0f, 0f, 0.14f * alpha);
         ArcSpecialAiParts.DrawCircle(dc, thumbX, trackY + 1f, thumbR, shadow);
-        ArcSpecialAiParts.DrawCircle(dc, thumbX, trackY, thumbR, ArcSpecialAiParts.WithAlpha(tokens.Surface, alpha));
+        ArcSpecialAiParts.DrawCircle(dc, thumbX, trackY, thumbR, ArcSpecialAiParts.WithAlpha(Blog ? tokens.ControlThumb : tokens.Surface, alpha));
         ArcSpecialAiParts.StrokeCircle(
             dc,
             thumbX,
             trackY,
             thumbR,
-            ArcSpecialAiParts.WithAlpha(_enabled ? tokens.Accent : tokens.Border, alpha),
+            ArcSpecialAiParts.WithAlpha(night ? tokens.ControlThumb : _enabled && !Blog ? tokens.Accent : tokens.Border, alpha),
             s_thumbStroke);
     }
 }
@@ -316,6 +313,7 @@ internal sealed class TldrToggleLengthEngine
 /// </summary>
 internal sealed class TldrToggleBodyEngine
 {
+    internal bool Blog { get; set; }
     private const int AlphaSteps = 32;
 
     internal readonly struct FadingChunk(int start, int length, double born)
@@ -788,7 +786,6 @@ internal sealed class TldrToggleBodyEngine
     private void PaintFullArticle(DrawingContext dc, float width, ArcDesignTokens tokens, float alpha, float riseY)
     {
         if (_textEngine is null) return;
-        _paragraphBounds.Clear();
         float y = riseY;
         float highlightA = (float)ComputeHighlightOpacity();
         Color highlightFill = TldrToggleToken.HighlightTint(tokens);
@@ -799,7 +796,6 @@ internal sealed class TldrToggleBodyEngine
             var p = _paragraphs[i];
             var layout = _textEngine.CreateLayout(p.Text, new ParagraphStyle { TextStyle = style }, width);
             float ph = MathF.Max(TldrToggleToken.BodyLineHeight, layout.Height);
-            _paragraphBounds.Add(new ParagraphBounds(p.Id, y - riseY, ph));
 
             if (_highlightActive && highlightA > 0.01f && string.Equals(p.Id, _highlightId, StringComparison.Ordinal))
             {
@@ -913,7 +909,9 @@ internal sealed class TldrToggleBodyEngine
             float gy = y + TldrToggleToken.PointGlyphTopOffset + TldrToggleToken.PointGlyphSize * 0.5f;
             DrawPointStatusGlyph(dc, gx, gy, pt.IsDone ? (float)pt.TickProgress : 0f, tokens, alpha);
 
-            y += rowH + TldrToggleToken.PointGap;
+            if (Blog && i + 1 < _points.Count)
+                dc.FillRect(new Rect(0, y + rowH + 9, width, 1), ArcSpecialAiParts.WithAlpha(tokens.Foreground, .055f * alpha));
+            y += rowH + (Blog ? 20f : TldrToggleToken.PointGap);
         }
     }
 
@@ -925,7 +923,7 @@ internal sealed class TldrToggleBodyEngine
         layout.Paint(dc, new Point(0f, riseY));
     }
 
-    private static void DrawPointStatusGlyph(DrawingContext dc, float cx, float cy, float doneT, ArcDesignTokens tokens, float alpha)
+    private void DrawPointStatusGlyph(DrawingContext dc, float cx, float cy, float doneT, ArcDesignTokens tokens, float alpha)
     {
         float r = 6.5f;
         if (doneT < 0.98f)
@@ -950,6 +948,13 @@ internal sealed class TldrToggleBodyEngine
         {
             float s = 0.76f + 0.24f * doneT;
             float checkA = doneT * alpha;
+            if (Blog)
+            {
+                var ink = ArcSpecialAiParts.WithAlpha(tokens.Success, checkA);
+                dc.DrawLine(new Point(cx - 4 * s, cy), new Point(cx - 1 * s, cy + 3 * s), ink, new Stroke(1.2f));
+                dc.DrawLine(new Point(cx - 1 * s, cy + 3 * s), new Point(cx + 5 * s, cy - 3 * s), ink, new Stroke(1.2f));
+                return;
+            }
             Color accentFill = ArcSpecialAiParts.WithAlpha(tokens.Accent, 0.14f * checkA);
             Color accentStroke = ArcSpecialAiParts.WithAlpha(tokens.Accent, checkA);
             ArcSpecialAiParts.DrawCircle(dc, cx, cy, r * s, accentFill);
@@ -1017,12 +1022,15 @@ internal sealed class TldrToggleBodyEngine
         {
             case TldrBodyVisualMode.FullArticle:
             {
+                _paragraphBounds.Clear();
                 if (_paragraphs.Count == 0) return TldrToggleToken.BodyLineHeight;
                 double sum = 0.0;
                 for (int i = 0; i < _paragraphs.Count; i++)
                 {
                     var layout = textEngine.CreateLayout(_paragraphs[i].Text, new ParagraphStyle { TextStyle = style }, width);
-                    sum += Math.Max(TldrToggleToken.BodyLineHeight, layout.Height);
+                    float height = MathF.Max(TldrToggleToken.BodyLineHeight, layout.Height);
+                    _paragraphBounds.Add(new ParagraphBounds(_paragraphs[i].Id, (float)sum, height));
+                    sum += height;
                     if (i + 1 < _paragraphs.Count) sum += TldrToggleToken.ParagraphGap;
                 }
                 return sum;
@@ -1050,7 +1058,7 @@ internal sealed class TldrToggleBodyEngine
                     pt.RowY = (float)sum;
                     pt.RowHeight = rowH;
                     sum += rowH;
-                    if (i + 1 < _points.Count) sum += TldrToggleToken.PointGap;
+                    if (i + 1 < _points.Count) sum += Blog ? 20f : TldrToggleToken.PointGap;
                 }
                 RowBoundsDirty = true;
                 return sum;
@@ -1105,11 +1113,11 @@ internal sealed class TldrToggleBodyEngine
         return _alphaStyles[idx]!;
     }
 
-    private static TextStyle CreateBodyStyle(Color color) => new()
+    private TextStyle CreateBodyStyle(Color color) => new()
     {
         FontFamilies = TldrToggleToken.UiFonts,
-        FontSize = TldrToggleToken.BodyFontSize,
-        LineHeight = new AwAUI.Text.LineHeight(new PixelLineHeight(TldrToggleToken.BodyLineHeight)),
+        FontSize = Blog ? 13 : TldrToggleToken.BodyFontSize,
+        LineHeight = new AwAUI.Text.LineHeight(new PixelLineHeight(Blog ? 22 : TldrToggleToken.BodyLineHeight)),
         FontWeight = FontWeight.Normal,
         Color = color,
     };
@@ -1135,6 +1143,19 @@ internal sealed class TldrToggleBodyEngine
 /// </summary>
 internal sealed class TldrToggleStatusEngine
 {
+    internal bool Blog { get; set; }
+    private static readonly ParagraphStyle s_blogStatusPara = new()
+    {
+        TextStyle = new TextStyle
+        {
+            FontFamilies = TldrToggleToken.UiFonts,
+            FontSize = 12f,
+            FontWeight = FontWeight.Normal,
+            Color = Color.Black,
+        },
+        MaxLines = 1,
+        WhiteSpace = WhiteSpace.NoWrap,
+    };
     private static readonly Stroke s_stroke14 = new(1.4f);
     private static readonly Stroke s_stroke16 = new(1.6f);
     private static readonly Stroke s_stroke11 = new(1.1f);
@@ -1160,6 +1181,7 @@ internal sealed class TldrToggleStatusEngine
     private float _cachedLeaveW;
 
     public TldrTogglePhase Phase => _phase;
+    internal bool IsSwitchingStatus => _fading;
     public string Text => _text;
     public int PaintCount { get; private set; }
 
@@ -1255,7 +1277,7 @@ internal sealed class TldrToggleStatusEngine
         DrawStatusGlyph(dc, cx, cy, _phase, glyphColor, level == ArcMotionLevel.Full ? _shimmerPhase : 0.0);
 
         if (textEngine is null) return;
-        float textX = glyphSize + TldrToggleToken.FooterGap;
+        float textX = glyphSize + (Blog ? 4 : TldrToggleToken.FooterGap);
         float maxRoom = MathF.Max(1f, bounds.Width - textX);
 
         if (!ReferenceEquals(_cachedEngine, textEngine))
@@ -1272,7 +1294,7 @@ internal sealed class TldrToggleStatusEngine
             {
                 if (_leaveLayout is null || !string.Equals(_cachedLeaveText, _leavingText, StringComparison.Ordinal) || MathF.Abs(_cachedLeaveW - maxRoom) >= 0.5f)
                 {
-                    _leaveLayout = textEngine.CreateLayout(_leavingText, s_statusPara, maxRoom);
+                    _leaveLayout = textEngine.CreateLayout(_leavingText, Blog ? s_blogStatusPara : s_statusPara, maxRoom);
                     _cachedLeaveText = _leavingText;
                     _cachedLeaveW = maxRoom;
                 }
@@ -1304,7 +1326,7 @@ internal sealed class TldrToggleStatusEngine
 
             if (_curLayout is null || !string.Equals(_cachedCurText, _text, StringComparison.Ordinal) || MathF.Abs(_cachedCurW - maxRoom) >= 0.5f)
             {
-                _curLayout = textEngine.CreateLayout(_text, s_statusPara, maxRoom);
+                _curLayout = textEngine.CreateLayout(_text, Blog ? s_blogStatusPara : s_statusPara, maxRoom);
                 _cachedCurText = _text;
                 _cachedCurW = maxRoom;
             }
@@ -1605,7 +1627,7 @@ internal sealed class TldrToggleCopyEngine
             dc.DrawLine(new Point(cx - 1.0f * s, cy + 2.8f * s), new Point(cx + 4.0f * s, cy - 2.6f * s), c, s_checkStroke);
         }
 
-        if (textEngine is null) return;
+        if (textEngine is null || bounds.Width <= glyphSize + 6f) return;
         float textX = glyphSize + 6f;
         float room = MathF.Max(1f, bounds.Width - textX);
         string activeLabel = m >= 0.5f ? _copiedLabel : _copyLabel;

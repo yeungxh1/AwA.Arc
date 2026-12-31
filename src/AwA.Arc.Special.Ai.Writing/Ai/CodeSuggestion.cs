@@ -71,7 +71,6 @@ public sealed partial class CodeSuggestion : Component
     private sealed class Runtime
     {
         public readonly Ref<Element> RootRef = new();
-        public readonly Ref<Element> MeasureProbeRef = new();
         public readonly Ref<Element> FolderRef = new();
         public readonly Ref<Element> CountsSurfaceRef = new();
         public readonly Ref<Element> ViewToggleBtnRef = new();
@@ -101,7 +100,6 @@ public sealed partial class CodeSuggestion : Component
 
         public readonly Action StepFrameAction;
         public readonly Action<ArcThemeState> OnThemeChanged;
-        public readonly Action<DrawingSurfacePaintContext> PaintMeasureProbe;
         public readonly Func<DrawingSurfaceMeasureContext, Size> MeasureCounts;
         public readonly Action<DrawingSurfacePaintContext> PaintCounts;
         public readonly Action<DrawingSurfacePaintContext> PaintCopy;
@@ -118,7 +116,6 @@ public sealed partial class CodeSuggestion : Component
             ViewEngine.ViewMode = owner._diffViewMode;
             StepFrameAction = owner.OnClockFrame;
             OnThemeChanged = owner.HandleThemeChanged;
-            PaintMeasureProbe = owner.PaintMeasureProbe;
             MeasureCounts = owner.MeasureCountsSurface;
             PaintCounts = owner.PaintCountsSurface;
             PaintCopy = owner.PaintCopySurface;
@@ -132,7 +129,6 @@ public sealed partial class CodeSuggestion : Component
 
     // ---- Element Refs (lazily allocated so discarded parent-rebuild carriers allocate zero engines/refs) ----
     private Ref<Element> _rootRef => Rt.RootRef;
-    private Ref<Element> _measureProbeRef => Rt.MeasureProbeRef;
     private Ref<Element> _folderRef => Rt.FolderRef;
     private Ref<Element> _countsSurfaceRef => Rt.CountsSurfaceRef;
     private Ref<Element> _viewToggleBtnRef => Rt.ViewToggleBtnRef;
@@ -164,7 +160,6 @@ public sealed partial class CodeSuggestion : Component
     // ---- Cached Delegates (zero per-frame delegate allocation) ----
     private Action _stepFrameAction => Rt.StepFrameAction;
     private Action<ArcThemeState> _onThemeChanged => Rt.OnThemeChanged;
-    private Action<DrawingSurfacePaintContext> _paintMeasureProbe => Rt.PaintMeasureProbe;
     private Func<DrawingSurfaceMeasureContext, Size> _measureCounts => Rt.MeasureCounts;
     private Action<DrawingSurfacePaintContext> _paintCounts => Rt.PaintCounts;
     private Action<DrawingSurfacePaintContext> _paintCopy => Rt.PaintCopy;
@@ -211,6 +206,7 @@ public sealed partial class CodeSuggestion : Component
 
     // ---- Single UIClock Loop ----
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
 
@@ -281,7 +277,7 @@ public sealed partial class CodeSuggestion : Component
             }
             if (_initialized)
             {
-                _viewEngine.RecomputeGeometry();
+                ReflowCode();
                 SyncAllImperative();
             }
         }
@@ -427,6 +423,7 @@ public sealed partial class CodeSuggestion : Component
         if (UsesSample)
         {
             StartSimulationRun();
+            if (InlineReview) HandOver();
             OnRegenerate?.Invoke();
             return;
         }
@@ -473,7 +470,7 @@ public sealed partial class CodeSuggestion : Component
         _viewEngine.ViewMode = mode;
         if (_initialized)
         {
-            _viewEngine.RecomputeGeometry();
+            ReflowCode();
             SyncAllImperative();
         }
     }
@@ -540,6 +537,7 @@ public sealed partial class CodeSuggestion : Component
     }
 
     private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
+    private bool InlineReview => UsesSample && Simulation?.InlineReview == true;
     private bool Quiet => UsesSample && !_personInControl;
 
     public CodeSuggestion()
@@ -623,8 +621,11 @@ public sealed partial class CodeSuggestion : Component
     private void HandleThemeChanged(ArcThemeState _)
     {
         if (!IsMounted) return;
+        if (InlineReview)
+        {
+            _codeAreaRef.Current?.Parent?.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(SurfaceTokens.Background));
+        }
         InvalidateAllSurfaces();
-        SyncChromeColors();
         if (EffectiveMotionLevel != ArcMotionLevel.Full && _viewEngine.IsAnimating)
         {
             _viewEngine.Step(0.0, EffectiveMotionLevel);
@@ -655,6 +656,7 @@ public sealed partial class CodeSuggestion : Component
         bool shouldAnimate = animate && _initialized && fullMotion && status != CodeSuggestionStatus.Thinking;
         bool streaming = status == CodeSuggestionStatus.Streaming;
 
+        _statusEngine.InlineReview = _countsEngine.InlineReview = _viewEngine.InlineReview = InlineReview;
         _viewEngine.Language = CodeSuggestionDiff.LanguageOf(EffectiveFileName);
         _viewEngine.IsNarrow = _isNarrow;
         _viewEngine.ViewMode = _diffViewMode;
@@ -733,7 +735,7 @@ public sealed partial class CodeSuggestion : Component
             hv.SetBarTarget(barTarget, shouldAnimate);
         }
 
-        _viewEngine.RecomputeGeometry();
+        ReflowCode();
         UpdateCounts();
         UpdateStatusEngine(shouldAnimate);
         SyncAllImperative();
@@ -901,8 +903,8 @@ public sealed partial class CodeSuggestion : Component
             var decision = row.Hunk?.Decision ?? CodeSuggestionDecision.Pending;
             bool inFile = row.Kind switch
             {
-                CodeSuggestionRowKind.Removed => decision != CodeSuggestionDecision.Accepted,
-                CodeSuggestionRowKind.Added => decision == CodeSuggestionDecision.Accepted,
+                CodeSuggestionRowKind.Removed => InlineReview ? decision == CodeSuggestionDecision.Rejected : decision != CodeSuggestionDecision.Accepted,
+                CodeSuggestionRowKind.Added => InlineReview ? decision != CodeSuggestionDecision.Rejected : decision == CodeSuggestionDecision.Accepted,
                 _ => true,
             };
             if (inFile)
@@ -910,7 +912,7 @@ public sealed partial class CodeSuggestion : Component
                 row.Number = number.ToString(CultureInfo.InvariantCulture);
                 number++;
             }
-            else if (row.Kind == CodeSuggestionRowKind.Added && decision == CodeSuggestionDecision.Pending)
+            else if (InlineReview || (row.Kind == CodeSuggestionRowKind.Added && decision == CodeSuggestionDecision.Pending))
             {
                 row.Number = null;
             }
@@ -1095,7 +1097,16 @@ public sealed partial class CodeSuggestion : Component
         ClearDecisions();
 
         _sampleScript = Simulation!.CopyHunks();
-        if (EffectiveMotionLevel != ArcMotionLevel.Full)
+        _viewEngine.ScrollX = 0;
+        if (_runCount == 1 && Simulation.FailFirstRun)
+        {
+            _sampleHunks = [];
+            _sampleStatus = CodeSuggestionStatus.Error;
+            Sync(animate: false);
+            AnnounceStatus();
+            return;
+        }
+        if (_sampleScript.Count == 0 || EffectiveMotionLevel != ArcMotionLevel.Full)
         {
             _sampleHunks = Simulation!.CopyHunks();
             _sampleStatus = CodeSuggestionStatus.Ready;
@@ -1162,9 +1173,10 @@ public sealed partial class CodeSuggestion : Component
         switch (_simStage)
         {
             case SimStage.Thinking:
-                if (_simClock >= CodeSuggestionToken.SampleThinkingSeconds)
+                double reading = InlineReview ? .82 : CodeSuggestionToken.SampleThinkingSeconds;
+                if (_simClock >= reading)
                 {
-                    _simClock = 0.0;
+                    _simClock = InlineReview ? _simClock - reading : 0;
                     _streamHunk = 0;
                     _streamLine = 0;
                     _sampleStatus = CodeSuggestionStatus.Streaming;
@@ -1174,18 +1186,24 @@ public sealed partial class CodeSuggestion : Component
                 break;
 
             case SimStage.OpeningHunk:
-                if (_simClock >= CodeSuggestionToken.SampleHunkIntervalSeconds)
+                // The first insert starts promptly. Later blocks hold on the
+                // removed line before streaming its replacement.
+                double opening = InlineReview ? _streamHunk == 0 ? .070 : .190 : CodeSuggestionToken.SampleHunkIntervalSeconds;
+                if (_simClock >= opening)
                 {
-                    _simClock = 0.0;
+                    _simClock = InlineReview ? _simClock - opening : 0;
                     _simStage = SimStage.StreamingLines;
                     StreamNextSimulationLine();
                 }
                 break;
 
             case SimStage.StreamingLines:
-                if (_simClock >= CodeSuggestionToken.SampleLineIntervalSeconds)
+                double interval = InlineReview
+                    ? _streamLine == _sampleScript[_streamHunk].Insert.Count ? .148 : .043
+                    : CodeSuggestionToken.SampleLineIntervalSeconds;
+                if (_simClock >= interval)
                 {
-                    _simClock -= CodeSuggestionToken.SampleLineIntervalSeconds;
+                    _simClock -= interval;
                     StreamNextSimulationLine();
                 }
                 break;
@@ -1199,6 +1217,10 @@ public sealed partial class CodeSuggestion : Component
                 double threshold = _decisionHistory.Count == 0
                     ? CodeSuggestionToken.SampleFirstDecisionSeconds
                     : CodeSuggestionToken.SampleDecisionIntervalSeconds;
+                if (InlineReview)
+                {
+                    threshold = _decisionHistory.Count > 0 ? .84 : _runCount % 2 == 0 ? 1.68 : 1.48;
+                }
                 if (_simClock >= threshold)
                 {
                     _simClock = 0.0;
@@ -1241,7 +1263,7 @@ public sealed partial class CodeSuggestion : Component
         });
         _streamLine = 0;
         _simStage = SimStage.OpeningHunk;
-        _simClock = 0.0;
+        if (!InlineReview) _simClock = 0.0;
         Sync(animate: true);
     }
 
@@ -1279,8 +1301,11 @@ public sealed partial class CodeSuggestion : Component
         {
             if (GetDecision(_spans[i].Id) == CodeSuggestionDecision.Pending)
             {
-                if (i % 2 == 0) Accept(_spans[i].Id);
-                else Reject(_spans[i].Id);
+                var choices = Simulation?.Review;
+                var decision = choices is not null && i < choices.Count ? choices[i]
+                    : i % 2 == 0 ? CodeSuggestionDecision.Accepted : CodeSuggestionDecision.Rejected;
+                if (decision == CodeSuggestionDecision.Pending) HandOver();
+                else DecideOne(_spans[i].Id, decision);
                 break;
             }
         }
@@ -1314,6 +1339,7 @@ public sealed partial class CodeSuggestion : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -1323,6 +1349,10 @@ public sealed partial class CodeSuggestion : Component
     {
         _frameTimer = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && UsesSample && !_regenPending &&
+            (_viewport ??= new(_rootRef, EnsureClock)).WaitIfHidden(Root))
+            return;
 
         double dt = 0.016;
         if (Root?.Clock is { } clock)
@@ -1387,6 +1417,7 @@ public sealed partial class CodeSuggestion : Component
         var (added, removed) = CodeSuggestionDiff.Count(_spans, s => GetDecision(s.Id) != CodeSuggestionDecision.Rejected);
         if (_countsEngine.Update(added, removed))
         {
+            (_countsSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
             InvalidateCountsSurface();
         }
         if (_countsSurfaceRef.Current is { } el)
@@ -1411,7 +1442,7 @@ public sealed partial class CodeSuggestion : Component
             CodeSuggestionStatus.Thinking => new(CodeSuggestionStatusIconKind.Spinner, labels.Reading(EffectiveFileName), Shimmers: true, IsError: false),
             CodeSuggestionStatus.Streaming => new(CodeSuggestionStatusIconKind.Spinner, labels.Writing, Shimmers: true, IsError: false),
             CodeSuggestionStatus.Error => new(CodeSuggestionStatusIconKind.Alert, ErrorText, Shimmers: false, IsError: true),
-            _ when _pendingCount > 0 => new(CodeSuggestionStatusIconKind.Dot, labels.ToReview(_pendingCount), Shimmers: false, IsError: false),
+            _ when _pendingCount > 0 => new(InlineReview ? CodeSuggestionStatusIconKind.Review : CodeSuggestionStatusIconKind.Dot, labels.ToReview(_pendingCount), Shimmers: false, IsError: false),
             _ when total == 0 => new(CodeSuggestionStatusIconKind.Check, labels.NoChanges, Shimmers: false, IsError: false),
             _ when accepted > 0 => new(CodeSuggestionStatusIconKind.Check, labels.Applied(accepted, total), Shimmers: false, IsError: false),
             _ => new(CodeSuggestionStatusIconKind.Cross, labels.RejectedAll(total), Shimmers: false, IsError: false),
@@ -1612,7 +1643,7 @@ public sealed partial class CodeSuggestion : Component
         bool showReview = status == CodeSuggestionStatus.Ready && _pendingCount > 0;
         bool showRegen = status == CodeSuggestionStatus.Ready && _pendingCount == 0 && (AllowsRegenerate || sample);
         bool showRetry = status == CodeSuggestionStatus.Error && (AllowsRegenerate || sample);
-        bool showUndo = status == CodeSuggestionStatus.Ready && HasAnyDecidedHunk();
+        bool showUndo = !InlineReview && status == CodeSuggestionStatus.Ready && HasAnyDecidedHunk();
 
         SetButtonVisible(_stopBtnRef.Current, showStop);
         SetButtonVisible(_undoBtnRef.Current, showUndo);
@@ -1623,7 +1654,7 @@ public sealed partial class CodeSuggestion : Component
 
         if (_acceptAllHintRef.Current is { } hintEl)
         {
-            hintEl.SetStyleOverride("display", AreShortcutsEnabled ? "inline" : "none");
+            hintEl.SetStyleOverride("display", AreShortcutsEnabled ? "inline-flex" : "none");
         }
     }
 
@@ -1651,12 +1682,30 @@ public sealed partial class CodeSuggestion : Component
         }
         if (_footerRef.Current is { } footer)
         {
+            if (InlineReview)
+            {
+                footer.SetStyleOverride("height", _isNarrow ? "76px" : "54px");
+                footer.SetStyleOverride("padding", _isNarrow ? "6px 6px 6px 18px" : "9px 6px 9px 18px");
+            }
             footer.SetStyleOverride("flex-direction", _isNarrow ? "column" : "row");
             footer.SetStyleOverride("align-items", _isNarrow ? "stretch" : "center");
         }
         if (_actionsRowRef.Current is { } actions)
         {
-            actions.SetStyleOverride("justify-content", _isNarrow ? "stretch" : "flex-end");
+            actions.SetStyleOverride("justify-content", "flex-end");
+            if (InlineReview)
+            {
+                actions.SetStyleOverride("width", _isNarrow ? "100%" : "auto");
+                actions.SetStyleOverride("gap", "6px");
+                foreach (var button in actions.Children)
+                    button.SetStyleOverride("flex", _isNarrow ? "1 1 0%" : "0 0 auto");
+            }
+        }
+        if (_statusSurfaceRef.Current is { } status)
+        {
+            status.SetStyleOverride("flex", _isNarrow ? "0 0 auto" : "1 1 0%");
+            status.SetStyleOverride("width", _isNarrow ? "100%" : "auto");
+            if (InlineReview) status.SetStyleOverride("height", "20px");
         }
     }
 
@@ -1674,11 +1723,6 @@ public sealed partial class CodeSuggestion : Component
         {
             btn.SetAttributeOverride("aria-label", _copyEngine.IsCopied ? EffectiveLabels.CopiedCode : EffectiveLabels.CopyCode);
         }
-    }
-
-    private void SyncChromeColors()
-    {
-        InvalidateAllSurfaces();
     }
 
     private void AnnounceStatus()
@@ -1713,46 +1757,75 @@ public sealed partial class CodeSuggestion : Component
 
     // ---- Surface Painting & Width Measurement ----
 
-    private void PaintMeasureProbe(DrawingSurfacePaintContext ctx)
+    private ArcDesignTokens? _previewPalette;
+    private ArcDesignTokens? _previewEditor;
+
+    private ArcDesignTokens SurfaceTokens
     {
-        if (ctx.ContentBox.Width > 1f)
+        get
         {
-            UpdateBreakpoints(ctx.ContentBox.Width);
+            if (!InlineReview) return ArcThemeManager.PeekTokens();
+            var palette = ArcSpecialAiParts.ExampleTokens;
+            if (palette.IsHighContrast) return palette;
+            if (ReferenceEquals(palette, _previewPalette) && _previewEditor is not null) return _previewEditor;
+            _previewPalette = palette;
+            bool dark = palette.IsDark;
+            return _previewEditor = palette with
+            {
+                Background = dark ? Color.FromRgb(14, 14, 15) : Color.FromRgb(252, 252, 252),
+                TextSecondary = dark ? Color.FromRgb(180, 180, 180) : Color.FromRgb(82, 82, 82),
+                SuccessSubtle = dark ? Color.FromRgb(23, 30, 25) : Color.FromRgb(228, 240, 231),
+                DangerSubtle = dark ? Color.FromRgb(32, 23, 24) : Color.FromRgb(253, 234, 233),
+            };
         }
+    }
+
+    private void ReflowCode()
+    {
+        if (InlineReview && Root?.TextEngine is { } engine)
+        {
+            // The probe spans the inside of the card border. The editor adds 6px
+            // inset and 1px border on either side of the code viewport.
+            _viewEngine.MeasureInlineRows(engine, SurfaceTokens, _cardWidth - 14f);
+        }
+        _viewEngine.RecomputeGeometry();
     }
 
     private void UpdateBreakpoints(float w)
     {
         if (w <= 1f || MathF.Abs(w - _cardWidth) < 1f) return;
         _cardWidth = w;
-        bool compact = w < CodeSuggestionToken.CompactWidth;
-        bool narrow = w < CodeSuggestionToken.NarrowWidth;
-        if (compact != _isCompact || narrow != _isNarrow)
-        {
-            _isCompact = compact;
-            _isNarrow = narrow;
-            _viewEngine.IsNarrow = narrow;
-            SyncRootAttributes();
-            SyncResponsiveImperative();
-            SyncBarsImperative();
-            InvalidateCodeSurface();
-        }
+        float inner = InlineReview ? w - 12f : w;
+        bool compact = InlineReview ? inner <= CodeSuggestionToken.CompactWidth : w < CodeSuggestionToken.CompactWidth;
+        bool narrow = InlineReview ? inner <= CodeSuggestionToken.NarrowWidth : w < CodeSuggestionToken.NarrowWidth;
+        bool changed = compact != _isCompact || narrow != _isNarrow;
+        if (!changed && !InlineReview) return;
+
+        _isCompact = compact;
+        _isNarrow = narrow;
+        _viewEngine.IsNarrow = narrow;
+        ReflowCode();
+        SyncRootAttributes();
+        SyncResponsiveImperative();
+        SyncCodeSurfaceHeight();
+        SyncBarsImperative();
+        InvalidateCodeSurface();
     }
 
     private Size MeasureCountsSurface(DrawingSurfaceMeasureContext ctx)
-        => _countsEngine.Measure(ctx.TextEngine, ArcThemeManager.PeekTokens());
+        => _countsEngine.Measure(ctx.TextEngine, SurfaceTokens);
 
     private void PaintCountsSurface(DrawingSurfacePaintContext ctx)
-        => _countsEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        => _countsEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, SurfaceTokens);
 
     private void PaintCopySurface(DrawingSurfacePaintContext ctx)
-        => _copyEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens(), _icons);
+        => _copyEngine.Paint(ctx.DrawingContext, ctx.ContentBox, SurfaceTokens, _icons);
 
     private void PaintCodeSurface(DrawingSurfacePaintContext ctx)
-        => _viewEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens());
+        => _viewEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, SurfaceTokens);
 
     private void PaintStatusSurface(DrawingSurfacePaintContext ctx)
-        => _statusEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, ArcThemeManager.PeekTokens(), _icons, EffectiveMotionLevel);
+        => _statusEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine, SurfaceTokens, _icons, EffectiveMotionLevel);
 
     private void InvalidateCodeSurface() => (_codeSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
     private void InvalidateStatusSurface() => (_statusSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
@@ -1805,6 +1878,18 @@ public sealed partial class CodeSuggestion : Component
         }
     }
 
+    private bool ScrollCodeBy(float delta)
+    {
+        float viewport = _codeAreaRef.Current?.GetBoundingClientRect().Width ?? 0;
+        float limit = MathF.Max(0, _viewEngine.ContentWidth - viewport);
+        float next = Math.Clamp(_viewEngine.ScrollX + delta, 0, limit);
+        if (next == _viewEngine.ScrollX) return false;
+        HandOver();
+        _viewEngine.ScrollX = next;
+        InvalidateCodeSurface();
+        return true;
+    }
+
     private void HandleCodeAreaKeyDown(KeyEvent e)
     {
         HandOver();
@@ -1812,14 +1897,12 @@ public sealed partial class CodeSuggestion : Component
         const float step = 40f;
         if (e.PhysicalKey == PhysicalKey.ArrowLeft || string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal))
         {
-            _viewEngine.ScrollX = MathF.Max(0f, _viewEngine.ScrollX - step);
-            InvalidateCodeSurface();
+            ScrollCodeBy(-step);
             e.PreventDefault();
         }
         else if (e.PhysicalKey == PhysicalKey.ArrowRight || string.Equals(e.Key, "ArrowRight", StringComparison.Ordinal))
         {
-            _viewEngine.ScrollX += step;
-            InvalidateCodeSurface();
+            ScrollCodeBy(step);
             e.PreventDefault();
         }
     }
@@ -1830,7 +1913,17 @@ public sealed partial class CodeSuggestion : Component
         if (poolIndex < 0 || poolIndex >= _barPool.Count) return;
         if (_barPool[poolIndex].BoundHunkId is { } id)
         {
-            DecideOne(id, decision);
+            if (!DecideOne(id, decision) || !InlineReview) return;
+            for (int offset = 1; offset < _spans.Count; offset++)
+            {
+                var next = _barPool[(poolIndex + offset) % _spans.Count];
+                if (next.BoundHunkId is { } pending && GetDecision(pending) == CodeSuggestionDecision.Pending)
+                {
+                    next.AcceptBtnRef.Current?.Focus();
+                    return;
+                }
+            }
+            _codeAreaRef.Current?.Focus();
         }
     }
 
@@ -1863,10 +1956,11 @@ public sealed partial class CodeSuggestion : Component
         }
 
         // Hidden width probe for 520px / 440px responsive breakpoints
-        var widthProbe = new DrawingSurface(_paintMeasureProbe)
+        // Styling during paint loses the layout invalidation. Read the width
+        // after the frame so the editor and its controls resize together.
+        var widthProbe = new DrawingSurface
         {
-            Ref = _measureProbeRef,
-            Class = "pointer-events-none absolute inset-0 block",
+            Class = "pointer-events-none absolute top-0 left-0 h-px w-full block",
             OnContentBoxChanged = (box, _) =>
             {
                 if (box.Width > 1f) UpdateBreakpoints(box.Width);
@@ -1885,20 +1979,21 @@ public sealed partial class CodeSuggestion : Component
 
         var markBox = new Div
         {
-            Class = "flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-border-subtle bg-surface-muted text-foreground",
+            Class = InlineReview ? "flex size-4 shrink-0 self-start mt-0.5" : "flex size-7 shrink-0 items-center justify-center rounded-[8px] border border-border-subtle bg-surface-muted text-foreground",
             Children = [markGlyph],
         };
 
         var titleStack = new NodeList(2);
         titleStack.Add(new UIText(instruction)
         {
-            Class = "truncate text-[14px] leading-[20px] font-medium text-foreground",
+            Class = InlineReview ? "truncate text-[13px] leading-[20px] font-medium text-foreground"
+                : "truncate text-[14px] leading-[20px] font-medium text-foreground",
         });
         if (!string.IsNullOrEmpty(modelName))
         {
             titleStack.Add(new UIText(modelName)
             {
-                Class = "truncate text-[12px] leading-[16px] text-muted",
+                Class = InlineReview ? "truncate text-[12px] leading-[18px] text-muted" : "truncate text-[12px] leading-[16px] text-muted",
             });
         }
 
@@ -1955,7 +2050,7 @@ public sealed partial class CodeSuggestion : Component
 
         var header = new Div
         {
-            Class = "flex items-center justify-between gap-2.5 px-4 pt-3.5 pb-3",
+            Class = InlineReview ? "flex items-center justify-between gap-2.5 px-[18px] pt-4 pb-3" : "flex items-center justify-between gap-2.5 px-4 pt-3.5 pb-3",
             Children =
             [
                 new Div
@@ -1977,25 +2072,26 @@ public sealed partial class CodeSuggestion : Component
         {
             tabLeft.Add(new Div
             {
-                Class = "flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-surface-muted text-[7.5px] font-bold tracking-tight text-secondary select-none",
+                Class = InlineReview && monogram == "TS" ? "flex size-3.5 shrink-0 items-end justify-end rounded-[2px] bg-[#3178c6] text-[9px] text-white font-bold" : "flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-surface-muted text-[7.5px] font-bold tracking-tight text-secondary select-none",
                 Children = [new Span(monogram)],
             });
         }
         tabLeft.Add(new UIText(fileName)
         {
-            Class = "shrink-0 font-mono text-[12px] font-medium text-foreground",
+            Class = InlineReview ? "shrink-0 text-[12px] text-foreground" : "shrink-0 font-mono text-[12px] font-medium text-foreground",
         });
-        tabLeft.Add(new UIText(filePath ?? string.Empty)
+        tabLeft.Add(new Div
         {
             Ref = _folderRef,
-            Class = "min-w-0 flex-1 truncate font-mono text-[12px] text-muted",
-            Style = !string.IsNullOrEmpty(filePath) ? "display:block;" : "display:none;",
+            Class = "min-w-0 flex-1",
+            Style = !string.IsNullOrEmpty(filePath) && !_isCompact ? "display:block;" : "display:none;",
+            Children = [new UIText(filePath ?? string.Empty) { Class = InlineReview ? "truncate text-[12px] text-muted" : "truncate font-mono text-[12px] text-muted" }],
         });
 
         var countsSurface = new DrawingSurface(_paintCounts)
         {
             Ref = _countsSurfaceRef,
-            Class = "h-[18px] shrink-0 block",
+            Class = "h-[18px] w-[58px] shrink-0 block",
             Role = Role.Image,
             Measure = _measureCounts,
         };
@@ -2003,7 +2099,7 @@ public sealed partial class CodeSuggestion : Component
 
         var fileTab = new Div
         {
-            Class = "flex h-9 items-center justify-between gap-2 border-b border-border-subtle px-3",
+            Class = (InlineReview ? "h-[38px] " : "h-9 ") + "flex items-center justify-between gap-2 border-b border-border-subtle px-3",
             Children =
             [
                 new Div { Class = "flex min-w-0 flex-1 items-center gap-2", Children = tabLeft },
@@ -2040,7 +2136,9 @@ public sealed partial class CodeSuggestion : Component
             var rejectBtn = new UIButton(labels.Reject)
             {
                 Ref = slot.RejectBtnRef,
-                Class = "inline-flex h-[26px] shrink-0 cursor-pointer items-center justify-center rounded-pill border-0 bg-transparent px-2.5 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
+                Class = InlineReview
+                    ? "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-[13px] border-0 bg-transparent px-3 text-[12px] font-medium text-secondary hover:bg-surface-muted hover:text-foreground"
+                    : "inline-flex h-[26px] shrink-0 cursor-pointer items-center justify-center rounded-pill border-0 bg-transparent px-2.5 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
                 OnClick = _ => HandleBarAction(idx, CodeSuggestionDecision.Rejected),
             };
             rejectBtn.Attributes["type"] = "button";
@@ -2048,7 +2146,9 @@ public sealed partial class CodeSuggestion : Component
             var acceptBtn = new UIButton(labels.Accept)
             {
                 Ref = slot.AcceptBtnRef,
-                Class = "inline-flex h-[26px] shrink-0 cursor-pointer items-center justify-center rounded-pill border border-border bg-surface-muted px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground hover:border-transparent",
+                Class = InlineReview
+                    ? "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-[13px] px-3 text-[12px] font-medium bg-accent text-accent-foreground hover:bg-accent-strong"
+                    : "inline-flex h-[26px] shrink-0 cursor-pointer items-center justify-center rounded-pill border border-border bg-surface-muted px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground hover:border-transparent",
                 OnClick = _ => HandleBarAction(idx, CodeSuggestionDecision.Accepted),
             };
             acceptBtn.Attributes["type"] = "button";
@@ -2057,14 +2157,16 @@ public sealed partial class CodeSuggestion : Component
             {
                 Key = "cs-bar-" + i.ToString(CultureInfo.InvariantCulture),
                 Ref = slot.ContainerRef,
-                Class = "absolute left-0 right-0 flex items-center justify-between gap-2 overflow-hidden border-t border-border-subtle bg-surface px-3",
+                Class = InlineReview
+                    ? "absolute left-0 right-0 flex items-center justify-end gap-3 overflow-hidden pl-[58px] pr-2"
+                    : "absolute left-0 right-0 flex items-center justify-between gap-2 overflow-hidden bg-surface border-t border-border-subtle px-3",
                 Style = "display:none;top:0px;height:0px;opacity:0;pointer-events:none;",
                 Children =
                 [
                     sumSurface,
                     new Div
                     {
-                        Class = "flex shrink-0 items-center gap-1.5",
+                        Class = InlineReview ? "flex shrink-0 items-center gap-1" : "flex shrink-0 items-center gap-1.5",
                         Children = [rejectBtn, acceptBtn],
                     },
                 ],
@@ -2084,13 +2186,22 @@ public sealed partial class CodeSuggestion : Component
             Role = Role.Region,
             TabIndex = 0,
             OnKeyDown = HandleCodeAreaKeyDown,
+            OnWheel = e =>
+            {
+                float delta = Math.Abs(e.DeltaX) > Math.Abs(e.DeltaY) ? (float)e.DeltaX
+                    : (e.Modifiers & KeyModifiers.Shift) != 0 ? (float)e.DeltaY : 0;
+                if (delta != 0 && ScrollCodeBy(delta)) e.PreventDefault();
+            },
             Children = codeAreaChildren,
         };
+        codeArea.Attributes["data-slot"] = "arc-code-suggestion-viewport";
         codeArea.Attributes["aria-label"] = labels.CodeName(fileName);
 
         var editorPanel = new Div
         {
-            Class = "mx-3 flex flex-col overflow-hidden rounded-[12px] border border-border bg-background",
+            Style = InlineReview ? $"background-color:{ArcSpecialAiParts.CssColor(SurfaceTokens.Background)};" : null,
+            Class = InlineReview ? "mx-1.5 flex flex-col overflow-hidden rounded-[14px] border border-border"
+                : "mx-3 flex flex-col overflow-hidden rounded-[12px] border border-border bg-background",
             Children = [fileTab, codeArea],
         };
 
@@ -2106,7 +2217,8 @@ public sealed partial class CodeSuggestion : Component
         var stopBtn = new UIButton(labels.Stop)
         {
             Ref = _stopBtnRef,
-            Class = "inline-flex h-[30px] cursor-pointer items-center justify-center rounded-control border border-border bg-surface-muted px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-surface",
+            Class = InlineReview ? "inline-flex min-w-0 h-9 cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-border-subtle bg-surface px-3.5 text-[13px] font-medium text-foreground hover:bg-surface-muted"
+                : "inline-flex h-[30px] cursor-pointer items-center justify-center rounded-control border border-border bg-surface-muted px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-surface",
             Style = "display:none;",
             OnClick = _ => Stop(),
         };
@@ -2126,24 +2238,31 @@ public sealed partial class CodeSuggestion : Component
         var rejectAllBtn = new UIButton(labels.RejectAll)
         {
             Ref = _rejectAllBtnRef,
-            Class = "inline-flex h-[30px] cursor-pointer items-center justify-center rounded-control border-0 bg-transparent px-3 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
+            Class = InlineReview ? "inline-flex min-w-0 h-9 cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-border-subtle bg-surface px-3.5 text-[13px] font-medium text-foreground hover:bg-surface-muted"
+                : "inline-flex h-[30px] cursor-pointer items-center justify-center rounded-control border-0 bg-transparent px-3 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground",
             Style = "display:none;",
             OnClick = _ => { HandOver(); RejectAll(); },
         };
         rejectAllBtn.Attributes["type"] = "button";
         rejectAllBtn.Attributes["data-slot"] = "arc-code-suggestion-reject-all";
 
-        var acceptAllHint = new Span(OperatingSystem.IsMacOS() ? labels.AcceptAllHintMac : labels.AcceptAllHint)
+        bool mac = OperatingSystem.IsMacOS();
+        var acceptAllHint = new Div
         {
             Ref = _acceptAllHintRef,
-            Class = "text-[11px] opacity-75",
-            Style = AreShortcutsEnabled ? "display:inline;" : "display:none;",
+            Class = "inline-flex items-center text-[11px] opacity-75",
+            Style = AreShortcutsEnabled ? "display:inline-flex;" : "display:none;",
+            AriaLabel = mac ? labels.AcceptAllHintMac : labels.AcceptAllHint,
+            Children = mac && labels.AcceptAllHintMac == CodeSuggestionLabels.Default.AcceptAllHintMac
+                ? [ArcSpecialAiParts.Glyph(ArcIcons.Command, "size-3"), ArcSpecialAiParts.Glyph(ArcIcons.CornerDownLeft, "size-3")]
+                : [new Span(mac ? labels.AcceptAllHintMac : labels.AcceptAllHint)],
         };
 
         var acceptAllBtn = new UIButton
         {
             Ref = _acceptAllBtnRef,
-            Class = "inline-flex h-[30px] cursor-pointer items-center justify-center gap-1.5 rounded-control border-0 bg-accent px-3 text-[12px] font-medium text-accent-foreground transition-colors hover:bg-accent-strong",
+            Class = InlineReview ? "inline-flex min-w-0 h-9 cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-transparent bg-accent px-3.5 text-[13px] font-medium text-accent-foreground hover:bg-accent-strong"
+                : "inline-flex h-[30px] cursor-pointer items-center justify-center gap-1.5 rounded-control border-0 bg-accent px-3 text-[12px] font-medium text-accent-foreground transition-colors hover:bg-accent-strong",
             Style = "display:none;",
             OnClick = _ => { HandOver(); AcceptAll(); },
             Children = [new Span(labels.AcceptAll), acceptAllHint],
@@ -2154,7 +2273,8 @@ public sealed partial class CodeSuggestion : Component
         var regenBtn = new UIButton
         {
             Ref = _regenerateBtnRef,
-            Class = "inline-flex h-[30px] cursor-pointer items-center justify-center gap-1.5 rounded-control border border-border bg-surface-muted px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-surface",
+            Class = InlineReview ? "inline-flex min-w-0 h-9 cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-border-subtle bg-surface px-3.5 text-[13px] font-medium text-foreground hover:bg-surface-muted"
+                : "inline-flex h-[30px] cursor-pointer items-center justify-center gap-1.5 rounded-control border border-border bg-surface-muted px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-surface",
             Style = "display:none;",
             OnClick = _ => { HandOver(); Regenerate(); },
             Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5 shrink-0 pointer-events-none"), new Span(labels.Regenerate)],
@@ -2162,10 +2282,14 @@ public sealed partial class CodeSuggestion : Component
         regenBtn.Attributes["type"] = "button";
         regenBtn.Attributes["data-slot"] = "arc-code-suggestion-regenerate";
 
-        var retryBtn = new UIButton(labels.Retry)
+        var retryBtn = new UIButton
         {
             Ref = _retryBtnRef,
-            Class = "inline-flex h-[30px] cursor-pointer items-center justify-center rounded-control border border-border bg-surface-muted px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-surface",
+            Children = InlineReview
+                ? [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5 shrink-0 pointer-events-none"), new Span(labels.Retry)]
+                : [new Span(labels.Retry)],
+            Class = InlineReview ? "inline-flex min-w-0 h-9 cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-border-subtle bg-surface px-3.5 text-[13px] font-medium text-foreground hover:bg-surface-muted"
+                : "inline-flex h-[30px] cursor-pointer items-center justify-center rounded-control border border-border bg-surface-muted px-3 text-[12px] font-medium text-foreground transition-colors hover:bg-surface",
             Style = "display:none;",
             OnClick = _ => { HandOver(); Regenerate(); },
         };
@@ -2175,16 +2299,21 @@ public sealed partial class CodeSuggestion : Component
         var actionsRow = new Div
         {
             Ref = _actionsRowRef,
-            Class = "flex shrink-0 items-center justify-end gap-2",
+            Class = InlineReview ? "flex min-w-0 shrink-0 items-center justify-end gap-1.5" : "flex shrink-0 items-center justify-end gap-2",
             Children = [stopBtn, undoBtn, rejectAllBtn, acceptAllBtn, regenBtn, retryBtn],
         };
 
         var footer = new Div
         {
             Ref = _footerRef,
-            Class = "flex min-h-[56px] items-center justify-between gap-3 px-4 py-3",
+            Class = InlineReview
+                ? "flex w-full items-center justify-between gap-2 pl-[18px] pr-1.5 py-[9px]"
+                : "flex min-h-[56px] items-center justify-between gap-3 px-4 py-3",
             Children = [statusSurface, actionsRow],
         };
+
+        footer.Attributes["data-slot"] = "arc-code-suggestion-footer";
+        actionsRow.Attributes["data-slot"] = "arc-code-suggestion-actions";
 
         var announcer = new Div
         {
@@ -2202,10 +2331,11 @@ public sealed partial class CodeSuggestion : Component
                 OnKeyDown = HandleRootKeyDown,
                 OnPointerDown = _ => HandOver(),
                 OnPointerEnter = _ => HandOver(),
-                Children = [widthProbe, header, editorPanel, footer, announcer],
+                Children = [header, editorPanel, footer, announcer, widthProbe],
             },
             "arc-code-suggestion",
-            "relative flex w-full max-w-[720px] flex-col overflow-hidden rounded-[16px] border border-border bg-surface text-foreground shadow-resting",
+            "relative flex w-full max-w-[720px] flex-col overflow-hidden bg-surface text-foreground border "
+                + (InlineReview ? "rounded-[20px] border-border-subtle" : "rounded-[16px] border-border shadow-resting"),
             Class,
             Rest);
 

@@ -70,15 +70,14 @@ public sealed class SimulatedPdfDocument : PdfDocument
 
         FillRect(bmp, 0, 0, w, h, 255, 255, 255, 255);
 
-        float sx = w / _pageSize.Width;
-        float sy = h / _pageSize.Height;
-
+        var transform = new PdfPageTransform(_pageSize, request.RotationDegrees, w, h);
         void PaintScaled(Rect r, byte red, byte green, byte blue)
         {
-            int x0 = Math.Clamp((int)MathF.Floor(r.Left * sx), 0, w);
-            int y0 = Math.Clamp((int)MathF.Floor(r.Top * sy), 0, h);
-            int x1 = Math.Clamp((int)MathF.Ceiling(r.Right * sx), 0, w);
-            int y1 = Math.Clamp((int)MathF.Ceiling(r.Bottom * sy), 0, h);
+            var rect = transform.ToView(r);
+            int x0 = Math.Clamp((int)MathF.Floor(rect.Left), 0, w);
+            int y0 = Math.Clamp((int)MathF.Floor(rect.Top), 0, h);
+            int x1 = Math.Clamp((int)MathF.Ceiling(rect.Right), 0, w);
+            int y1 = Math.Clamp((int)MathF.Ceiling(rect.Bottom), 0, h);
             FillRect(bmp, x0, y0, x1 - x0, y1 - y0, red, green, blue, 255);
         }
 

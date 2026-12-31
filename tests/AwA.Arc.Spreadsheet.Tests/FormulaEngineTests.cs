@@ -4,6 +4,14 @@ namespace AwA.Arc.Spreadsheet.Tests;
 
 public sealed class FormulaEngineTests
 {
+    [Theory]
+    [InlineData("$#,##0.00", "$1,234.50")]
+    [InlineData("\"$\"0.000", "$1,234.500")]
+    public void DollarFormat_KeepsSymbolAndPrecisionWithoutNamedCultures(string format, string expected)
+    {
+        Assert.Equal(expected, SpreadsheetValue.FromNumber(1234.5).ToDisplayString(format));
+    }
+
     [Fact]
     public void Operators_Precedence_Concat_Comparisons_Percent()
     {

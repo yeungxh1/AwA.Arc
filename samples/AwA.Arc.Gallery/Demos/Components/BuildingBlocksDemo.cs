@@ -6,9 +6,7 @@ using System.Text;
 using AwA.Arc.Gallery.Catalog;
 using AwA.Arc.Special.Ai;
 using AwAUI;
-using AwAUI.Tailwind;
 using AwAUI.UI;
-using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Gallery.Demos.Components;
@@ -31,8 +29,14 @@ public static partial class BuildingBlocksDemo
             new SpecialDemoItem(
                 "BuildingBlocks",
                 "1:1 Arc animated mini-app build visual: six geometric blocks fly in on a 520 ms critically damped spring (40 ms stagger), crossfade into neutral content with chart draw-in, and pick up OKLCH semantic styling with zero per-frame DOM rebuilds.",
-                static () => new BuildingBlocksInteractiveShowcase()));
+                static () => BuildExample()));
     }
+
+    private static BuildingBlocks BuildExample() => new()
+    {
+        ProductImage = PreviewPhotos.Product,
+        Portraits = PreviewPhotos.Portraits,
+    };
 
     public static ComponentPageSpec BuildSpec()
     {
@@ -80,6 +84,8 @@ public static partial class BuildingBlocksDemo
             ],
             (values, _) => new BuildingBlocks
             {
+                ProductImage = PreviewPhotos.Product,
+                Portraits = PreviewPhotos.Portraits,
                 Status = ParseStatus(KnobString(values, "Status", "Auto")),
                 Size = ParseSize(KnobString(values, "Size", "Medium")),
                 Tone = ParseTone(KnobString(values, "Tone", "Accent")),
@@ -101,6 +107,7 @@ public static partial class BuildingBlocksDemo
                 bool paused = KnobBool(values, "IsPaused", false);
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.Append("<BuildingBlocks");
@@ -145,16 +152,9 @@ public static partial class BuildingBlocksDemo
             [
                 new ComponentDemoSection(
                     "Interactive build lifecycle & phase controls",
-                    "Six modular blocks (nav bar, hero card with gradient mountain photo, sparkline chart, avatar row with generated portraits, settings row with sliding toggle, and pill CTA) fly in on a critically damped 520 ms spring with 0 per-frame DOM rebuilds.",
-                    _ => new BuildingBlocksInteractiveShowcase(),
-                    """
-                    new BuildingBlocks
-                    {
-                        Status = BuildingBlocksStatus.Building,
-                        DurationSeconds = 4.8,
-                        AllowsReplay = true,
-                    };
-                    """,
+                    "Six modular blocks (nav bar, hero card with a product photo, sparkline chart, avatar row with three portraits, settings row with sliding toggle, and pill CTA) fly in on a critically damped 520 ms spring with 0 per-frame DOM rebuilds.",
+                    _ => BuildExample(),
+                    "new BuildingBlocks();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(
@@ -170,9 +170,16 @@ public static partial class BuildingBlocksDemo
                         ],
                     },
                     """
-                    new BuildingBlocks { Size = BuildingBlocksSize.Small };
-                    new BuildingBlocks { Size = BuildingBlocksSize.Medium };
-                    new BuildingBlocks { Size = BuildingBlocksSize.Large };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new BuildingBlocks { Size = BuildingBlocksSize.Small },
+                            new BuildingBlocks { Size = BuildingBlocksSize.Medium },
+                            new BuildingBlocks { Size = BuildingBlocksSize.Large },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Semantic tones & custom OKLCH brand Tint",
@@ -189,8 +196,15 @@ public static partial class BuildingBlocksDemo
                         ],
                     },
                     """
-                    new BuildingBlocks { Tone = BuildingBlocksTone.Neutral };
-                    new BuildingBlocks { Tint = Color.Parse("#16A34A") };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new BuildingBlocks { Tone = BuildingBlocksTone.Neutral },
+                            new BuildingBlocks { Tint = Color.FromRgb(0x16, 0xA3, 0x4A) },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Custom wording & Replay action",
@@ -239,9 +253,16 @@ public static partial class BuildingBlocksDemo
                         ],
                     },
                     """
-                    new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Full };
-                    new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Reduced };
-                    new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Off };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Full },
+                            new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Reduced },
+                            new BuildingBlocks { MotionLevelOverride = ArcMotionLevel.Off },
+                        ],
+                    };
                     """),
             ],
             [
@@ -249,6 +270,7 @@ public static partial class BuildingBlocksDemo
                 new("DurationSeconds / Duration", "double / TimeSpan?", "4.8 / null", "Seconds for one build split evenly across Layout, Components, and Styling (2.4 s floor)."),
                 new("IsLooping", "bool", "true", "Replays simulated builds after a 1.6 s Ready hold, or re-assembles Building runs while active (Reduced/Off always play once)."),
                 new("Size / StageWidth", "BuildingBlocksSize / float?", "Medium / null", "Small (280 px), Medium (400 px), Large (560 px), or explicit StageWidth; never grows past its container."),
+                new("ProductImage / Portraits", "Bitmap? / IReadOnlyList<Bitmap>?", "null", "Provide a product photo and up to three portraits for the styling phase. The caller owns the bitmaps."),
                 new("Tone / Tint", "BuildingBlocksTone / Color?", "Accent / null", "Accent, Neutral (Monochrome), or explicit brand tint color with automatic WCAG contrast foreground ink."),
                 new("Labels", "BuildingBlocksLabels?", "Default", "Custom wording for Idle, Layout, Components, Styling, Ready, Replay, and simulated accessible description."),
                 new("IsLabelVisible / AllowsReplay", "bool / bool", "true / false", "Shows the 28 px status line (mark + crossfading label) and enables Replay on app-driven Ready states."),
@@ -304,114 +326,4 @@ public static partial class BuildingBlocksDemo
             int i => i,
             _ => fallback,
         } : fallback;
-}
-
-/// <summary>Interactive hero stage allowing live transitions between Simulated, Idle, Building, Done, Pause, and Replay.</summary>
-internal sealed partial class BuildingBlocksInteractiveShowcase : Component
-{
-    private static readonly (string Key, string Label, BuildingBlocksStatus? Status)[] s_modes =
-    [
-        ("auto", "Simulated", null),
-        ("idle", "Idle", BuildingBlocksStatus.Idle),
-        ("building", "Building", BuildingBlocksStatus.Building),
-        ("done", "Done", BuildingBlocksStatus.Done),
-    ];
-
-    private readonly State<int> _modeIndex = new(0);
-    private readonly State<bool> _paused = new(false);
-    private readonly State<BuildingBlocksPhase> _phase = new(BuildingBlocksPhase.Layout);
-    private BuildingBlocks? _instance;
-
-    protected override Node Build()
-    {
-        int idx = _modeIndex.Value;
-        bool paused = _paused.Value;
-        BuildingBlocksStatus? status = s_modes[idx].Status;
-
-        var modeButtons = new NodeList(s_modes.Length + 2);
-        for (int i = 0; i < s_modes.Length; i++)
-        {
-            int target = i;
-            bool active = idx == target;
-            var btn = new UIButton
-            {
-                Key = "mode-" + s_modes[i].Key,
-                Class = TailwindMerge.Cn(
-                    "inline-flex items-center justify-center rounded-pill px-3 py-1 text-xs font-medium transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    active
-                        ? "bg-foreground text-background shadow-resting"
-                        : "bg-surface text-secondary border border-border hover:bg-surface-muted hover:text-foreground"),
-                OnClick = _ => _modeIndex.Value = target,
-                Children = [new UIText(s_modes[i].Label)],
-            };
-            btn.Attributes["type"] = "button";
-            modeButtons.Add(btn);
-        }
-
-        var pauseBtn = new UIButton
-        {
-            Key = "toggle-pause",
-            Class = TailwindMerge.Cn(
-                "inline-flex items-center justify-center rounded-pill px-3 py-1 text-xs font-medium transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                paused
-                    ? "bg-accent text-accent-foreground"
-                    : "bg-surface text-secondary border border-border hover:bg-surface-muted hover:text-foreground"),
-            OnClick = _ => _paused.Value = !paused,
-            Children = [new UIText(paused ? "Resume" : "Pause")],
-        };
-        pauseBtn.Attributes["type"] = "button";
-        modeButtons.Add(pauseBtn);
-
-        var replayBtn = new UIButton
-        {
-            Key = "trigger-replay",
-            Class = "inline-flex items-center justify-center rounded-pill px-3 py-1 text-xs font-medium bg-surface text-secondary border border-border hover:bg-surface-muted hover:text-foreground transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-            OnClick = _ =>
-            {
-                if (_modeIndex.Peek() is 1 or 3)
-                {
-                    _modeIndex.Value = 2; // Idle/Done -> Building
-                }
-                else
-                {
-                    _instance?.Replay();
-                }
-            },
-            Children = [new UIText("Replay")],
-        };
-        replayBtn.Attributes["type"] = "button";
-        modeButtons.Add(replayBtn);
-
-        return new Div
-        {
-            Class = "flex w-full flex-col items-center gap-5 py-2",
-            Children =
-            [
-                new BuildingBlocks
-                {
-                    Status = status,
-                    IsPaused = paused,
-                    AllowsReplay = true,
-                    OnReady = b => _instance = b,
-                    OnPhaseChanged = p => _phase.Value = p,
-                    OnReplay = () =>
-                    {
-                        if (_modeIndex.Peek() == 3)
-                        {
-                            _modeIndex.Value = 2;
-                        }
-                    },
-                },
-                new Div
-                {
-                    Class = "flex flex-wrap items-center justify-center gap-1.5",
-                    Children = modeButtons,
-                },
-                new UIText($"Phase: {_phase.Value}")
-                {
-                    Class = "text-[11px] font-medium text-muted tabular-nums",
-                },
-            ],
-        };
-    }
 }

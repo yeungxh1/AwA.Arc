@@ -446,10 +446,13 @@ internal sealed class CubeMascotEngine
         {
             var shadowCol = Oklch.WithAlpha(_shadowColor, _shadowColor.A * Math.Min(1.0, _shadowOpacity));
             dc.Save();
-            var shadowMatrix = Matrix3x2.CreateScale((float)_shadowRx, (float)_shadowRy)
-                * Matrix3x2.CreateTranslation(_shadowCenter.X, _shadowCenter.Y);
+            // Project the footprint onto the same floor plane as the printed lines.
+            var shadowMatrix = new Matrix3x2(
+                (float)(_shadowRx * s_homeRx), (float)(_shadowRy * s_homeRz),
+                (float)(_shadowRx * s_homeFx), (float)(_shadowRy * s_homeFz),
+                _shadowCenter.X, _shadowCenter.Y + (float)_unit * 0.065f);
             dc.Transform(in shadowMatrix);
-            dc.FillPath(CubeMascotShape.UnitCirclePath, shadowCol);
+            dc.FillRoundRect(new RoundRect(s_unitFace, 0.12f), shadowCol);
             dc.Restore();
         }
 
@@ -704,8 +707,8 @@ internal sealed class CubeMascotEngine
         var height = _boundsHeight > 0 ? _boundsHeight : _size;
         var side = Math.Min(width, height);
         _compact = side < _tokens.CompactBelow;
-        _unit = side * (_compact ? 0.5 : 0.36);
-        var origin = new Point((float)(width * 0.5), (float)(height * (_compact ? 0.5 : 0.42)));
+        _unit = side * (_compact ? 0.5 : 0.475);
+        var origin = new Point((float)(width * 0.5), (float)(height * (_compact ? 0.5 : 0.46)));
 
         var shake = ShakeNow;
         var (tapLift, tapRoll) = double.IsNaN(_tapStart) ? (0.0, 0.0) : CubeMascotPose.TapImpulse(_clock - _tapStart);
@@ -753,7 +756,7 @@ internal sealed class CubeMascotEngine
         _gazeX = _pose[CubeMascotPose.GazeX] + ptrGazeX;
         _gazeY = _pose[CubeMascotPose.GazeY] + ptrGazeY;
 
-        var thickness = _compact ? 0.075 : 0.055;
+        var thickness = _compact ? 0.075 : 0.032;
         if (_inkThickness != thickness)
         {
             _inkThickness = thickness;
@@ -764,7 +767,7 @@ internal sealed class CubeMascotEngine
         // The ground: contact shadow and printed writing lines (drawn at 56px and up).
         var ground = _showsGround && !_compact;
         _shadowCenter = CubeMascotScene.Ground(0, 0, _unit, origin, shake);
-        _shadowRx = _unit * 0.74 * Math.Clamp(1 - 1.4 * Math.Max(0, lift), 0.6, 1.1);
+        _shadowRx = _unit * 0.98 * Math.Clamp(1 - 1.4 * Math.Max(0, lift), 0.6, 1.1);
         _shadowRy = _shadowRx * s_sinCam;
         _shadowOpacity = ground ? _tokens.ShadowOpacity * Math.Clamp(1 - 2.5 * lift, 0.4, 1.2) : 0;
         _ink = ground ? Math.Clamp(_pose[CubeMascotPose.Ink], 0, 1) : 0;
@@ -788,8 +791,8 @@ internal sealed class CubeMascotEngine
 
     private void UpdateMouth()
     {
-        const double y = 0.2;
-        const double half = 0.075;
+        const double y = 0.16;
+        const double half = 0.045;
         var dx = _gazeX * 0.5;
         var dy = _gazeY * 0.5;
         _mouthStart = new Point((float)(-half + dx), (float)(y + dy));
@@ -819,7 +822,7 @@ internal sealed class CubeMascotEngine
                 (travel, opacity) = index < 0 ? (0, 0) : CubeMascotPose.Line(time - index * CubeMascotPose.LineInterval);
             }
             _lineOpacity[i] = opacity * _ink * _tokens.LineOpacity;
-            var d = 0.36 + 0.95 * travel;
+            var d = 0.42 + 0.80 * travel;
             var start = -0.34;
             var end = start + CubeMascotPose.LineLength(index);
             _lineFrom[i] = CubeMascotScene.Ground(d * s_homeFx + start * s_homeRx, d * s_homeFz + start * s_homeRz, _unit, origin, 0);
@@ -883,10 +886,10 @@ internal sealed class CubeMascotEngine
     private void DrawFace(DrawingContext dc, double eyes, double visibility)
     {
         var compact = _compact;
-        var ex = compact ? 0.19 : 0.17;
+        var ex = compact ? 0.19 : 0.14;
         var ey = (compact ? -0.03 : -0.05) + _gazeY;
         var ew = compact ? 0.15 : 0.1;
-        var eh = compact ? 0.28 : 0.21;
+        var eh = compact ? 0.28 : 0.155;
         var line = _inkThickness;
         var open = _eyeOpen * eyes;
 

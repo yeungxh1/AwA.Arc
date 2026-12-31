@@ -567,7 +567,7 @@ internal sealed class DesignToCodeCodeEngine
 
         if (_placeholderFading && !string.IsNullOrEmpty(_leavingPlaceholderText))
         {
-            float leaveAlpha = (float)(1.0 - p);
+            float leaveAlpha = DesignToCodeToken.OutgoingAlpha(_placeholderFade);
             if (leaveAlpha > 0.004f)
             {
                 DrawPlaceholderBlock(dc, vw, vh, maxW, engine, tokens, icons, _leavingPlaceholderText!, leaveAlpha, isLeaving: true);

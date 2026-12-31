@@ -141,6 +141,7 @@ public sealed partial class LiveVisitors : Component
     private ArcMotionLevel? _motionLevelOverride;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -157,10 +158,39 @@ public sealed partial class LiveVisitors : Component
     {
     }
 
+    private int? _analyticsSeed;
+    private bool Analytics { get; set; }
+    private ArcDesignTokens Palette => Analytics ? ArcSpecialAiParts.ExampleTokens : ArcThemeManager.PeekTokens();
+
+    private static readonly LiveVisitorsLabels s_analyticsLabels = new()
+    {
+        People = static count => count == 1 ? "person online" : "people online",
+        EventsHeading = "Just now",
+    };
+
+    /// <summary>A self-playing dashboard with a live status badge, flagged arrivals and ranked page traffic.
+    /// Pass a seed to play the same arrivals again.</summary>
+    public static LiveVisitors CreateAnalytics(int? seed = null) => new()
+    {
+        Analytics = true,
+        _analyticsSeed = seed,
+        Labels = s_analyticsLabels,
+    };
+
+    private LiveVisitorsSimulation CreateStream()
+    {
+        if (!Analytics) return LiveVisitorsSimulation.CreateDefault(7, () => Now());
+        // Use the same clock for the stream and relative labels. A paused card must not age.
+        DateTimeOffset start = DateTimeOffset.UtcNow;
+        Now = () => start.AddSeconds(_time);
+        return LiveVisitorsSimulation.CreateAnalytics(_analyticsSeed ?? Random.Shared.Next(), () => Now());
+    }
+
     protected override bool PropsEqual(Component other)
     {
         if (other is not LiveVisitors o) return false;
-        return _countProp == o._countProp
+        return Analytics == o.Analytics && _analyticsSeed == o._analyticsSeed
+            && _countProp == o._countProp
             && ReferenceEquals(_pagesProp, o._pagesProp)
             && ReferenceEquals(_visitorsProp, o._visitorsProp)
             && ReferenceEquals(_eventsProp, o._eventsProp)
@@ -183,6 +213,16 @@ public sealed partial class LiveVisitors : Component
     protected override void AdoptProps(Component other)
     {
         var o = (LiveVisitors)other;
+        if (Analytics != o.Analytics || _analyticsSeed != o._analyticsSeed)
+        {
+            Analytics = o.Analytics;
+            _analyticsSeed = o._analyticsSeed;
+            _defaultSimulation = null;
+            _time = 0;
+            Now = static () => DateTimeOffset.UtcNow;
+            _shown = false;
+            _rt?.Map.Clear();
+        }
         Count = o._countProp;
         Pages = o._pagesProp;
         Visitors = o._visitorsProp;
@@ -351,7 +391,7 @@ public sealed partial class LiveVisitors : Component
     /// </summary>
     public LiveVisitorsSimulation? Simulation
     {
-        get => _simulationExplicit ? _simulation : (_defaultSimulation ??= LiveVisitorsSimulation.CreateDefault(7, () => Now()));
+        get => _simulationExplicit ? _simulation : (_defaultSimulation ??= CreateStream());
         set
         {
             if (_simulationExplicit && ReferenceEquals(_simulation, value)) return;
@@ -672,6 +712,7 @@ public sealed partial class LiveVisitors : Component
         _ = _labels is null ? LiveVisitorsLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
 
         var labels = EffectiveLabels;
+        _header.Analytics = _count.Analytics = _map.Analytics = _pages.Analytics = _events.Analytics = Analytics;
         _pages.Capacity = _maxPages;
         _events.Capacity = _maxEvents;
         if (!_shown)
@@ -701,7 +742,8 @@ public sealed partial class LiveVisitors : Component
         {
             Ref = _pauseButtonRef,
             AriaLabel = pauseLabel,
-            Class = "inline-flex h-7 w-7 items-center justify-center rounded-[8px] bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground active:bg-control-track transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = (Analytics ? "h-8 w-8 rounded-[12px]" : "h-7 w-7 rounded-[8px]") +
+                " inline-flex items-center justify-center bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground active:bg-control-track transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = _ => TogglePaused(),
             Children =
             [
@@ -714,6 +756,11 @@ public sealed partial class LiveVisitors : Component
         pauseBtn.Attributes["data-slot"] = "arc-live-visitors-pause";
 
         var headerChildren = new NodeList(2) { headerStatusSurface };
+        if (Analytics)
+        {
+            headerChildren.Add(new Div { Class = "flex-1" });
+            if (IsSimulated) headerChildren.Add(new UIText("Sample data") { Class = "truncate text-xs text-muted" });
+        }
         if (_isPauseVisible)
         {
             headerChildren.Add(pauseBtn);
@@ -721,7 +768,7 @@ public sealed partial class LiveVisitors : Component
 
         var headerRow = new Div
         {
-            Class = "flex h-7 items-center justify-between gap-2",
+            Class = Analytics ? "flex h-5 items-center gap-2" : "flex h-7 items-center justify-between gap-2",
             Children = headerChildren,
         };
         headerRow.Attributes["data-slot"] = "arc-live-visitors-header";
@@ -730,7 +777,7 @@ public sealed partial class LiveVisitors : Component
         var countSurface = new DrawingSurface(_paintCount)
         {
             Ref = _countSurfaceRef,
-            Measure = _measureCount,
+            Measure = Analytics ? static ctx => new Size(ctx.AvailableWidth, 25f) : _measureCount,
             ClipToBounds = false,
             Role = Role.Status,
             AriaLabel = ComposeCountAccessibleName(),
@@ -742,7 +789,7 @@ public sealed partial class LiveVisitors : Component
         var mapSurface = new DrawingSurface(_paintMap)
         {
             Ref = _mapSurfaceRef,
-            Measure = _measureMap,
+            Measure = Analytics ? LiveVisitorsMapEngine.MeasureAnalytics : _measureMap,
             ClipToBounds = false,
             Role = Role.Image,
             AriaLabel = labels.Title,
@@ -773,12 +820,24 @@ public sealed partial class LiveVisitors : Component
         };
         pagesSurface.Attributes["data-slot"] = "arc-live-visitors-pages";
 
+        Node ColumnTitle(string label, string caption) => Analytics
+            ? new Div
+            {
+                Class = "flex h-5 items-center justify-between gap-2 px-2.5",
+                Children =
+                [
+                    new UIText(label) { Class = "truncate text-[13px] font-medium" },
+                    new UIText(caption) { Class = "truncate text-xs text-muted" },
+                ],
+            }
+            : new UIText(label) { Class = "truncate text-xs font-medium text-muted" };
+
         var pagesCol = new Div
         {
             Class = "flex min-w-0 flex-1 flex-col gap-2",
             Children =
             [
-                new UIText(labels.PagesHeading) { Class = "truncate text-xs font-medium text-muted" },
+                ColumnTitle(labels.PagesHeading, "Visitors"),
                 pagesSurface,
             ],
         };
@@ -801,7 +860,7 @@ public sealed partial class LiveVisitors : Component
             Class = "flex min-w-0 flex-1 flex-col gap-2",
             Children =
             [
-                new UIText(labels.EventsHeading) { Class = "truncate text-xs font-medium text-muted" },
+                ColumnTitle(labels.EventsHeading, "Activity"),
                 eventsSurface,
             ],
         };
@@ -846,6 +905,27 @@ public sealed partial class LiveVisitors : Component
         root.Attributes["data-simulated"] = IsSimulated ? "true" : "false";
         root.Attributes["data-empty"] = IsEmpty ? "true" : "false";
         root.Attributes["data-narrow"] = _isNarrow ? "true" : "false";
+
+        if (Analytics)
+        {
+            mapSurface.Attributes["aria-hidden"] = "true";
+            countSurface.Attributes["aria-live"] = "off";
+            columnsHost.Class += _isNarrow
+                ? " border-t border-border-subtle px-1.5 py-3"
+                : " border-t border-border-subtle px-2.5 py-4";
+            root.Children =
+            [
+                new Div
+                {
+                    Class = _isNarrow ? "flex flex-col gap-3 px-4 pt-4 pb-3" : "flex flex-col gap-4 px-5 pt-5 pb-4",
+                    Children = [new Div { Class = "flex flex-col gap-1", Children = [headerRow, countSurface] }, mapSurface],
+                },
+                columnsHost,
+                announcer,
+            ];
+            return ArcSpecialAiParts.Style(root, "arc-live-visitors",
+                "flex w-full max-w-[640px] flex-col rounded-[20px] border border-border bg-surface text-foreground", Class, Rest);
+        }
 
         string cardPadding = _isNarrow ? "p-4" : "p-5";
         return ArcSpecialAiParts.Style(
@@ -957,6 +1037,14 @@ public sealed partial class LiveVisitors : Component
 
         var events = DisplayedEvents();
         _events.Sync(events, Now(), labels, motion, instant);
+        if (Analytics && _pagesSurfaceRef.Current is { } pageList)
+        {
+            var sentences = new string[pages.Count];
+            for (int i = 0; i < pages.Count; i++)
+                sentences[i] = labels.PageSentence(pages[i].Path, pages[i].Visitors);
+            pageList.SetAttributeOverride("aria-label", labels.PagesHeading + ". " + string.Join(". ", sentences));
+            DescribeEvents(labels);
+        }
         InvalidateEventsPaint();
 
         (string Id, string City, double Lat, double Lon)? mapLabel = null;
@@ -964,14 +1052,23 @@ public sealed partial class LiveVisitors : Component
         {
             mapLabel = (events[0].Id ?? string.Empty, events[0].City ?? string.Empty, lat, lon);
         }
-        _map.Sync(DisplayedVisitors(), mapLabel, motion, IsMounted);
+        _map.Sync(DisplayedVisitors(), mapLabel, motion, IsMounted, events.Count > 0 ? events[0].Country : null);
         InvalidateMapPaint();
 
         SyncAccessibleAttributes();
     }
 
+    private void DescribeEvents(LiveVisitorsLabels labels)
+    {
+        if (_eventsSurfaceRef.Current is not { } list) return;
+        var keys = _events.Keys;
+        var sentences = new string[keys.Count];
+        for (int i = 0; i < keys.Count; i++) sentences[i] = _events.SentenceOf(keys[i]) ?? string.Empty;
+        list.SetAttributeOverride("aria-label", labels.EventsHeading + ". " + string.Join(". ", sentences));
+    }
+
     private bool ShouldPulse()
-        => _connection == LiveVisitorsConnection.Live && !_isPaused && !IsEmpty;
+        => !Analytics && _connection == LiveVisitorsConnection.Live && !_isPaused && !IsEmpty;
 
     private bool WantsDataClock()
     {
@@ -1029,6 +1126,7 @@ public sealed partial class LiveVisitors : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1042,6 +1140,20 @@ public sealed partial class LiveVisitors : Component
             _hasClock = false;
             return;
         }
+        if (!DemoViewport.Enabled && Analytics && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
+
+        // Pings expire on our elapsed clock. Ordinary event ages come from
+        // Now(), so refresh those on the first visible tick instead of polling.
+        if (DemoViewport.Enabled && _pushedVisitors.Count == 0 &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+        {
+            _sinceTimes = 1.0;
+            return;
+        }
 
         double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
         _lastClock = clock.Now;
@@ -1050,6 +1162,7 @@ public sealed partial class LiveVisitors : Component
             dt = s_frameInterval.TotalSeconds;
         }
 
+        _hasClock = true;
         StepSimulationAndAnimations(dt);
 
         if (_timer is null && WantsFrameLoop())
@@ -1073,7 +1186,7 @@ public sealed partial class LiveVisitors : Component
             _sinceTimes += dt;
 
             bool dataChanged = false;
-            if (IsSimulated && _connection == LiveVisitorsConnection.Live)
+            if (IsSimulated && _autoPlay && _connection == LiveVisitorsConnection.Live)
             {
                 dataChanged |= EffectiveSimulation!.Advance(TimeSpan.FromSeconds(dt));
             }
@@ -1098,6 +1211,7 @@ public sealed partial class LiveVisitors : Component
                 _sinceTimes = 0.0;
                 if (_events.RefreshTimes(Now(), EffectiveLabels))
                 {
+                    if (Analytics) DescribeEvents(EffectiveLabels);
                     InvalidateEventsPaint();
                 }
             }
@@ -1317,7 +1431,7 @@ public sealed partial class LiveVisitors : Component
             ctx.DrawingContext,
             ctx.TextEngine,
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            Palette,
             _connection,
             _isPaused,
             IsEmpty,
@@ -1327,22 +1441,22 @@ public sealed partial class LiveVisitors : Component
 
     private void PaintCountSurface(DrawingSurfacePaintContext ctx)
     {
-        _count.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        _count.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), Palette);
     }
 
     private void PaintMapSurface(DrawingSurfacePaintContext ctx)
     {
-        _map.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+        _map.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), Palette, EffectiveMotionLevel);
     }
 
     private void PaintPagesSurface(DrawingSurfacePaintContext ctx)
     {
-        _pages.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        _pages.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), Palette);
     }
 
     private void PaintEventsSurface(DrawingSurfacePaintContext ctx)
     {
-        _events.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        _events.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), Palette);
     }
 
     private void InvalidateHeaderPaint() => (_headerSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();

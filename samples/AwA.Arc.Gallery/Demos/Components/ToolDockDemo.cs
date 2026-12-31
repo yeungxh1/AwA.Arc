@@ -87,7 +87,9 @@ public sealed partial class ToolDockDemoShowcase : Component
 
         return new Div
         {
-            Class = "flex w-full flex-col items-center gap-5 rounded-[16px] border border-border bg-background/60 p-6",
+            Class = active == 0
+                ? "flex w-full flex-col items-center gap-5 rounded-[16px] border border-border bg-background/60 py-6"
+                : "flex w-full flex-col items-center gap-5 rounded-[16px] border border-border bg-background/60 p-6",
             Style = "min-height: 460px;",
             Children =
             [
@@ -98,7 +100,9 @@ public sealed partial class ToolDockDemoShowcase : Component
                 },
                 new Div
                 {
-                    Class = "flex w-full items-center justify-center py-2",
+                    Class = active == 0
+                        ? "flex w-full items-center overflow-x-auto py-2"
+                        : "flex w-full items-center justify-center py-2",
                     Children = [stage],
                 },
                 new UIText(Tabs[active].Caption)
@@ -138,7 +142,12 @@ internal static class ToolDockDemoIcons
 /// <summary>Official <c>Preview.axaml</c> / <c>Preview.axaml.cs</c>: interactive 680×372 moodboard + bottom ToolDock.</summary>
 internal sealed partial class ToolDockPreviewDemoView : Component
 {
-    private sealed record CommentPin(int Id, string Initials, string Text, float X, float Y);
+    private const float BoardWidth = 680f;
+    private sealed record CommentPin(int Id, string Initials, string Text, string Left, float Y);
+
+    // Keep the supplied artwork and comments proportional to the preview width.
+    // User-placed notes and shapes keep their actual pointer coordinates.
+    private static string BoardLeft(float x) => FormattableString.Invariant($"{x / BoardWidth * 100f:0.####}%");
     private sealed record PlacedElement(int Id, string Kind, float X, float Y, string? Text = null);
 
     private readonly Ref<Element> _boardRef = new();
@@ -199,8 +208,8 @@ internal sealed partial class ToolDockPreviewDemoView : Component
     {
         _comments.Clear();
         _placed.Clear();
-        _comments.Add(new CommentPin(_nextId++, "AK", "Crop it a little tighter?", 196f, 30f));
-        _comments.Add(new CommentPin(_nextId++, "JL", "Love these colors", 470f, 34f));
+        _comments.Add(new CommentPin(_nextId++, "AK", "Crop it a little tighter?", BoardLeft(196f), 30f));
+        _comments.Add(new CommentPin(_nextId++, "JL", "Love these colors", BoardLeft(470f), 34f));
         _commentItem.Badge = _comments.Count;
     }
 
@@ -305,7 +314,7 @@ internal sealed partial class ToolDockPreviewDemoView : Component
         string message;
         if (tool == "comment")
         {
-            _comments.Add(new CommentPin(_nextId++, "ME", "New comment", sx - 12f, sy - 15f));
+            _comments.Add(new CommentPin(_nextId++, "ME", "New comment", FormattableString.Invariant($"{sx - 12f:0.##}px"), sy - 15f));
             _commentItem.Badge = _comments.Count;
             message = "Comment added. Click it to resolve it.";
         }
@@ -379,10 +388,12 @@ internal sealed partial class ToolDockPreviewDemoView : Component
         var boardChildren = new NodeList(4);
         boardChildren.Add(new DrawingSurface(PaintDotGrid)
         {
-            Width = 680f,
+            // The board already clips its grid, including at the rounded corners.
+            ClipToBounds = false,
+            Width = BoardWidth,
             Height = 372f,
             Class = "absolute inset-0 block pointer-events-none",
-            Style = "width: 680px; height: 372px;",
+            Style = "width: 100%; height: 372px;",
         });
         boardChildren.Add(new Div
         {
@@ -445,7 +456,7 @@ internal sealed partial class ToolDockPreviewDemoView : Component
             Class = TailwindMerge.Cn(
                 "relative overflow-hidden rounded-[20px] border border-border bg-surface outline-none select-none",
                 cursorClass),
-            Style = "width: 680px; height: 372px;",
+            Style = "width: 100%; height: 372px;",
             OnPointerDown = OnBoardPointerDown,
             OnPointerMove = OnBoardPointerMove,
             OnPointerUp = OnBoardPointerUp,
@@ -458,7 +469,7 @@ internal sealed partial class ToolDockPreviewDemoView : Component
 
         return new Div
         {
-            Class = "flex flex-col items-center gap-3",
+            Class = "mx-auto flex w-full min-w-[520px] max-w-[680px] shrink-0 flex-col items-center gap-3",
             Children =
             [
                 board,
@@ -476,7 +487,7 @@ internal sealed partial class ToolDockPreviewDemoView : Component
         var wrap = new Div
         {
             Class = "absolute",
-            Style = FormattableString.Invariant($"left: {pin.X:0.##}px; top: {pin.Y:0.##}px;"),
+            Style = FormattableString.Invariant($"left: {pin.Left}; top: {pin.Y:0.##}px;"),
             Children =
             [
                 new ArcButton
@@ -517,7 +528,7 @@ internal sealed partial class ToolDockPreviewDemoView : Component
         return new Div
         {
             Class = "absolute flex flex-col pointer-events-none",
-            Style = FormattableString.Invariant($"left: {x:0.##}px; top: {y:0.##}px;"),
+            Style = FormattableString.Invariant($"left: {BoardLeft(x)}; top: {y:0.##}px;"),
             Children =
             [
                 new Div
@@ -528,6 +539,8 @@ internal sealed partial class ToolDockPreviewDemoView : Component
                     [
                         new DrawingSurface(ctx => PaintLandscape(ctx, isLake))
                         {
+                            // The parent photo frame owns the rounded clip.
+                            ClipToBounds = false,
                             Width = w,
                             Height = h,
                             Class = "block",

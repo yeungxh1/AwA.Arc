@@ -413,7 +413,9 @@ internal sealed class AiCommandPaletteInputGlyphEngine
         return true;
     }
 
-    public void Paint(DrawingContext dc, Rect box, ArcDesignTokens tokens)
+    private readonly AiGlyphCache _marks = new();
+
+    public void Paint(DrawingContext dc, Rect box, ArcDesignTokens tokens, bool compact = false)
     {
         PaintCount++;
         float size = MathF.Min(box.Width, box.Height);
@@ -425,12 +427,14 @@ internal sealed class AiCommandPaletteInputGlyphEngine
         if (t < 0.995f)
         {
             var col = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * (1f - t));
-            AiCommandPaletteGlyphs.Paint(dc, ArcIcons.Search, x, y, size, col, 1.7f);
+            if (compact) _marks.Draw(dc, ArcIcons.Search, new Rect(x, y, size, size), col);
+            else AiCommandPaletteGlyphs.Paint(dc, ArcIcons.Search, x, y, size, col, 1.7f);
         }
         if (t > 0.005f)
         {
             var col = ArcSpecialAiParts.WithAlpha(tokens.Accent, tokens.Accent.A * t);
-            AiCommandPaletteGlyphs.Paint(dc, ArcIcons.Sparkles, x, y, size, col, 1.7f);
+            if (compact) _marks.Draw(dc, AiMarks.Claude, new Rect(x, y, size, size), col);
+            else AiCommandPaletteGlyphs.Paint(dc, ArcIcons.Sparkles, x, y, size, col, 1.7f);
         }
     }
 }
@@ -521,9 +525,9 @@ internal sealed class AiCommandPaletteModePillEngine
 ///   <item>Thinking shimmer (1.4 s OKLCH highlight sweep), source chips (160 ms fade), word-paced streaming with 140 ms per-batch fades, inline [n] citations with bidirectional partner hover lighting, Copy → Check / Regenerate buttons, error state, and animated follow-up action rows (spinner / stroke-drawn check / alert).</item>
 /// </list>
 /// </summary>
-internal sealed class AiCommandPaletteResultsEngine
+internal sealed partial class AiCommandPaletteResultsEngine
 {
-    private static readonly string[] s_uiFonts = ["Inter", "SF Pro Text", "Segoe UI", "system-ui", "sans-serif"];
+    private static readonly string[] s_uiFonts = ["Geist", "Inter", "SF Pro Text", "Segoe UI", "system-ui", "sans-serif"];
     private static readonly string[] s_monoFonts = ["JetBrains Mono", "SF Mono", "Menlo", "Consolas", "monospace"];
     private static readonly FontFeature[] s_tabular = [new FontFeature("tnum", 1)];
 
@@ -793,7 +797,7 @@ internal sealed class AiCommandPaletteResultsEngine
     public void ShowNotice(string text)
     {
         _noticeText = text;
-        _noticeRemaining = AiCommandPaletteTokens.NoticeHoldSec;
+        _noticeRemaining = Compact ? 2 : AiCommandPaletteTokens.NoticeHoldSec;
     }
 
     public void ScrollBy(float deltaY)
@@ -998,6 +1002,15 @@ internal sealed class AiCommandPaletteResultsEngine
         _citationRects.Clear();
         _copyBtnRect = default;
         _regenBtnRect = default;
+
+        if (Compact)
+        {
+            if (viewOpacity < .999f) dc.PushLayer(new LayerOptions(viewOpacity));
+            PaintCompact(dc, box.Width, engine, tokens, isDark, level, labels);
+            if (viewOpacity < .999f) dc.PopLayer();
+            dc.Restore();
+            return;
+        }
 
         switch (_view)
         {
@@ -1470,8 +1483,11 @@ internal sealed class AiCommandPaletteResultsEngine
     {
         float x = startX;
         float y = startY;
-        float lineH = AiCommandPaletteTokens.AnswerLineHeight;
-        float wordGap = AiCommandPaletteTokens.AnswerWordGap;
+        float lineH = Compact ? 20.15f : AiCommandPaletteTokens.AnswerLineHeight;
+        float wordGap = Compact ? 3.25f : AiCommandPaletteTokens.AnswerWordGap;
+        float fontSize = Compact ? 13f : AiCommandPaletteTokens.AnswerFontSize;
+        float citationMinWidth = Compact ? 15f : AiCommandPaletteTokens.CitationMinWidth;
+        float citationPad = Compact ? 3f : AiCommandPaletteTokens.CitationPadX;
         bool lineUsed = false;
 
         for (int i = 0; i < _shownWords.Count; i++)
@@ -1500,14 +1516,14 @@ internal sealed class AiCommandPaletteResultsEngine
                 var part = parts[p];
                 if (part.Number == 0)
                 {
-                    var lay = GetCachedLayout(engine, part.Text, AiCommandPaletteTokens.AnswerFontSize, FontWeight.Normal, float.PositiveInfinity);
+                    var lay = GetCachedLayout(engine, part.Text, fontSize, FontWeight.Normal, float.PositiveInfinity);
                     wordWidth += lay.Width;
                 }
                 else
                 {
                     var numLay = GetCachedLayout(engine, IntString(part.Number), AiCommandPaletteTokens.CitationFontSize, FontWeight.SemiBold, float.PositiveInfinity, tabular: true);
                     wordWidth += AiCommandPaletteTokens.CitationMarginLeft
-                        + MathF.Max(AiCommandPaletteTokens.CitationMinWidth, numLay.Width + AiCommandPaletteTokens.CitationPadX * 2f);
+                        + MathF.Max(citationMinWidth, numLay.Width + citationPad * 2f);
                 }
             }
 
@@ -1525,7 +1541,7 @@ internal sealed class AiCommandPaletteResultsEngine
                 var part = parts[p];
                 if (part.Number == 0)
                 {
-                    var lay = GetCachedLayout(engine, part.Text, AiCommandPaletteTokens.AnswerFontSize, FontWeight.Normal, float.PositiveInfinity);
+                    var lay = GetCachedLayout(engine, part.Text, fontSize, FontWeight.Normal, float.PositiveInfinity);
                     lay.Paint(dc, new Point(x, y + (lineH - lay.Height) * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha)));
                     x += lay.Width;
                 }
@@ -1533,17 +1549,19 @@ internal sealed class AiCommandPaletteResultsEngine
                 {
                     bool partner = _partnerNumber == part.Number;
                     string numStr = IntString(part.Number);
-                    var numCol = partner ? Color.White : tokens.Accent;
+                    var numCol = Compact ? (partner ? tokens.Accent : tokens.TextSecondary)
+                        : partner ? Color.White : tokens.Accent;
                     var numLay = GetCachedLayout(engine, numStr, AiCommandPaletteTokens.CitationFontSize, FontWeight.SemiBold, float.PositiveInfinity, tabular: true);
 
-                    float citW = MathF.Max(AiCommandPaletteTokens.CitationMinWidth, numLay.Width + AiCommandPaletteTokens.CitationPadX * 2f);
-                    float citH = AiCommandPaletteTokens.CitationHeight;
+                    float citW = MathF.Max(citationMinWidth, numLay.Width + citationPad * 2f);
+                    float citH = Compact ? 15f : AiCommandPaletteTokens.CitationHeight;
                     float citX = x + AiCommandPaletteTokens.CitationMarginLeft;
                     float citY = y + (lineH - citH) * 0.5f;
                     var citRect = new Rect(citX, citY, citW, citH);
                     _citationRects.Add((new Rect(citX, citY - _scrollY, citW, citH), part.Number));
 
-                    var bg = partner ? tokens.Accent : AiCommandPaletteTokens.AccentHighlightFill(tokens, isDark);
+                    var bg = Compact ? (partner ? AiCommandPaletteTokens.AccentHighlightFill(tokens, isDark) : tokens.SurfaceMuted)
+                        : partner ? tokens.Accent : AiCommandPaletteTokens.AccentHighlightFill(tokens, isDark);
                     dc.FillRoundRect(new RoundRect(citRect, citH * 0.5f), ArcSpecialAiParts.WithAlpha(bg, bg.A * alpha));
                     numLay.Paint(dc, new Point(citX + (citW - numLay.Width) * 0.5f, citY + (citH - numLay.Height) * 0.5f),
                         new Paint(ArcSpecialAiParts.WithAlpha(numCol, alpha)));
@@ -1849,6 +1867,16 @@ internal sealed class AiCommandPaletteResultsEngine
 /// </summary>
 internal sealed class AiCommandPaletteFooterEngine
 {
+    public bool Compact { get; set; }
+    private readonly AiGlyphCache _marks = new();
+    private string? _notice;
+    public bool SetNotice(string? notice)
+    {
+        if (_notice == notice) return false;
+        _notice = notice;
+        return true;
+    }
+
     private readonly List<(string Keys, string Label)> _hints = new(4);
     private string _modelName = "Claude Sonnet";
     private string _hintsKey = string.Empty;
@@ -1888,6 +1916,29 @@ internal sealed class AiCommandPaletteFooterEngine
 
         IsNarrow = box.Width < AiCommandPaletteTokens.NarrowWidth;
         float cy = box.Y + box.Height * 0.5f;
+
+        if (Compact)
+        {
+            _marks.Draw(dc, AiMarks.Claude, new Rect(box.X + 17, cy - 7, 14, 14), tokens.Foreground);
+            float right = box.Right - 12;
+            float fade = (float)AiCommandPaletteTokens.EaseStandard(_fadeT);
+            for (int i = _hints.Count - 1; i >= 0; i--)
+            {
+                var (keys, label) = _hints[i];
+                if (IsNarrow && keys == "↑ ↓") continue;
+                var title = AiCommandPaletteResultsEngine.GetCachedLayout(engine, label, 12, FontWeight.Normal, float.PositiveInfinity);
+                if (right - title.Width < box.X + 130) break;
+                right -= title.Width;
+                title.Paint(dc, new Point(right, cy - title.Height * .5f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, fade)));
+                right = AiCommandPaletteResultsEngine.CompactKeys(dc, engine, tokens, keys, right - 5, cy, fade) - 10;
+            }
+            var model = AiCommandPaletteResultsEngine.GetCachedLayout(engine, _notice ?? _modelName, 12, FontWeight.Normal, MathF.Max(16f, right - box.X - 42));
+            dc.Save();
+            dc.ClipRect(new Rect(box.X + 41, box.Y, MathF.Max(0f, right - box.X - 41), box.Height));
+            model.Paint(dc, new Point(box.X + 42, cy - model.Height * .5f), new Paint(tokens.TextSecondary));
+            dc.Restore();
+            return;
+        }
 
         // Left: Model Sparkles mark + ModelName
         float leftX = box.X + AiCommandPaletteTokens.FooterPadLeft;

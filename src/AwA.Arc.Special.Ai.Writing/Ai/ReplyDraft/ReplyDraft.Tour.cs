@@ -13,7 +13,7 @@ public sealed partial class ReplyDraft
     /// <summary>Whether the reader has clicked or typed inside the card (stopping the tour permanently).</summary>
     internal bool IsTouched => _touched;
 
-    /// <summary>The tour's next step (0 to 5).</summary>
+    /// <summary>The next step in the selected simulation's tour.</summary>
     internal int TourStep => _tourStep;
 
     /// <summary>True while the tour is waiting to take its next step.</summary>
@@ -58,7 +58,7 @@ public sealed partial class ReplyDraft
     }
 
     /// <summary>
-    /// The 6-step AutoPlay tour (1:1 port of <c>ReplyDraft.TourNext</c>):
+    /// The renewal example tours all three suggestions. The default six-step tour follows:
     /// Concise -> Formal -> Short -> 2nd quick reply -> Insert -> reset to Friendly / Medium / 1st quick reply with fresh draft.
     /// </summary>
     internal void TourNext()
@@ -70,6 +70,32 @@ public sealed partial class ReplyDraft
         }
 
         int step = _tourStep;
+        if (PlayingSimulation?.RenewalTour == true && DisplayedSuggestions.Count >= 3)
+        {
+            _tourStep = (_tourStep + 1) % 9;
+            switch (step)
+            {
+                case 0: SetToneInternal(ReplyDraftTone.Concise, fromReader: false); break;
+                case 1: SetToneInternal(ReplyDraftTone.Formal, fromReader: false); break;
+                case 2: SetLengthInternal(ReplyDraftLength.Long, fromReader: false); break;
+                case 3: SelectSuggestionInternal(DisplayedSuggestions[1], fromReader: false); break;
+                case 4:
+                    _tone = ReplyDraftTone.Friendly;
+                    _length = ReplyDraftLength.Short;
+                    SyncOptionGroupsImperative(animate: true);
+                    Begin(ReplyDraftMode.Rewrite, hold: false);
+                    break;
+                case 5: _ = Insert(); break;
+                case 6: SetLengthInternal(ReplyDraftLength.Medium, fromReader: false); break;
+                case 7: SelectSuggestionInternal(DisplayedSuggestions[2], fromReader: false); break;
+                default:
+                    _length = ReplyDraftLength.Short;
+                    SyncOptionGroupsImperative(animate: true);
+                    SelectSuggestionInternal(DisplayedSuggestions[0], fromReader: false);
+                    break;
+            }
+            return;
+        }
         _tourStep = (_tourStep + 1) % 6;
         switch (step)
         {

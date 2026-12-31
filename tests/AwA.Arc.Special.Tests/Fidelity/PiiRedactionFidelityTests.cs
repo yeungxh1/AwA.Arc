@@ -103,6 +103,147 @@ public sealed partial class PiiRedactionFidelityTests
     // ---- 2. Full Scan -> Send -> Stream -> Restore Lifecycle & 0 Per-Frame DOM Rebuilds ----
 
     [Fact]
+    public void DuplicateCharge_ScansThenRestoresAllFourValues_AndStopsForTheReader()
+    {
+        using var pair = MountCard(width: 392, setup: card =>
+        {
+            card.Simulation = PiiRedactionSimulation.CreateDuplicateCharge();
+            card.AutoPlay = true;
+            card.ShowCopyButton = false;
+        });
+        var (host, card) = pair;
+        for (int i = 0; i < 360 && card.Phase != PiiRedactionPhase.Done; i++) host.AdvanceClock(16);
+        Assert.Equal(PiiRedactionPhase.Done, card.Phase);
+        Assert.Equal(4, card.Entities.Count);
+        foreach (var entity in card.Entities)
+        {
+            Assert.Contains(entity.Placeholder, card.SafePrompt!);
+            Assert.DoesNotContain(entity.Value, card.SafePrompt!);
+            Assert.Contains(entity.Value, card.Reply!);
+        }
+        card.ToggleShowOriginal();
+        for (int i = 0; i < 210; i++) host.AdvanceClock(16);
+        Assert.True(card.IsShowingOriginal);
+        Assert.Equal(PiiRedactionPhase.Done, card.Phase);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    private static void DuplicateCharge(PiiRedaction card)
+    {
+        card.Simulation = PiiRedactionSimulation.CreateDuplicateCharge();
+        card.Labels = PiiRedactionLabels.DuplicateCharge;
+        card.AutoPlay = true;
+        card.ShowCopyButton = false;
+    }
+
+    [Theory]
+    [InlineData(304, 2, 44, true)]
+    [InlineData(372, 2, 44, false)]
+    [InlineData(599, 4, 32, false)]
+    public void DuplicateCharge_AllPhasesKeepVisibleStatusAndResponsiveActions(
+        int width, int columns, int buttonHeight, bool stacked)
+    {
+        using var pair = MountCard(width: width + 32, height: 1440, setup: DuplicateCharge);
+        var (host, card) = pair;
+        var status = host.FindBySlot("arc-pii-redaction-status")!;
+        var send = host.FindBySlot("arc-pii-redaction-send")!;
+        var grid = host.FindAllBySlot("arc-pii-redaction-cell");
+        host.Frame();
+        var bounds = host.FindBySlot("arc-pii-redaction")!.GetBoundingClientRect();
+        Assert.Equal(width, bounds.Width);
+        Assert.Equal(columns, grid.Count(c => c.GetBoundingClientRect().Top == grid[0].GetBoundingClientRect().Top));
+        var phases = new HashSet<PiiRedactionPhase>();
+        for (int i = 0; i <= 375; i++)
+        {
+            host.AdvanceClock(16);
+            if (!phases.Add(card.Phase)) continue;
+            var label = status.GetBoundingClientRect();
+            var button = send.GetBoundingClientRect();
+            Assert.Equal(19, label.Height);
+            Assert.True(label.Width >= 120);
+            Assert.Equal(buttonHeight, button.Height);
+            Assert.Equal(stacked, label.Bottom <= button.Top);
+            Assert.True(stacked || label.Right <= button.Left);
+            Assert.True(bounds.Right > button.Right);
+        }
+        Assert.Contains(PiiRedactionPhase.Idle, phases);
+        Assert.Contains(PiiRedactionPhase.Streaming, phases);
+        Assert.Contains(PiiRedactionPhase.Done, phases);
+        Assert.Contains("Reply restored", status.GetAttribute("aria-label"));
+        Assert.Equal(1, card.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void DuplicateCharge_ManualStopsResetAndRunAgainPreserveTheChosenView()
+    {
+        using var pair = MountCard(width: 631, setup: DuplicateCharge);
+        var (host, card) = pair;
+        var primary = host.FindBySlot("arc-pii-redaction-send")!;
+        host.Click(primary);
+        host.AdvanceClock(100);
+        host.Click(primary);
+        Assert.Equal(PiiRedactionPhase.Idle, card.Phase);
+        Assert.Equal("Scan stopped", card.StatusText);
+        var toggle = host.FindBySlot("arc-pii-redaction-toggle")!;
+        var reset = host.FindBySlot("arc-pii-redaction-reset")!;
+        Assert.False(toggle.IsTabStop);
+        Assert.False(reset.IsTabStop);
+
+        host.Click(primary);
+        for (int i = 0; i < 90; ++i) host.AdvanceClock(16);
+        Assert.Equal(PiiRedactionPhase.Redacted, card.Phase);
+        Assert.True(toggle.IsTabStop);
+        Assert.True(reset.IsTabStop);
+        host.Click(primary);
+        host.AdvanceClock(100);
+        host.Click(primary);
+        Assert.Equal("Stopped. No reply was shown", card.StatusText);
+        Assert.Null(card.Reply);
+        host.Click(host.FindBySlot("arc-pii-redaction-toggle")!);
+        host.Click(primary);
+        for (int i = 0; i < 210; ++i) host.AdvanceClock(16);
+        Assert.Equal(PiiRedactionPhase.Done, card.Phase);
+        host.Click(primary);
+        for (int i = 0; i < 210; ++i) host.AdvanceClock(16);
+        Assert.Equal(PiiRedactionPhase.Redacted, card.Phase);
+        Assert.True(card.IsShowingOriginal);
+        host.Click(host.FindBySlot("arc-pii-redaction-reset")!);
+        host.Frame();
+        Assert.Same(host.FindBySlot("arc-pii-redaction-input"), host.Focused);
+        Assert.False(toggle.IsTabStop);
+        Assert.False(reset.IsTabStop);
+        Assert.Equal(PiiRedactionPhase.Idle, card.Phase);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void DuplicateCharge_InlineHitTargetsExcludePlaceholderTextTypedByTheUser()
+    {
+        const string message = "Keep [NAME_1] and ask Sofia Ramirez for an update.";
+        using var pair = MountCard(ArcMotionLevel.Off, width: 336, setup: card =>
+        {
+            DuplicateCharge(card);
+            card.AutoPlay = false;
+            card.Message = message;
+        });
+        var (host, card) = pair;
+        using var bitmap = host.RenderBitmap();
+        Assert.Equal("Keep [NAME_1] and ask [NAME_2] for an update.", card.SafePrompt);
+        Assert.Equal(message, PiiRedactor.Restore(card.SafePrompt, card.Entities));
+        var engine = card.MessageEngine;
+        Assert.NotEmpty(engine.EntityHitRects);
+        Assert.All(engine.EntityHitRects, rect => Assert.Equal(0, rect.EntityIndex));
+        var local = engine.EntityHitRects[0].Bounds.Center;
+        var box = host.FindBySlot("arc-pii-redaction-message")!.GetBoundingClientRect();
+        host.ClickAt(new Point(box.X + local.X, box.Y + local.Y));
+        Assert.Equal(0, card.PeekedEntityIndex);
+        host.AdvanceClock(2600);
+        Assert.Equal(-1, card.PeekedEntityIndex);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
     public void FullLifecycle_FlowDots_Streaming_Restore_And_ZeroDomRebuilds()
     {
         var phases = new List<PiiRedactionPhase>();
@@ -232,7 +373,10 @@ public sealed partial class PiiRedactionFidelityTests
         Assert.True(card.MessageEngine.OriginalOpacity >= 0.99);
 
         // Copy redacted text -> Check morph -> settles back after 1.6s
+        var clipboard = new AiTestClipboard();
+        host.Root.Input.Clipboard = clipboard;
         host.Click(host.FindBySlot("arc-pii-redaction-copy")!);
+        Assert.Equal(copiedText, clipboard.Text);
         Assert.NotNull(copiedText);
         Assert.Contains("[EMAIL_1]", copiedText!, StringComparison.Ordinal);
         Assert.True(card.IsCopied);

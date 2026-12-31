@@ -65,3 +65,32 @@
 [data-arc-motion=off] .arc-ai-pulse {
   animation: none !important;
 }
+
+@keyframes arc-model-card-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.arc-model-card-enter {
+  animation: arc-model-card-enter 180ms ease-out;
+}
+
+@keyframes arc-ticket-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes arc-ticket-meter {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes arc-ticket-land {
+  from { opacity: 0; transform: translateY(-5px); background-color: var(--arc-accent-subtle); }
+  20% { opacity: 1; transform: translateY(0); background-color: var(--arc-accent-subtle); }
+  to { opacity: 1; transform: translateY(0); background-color: transparent; }
+}
+.arc-ticket-enter { animation: arc-ticket-enter 160ms ease-out; }
+.arc-ticket-chip-0 { animation: arc-ticket-enter 140ms ease-out; }
+.arc-ticket-chip-1 { animation: arc-ticket-enter 140ms ease-out 50ms backwards; }
+.arc-ticket-chip-2 { animation: arc-ticket-enter 140ms ease-out 100ms backwards; }
+.arc-ticket-meter { transform-origin: left center; animation: arc-ticket-meter 240ms ease-out 100ms backwards; }
+.arc-ticket-land { animation: arc-ticket-land 960ms ease-out; }

@@ -142,6 +142,8 @@ internal sealed class ReplyDraftOptionGlideEngine
 /// </summary>
 internal sealed class ReplyDraftStatusEngine
 {
+    public bool SimpleCheck { get; set; }
+
     private static readonly Stroke s_stroke14 = new(1.4f);
     private static readonly Stroke s_stroke13 = new(1.3f);
     private static readonly Stroke s_stroke12 = new(1.2f);
@@ -297,7 +299,7 @@ internal sealed class ReplyDraftStatusEngine
         Color glyphColor = _kind switch
         {
             ReplyDraftStatusKind.Working => tokens.Accent,
-            ReplyDraftStatusKind.Ready => tokens.Success,
+            ReplyDraftStatusKind.Ready => SimpleCheck ? tokens.TextSecondary : tokens.Success,
             ReplyDraftStatusKind.Done => tokens.Success,
             ReplyDraftStatusKind.Failed => tokens.Danger,
             _ => tokens.TextMuted,
@@ -324,7 +326,7 @@ internal sealed class ReplyDraftStatusEngine
         }
     }
 
-    private static void DrawStatusGlyph(DrawingContext dc, float cx, float cy, ReplyDraftStatusKind kind, Color color, double phase)
+    private void DrawStatusGlyph(DrawingContext dc, float cx, float cy, ReplyDraftStatusKind kind, Color color, double phase)
     {
         var stroke = s_stroke14;
         switch (kind)
@@ -350,6 +352,12 @@ internal sealed class ReplyDraftStatusEngine
             }
             case ReplyDraftStatusKind.Ready:
             {
+                if (SimpleCheck)
+                {
+                    dc.DrawLine(new Point(cx - 4f, cy + 0.2f), new Point(cx - 1.7f, cy + 2.5f), color, stroke);
+                    dc.DrawLine(new Point(cx - 1.7f, cy + 2.5f), new Point(cx + 4f, cy - 3.2f), color, stroke);
+                    break;
+                }
                 // CircleCheck
                 ArcSpecialAiParts.StrokeCircle(dc, cx, cy, 5.6f, color, s_stroke13);
                 dc.DrawLine(new Point(cx - 2.4f, cy + 0.1f), new Point(cx - 0.5f, cy + 2.0f), color, stroke);

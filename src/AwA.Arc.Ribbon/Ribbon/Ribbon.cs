@@ -1544,7 +1544,7 @@ public sealed partial class Ribbon : Component
                 {
                     if (cmd.Kind == RibbonCommandKind.Toggle)
                     {
-                        cmd.OnCheckedChange?.Invoke(!cmd.IsChecked);
+                        cmd.ChangeChecked(!cmd.IsChecked);
                     }
                     cmd.OnClick?.Invoke();
                     OnItemInvoked?.Invoke(new RibbonItemInvokedEventArgs(

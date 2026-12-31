@@ -28,6 +28,7 @@ public sealed partial class ReferralCard : Component
     private sealed class RuntimeState
     {
         public readonly Ref<Element> CopyBtnRef = new();
+        public readonly Ref<Element> RootRef = new();
         public readonly Ref<Element> CopySurfaceRef = new();
         public readonly Ref<Element>[] ShareSurfaceRefs = [new(), new(), new()];
         public readonly Ref<Element> EmailFrameRef = new();
@@ -134,6 +135,7 @@ public sealed partial class ReferralCard : Component
 
     // Single UIClock loop & deterministic simulation schedulers
     private IDisposable? _frameHandle;
+    private DemoViewport? _viewport;
     private TimeSpan? _lastFrameTime;
     private Action? _stepFrameAction;
     private bool _inFrame;
@@ -174,7 +176,8 @@ public sealed partial class ReferralCard : Component
     protected override bool PropsEqual(Component other)
     {
         if (other is not ReferralCard o) return false;
-        return string.Equals(Title, o.Title, StringComparison.Ordinal)
+        return _northwind == o._northwind
+            && string.Equals(Title, o.Title, StringComparison.Ordinal)
             && string.Equals(Description, o.Description, StringComparison.Ordinal)
             && string.Equals(_inviteLink, o._inviteLink, StringComparison.Ordinal)
             && ReferenceEquals(Referrals, o.Referrals)
@@ -207,6 +210,7 @@ public sealed partial class ReferralCard : Component
     protected override void AdoptProps(Component other)
     {
         var o = (ReferralCard)other;
+        _northwind = o._northwind;
         Title = o.Title;
         Description = o.Description;
         _inviteLink = o._inviteLink;
@@ -408,7 +412,7 @@ public sealed partial class ReferralCard : Component
     private ReferralCardLabels EffectiveLabels =>
         _labelsOverride ?? ReferralCardLabels.ResolveCached(ArcLocalization.ResolveManager(this));
     private ArcMotionLevel EffectiveMotionLevel => MotionLevelOverride ?? ArcThemeManager.Current.MotionLevel;
-    private static ArcDesignTokens CurrentTokens => ArcThemeManager.PeekTokens();
+    private ArcDesignTokens CurrentTokens => _northwind ? ArcSpecialAiParts.ExampleTokens : ArcThemeManager.PeekTokens();
 
     protected override void OnMount()
     {
@@ -444,12 +448,40 @@ public sealed partial class ReferralCard : Component
         EnsureItems();
         var labels = EffectiveLabels;
 
+        _copyEngine.Compact = _funnelEngine.Compact = _milestoneEngine.Compact =
+            _listEngine.Compact = _sendEngine.Compact = _northwind;
+        foreach (var share in _shareEngines) share.Compact = _northwind;
+        if (_northwind && _hintEngine.Kind == ReferralCardHintKind.Idle)
+            _hintEngine.Set(ReferralCardHintKind.Idle, labels.HintIdle, false, EffectiveMotionLevel);
         _copyEngine.SetLabels(labels.Copy, labels.Copied);
         _sendEngine.SetLabel(labels.Send);
         SyncAllEngines(animate: false);
 
+        if (_northwind) return new NorthwindView { Owner = this };
+        return BuildCard(labels, NorthwindLayout.Wide);
+    }
+
+    private Node BuildCard(ReferralCardLabels labels, NorthwindLayout layout)
+    {
+        bool narrow = layout != NorthwindLayout.Wide;
+        bool mobile = layout is NorthwindLayout.Mobile or NorthwindLayout.Stacked;
+        bool stacked = layout == NorthwindLayout.Stacked;
+        _listEngine.SetCompactLayout(mobile, stacked);
+
         // 1. Header: Gift mark (40x40 AccentSubtle badge) + Title + Description
-        var header = new Div
+        var header = _northwind ? new Div
+        {
+            Class = "flex w-full flex-col gap-1",
+            Children =
+            [
+                new UIText(DisplayedTitle) { Class = "text-[15px] leading-[17px] font-medium text-foreground" },
+                new UIText(DisplayedDescription)
+                {
+                    Class = "max-w-[377px] text-[13px] leading-5 text-secondary",
+                    Style = "letter-spacing:0.21px; text-wrap:balance;",
+                },
+            ],
+        } : new Div
         {
             Class = "flex items-start gap-3.5",
             Children =
@@ -525,7 +557,21 @@ public sealed partial class ReferralCard : Component
             ],
         };
 
-        var linkSection = new Div
+        if (_northwind)
+        {
+            linkText.Class = "flex min-w-0 flex-1 items-center overflow-hidden " + (stacked ? "text-xs" : "text-[13px]");
+            copySurface.Class = "h-8 w-full pointer-events-none";
+            copyBtn.Class = "inline-flex h-8 shrink-0 items-center justify-center rounded-[12px] cursor-pointer";
+            copyBtn.Style = stacked ? "width:91px" : "width:100px";
+            linkField.Class = "flex h-[38px] min-w-0 items-center gap-1 rounded-[14px] border border-border bg-surface-muted pr-1 " +
+                (stacked ? "pl-2 w-full" : narrow ? "pl-3 w-full" : "pl-4 flex-1");
+            shareRow.Class = "flex items-center gap-2 " + (narrow ? "w-full" : "w-[130px] shrink-0");
+        }
+        var linkSection = _northwind ? new Div
+        {
+            Class = narrow ? "mt-4 flex flex-col gap-2" : "mt-4 flex items-center gap-2",
+            Children = [linkField, shareRow],
+        } : new Div
         {
             Class = "flex flex-col gap-1.5",
             Children =
@@ -612,7 +658,23 @@ public sealed partial class ReferralCard : Component
         };
         hintSurface.Attributes["data-slot"] = "arc-referral-card-hint";
 
-        var emailSection = new Div
+        if (_northwind)
+        {
+            sendSurface.Class = "w-full h-[38px] pointer-events-none";
+            sendBtn.Class = "inline-flex h-[38px] shrink-0 cursor-pointer rounded-[14px] " + (stacked ? "w-[66px]" : mobile ? "w-[76px]" : "w-[84px]");
+            hintSurface.Attributes["id"] = HintId;
+            hintSurface.Attributes["aria-label"] = _hintEngine.Text;
+            hintSurface.Attributes["aria-live"] = "polite";
+        }
+        var emailSection = _northwind ? new Div
+        {
+            Class = "mt-3 flex flex-col gap-2",
+            Children =
+            [
+                new Div { Class = "flex w-full items-center gap-2", Children = [NorthwindComposer(emailInput, stacked), sendBtn] },
+                new Div { Class = "w-full px-1", Children = [hintSurface] },
+            ],
+        } : new Div
         {
             Class = "flex flex-col gap-1.5",
             Children =
@@ -647,6 +709,13 @@ public sealed partial class ReferralCard : Component
             };
             milestoneSurface.Attributes["data-slot"] = "arc-referral-card-progress";
             milestoneSurface.Attributes["aria-label"] = labels.MilestoneName;
+            if (_northwind)
+            {
+                milestoneSurface.Class = narrow ? "mt-4 h-[54px] w-full" : "mt-4 h-[34px] w-full";
+                milestoneSurface.Attributes["role"] = "progressbar";
+                milestoneSurface.Attributes["aria-valuemin"] = "0";
+                milestoneSurface.Attributes["aria-valuemax"] = EffectiveMilestone.Goal.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
             milestoneNode = milestoneSurface;
         }
 
@@ -680,6 +749,13 @@ public sealed partial class ReferralCard : Component
         announcer.Attributes["aria-live"] = "polite";
         announcer.Attributes["data-slot"] = "arc-referral-card-status";
 
+        if (_northwind)
+        {
+            hairline.Class = "mt-4 w-full h-px bg-border-subtle";
+            funnelSurface.Class = narrow ? "mt-[18px] h-[42px] w-full" : "mt-5 h-[42px] w-full";
+            listSurface.Class = stacked ? "mt-4 h-[204px] w-full" : "mt-4 h-[156px] w-full";
+        }
+
         var children = new NodeList(8)
         {
             header,
@@ -688,14 +764,21 @@ public sealed partial class ReferralCard : Component
             hairline,
             funnelSurface,
             milestoneNode,
-            listSection,
+            _northwind ? listSurface : listSection,
             announcer,
         };
 
         return ArcSpecialAiParts.Style(
-            new Div { Children = children },
+            new Div
+            {
+                Ref = Rt.RootRef,
+                Children = children,
+                Style = layout == NorthwindLayout.Medium ? "padding:18px" : null,
+            },
             "arc-referral-card",
-            "flex w-full max-w-[560px] flex-col gap-5 rounded-[20px] border border-border bg-surface p-6 shadow-resting",
+            _northwind
+                ? "flex w-full max-w-[560px] flex-col rounded-[24px] border border-border bg-surface " + (mobile ? "p-4" : narrow ? "" : "p-5")
+                : "flex w-full max-w-[560px] flex-col gap-5 rounded-[20px] border border-border bg-surface p-6 shadow-resting",
             Class,
             Rest);
     }
@@ -705,14 +788,16 @@ public sealed partial class ReferralCard : Component
         var surface = new DrawingSurface(Rt.PaintShare[index])
         {
             Ref = _shareSurfaceRefs[index],
-            Class = "size-11 pointer-events-none",
+            Class = _northwind ? "w-full h-[38px] pointer-events-none" : "size-11 pointer-events-none",
             Role = Role.Image,
         };
         surface.Attributes["aria-hidden"] = "true";
 
         var btn = new UIButton
         {
-            Class = "inline-flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-transparent p-0 cursor-pointer outline-none",
+            Class = _northwind
+                ? "inline-flex min-w-0 flex-1 h-[38px] items-center justify-center rounded-[14px] cursor-pointer"
+                : "inline-flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-transparent p-0 cursor-pointer outline-none",
             OnClick = _ => Share(channel),
             OnPointerDown = _ => { _shareEngines[index].Press(EffectiveMotionLevel); RequestLoop(); },
             OnPointerUp = _ => { _shareEngines[index].Release(EffectiveMotionLevel); RequestLoop(); },
@@ -735,6 +820,7 @@ public sealed partial class ReferralCard : Component
         _copyEngine.TriggerCopied(EffectiveMotionLevel);
         _copyBtnRef.Current?.SetAttributeOverride("aria-label", labels.Copied);
         Announce(labels.LinkCopied);
+        if (Root?.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(link);
         OnCopyLink?.Invoke(link);
         Invalidate(_copySurfaceRef);
         RequestLoop();
@@ -761,7 +847,17 @@ public sealed partial class ReferralCard : Component
             ReferralShareChannel.Email => labels.ShareEmail,
             _ => labels.SharePost,
         };
-        Announce(args.Handled ? labels.Shared(channelName) : labels.ShareSimulated);
+        string announcement = args.Handled ? labels.Shared(channelName) : labels.ShareSimulated;
+        if (_northwind && !args.Handled)
+        {
+            announcement = channel switch
+            {
+                ReferralShareChannel.Post => "Opened an X post draft. Simulated, nothing was posted.",
+                ReferralShareChannel.Network => "Opened a LinkedIn post draft. Simulated, nothing was posted.",
+                _ => "Opened an email draft. Simulated, nothing was sent.",
+            };
+        }
+        Announce(announcement);
 
         int idx = Array.IndexOf(s_channels, channel);
         if (idx >= 0)
@@ -781,20 +877,28 @@ public sealed partial class ReferralCard : Component
     internal void SetEmailDraft(string value)
     {
         _emailDraft = value ?? string.Empty;
-        _emailInputRef.Current?.SetAttributeOverride("value", _emailDraft);
+        ArcSpecialAiParts.SyncInput(_emailInputRef.Current, _emailDraft);
     }
 
     private void HandleEmailInput(string value)
     {
         if (_sending)
         {
-            _emailInputRef.Current?.SetAttributeOverride("value", _emailDraft);
+            ArcSpecialAiParts.SyncInput(_emailInputRef.Current, _emailDraft);
             return;
         }
+        if (_northwind && _hintEngine.Kind is ReferralCardHintKind.Error or ReferralCardHintKind.Sent)
+            SetHint(ReferralCardHintKind.Idle, null);
         if (value.IndexOfAny(ReferralCardFormat.Separators) >= 0)
         {
+            if (_northwind)
+            {
+                _emailDraft = value;
+                CommitDraft();
+                return;
+            }
             _emailDraft = string.Empty;
-            _emailInputRef.Current?.SetAttributeOverride("value", string.Empty);
+            ArcSpecialAiParts.SyncInput(_emailInputRef.Current, string.Empty);
             AddAddresses(ReferralCardFormat.Split(value));
             return;
         }
@@ -839,8 +943,9 @@ public sealed partial class ReferralCard : Component
     internal void CommitDraft()
     {
         string draft = _emailDraft;
+        if (_northwind && !ValidateDraft(draft)) return;
         _emailDraft = string.Empty;
-        _emailInputRef.Current?.SetAttributeOverride("value", string.Empty);
+        ArcSpecialAiParts.SyncInput(_emailInputRef.Current, string.Empty);
         AddAddresses(ReferralCardFormat.Split(draft));
     }
 
@@ -926,6 +1031,7 @@ public sealed partial class ReferralCard : Component
         if (!string.IsNullOrWhiteSpace(_emailDraft))
         {
             CommitDraft();
+            if (_northwind && !string.IsNullOrWhiteSpace(_emailDraft)) return;
         }
 
         var labels = EffectiveLabels;
@@ -983,7 +1089,8 @@ public sealed partial class ReferralCard : Component
         var sim = new PendingSimulatedSend
         {
             Emails = emails,
-            RemainingSeconds = EffectiveMotionLevel == ArcMotionLevel.Off ? 0.0 : ReferralCardToken.SimulatedSendSeconds,
+            RemainingSeconds = EffectiveMotionLevel == ArcMotionLevel.Off ? 0.0 :
+                _northwind ? .7 : ReferralCardToken.SimulatedSendSeconds,
         };
         _pendingSimSend = sim;
         if (sim.RemainingSeconds <= 0.0)
@@ -1020,14 +1127,14 @@ public sealed partial class ReferralCard : Component
         var fresh = new List<ReferralEntry>(emails.Count);
         for (int i = 0; i < emails.Count; i++)
         {
-            fresh.Add(new ReferralEntry("local-" + (++_localIds), emails[i], ReferralStage.Invited, null, "Just now")
+            fresh.Add(new ReferralEntry("local-" + (++_localIds), emails[i], ReferralStage.Invited, null, _northwind ? "Invited just now" : "Just now")
             {
                 InvitedAt = now,
             });
         }
         _items.InsertRange(0, fresh);
 
-        _sendEngine.TriggerSentCheck(EffectiveMotionLevel);
+        if (!_northwind) _sendEngine.TriggerSentCheck(EffectiveMotionLevel);
         Invalidate(_sendSurfaceRef);
         SetHint(ReferralCardHintKind.Sent, simulated ? labels.HintSimulated(emails.Count) : labels.HintSent(emails.Count));
         _listEngine.ScrollToTop();
@@ -1055,6 +1162,7 @@ public sealed partial class ReferralCard : Component
     private void SetSendingState(bool sending)
     {
         _sending = sending;
+        _northwindView?.Refresh();
         _sendEngine.SetSending(sending);
         _sendBtnRef.Current?.SetAttributeOverride("aria-busy", sending ? "true" : "false");
         Invalidate(_sendSurfaceRef);
@@ -1110,6 +1218,7 @@ public sealed partial class ReferralCard : Component
 
         var (invited, signed, earnedCount) = ReferralCardFormat.Count(_items);
         long earnedTotal = (long)earnedCount * Reward;
+        if (_northwind) SyncDescriptions(invited, signed, earnedCount, earnedTotal);
 
         if (_funnelEngine.SetValues(invited, signed, earnedTotal, Currency, labels, animate, level))
         {
@@ -1129,7 +1238,7 @@ public sealed partial class ReferralCard : Component
                 ReferralCardFormat.Filled(earnedCount, goal),
                 unlocked,
                 lineText,
-                milestone.Detail,
+                _northwind ? $"{Math.Min(earnedCount, goal)} of {goal}" : milestone.Detail,
                 animate,
                 level))
             {
@@ -1167,6 +1276,13 @@ public sealed partial class ReferralCard : Component
         };
 
         bool isError = kind == ReferralCardHintKind.Error;
+        if (_northwind)
+        {
+            _hintSeconds = kind == ReferralCardHintKind.Sent ? 4.2 : 0;
+            _emailInputRef.Current?.SetAttributeOverride("aria-invalid", isError ? "true" : "false");
+            _hintSurfaceRef.Current?.SetAttributeOverride("aria-label", resolved);
+            if (_hintSeconds > 0) RequestLoop();
+        }
         if (_emailFrameRef.Current is { } frame)
         {
             var tokens = CurrentTokens;
@@ -1293,7 +1409,7 @@ public sealed partial class ReferralCard : Component
             if (_shareEngines[i].IsAnimating(level)) return true;
         }
         if (_sendEngine.IsAnimating) return true;
-        if (_hintEngine.IsAnimating) return true;
+        if (_hintSeconds > 0 || _hintEngine.IsAnimating) return true;
         if (_funnelEngine.IsAnimating) return true;
         if (_milestoneEngine.IsAnimating) return true;
         if (_listEngine.IsAnimating) return true;
@@ -1315,6 +1431,7 @@ public sealed partial class ReferralCard : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _frameHandle?.Dispose();
         _frameHandle = null;
         _lastFrameTime = null;
@@ -1324,6 +1441,19 @@ public sealed partial class ReferralCard : Component
     {
         _frameHandle = null;
         if (!_mounted) return;
+        // Only defer the sample beats. Sending and user-initiated stage changes keep their deadlines.
+        if (DemoViewport.Enabled && _simProgramRunning && OnMilestoneReached is null &&
+            !IsSending && _pendingSimSend is null && _pendingStages.Count == 0 && !_copyEngine.IsCopied &&
+            (_viewport ??= new(Rt.RootRef, RequestLoop)).WaitIfHidden(Root))
+        {
+            _lastFrameTime = null;
+            return;
+        }
+        if (!DemoViewport.Enabled && Simulates && AiVisibleTimer.WaitIfHidden(Rt.RootRef, _stepFrameAction ??= StepFrame, out _frameHandle))
+        {
+            _lastFrameTime = null;
+            return;
+        }
         _inFrame = true;
         try
         {
@@ -1347,6 +1477,9 @@ public sealed partial class ReferralCard : Component
         _lastFrameTime = now;
 
         var level = EffectiveMotionLevel;
+
+        if (_hintSeconds > 0 && (_hintSeconds -= dt) <= 0)
+            SetHint(ReferralCardHintKind.Idle, null);
 
         // 1. Step simulated send delay
         if (_pendingSimSend is { } simSend)
@@ -1375,7 +1508,7 @@ public sealed partial class ReferralCard : Component
                     {
                         Id = step.Id,
                         NextStage = ReferralStage.Earned,
-                        RemainingSeconds = PaceSeconds(ReferralCardToken.SimulatedStageStepSeconds),
+                        RemainingSeconds = PaceSeconds(_northwind ? 2 : ReferralCardToken.SimulatedStageStepSeconds),
                     });
                 }
             }
@@ -1442,8 +1575,10 @@ public sealed partial class ReferralCard : Component
 
     private void InvalidateChipStrip()
     {
+        _northwindView?.Refresh();
         if (_chipSurfaceRef.Current is DrawingSurfaceElement el)
         {
+            el.InvalidateLayout();
             el.InvalidatePaint();
         }
     }

@@ -31,6 +31,19 @@ public sealed partial class TldrToggleFidelityTests
         public void Dispose() => Host.Dispose();
     }
 
+    [Fact]
+    public void SummaryStartsWithThinkingWithoutFlashingFullArticle()
+    {
+        using var pair = MountToggle(setup: card =>
+        {
+            card.Mode = TldrMode.Summary;
+            card.Simulation = TldrToggleSimulation.CreateWorkspaceArticle();
+        });
+        var (_, card) = pair;
+        Assert.Equal(TldrTogglePhase.Thinking, card.StatusEngine.Phase);
+        Assert.False(card.StatusEngine.IsSwitchingStatus);
+    }
+
     private static MountedPair MountToggle(
         ArcMotionLevel level = ArcMotionLevel.Full,
         ArcAppearance appearance = ArcAppearance.Light,
@@ -53,6 +66,111 @@ public sealed partial class TldrToggleFidelityTests
         });
         Assert.NotNull(mounted);
         return new MountedPair(host, mounted!);
+    }
+
+    [Fact]
+    public void WorkspaceArticle_KeyboardFollowsModesAndAdjustsTheLength()
+    {
+        using var pair = MountToggle(width: 336, setup: card =>
+        {
+            card.Simulation = TldrToggleSimulation.CreateWorkspaceArticle();
+            card.Mode = TldrMode.Summary;
+            card.Length = 2;
+        });
+        var (host, card) = pair;
+        var modes = host.FindBySlot("arc-tldr-toggle-modes")!.Children;
+        host.KeyDown(modes[1], "ArrowRight");
+        Assert.Equal(TldrMode.KeyPoints, card.CurrentMode);
+        Assert.True(modes[2].IsFocused);
+        Assert.Same(modes[2], Assert.Single(modes, el => el.IsTabStop));
+        host.KeyDown(null, "ArrowLeft");
+        Assert.Equal(TldrMode.Summary, card.CurrentMode);
+        Assert.True(modes[1].IsFocused);
+        Assert.Same(modes[1], Assert.Single(modes, el => el.IsTabStop));
+        var slider = host.FindBySlot("arc-tldr-toggle-length")!.Children[0];
+        Assert.True(slider.IsTabStop);
+        host.KeyDown(slider, "ArrowRight");
+        Assert.Equal(3, card.CurrentLength);
+        host.KeyDown(null, "End");
+        Assert.Equal(5, card.CurrentLength);
+        host.KeyDown(null, "Home");
+        Assert.Equal(1, card.CurrentLength);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void WorkspaceArticle_DefaultLengthAndRankedReferencesSurviveModeChanges()
+    {
+        var workspace = TldrToggleSimulation.CreateWorkspaceArticle();
+        using var pair = MountToggle(width: 687, setup: card =>
+        {
+            card.Simulation = workspace;
+            card.Mode = TldrMode.Summary;
+            card.Length = 2;
+            card.ShowReductionPill = false;
+        });
+        var (host, card) = pair;
+        host.AdvanceClock(4050);
+        Assert.Equal(TldrTogglePhase.Done, card.Phase);
+        Assert.Equal(58, TldrStreams.WordCount(card.CurrentText));
+        card.SetMode(TldrMode.KeyPoints);
+        host.AdvanceClock(4200);
+        Assert.Equal(4, card.PointRows.Count);
+        for (int i = 0; i < 4; i++) Assert.Equal(i + 2, card.PointRows[i].ParagraphNumber);
+        var jump = host.FindAllBySlot("arc-tldr-toggle-jump")[0];
+        host.KeyDown(jump, "Enter");
+        for (int i = 0; i < 60; i++) host.AdvanceClock(16);
+        Assert.Equal(TldrMode.Full, card.CurrentMode);
+        var source = host.FindBySlot("arc-tldr-toggle-source")!;
+        Assert.True(source.IsFocused);
+        Assert.Equal(card.DisplayedArticle.Paragraphs[1].Text, source.GetAttribute("aria-label"));
+        Assert.True(source.GetBoundingClientRect().Height > 0);
+        card.SetMode(TldrMode.KeyPoints);
+        Assert.Equal(TldrTogglePhase.Done, card.Phase);
+        workspace.FailNextRequest = true;
+        card.Regenerate();
+        host.AdvanceClock(2100);
+        Assert.Equal(TldrTogglePhase.Failed, card.Phase);
+        Assert.False(workspace.FailNextRequest);
+        host.Click(host.FindAllBySlot("arc-tldr-toggle-retry")[0]);
+        host.AdvanceClock(4600);
+        Assert.Equal(TldrTogglePhase.Done, card.Phase);
+        Assert.False(card.HasActiveLoop);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData(TldrMode.Summary, 304)]
+    [InlineData(TldrMode.KeyPoints, 372)]
+    [InlineData(TldrMode.KeyPoints, 655)]
+    public void WorkspaceFailureStaysEnabledUntilSwitchIsCleared(TldrMode mode, int width)
+    {
+        var simulation = TldrToggleSimulation.CreateWorkspaceArticle();
+        simulation.SimulateFailure = true;
+        using var pair = MountToggle(width: width + 32, height: 1350, setup: card =>
+        {
+            card.Simulation = simulation;
+            card.Mode = mode;
+            card.ShowReductionPill = false;
+        });
+        var (host, card) = pair;
+        host.AdvanceClock(1800);
+        var retry = host.FindBySlot("arc-tldr-toggle-retry")!;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            Assert.Equal(TldrTogglePhase.Failed, card.Phase);
+            Assert.Contains("did not respond in time", card.LastAnnouncement);
+            var message = host.FindBySlot("arc-tldr-toggle-alert")!.GetBoundingClientRect();
+            Assert.True(message.Height >= 36);
+            Assert.True(retry.GetBoundingClientRect().Top >= message.Bottom);
+            simulation.SimulateFailure = attempt == 0;
+            host.Click(retry);
+            host.AdvanceClock(4100);
+        }
+        Assert.Equal(TldrTogglePhase.Done, card.Phase);
+        Assert.Equal(mode, card.CurrentMode);
+        Assert.False(card.HasActiveLoop);
+        Assert.Empty(host.Diagnostics);
     }
 
     // ---- 1. Pure Stream & Simulation Helpers (1:1 TKCode.Arc.TldrStreams & TldrToggleSimulation) ----
@@ -249,7 +367,10 @@ public sealed partial class TldrToggleFidelityTests
         Assert.Equal(TldrTogglePhase.Done, card.Phase);
 
         // Copy -> Check morph + 1.6s hold + return to 0
+        var clipboard = new AiTestClipboard();
+        host.Root.Input.Clipboard = clipboard;
         card.CopyCurrent();
+        Assert.Equal(copiedText, clipboard.Text);
         Assert.NotNull(copiedText);
         Assert.True(card.IsCopied);
         for (int i = 0; i < 20; i++) host.AdvanceClock(16);

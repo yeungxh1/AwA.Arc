@@ -38,6 +38,10 @@ public sealed partial class AgentTimeline : Component
 
     // Element refs (zero per-frame DOM rebuilds via direct DrawingSurfaceElement.InvalidatePaint())
     private readonly Ref<Element> _rootRef = new();
+    private readonly Ref<Element> _headerRef = new();
+    private readonly Ref<Element> _footerRef = new();
+    private readonly Ref<Element> _scrollerRef = new();
+    private readonly Ref<Element> _plotContainerRef = new();
     private readonly Ref<Element> _statusSurfaceRef = new();
     private readonly Ref<Element> _labelsSurfaceRef = new();
     private readonly Ref<Element> _plotSurfaceRef = new();
@@ -109,6 +113,7 @@ public sealed partial class AgentTimeline : Component
     private ArcMotionLevel _effectiveMotionLevel = ArcMotionLevel.Full;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -125,7 +130,8 @@ public sealed partial class AgentTimeline : Component
     private TimelineSpring _axisSpring = new(1.0);
     private double _countsWall = double.NegativeInfinity;
     private double _containerWidth = AgentTimelineLayout.MaxCardWidth;
-    private bool _narrow;
+    private AgentTimelineColumns _columns = AgentTimelineColumns.Resolve(AgentTimelineLayout.MaxCardWidth, false);
+    private bool _narrow => _columns.Narrow;
     private bool _scrollable;
     private int _hovered = -1;
     private int _pinnedIndex = -1;
@@ -157,10 +163,11 @@ public sealed partial class AgentTimeline : Component
         _paintLabels = ctx => _labelsEngine.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _palette, _plot);
         _measurePlot = _ => _plot.Measure();
         _paintPlot = ctx => _plot.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox);
-        _measureLegend = ctx => _legend.Measure(ctx.TextEngine, ctx.AvailableWidth);
+        _measureLegend = ctx => _legend.Measure(ctx.TextEngine,
+            (float)Math.Max(1, _containerWidth - 2 - 2 * _columns.Padding));
         _paintLegend = ctx => _legend.Paint(ctx.DrawingContext, ctx.TextEngine, ctx.ContentBox, _palette);
         _paintCard = ctx => _card.Paint(ctx.DrawingContext, ctx.TextEngine, _palette);
-        _paintPlayIcon = ctx => _playIcon.Paint(ctx.DrawingContext, ctx.ContentBox, _palette.Foreground);
+        _paintPlayIcon = ctx => _playIcon.Paint(ctx.DrawingContext, ctx.ContentBox, _palette.Foreground, outline: FitPlot);
     }
 
     protected override bool PropsEqual(Component other) => other is AgentTimeline o
@@ -174,6 +181,7 @@ public sealed partial class AgentTimeline : Component
         && _handoffsExplicit == o._handoffsExplicit
         && ReferenceEquals(_handoffs, o._handoffs)
         && _autoPlay == o._autoPlay
+        && FitPlot == o.FitPlot
         && EqualityComparer<double>.Default.Equals(_speed, o._speed)
         && ReferenceEquals(_speeds, o._speeds)
         && _isLive == o._isLive
@@ -202,6 +210,7 @@ public sealed partial class AgentTimeline : Component
         if (o._spansExplicit) Spans = o._spans;
         if (o._handoffsExplicit) Handoffs = o._handoffs;
         AutoPlay = o._autoPlay;
+        FitPlot = o.FitPlot;
         Speed = o._speed;
         Speeds = o._speeds;
         IsLive = o._isLive;
@@ -313,6 +322,18 @@ public sealed partial class AgentTimeline : Component
     {
         get => _autoPlay;
         set => _autoPlay = value;
+    }
+
+    /// <summary>Fit the plot and time ticks to narrow cards before enabling horizontal scrolling.</summary>
+    public bool FitPlot
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            if (IsMounted) ApplyWidth(_containerWidthOverride ?? ResolveMeasuredWidth());
+        }
     }
 
     /// <summary>Playback speed multiplier (1 is real time; clamped to (0, 16]).</summary>
@@ -714,7 +735,7 @@ public sealed partial class AgentTimeline : Component
         _plot.SetAxis(_axisSpring.Value, _duration);
         _plot.SetPinned(_pinnedIndex, animate: false);
         _plot.SetHovered(_hovered, animate: false);
-        _labelsEngine.SetState(_model, _narrow, scrolled: false);
+        _labelsEngine.SetState(_model, _columns, scrolled: false);
 
         UpdateTexts();
         UpdateSummary();
@@ -884,23 +905,29 @@ public sealed partial class AgentTimeline : Component
     private void ApplyWidth(double width)
     {
         if (!double.IsFinite(width) || width <= 0.0) return;
+        bool widthChanged = Math.Abs(_containerWidth - width) > .25;
         _containerWidth = width;
-        bool narrow = width < AgentTimelineLayout.NarrowWidth;
-        double inner = Math.Max(0.0, width - 2.0); // 1px border each side
-        double available = AgentTimelineLayout.AvailablePlotWidth(inner, narrow);
-        bool scrollable = available < AgentTimelineLayout.MinPlotWidth - 0.5;
-        double plotW = AgentTimelineLayout.PlotWidth(inner, narrow);
-
-        bool layoutChanged = narrow != _narrow || scrollable != _scrollable;
-        _narrow = narrow;
+        var columns = AgentTimelineColumns.Resolve(width, FitPlot);
+        double available = width - 2 - columns.LabelWidth - AgentTimelineLayout.TrackLeftPadding - columns.TrackRight;
+        bool scrollable = available < columns.MinimumPlot - 0.5;
+        bool layoutChanged = widthChanged || _columns != columns || scrollable != _scrollable;
+        _columns = columns;
         _scrollable = scrollable;
+        bool geomChanged = _plot.SetGeometry(Math.Max(columns.MinimumPlot, available), columns, drawArrowheads: !FitPlot);
+        _labelsEngine.SetState(_model, columns, scrolled: false);
 
-        bool geomChanged = _plot.SetGeometry(plotW, narrow);
-        _labelsEngine.SetState(_model, narrow, scrolled: false);
+        // Measurement can change after the retained elements have already mounted.
+        string pad = FormattableString.Invariant($"0 {_columns.Padding}px");
+        _headerRef.Current?.SetStyleOverride("padding", pad);
+        _footerRef.Current?.SetStyleOverride("padding", pad);
+        _scrollerRef.Current?.SetStyleOverride("overflow-x", scrollable ? "auto" : "hidden");
+        _plotContainerRef.Current?.SetStyleOverride("width", scrollable
+            ? FormattableString.Invariant($"{_plot.Measure().Width}px") : "100%");
 
         if (layoutChanged || geomChanged)
         {
             InvalidateLayoutForSurfaces();
+            (_legendSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
             InvalidateAllSurfaces();
             SyncButtonAttributes();
         }
@@ -949,6 +976,7 @@ public sealed partial class AgentTimeline : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -961,6 +989,13 @@ public sealed partial class AgentTimeline : Component
         {
             return;
         }
+
+        // A simulated stream keeps its own event clock. It can skip painting
+        // while offscreen and recover its position from UTC on the next frame.
+        if (DemoViewport.Enabled && (!_isLive || _run?.IsSimulatedStream == true) &&
+            !_isPlayingExplicit && !_plot.IsScrubberDragging &&
+            (_viewport ??= new(_rootRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
         _lastClock = clock.Now;
@@ -1317,13 +1352,13 @@ public sealed partial class AgentTimeline : Component
             }
             else
             {
-                originX = AgentTimelineLayout.LabelWidth(_narrow) + _plot.TrackLeft + rect.X;
+                originX = _columns.LabelWidth + _plot.TrackLeft + rect.X;
                 originY = 82.0 + rect.Y;
             }
         }
         else
         {
-            originX = AgentTimelineLayout.LabelWidth(_narrow) + _plot.TrackLeft + rect.X;
+            originX = _columns.LabelWidth + _plot.TrackLeft + rect.X;
             originY = 82.0 + rect.Y;
         }
 
@@ -1623,20 +1658,21 @@ public sealed partial class AgentTimeline : Component
         RefreshPalette();
         _effectiveMotionLevel = ResolveMotionLevel();
 
-        if (!IsMounted)
+        // Build can run with IsMounted set before OnMount has prepared the rows.
+        // Derive the initial title and control availability from the same run as the plot.
+        if (_buildCount == 1)
         {
-            ResubscribeRun();
             RebuildModel(resetStart: true);
             ApplyWidth(_containerWidthOverride ?? _containerWidth);
         }
 
-        string edgePad = _narrow ? "padding-left: 16px; padding-right: 16px;" : "padding-left: 24px; padding-right: 24px;";
+        string edgePad = FormattableString.Invariant($"padding:0 {_columns.Padding}px;");
         bool playable = _model.Rows.Length > 0 || _isLive;
 
         // 1. Header: Title + retained StatusLine DrawingSurface
         var titleNode = new UIText(_actualTitle)
         {
-            Style = "font-size: 16px; line-height: 17.6px; letter-spacing: -0.16px;",
+            Style = "font-size: 14px; line-height: 15.4px; letter-spacing: -0.14px;",
             Class = "font-medium text-foreground",
         };
         titleNode.Attributes["data-slot"] = "arc-agent-timeline-title";
@@ -1654,6 +1690,7 @@ public sealed partial class AgentTimeline : Component
 
         var header = new Div
         {
+            Ref = _headerRef,
             Style = edgePad + " gap: 2px;",
             Class = "flex flex-col",
             Children = [titleNode, statusSurface],
@@ -1747,12 +1784,14 @@ public sealed partial class AgentTimeline : Component
 
         var plotContainer = new Div
         {
-            Class = "relative inline-block shrink-0",
+            Ref = _plotContainerRef,
+            Class = "relative block shrink-0",
             Children = plotChildren,
         };
 
         var scroller = new Div
         {
+            Ref = _scrollerRef,
             Class = _scrollable ? "flex-1 min-w-0 overflow-x-auto" : "flex-1 min-w-0 overflow-hidden",
             Children = [plotContainer],
         };
@@ -1786,7 +1825,7 @@ public sealed partial class AgentTimeline : Component
                 Ref = _playBtnRef,
                 AriaLabel = playAria,
                 Class = ArcSpecialAiParts.Cn(
-                    "inline-flex size-9 shrink-0 items-center justify-center rounded-pill border border-border bg-surface-muted/70 text-foreground transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    "inline-flex size-8 shrink-0 items-center justify-center rounded-[13px] border border-border bg-surface text-foreground transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                     playable ? "hover:bg-surface-muted cursor-pointer" : "opacity-40 cursor-not-allowed"),
                 OnClick = _ =>
                 {
@@ -1807,7 +1846,7 @@ public sealed partial class AgentTimeline : Component
                 Ref = _restartBtnRef,
                 AriaLabel = labels.Restart,
                 Class = ArcSpecialAiParts.Cn(
-                    "inline-flex size-9 shrink-0 items-center justify-center rounded-pill border-0 bg-transparent text-secondary transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    "inline-flex size-8 shrink-0 items-center justify-center rounded-[13px] border-0 bg-transparent text-secondary transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                     playable ? "hover:bg-surface-muted hover:text-foreground cursor-pointer" : "opacity-40 cursor-not-allowed"),
                 OnClick = _ =>
                 {
@@ -1815,7 +1854,7 @@ public sealed partial class AgentTimeline : Component
                     _userDriven = true;
                     RestartCore(announce: true, raise: true);
                 },
-                Children = [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-4 shrink-0 pointer-events-none")],
+                Children = [ArcSpecialAiParts.Glyph(FitPlot ? AiMarks.Regenerate : ArcIcons.RotateCcw, "size-4 shrink-0 pointer-events-none")],
             };
             restartBtn.Attributes["type"] = "button";
             restartBtn.Attributes["title"] = labels.Restart;
@@ -1828,17 +1867,30 @@ public sealed partial class AgentTimeline : Component
             if (speeds.Count > 1)
             {
                 var speedButtons = new NodeList(speeds.Count);
+                var speedRefs = new Ref<Element>[speeds.Count];
+                bool hasPreset = false;
+                foreach (double speed in speeds) hasPreset |= Math.Abs(speed - _speed) < 1e-9;
                 for (int i = 0; i < speeds.Count; i++)
                 {
+                    int index = i;
                     double sp = speeds[i];
                     bool active = Math.Abs(sp - _speed) < 1e-9;
                     string label = labels.SpeedOption(sp);
                     var spBtn = new UIButton(label)
                     {
                         Key = FormattableString.Invariant($"spd-{i}-{sp:0.##}"),
-                        Style = "height: 28px; min-width: 34px;",
+                        Ref = speedRefs[i] = new Ref<Element>(),
+                        TabIndex = active || (!hasPreset && i == 0) ? 0 : -1,
+                        OnKeyDown = e =>
+                        {
+                            int target = AiTabStop.Move(e, index, speeds.Count);
+                            if (target < 0) return;
+                            SelectSpeed(speeds[target], userInitiated: true);
+                            speedRefs[target].Current?.Focus(new FocusOptions { Origin = FocusOrigin.Keyboard });
+                        },
+                        Style = "height: 30px; min-width: 38px;",
                         Class = ArcSpecialAiParts.Cn(
-                            "inline-flex items-center justify-center rounded-pill px-2.5 text-xs font-medium tabular-nums transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                            "inline-flex items-center justify-center rounded-[10px] px-2.5 text-[13px] font-medium tabular-nums transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                             active
                                 ? "bg-surface text-foreground shadow-resting"
                                 : "bg-transparent text-secondary hover:text-foreground"),
@@ -1854,8 +1906,8 @@ public sealed partial class AgentTimeline : Component
                 {
                     Role = Role.Group,
                     AriaLabel = labels.PlaybackSpeed,
-                    Style = "height: 34px; padding: 3px;",
-                    Class = "inline-flex items-center gap-0.5 rounded-pill border border-border-subtle bg-surface-muted/70",
+                    Style = "height: 38px; padding: 3px;",
+                    Class = "inline-flex items-center gap-0.5 rounded-[14px] border border-border-subtle bg-surface-muted/70",
                     Children = speedButtons,
                 };
                 speedGroup.Attributes["data-slot"] = "arc-agent-timeline-speed";
@@ -1886,6 +1938,7 @@ public sealed partial class AgentTimeline : Component
 
         var footer = new Div
         {
+            Ref = _footerRef,
             Style = edgePad + " gap: 12px 16px;",
             Class = "flex flex-wrap items-center justify-between",
             Children = footerChildren,
@@ -1896,6 +1949,11 @@ public sealed partial class AgentTimeline : Component
         var cardOverlay = new DrawingSurface(_paintCard)
         {
             Ref = _cardSurfaceRef,
+            OnContentBoxChanged = (box, _) =>
+            {
+                if (_containerWidthOverride is null && box.Width > 0 && Math.Abs(box.Width + 2 - _containerWidth) > 0.25)
+                    ApplyWidth(box.Width + 2);
+            },
             PaintVersion = _cardPaintVersion,
             ClipToBounds = false,
             Class = "pointer-events-none absolute inset-0 z-30 block",
@@ -1914,8 +1972,8 @@ public sealed partial class AgentTimeline : Component
         announcer.Attributes["data-slot"] = "arc-agent-timeline-announcer";
 
         string widthStyle = _containerWidthOverride is { } cw
-            ? FormattableString.Invariant($"width: {cw:0}px; max-width: {AgentTimelineLayout.MaxCardWidth:0}px; padding-top: 20px; padding-bottom: 20px; gap: 16px;")
-            : FormattableString.Invariant($"max-width: {AgentTimelineLayout.MaxCardWidth:0}px; padding-top: 20px; padding-bottom: 20px; gap: 16px;");
+            ? FormattableString.Invariant($"width: {cw:0}px; max-width: {AgentTimelineLayout.MaxCardWidth:0}px; padding-top: 18px; padding-bottom: 18px; gap: 16px;")
+            : FormattableString.Invariant($"max-width: {AgentTimelineLayout.MaxCardWidth:0}px; padding-top: 18px; padding-bottom: 18px; gap: 16px;");
 
         var root = new Div
         {
@@ -1934,7 +1992,7 @@ public sealed partial class AgentTimeline : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-agent-timeline",
-            "relative flex w-full flex-col rounded-surface border border-border bg-surface text-foreground shadow-resting",
+            "relative flex w-full flex-col rounded-[24px] border border-border bg-surface text-foreground",
             Class,
             Rest);
     }

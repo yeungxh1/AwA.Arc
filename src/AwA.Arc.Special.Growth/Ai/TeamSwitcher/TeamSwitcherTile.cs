@@ -79,7 +79,7 @@ public sealed partial class TeamSwitcherTile : Component
             Class = "block shrink-0 pointer-events-none select-none",
         };
         surface.Attributes["aria-label"] = Workspace?.Name ?? string.Empty;
-        surface.Attributes["style"] = FormattableString.Invariant($"width:{size:0.##}px;height:{size:0.##}px;");
+        surface.Style = FormattableString.Invariant($"width:{size:0.##}px;height:{size:0.##}px;");
 
         return ArcSpecialAiParts.Style(surface, "arc-team-switcher-tile", null, Class, Rest);
     }

@@ -27,15 +27,26 @@ export function saveLanguage(language) {
 
 export function pushRoutePath(path) {
     if (typeof history !== 'undefined' && typeof location !== 'undefined' && path) {
-        const search = location.search || '';
-        if (location.pathname !== path) {
-            history.pushState(null, '', path + search);
-        }
+        const next = new URL(location.href);
+        next.pathname = path;
+        next.hash = '';
+        // The new path is authoritative, including when returning to /arc.
+        next.searchParams.delete('page');
+        next.searchParams.delete('bundle');
+        if (next.href !== location.href) history.pushState(null, '', next);
     }
 }
 
+export function takeFont(name) {
+    const fonts = globalThis.getDotnetRuntime().galleryFonts;
+    const bytes = fonts.get(name);
+    if (!bytes) throw new Error("Missing gallery font: " + name);
+    fonts.delete(name);
+    return bytes;
+}
+
 export async function fetchAssetBytes(url) {
-    const res = await fetch(url);
+    const res = await (globalThis.__arcTakeResponse?.(url) ?? fetch(url));
     if (!res.ok) {
         throw new Error(`Failed to fetch asset ${url}: ${res.status}`);
     }

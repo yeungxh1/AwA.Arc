@@ -18,6 +18,8 @@ public enum WindowCaptionStyle
 /// </summary>
 public sealed partial class WindowCaptionButtons : Component
 {
+    private bool _enableWindowRegion = true;
+
     /// <summary>Visual style of the caption controls (default <see cref="WindowCaptionStyle.Windows"/>).</summary>
     public WindowCaptionStyle StyleMode { get; set; } = WindowCaptionStyle.Windows;
 
@@ -34,11 +36,20 @@ public sealed partial class WindowCaptionButtons : Component
     public bool CanClose { get; set; } = true;
 
     /// <summary>
-    /// Emits AwAUI declarative <c>data-window-region</c> (<c>minimize</c>, <c>maximize</c>, <c>close</c>)
-    /// attributes so extended client-area windows receive native OS hit-testing and Windows 11 Snap Layouts
-    /// (default true).
+    /// Emits <c>data-window-region</c> attributes (<c>"minimize"</c>, <c>"maximize"</c>, <c>"close"</c>)
+    /// on the caption buttons for <c>WindowDecorations.ExtendClientArea</c> hit-testing (default true).
     /// </summary>
-    public bool EmitWindowRegions { get; set; } = true;
+    public bool EnableWindowRegion
+    {
+        get => _enableWindowRegion;
+        set => _enableWindowRegion = value;
+    }
+
+    public bool EmitWindowRegions
+    {
+        get => _enableWindowRegion;
+        set => _enableWindowRegion = value;
+    }
 
     /// <summary>Optional custom icon used for Maximize in Windows style (defaults to <see cref="ArcIcons.Maximize2"/>).</summary>
     public SvgDocument? MaximizeIcon { get; set; }
@@ -74,15 +85,33 @@ public sealed partial class WindowCaptionButtons : Component
         {
             if (CanClose)
             {
-                buttons.Add(MacDot("Close window", "arc-caption-close", "close", "bg-[#FF5F57] hover:brightness-95", CloseButtonClass ?? ButtonClass, OnClose));
+                buttons.Add(MacDot(
+                    "Close window",
+                    "arc-caption-close",
+                    "bg-[#FF5F57] hover:brightness-95",
+                    CloseButtonClass ?? ButtonClass,
+                    OnClose,
+                    EnableWindowRegion ? "close" : null));
             }
             if (CanMinimize)
             {
-                buttons.Add(MacDot("Minimize window", "arc-caption-minimize", "minimize", "bg-[#FEBC2E] hover:brightness-95", ButtonClass, OnMinimize));
+                buttons.Add(MacDot(
+                    "Minimize window",
+                    "arc-caption-minimize",
+                    "bg-[#FEBC2E] hover:brightness-95",
+                    ButtonClass,
+                    OnMinimize,
+                    EnableWindowRegion ? "minimize" : null));
             }
             if (CanMaximize)
             {
-                buttons.Add(MacDot(IsMaximized ? "Restore window" : "Maximize window", "arc-caption-maximize", "maximize", "bg-[#28C840] hover:brightness-95", ButtonClass, OnMaximizeRestore));
+                buttons.Add(MacDot(
+                    IsMaximized ? "Restore window" : "Maximize window",
+                    "arc-caption-maximize",
+                    "bg-[#28C840] hover:brightness-95",
+                    ButtonClass,
+                    OnMaximizeRestore,
+                    EnableWindowRegion ? "maximize" : null));
             }
         }
         else
@@ -93,10 +122,10 @@ public sealed partial class WindowCaptionButtons : Component
                     ArcIcons.Minus,
                     "Minimize window",
                     "arc-caption-minimize",
-                    "minimize",
                     "hover:bg-surface-muted text-secondary hover:text-foreground",
                     ButtonClass,
-                    OnMinimize));
+                    OnMinimize,
+                    EnableWindowRegion ? "minimize" : null));
             }
             if (CanMaximize)
             {
@@ -104,10 +133,10 @@ public sealed partial class WindowCaptionButtons : Component
                     IsMaximized ? (RestoreIcon ?? ArcIcons.Minimize2) : (MaximizeIcon ?? ArcIcons.Maximize2),
                     IsMaximized ? "Restore window" : "Maximize window",
                     "arc-caption-maximize",
-                    "maximize",
                     "hover:bg-surface-muted text-secondary hover:text-foreground",
                     ButtonClass,
-                    OnMaximizeRestore));
+                    OnMaximizeRestore,
+                    EnableWindowRegion ? "maximize" : null));
             }
             if (CanClose)
             {
@@ -115,10 +144,10 @@ public sealed partial class WindowCaptionButtons : Component
                     ArcIcons.X,
                     "Close window",
                     "arc-caption-close",
-                    "close",
                     "hover:bg-danger hover:text-accent-foreground text-secondary",
                     CloseButtonClass ?? ButtonClass,
-                    OnClose));
+                    OnClose,
+                    EnableWindowRegion ? "close" : null));
             }
         }
 
@@ -141,7 +170,14 @@ public sealed partial class WindowCaptionButtons : Component
             Rest);
     }
 
-    private UIButton WinBtn(SvgDocument icon, string label, string slot, string windowRegion, string hoverClass, string? extraClass, Action? onClick)
+    private static UIButton WinBtn(
+        SvgDocument icon,
+        string label,
+        string slot,
+        string hoverClass,
+        string? extraClass,
+        Action? onClick,
+        string? windowRegion)
     {
         var btn = new UIButton
         {
@@ -156,14 +192,20 @@ public sealed partial class WindowCaptionButtons : Component
         btn.Attributes["aria-label"] = label;
         btn.Attributes["title"] = label;
         btn.Attributes["data-slot"] = slot;
-        if (EmitWindowRegions)
+        if (windowRegion is not null)
         {
             btn.Attributes["data-window-region"] = windowRegion;
         }
         return btn;
     }
 
-    private UIButton MacDot(string label, string slot, string windowRegion, string colorClass, string? extraClass, Action? onClick)
+    private static UIButton MacDot(
+        string label,
+        string slot,
+        string colorClass,
+        string? extraClass,
+        Action? onClick,
+        string? windowRegion)
     {
         var btn = new UIButton
         {
@@ -177,7 +219,7 @@ public sealed partial class WindowCaptionButtons : Component
         btn.Attributes["aria-label"] = label;
         btn.Attributes["title"] = label;
         btn.Attributes["data-slot"] = slot;
-        if (EmitWindowRegions)
+        if (windowRegion is not null)
         {
             btn.Attributes["data-window-region"] = windowRegion;
         }

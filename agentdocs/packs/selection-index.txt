@@ -62,6 +62,7 @@
 
 ## Components / Toggles
 - switch: Switch — Arc 42x24 / 34x20 pill toggle with spring thumb glide and tactile press stretch.
+- eclipse-toggle: Eclipse toggle — Cinematic solar-eclipse dark/light toggle with a 3D cratered moon sphere, recessed porcelain track, volumetric corona, and bidirectional swirling spiral particle vortex.
 - checkbox: Checkbox — Rounded checkbox supporting checked, unchecked and indeterminate mixed states.
 - radio-group: Radio group — Mutually exclusive option list with crisp accent indicator dots.
 - radio-cards: Radio cards — Rich selectable option cards with titles, descriptions, badges and active accent rings.

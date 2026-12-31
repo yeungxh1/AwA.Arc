@@ -91,7 +91,7 @@
   }
 
   [data-slot="arc-tool-call-group-header"] {
-    height: var(--arc-tool-call-head-height, 40px);
+    height: var(--arc-tool-call-head-height, 42px);
   }
 
   [data-slot="arc-reasoning-block-mark"] {

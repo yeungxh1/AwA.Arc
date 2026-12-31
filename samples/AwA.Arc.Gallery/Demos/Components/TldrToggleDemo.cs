@@ -28,12 +28,38 @@ public static partial class TldrToggleDemo
             new SpecialDemoItem(
                 "TldrToggle",
                 "1:1 Arc AI document summarizer toggle: gliding Full / Summary / Key points switcher, 1–5 length slider (~35–130 words / 3–7 points), 3–8 word chunked streaming with 140 ms per-chunk fades, spring-interpolated height morph, ¶ source jump highlights, word/reading-time reduction pill, and Copy → Check morph.",
-                static () => new TldrToggle()));
+                static () => new WorkspaceDemo()));
+    }
+
+    private sealed partial class WorkspaceDemo : Component
+    {
+        private readonly State<bool> _fail = new(false);
+        private readonly TldrToggleSimulation _workspace = TldrToggleSimulation.CreateWorkspaceArticle();
+
+        protected override Node Build()
+        {
+            return new Div
+            {
+                Class = "flex w-full flex-col items-center gap-4",
+                Children =
+                [
+                    new TldrToggle
+                    {
+                        Simulation = _workspace, Mode = TldrMode.Summary, Length = 2, ShowReductionPill = false,
+                    },
+                    AiPreview.Toggle("Simulate a failure", _fail.Value, enabled =>
+                    {
+                        _workspace.SimulateFailure = enabled;
+                        _fail.Value = enabled;
+                    }, legacy: true),
+                ],
+            };
+        }
     }
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "TldrToggle",
             [
                 new PlaygroundKnob(
@@ -130,25 +156,21 @@ public static partial class TldrToggleDemo
                     MotionLevelOverride = motion,
                 };
             },
-            values => BuildCode(values, includeUsing: true),
-            values => BuildCode(values, includeUsing: false));
+            BuildCode);
 
         return new ComponentPageSpec(
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Switch between Full article, streaming AI Summary, and Key points with ¶ paragraph jump highlights. Adjust the 1–5 length slider, observe the bounce-free 0.26 s height morph and word-reduction pill, or Copy with a spring morph — all with 0 per-frame DOM rebuilds.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new TldrToggle()],
-                    },
+                    "Read a summary of the workspace sync article, adjust the length or follow a key point to the source paragraph.",
+                    _ => new WorkspaceDemo(),
                     """
                     new TldrToggle
                     {
-                        Simulation = TldrToggleSimulation.CreateDefault(),
-                        Mode = TldrMode.Full,
+                        Simulation = TldrToggleSimulation.CreateWorkspaceArticle(),
+                        Mode = TldrMode.Summary,
                         Length = 2,
+                        ShowReductionPill = false,
                     };
                     """,
                     IsHero: true,
@@ -240,7 +262,7 @@ public static partial class TldrToggleDemo
         _ => ArcMotionLevel.Full,
     };
 
-    private static string BuildCode(IReadOnlyDictionary<string, object> values, bool includeUsing)
+    private static string BuildCode(IReadOnlyDictionary<string, object> values)
     {
         string preset = KnobString(values, "Preset", "Editorial");
         string mode = KnobString(values, "Mode", "Full");
@@ -251,12 +273,6 @@ public static partial class TldrToggleDemo
         string motion = KnobString(values, "Motion", "Full");
 
         var sb = new StringBuilder();
-        if (includeUsing)
-        {
-            sb.AppendLine("using AwA.Arc;");
-            sb.AppendLine("using AwA.Arc.Special.Ai;");
-            sb.AppendLine();
-        }
         sb.AppendLine("new TldrToggle");
         sb.AppendLine("{");
         if (preset == "Empty")

@@ -23,7 +23,7 @@ public sealed partial class Spreadsheet
         var nameBox = new UIInput
         {
             Value = nameBoxFocused ? nameBoxDraft : addressDisplay,
-            Class = "h-6 w-[78px] shrink-0 rounded-control border border-border-subtle bg-surface px-1.5 font-mono text-xs font-medium text-foreground tabular-nums outline-none focus:border-accent",
+            Class = "h-6 w-[78px] min-w-0 shrink-0 rounded-control border border-border-subtle bg-surface px-1.5 font-mono text-xs font-medium text-foreground tabular-nums outline-none focus:border-accent",
             OnFocus = _ =>
             {
                 _nameBoxDraft.Value = addressDisplay;
@@ -38,11 +38,13 @@ public sealed partial class Spreadsheet
                     e.PreventDefault();
                     NavigateFromNameBox(_nameBoxDraft.Peek());
                     _nameBoxFocused.Value = false;
+                    _viewportRef.Current?.Focus();
                 }
                 else if (e.Key == "Escape")
                 {
                     e.PreventDefault();
                     _nameBoxFocused.Value = false;
+                    _viewportRef.Current?.Focus();
                 }
             },
         };
@@ -86,17 +88,20 @@ public sealed partial class Spreadsheet
                 {
                     e.PreventDefault();
                     CommitEdit(moveDown: true);
+                    _viewportRef.Current?.Focus();
                 }
                 else if (e.Key == "Tab")
                 {
                     e.PreventDefault();
                     CommitEdit(moveRight: (e.Modifiers & AwAUI.Platform.KeyModifiers.Shift) == 0,
                                moveLeft: (e.Modifiers & AwAUI.Platform.KeyModifiers.Shift) != 0);
+                    _viewportRef.Current?.Focus();
                 }
                 else if (e.Key == "Escape")
                 {
                     e.PreventDefault();
                     CancelEdit();
+                    _viewportRef.Current?.Focus();
                 }
             },
         };
@@ -151,6 +156,15 @@ public sealed partial class Spreadsheet
         if (SpreadsheetRange.TryParse(targetRef.AsSpan(), out SpreadsheetRange range))
         {
             _selection.SelectRange(sheet, range);
+            // JumpTo clamps against the previous sheet until the new grid has been laid out.
+            if (ReferenceEquals(sheet, _cachedSheet))
+                RevealCell(sheet, _selection.ActiveCell);
+            else
+                Root?.RequestAfterLayout(() =>
+                {
+                    if (IsMounted && ReferenceEquals(sheet, ActiveSheet))
+                        RevealCell(sheet, _selection.ActiveCell);
+                });
             OnSelectionChanged?.Invoke(_selection);
             BumpRevision();
         }

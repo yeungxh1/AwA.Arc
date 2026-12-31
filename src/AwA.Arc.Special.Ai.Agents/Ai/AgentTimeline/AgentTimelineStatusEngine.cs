@@ -40,8 +40,8 @@ internal sealed class AgentTimelineStatusEngine
     private const double EnterDuration = 0.16;
     private const double ExitDuration = 0.10;
     private const double ShimmerPeriod = 1.6;
-    private const float FontSize = 14f;
-    private const float LineHeight = 19.6f;
+    private const float FontSize = 13f;
+    private const float LineHeight = 18.85f;
 
     private static readonly FontFeature[] s_tabular = [new FontFeature("tnum", 1)];
 
@@ -428,21 +428,21 @@ internal sealed class AgentTimelineLabelsEngine
     private Dictionary<(string Text, float MaxW, bool IsName), TextLayout>? _cache;
     private TextEngine? _engine;
     private AgentTimelineModel _model = AgentTimelineModel.Empty;
-    private bool _narrow;
+    private AgentTimelineColumns _columns = AgentTimelineColumns.Resolve(744, false);
     private bool _scrolled;
 
-    public bool IsNarrow => _narrow;
-    public double Width => AgentTimelineLayout.LabelWidth(_narrow);
+    public bool IsNarrow => _columns.Narrow;
+    public double Width => _columns.LabelWidth;
 
-    public void SetState(AgentTimelineModel model, bool narrow, bool scrolled)
+    public void SetState(AgentTimelineModel model, AgentTimelineColumns columns, bool scrolled)
     {
         _model = model;
-        _narrow = narrow;
+        _columns = columns;
         _scrolled = scrolled;
     }
 
     public Size Measure()
-        => new((float)AgentTimelineLayout.LabelWidth(_narrow), (float)AgentTimelineLayout.PlotHeight(_model.Rows.Length));
+        => new((float)Width, (float)AgentTimelineLayout.PlotHeight(_model.Rows.Length));
 
     public void Paint(DrawingContext dc, TextEngine engine, Rect bounds, AgentTimelinePalette palette, AgentTimelinePlotEngine plot)
     {
@@ -452,8 +452,8 @@ internal sealed class AgentTimelineLabelsEngine
             _cache?.Clear();
         }
 
-        float padLeft = (float)(_narrow ? AgentTimelineLayout.NarrowLabelLeftPadding : AgentTimelineLayout.LabelLeftPadding);
-        float padRight = 12f;
+        float padLeft = (float)_columns.Padding;
+        float padRight = _columns.Padding == 8 ? 4f : 12f;
         float textLeft = bounds.X + padLeft + 8f + 10f; // 8px dot + 10px gap
         float textMaxW = MathF.Max(20f, bounds.Right - padRight - textLeft);
 
@@ -465,7 +465,7 @@ internal sealed class AgentTimelineLabelsEngine
             var agent = _model.Rows[i].Agent;
             float rowTop = bounds.Y + (float)AgentTimelineLayout.RowTop(i);
             float rowH = (float)AgentTimelineLayout.RowHeight;
-            bool showModel = !_narrow && !string.IsNullOrEmpty(agent.Model);
+            bool showModel = !IsNarrow && !string.IsNullOrEmpty(agent.Model);
 
             var nameLayout = GetLayout(engine, agent.Name, textMaxW, isName: true);
             float contentH = showModel ? (19.6f + 16.8f) : 19.6f;
@@ -513,7 +513,7 @@ internal sealed class AgentTimelineLabelsEngine
             var style = new TextStyle
             {
                 FontFamilies = AgentTimelineLayout.UiFonts,
-                FontSize = isName ? 14f : 12f,
+                FontSize = isName ? 13f : 12f,
                 FontWeight = isName ? FontWeight.Medium : FontWeight.Normal,
                 Color = Color.Black,
             };
@@ -537,9 +537,9 @@ internal sealed class AgentTimelineLabelsEngine
 /// </summary>
 internal sealed class AgentTimelineLegendEngine
 {
-    private const float ItemGap = 14f;
+    private const float ItemGap = 15.5f;
     private const float LineGap = 4f;
-    private const float LineHeight = 18f;
+    private const float LineHeight = 17.5f;
     private const float SwatchW = 14f;
     private const float SwatchH = 8f;
 
@@ -572,7 +572,7 @@ internal sealed class AgentTimelineLegendEngine
             x += w;
         }
         widest = MathF.Max(widest, x);
-        return new Size(MathF.Min(widest, maxW), lines * LineHeight + (lines - 1) * LineGap);
+        return new Size(MathF.Min(MathF.Round(widest), maxW), lines * LineHeight + (lines - 1) * LineGap);
     }
 
     public void Paint(DrawingContext dc, TextEngine engine, Rect bounds, AgentTimelinePalette palette)
@@ -1032,7 +1032,7 @@ internal sealed class AgentTimelinePlayIconEngine
 
     public void Advance(double wall) => _wall = Math.Max(_wall, wall);
 
-    public void Paint(DrawingContext dc, Rect bounds, Color ink)
+    public void Paint(DrawingContext dc, Rect bounds, Color ink, bool outline = false)
     {
         float p = (float)Math.Clamp(_blend.Value(_wall), 0.0, 1.0);
         float size = MathF.Min(bounds.Width, bounds.Height);
@@ -1047,7 +1047,7 @@ internal sealed class AgentTimelinePlayIconEngine
             dc.Save();
             dc.Translate(ox, oy);
             dc.Transform(Matrix3x2.CreateScale(s));
-            dc.FillPath(AgentTimelineIcons.PlaySolid24, playCol);
+            if (!outline) dc.FillPath(AgentTimelineIcons.PlaySolid24, playCol);
             dc.StrokePath(AgentTimelineIcons.PlaySolid24, playCol, AgentTimelinePalette.PlaySolidStroke24);
             dc.Restore();
         }
@@ -1057,7 +1057,7 @@ internal sealed class AgentTimelinePlayIconEngine
             dc.Save();
             dc.Translate(ox, oy);
             dc.Transform(Matrix3x2.CreateScale(s));
-            dc.FillPath(AgentTimelineIcons.PauseSolid24, pauseCol);
+            if (!outline) dc.FillPath(AgentTimelineIcons.PauseSolid24, pauseCol);
             dc.StrokePath(AgentTimelineIcons.PauseSolid24, pauseCol, AgentTimelinePalette.PlaySolidStroke24);
             dc.Restore();
         }

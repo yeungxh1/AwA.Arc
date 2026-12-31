@@ -77,7 +77,8 @@ public sealed partial class DataGrid
             _remoteTotalCount.Value = Math.Max(0, result.TotalCount);
             _remoteTotals = result.Totals;
             _remoteAllTotals = result.AllTotals;
-            ActiveStore.SetRows(result.Rows ?? Array.Empty<DataGridRow>());
+            // Remote page loads establish a fresh server baseline without creating false user modifications.
+            ActiveStore.LoadRows(result.Rows ?? Array.Empty<DataGridRow>());
             _remoteLoadState.Value = result.Rows is { Count: > 0 } ? DataGridLoadState.Loaded : DataGridLoadState.Empty;
             _cachedViewKey = int.MinValue;
             if (IsMounted)

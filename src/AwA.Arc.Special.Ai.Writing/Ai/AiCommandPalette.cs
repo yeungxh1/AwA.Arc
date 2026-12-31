@@ -88,6 +88,10 @@ public sealed partial class AiCommandPalette : Component
         public Random Pace { get; init; } = new(7);
 
         // Deterministic clock-driven simulation state (0 Task.Delay!)
+        public bool FailSimulation { get; set; }
+        public readonly HashSet<string> AttemptedActions = new(StringComparer.Ordinal);
+        public readonly HashSet<string> FailActions = new(StringComparer.Ordinal);
+        public double Seconds { get; set; }
         public SimAskPhase SimPhase { get; set; } = SimAskPhase.None;
         public double SimTimer { get; set; }
         public AiCommandPaletteSimulationAnswer? SimAnswer { get; set; }
@@ -178,6 +182,7 @@ public sealed partial class AiCommandPalette : Component
 
     // Single UIClock loop
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -196,7 +201,11 @@ public sealed partial class AiCommandPalette : Component
     public IReadOnlyList<string>? SuggestedQuestions { get; set; }
 
     /// <summary>Model name shown in the footer and answer header.</summary>
-    public string ModelName { get; set; } = "Claude Sonnet";
+    public string ModelName
+    {
+        get => field ?? (Billing ? "Claude Sonnet 5.5" : "Claude Sonnet");
+        set;
+    }
 
     /// <summary>Initial mode when mounted.</summary>
     public AiCommandPaletteMode DefaultMode { get; set; } = AiCommandPaletteMode.Search;
@@ -235,7 +244,11 @@ public sealed partial class AiCommandPalette : Component
     public bool? AutoPlay { get; set; }
 
     /// <summary>Fixed height of the results area in px (default 392 px; never resizes during search, mode switch, or streaming).</summary>
-    public float ResultsHeight { get; set; } = AiCommandPaletteTokens.DefaultResultsHeight;
+    public float ResultsHeight
+    {
+        get => field > 0 ? field : Billing ? 300f : AiCommandPaletteTokens.DefaultResultsHeight;
+        set;
+    }
 
     /// <summary>Adds elevated floating shadow styling for dialog/popover usage.</summary>
     public bool IsElevated { get; set; }
@@ -326,8 +339,23 @@ public sealed partial class AiCommandPalette : Component
         return AiCommandPaletteActionState.Idle;
     }
 
+    private bool Billing => Simulation?.IsBilling == true;
+    private static readonly AiCommandPaletteLabels s_billingLabels = new()
+    {
+        SearchPlaceholder = "Search",
+        AskPlaceholder = "Ask a question",
+        AskAbout = static text => "Ask “" + text + "”",
+        SuggestedQuestions = "Try asking",
+        AnswerFailed = "Couldn't get an answer",
+        Retry = "Retry",
+    };
     private AiCommandPaletteLabels EffectiveLabels =>
-        _labelsOverride ?? AiCommandPaletteLabels.ResolveCached(ArcLocalization.ResolveManager(this));
+        _labelsOverride ?? (Billing ? s_billingLabels : AiCommandPaletteLabels.ResolveCached(ArcLocalization.ResolveManager(this)));
+
+    private ArcDesignTokens PaletteTokens => Billing
+        ? ArcSpecialAiParts.ExampleTokens
+        : ArcThemeManager.PeekTokens();
+
 
     private ArcMotionLevel EffectiveMotionLevel
         => MotionLevelOverride ?? ArcThemeManager.Peek().MotionLevel;
@@ -365,6 +393,13 @@ public sealed partial class AiCommandPalette : Component
         string next = query ?? string.Empty;
         if (string.Equals(_query, next, StringComparison.Ordinal)) return;
         _query = next;
+        if (Billing && _mode == AiCommandPaletteMode.Ask)
+        {
+            CancelAsk();
+            RefreshQuestionEntries();
+            _resultsEngine.SetView(AiCommandPaletteView.Questions, EffectiveMotionLevel, animate: false);
+            SyncRootAttributes();
+        }
         SyncInputImperative();
         if (_mode == AiCommandPaletteMode.Search)
         {
@@ -412,6 +447,11 @@ public sealed partial class AiCommandPalette : Component
     /// <summary>Activates the current row or submits the typed question in Ask AI mode.</summary>
     public void PressEnter()
     {
+        if (Billing && _mode == AiCommandPaletteMode.Ask)
+        {
+            if (_resultsEngine.ActiveRow is { } current) ActivateRow(current);
+            return;
+        }
         if (_mode == AiCommandPaletteMode.Ask && !string.IsNullOrWhiteSpace(_query))
         {
             StartAsk(_query.Trim());
@@ -465,6 +505,8 @@ public sealed partial class AiCommandPalette : Component
         if (_session is null || _session.State != AiCommandPaletteAnswerState.Done) return;
         string plain = AiCommandPaletteCitations.Plain(ShownAnswerText);
         _resultsEngine.TriggerCopyConfirm();
+        if (OnCopyAnswer is null && Root?.Input.Clipboard is { } clipboard)
+            _ = clipboard.SetTextAsync(plain);
         OnCopyAnswer?.Invoke(plain);
         Announce(EffectiveLabels.Copied);
         InvalidateSurface(_resultsSurfaceRef);
@@ -542,6 +584,8 @@ public sealed partial class AiCommandPalette : Component
         _initialized = true;
         _mode = Mode ?? DefaultMode;
         _query = Query ?? string.Empty;
+        _resultsEngine.Compact = Billing;
+        _footerEngine.Compact = Billing;
         _resultsEngine.SetModelName(ModelName);
         _footerEngine.SetModelName(ModelName);
         _inputGlyphEngine.SetMode(_mode, ArcMotionLevel.Off);
@@ -565,14 +609,14 @@ public sealed partial class AiCommandPalette : Component
         if (next == AiCommandPaletteMode.Ask)
         {
             _savedSearchQuery = _query;
-            _query = string.Empty;
+            if (!Billing) _query = string.Empty;
             RefreshQuestionEntries();
             _resultsEngine.SetView(AiCommandPaletteView.Questions, motion, animate);
         }
         else
         {
             CancelAsk();
-            _query = _savedSearchQuery;
+            if (!Billing) _query = _savedSearchQuery;
             RefreshSearchEntries();
             _resultsEngine.SetView(AiCommandPaletteView.Search, motion, animate);
         }
@@ -623,7 +667,7 @@ public sealed partial class AiCommandPalette : Component
 
         if (q.Length > 0 && _mode == AiCommandPaletteMode.Search)
         {
-            if (groups.Count == 0)
+            if (!Billing && groups.Count == 0)
             {
                 entries.Add(new AiCommandPaletteResultsEngine.ListEntry
                 {
@@ -642,7 +686,7 @@ public sealed partial class AiCommandPalette : Component
                 Payload = q,
                 Icon = ArcIcons.Sparkles,
                 Text = labels.AskAbout(q),
-                Shortcut = "Tab",
+                Shortcut = Billing ? "⇥" : "Tab",
                 IsAccent = true,
             });
         }
@@ -654,10 +698,17 @@ public sealed partial class AiCommandPalette : Component
     {
         var labels = EffectiveLabels;
         var questions = EffectiveQuestions;
-        var entries = new List<AiCommandPaletteResultsEngine.ListEntry>(questions.Count + 1)
+        var entries = new List<AiCommandPaletteResultsEngine.ListEntry>(questions.Count + 2);
+        if (Billing && !string.IsNullOrWhiteSpace(_query))
         {
-            new() { IsHeading = true, Text = labels.SuggestedQuestions },
-        };
+            var q = _query.Trim();
+            entries.Add(new()
+            {
+                Kind = AiCommandPaletteRowKind.AskQuery, Payload = q, Text = labels.AskAbout(q),
+                Shortcut = "↵", Icon = ArcIcons.Sparkles, IsAccent = true,
+            });
+        }
+        entries.Add(new() { IsHeading = true, Text = labels.SuggestedQuestions });
         for (int i = 0; i < questions.Count; i++)
         {
             entries.Add(new AiCommandPaletteResultsEngine.ListEntry
@@ -676,7 +727,12 @@ public sealed partial class AiCommandPalette : Component
         switch (row.Kind)
         {
             case AiCommandPaletteRowKind.Item when row.Payload is AiCommandPaletteItem item:
-                _resultsEngine.ShowNotice("Ran: " + item.Label);
+                if (Billing)
+                {
+                    ShowSimulatedNotice(item.Label + ", simulated");
+                    Announce(item.Label + ". Simulated, nothing was opened.");
+                }
+                else _resultsEngine.ShowNotice("Ran: " + item.Label);
                 InvalidateSurface(_resultsSurfaceRef);
                 UpdateClock();
                 OnItemInvoked?.Invoke(item);
@@ -698,7 +754,7 @@ public sealed partial class AiCommandPalette : Component
             case AiCommandPaletteRowKind.Retry:
                 if (_session is { } session)
                 {
-                    StartAsk(session.Question);
+                    StartAsk(session.Question, retry: true);
                 }
                 break;
         }
@@ -706,7 +762,7 @@ public sealed partial class AiCommandPalette : Component
 
     // ---- Ask AI Streaming & Actions Pipeline ----
 
-    private void StartAsk(string question)
+    private void StartAsk(string question, bool retry = false)
     {
         CancelAsk();
         var session = new AskSession
@@ -714,16 +770,19 @@ public sealed partial class AiCommandPalette : Component
             Question = question,
             Cts = new CancellationTokenSource(),
             Pace = new Random(question.Length * 31 + 7),
+            FailSimulation = !retry && Simulation?.SimulateFailures == true,
+
         };
         _session = session;
 
-        if (!string.IsNullOrEmpty(_query))
+        if (Billing || !string.IsNullOrEmpty(_query))
         {
-            _query = string.Empty;
+            _query = Billing ? question : string.Empty;
             SyncInputImperative();
         }
 
         _resultsEngine.BeginAnswer(question);
+        _resultsEngine.ResponseTime = null;
         _resultsEngine.SetView(AiCommandPaletteView.Answer, EffectiveMotionLevel, animate: true);
         Announce(EffectiveLabels.Asking(question));
         SyncRootAttributes();
@@ -773,7 +832,8 @@ public sealed partial class AiCommandPalette : Component
             }
             if (Root?.Clock is null)
             {
-                CompleteSimulationImmediate(session);
+                if (session.FailSimulation) FailAsk(session, SimulationError);
+                else CompleteSimulationImmediate(session);
             }
         }
 
@@ -854,10 +914,23 @@ public sealed partial class AiCommandPalette : Component
         session.Cts.Dispose();
     }
 
+    private const string SimulationError = "The model didn't respond within 30s. Simulated failure, try again.";
+
     private void StepSimulationAsk(AskSession session, double dt)
     {
         if (session.SimPhase == SimAskPhase.None) return;
         session.SimTimer += dt;
+        session.Seconds += dt;
+        if (Billing)
+        {
+            StepBillingResponse(session);
+            return;
+        }
+        if (session.FailSimulation && session.Seconds >= .8)
+        {
+            FailAsk(session, SimulationError);
+            return;
+        }
 
         switch (session.SimPhase)
         {
@@ -925,7 +998,18 @@ public sealed partial class AiCommandPalette : Component
             {
                 Meta = sa.Meta,
                 Mark = sa.Mark,
-                DoneMeta = simMeta,
+                DoneMeta = Billing ? sa.Id switch
+                {
+                    "notion" or "owners" => "Simulated, no page was opened",
+                    "csv" => "Simulated, no file was downloaded",
+                    _ => simMeta,
+                } : simMeta,
+                RunningLabel = Billing ? sa.Id switch
+                {
+                    "linear" => "Creating issue", "notion" => "Opening runbook", "slack" => "Posting summary",
+                    "csv" => "Exporting invoices", "remind" => "Sending reminders", "message" => "Messaging Priya",
+                    "owners" => "Opening CODEOWNERS", _ => "Posting question",
+                } : null,
             });
         }
     }
@@ -1118,7 +1202,11 @@ public sealed partial class AiCommandPalette : Component
         else if (Root?.Clock is not null)
         {
             // Clock-driven 1.1s simulated run (deterministic in tests!)
-            session.SimActionRemaining[action] = AiCommandPaletteTokens.SimActionRunSec;
+            if (Simulation?.SimulateFailures == true && session.AttemptedActions.Add(action.Id))
+                session.FailActions.Add(action.Id);
+            session.SimActionRemaining[action] = Billing
+                ? action.Id is "notion" or "owners" ? .65 : 1.0
+                : AiCommandPaletteTokens.SimActionRunSec;
             UpdateClock();
         }
         else
@@ -1167,7 +1255,23 @@ public sealed partial class AiCommandPalette : Component
             for (int i = 0; i < finished.Count; i++)
             {
                 var act = finished[i];
-                CompleteAction(session, act, act.DoneLabel ?? labels.Done);
+                if (session.FailActions.Remove(act.Id))
+                {
+                    string failure = act.Id switch
+                    {
+                        "linear" => "Couldn't create the issue",
+                        "notion" => "Couldn't open the runbook",
+                        "slack" => "Couldn't post the summary",
+                        _ => act.ErrorLabel ?? labels.ActionFailed,
+                    };
+                    const string retry = "Press Enter to try again";
+                    session.ActionStates[act] = AiCommandPaletteActionState.Failed;
+                    _resultsEngine.UpdateActionRow(act, AiCommandPaletteActionState.Failed, failure, retry, EffectiveMotionLevel);
+                    Announce(failure + ". " + retry + ".");
+                    UpdateFooterHints();
+                    InvalidateSurface(_footerSurfaceRef);
+                }
+                else CompleteAction(session, act, act.DoneLabel ?? labels.Done);
             }
         }
         return true;
@@ -1229,6 +1333,11 @@ public sealed partial class AiCommandPalette : Component
 
     private IEnumerable<object> WalkthroughScript()
     {
+        if (Billing)
+        {
+            foreach (object step in BillingWalkthrough()) yield return step;
+            yield break;
+        }
         yield return 1.2;
         string? search = Simulation?.SearchQuery ?? "bill";
         if (!string.IsNullOrEmpty(search))
@@ -1326,6 +1435,7 @@ public sealed partial class AiCommandPalette : Component
 
     private void StopClock()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasClock = false;
@@ -1335,6 +1445,15 @@ public sealed partial class AiCommandPalette : Component
     {
         _frameTimer = null;
         if (!IsMounted || Root?.Clock is not { } clock) return;
+        if (!DemoViewport.Enabled && _walkthroughScript is not null && !_walkthroughStopped && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer))
+        {
+            _hasClock = false;
+            return;
+        }
+
+        if (DemoViewport.Enabled && IsWalkthroughActive && _session is null &&
+            (_viewport ??= new(_rootRef, UpdateClock)).WaitIfHidden(Root))
+            return;
 
         var now = clock.Now;
         double dt = _hasClock ? Math.Clamp((now - _lastClock).TotalSeconds, 0.0, 0.1) : 0.016;
@@ -1369,6 +1488,7 @@ public sealed partial class AiCommandPalette : Component
         if (_inputGlyphEngine.Step(dt, motion)) InvalidateSurface(_inputGlyphRef);
         if (_modePillEngine.Step(dt, motion)) InvalidateSurface(_modePillRef);
         if (_resultsEngine.Step(dt, motion) || resultsDirty) InvalidateSurface(_resultsSurfaceRef);
+        if (Billing && _footerEngine.SetNotice(_resultsEngine.CompactNotice)) InvalidateSurface(_footerSurfaceRef);
         if (_footerEngine.Step(dt, motion)) InvalidateSurface(_footerSurfaceRef);
 
         if (NeedsClock() && _frameTimer is null)
@@ -1395,7 +1515,16 @@ public sealed partial class AiCommandPalette : Component
         var active = _resultsEngine.ActiveRow;
         bool typed = !string.IsNullOrWhiteSpace(_query);
 
-        if (_mode == AiCommandPaletteMode.Search)
+        if (Billing)
+        {
+            if (!_isNarrow) hints.Add(("↑ ↓", labels.HintNavigate));
+            bool search = _mode == AiCommandPaletteMode.Search;
+            string enter = search ? labels.HintOpen : _session is null ? labels.HintAsk :
+                _session.State == AiCommandPaletteAnswerState.Failed ? labels.HintRetry : labels.HintRun;
+            hints.Add(("↵", enter));
+            hints.Add(search ? ("⇥", labels.HintAskAi) : ("Esc", labels.HintBack));
+        }
+        else if (_mode == AiCommandPaletteMode.Search)
         {
             if (rows > 1 && !_isNarrow) hints.Add(("↑ ↓", labels.HintNavigate));
             if (active is not null)
@@ -1453,16 +1582,17 @@ public sealed partial class AiCommandPalette : Component
     private void SyncInputImperative()
     {
         if (_inputRef.Current is not { } inp) return;
+        if (Billing) _editor?.Refresh();
         var labels = EffectiveLabels;
         inp.SetAttributeOverride("placeholder", _mode == AiCommandPaletteMode.Ask ? labels.AskPlaceholder : labels.SearchPlaceholder);
-        inp.SetAttributeOverride("value", _query);
+        ArcSpecialAiParts.SyncInput(inp, _query);
         inp.SetAttributeOverride("data-value", _query);
     }
 
     private void SyncModeTabColors()
     {
         var tokens = ArcThemeManager.PeekTokens();
-        string fgCss = ArcSpecialAiParts.CssColor(tokens.Foreground);
+        string fgCss = ArcSpecialAiParts.CssColor(Billing ? PaletteTokens.Accent : tokens.Foreground);
         string mutedCss = ArcSpecialAiParts.CssColor(tokens.TextMuted);
         if (_searchBtnRef.Current is { } sBtn)
         {
@@ -1517,7 +1647,7 @@ public sealed partial class AiCommandPalette : Component
     // ---- Surface Paint Callbacks ----
 
     private void PaintInputGlyph(DrawingSurfacePaintContext ctx)
-        => _inputGlyphEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ArcThemeManager.PeekTokens());
+        => _inputGlyphEngine.Paint(ctx.DrawingContext, ctx.ContentBox, PaletteTokens, Billing);
 
     private void PaintModePill(DrawingSurfacePaintContext ctx)
     {
@@ -1529,7 +1659,7 @@ public sealed partial class AiCommandPalette : Component
     {
         var state = ArcThemeManager.Peek();
         _resultsEngine.Paint(ctx.DrawingContext, ctx.ContentBox, ctx.TextEngine,
-            ArcThemeManager.PeekTokens(), state.Appearance == ArcAppearance.Dark, EffectiveMotionLevel, EffectiveLabels);
+            PaletteTokens, state.Appearance == ArcAppearance.Dark, EffectiveMotionLevel, EffectiveLabels);
     }
 
     private void PaintFooter(DrawingSurfacePaintContext ctx)
@@ -1587,6 +1717,13 @@ public sealed partial class AiCommandPalette : Component
 
     private void HandleResultsPointerDown(PointerEvent e)
     {
+        if (Billing)
+        {
+            // The default pointer action would blur the input after this handler,
+            // so Enter could no longer retry the selected result.
+            e.PreventDefault();
+            _inputRef.Current?.Focus();
+        }
         if (!_isScripted) StopWalkthroughForGood();
         if (_resultsSurfaceRef.Current is not { } el || !el.BoundingRect.IsFinite) return;
         var hit = _resultsEngine.HitTest(new Point(e.Position.X - el.BoundingRect.X, e.Position.Y - el.BoundingRect.Y));
@@ -1603,14 +1740,14 @@ public sealed partial class AiCommandPalette : Component
             case AiCommandPaletteHitKind.SourceChip:
                 if (_resultsEngine.GetSourceAt(hit.Index) is { } chipSrc)
                 {
-                    OnSourceSelected?.Invoke(chipSrc, false);
+                    SelectSource(chipSrc, false);
                 }
                 break;
 
             case AiCommandPaletteHitKind.Citation:
                 if (_resultsEngine.GetSourceAt(hit.Index) is { } citSrc)
                 {
-                    OnSourceSelected?.Invoke(citSrc, true);
+                    SelectSource(citSrc, true);
                 }
                 break;
 
@@ -1624,36 +1761,25 @@ public sealed partial class AiCommandPalette : Component
         }
     }
 
-    // ---- Single-Build DOM Tree (BuildCount == 1!) ----
-
-    protected override Node Build()
+    private UIInput BuildInput()
     {
-        _buildCount++;
-        _ = _labelsOverride is null ? AiCommandPaletteLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
-        InitializeOnce();
-
         var labels = EffectiveLabels;
-
-        // 1. Leading input glyph surface
-        var inputGlyph = new DrawingSurface(_paintInputGlyph)
-        {
-            Ref = _inputGlyphRef,
-            Role = Role.Image,
-            Class = "block size-[18px] shrink-0 pointer-events-none",
-        };
-        inputGlyph.Attributes["aria-hidden"] = "true";
-
-        // 2. Focus-retaining input
         var input = new UIInput
         {
             Ref = _inputRef,
             Value = _query,
             Placeholder = _mode == AiCommandPaletteMode.Ask ? labels.AskPlaceholder : labels.SearchPlaceholder,
             AriaLabel = labels.PaletteName,
-            Class = "h-10 min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
+            Class = Billing ? "h-10 min-w-0 flex-1 bg-transparent text-[13px] text-foreground placeholder:text-secondary outline-none"
+                : "h-10 min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted outline-none",
             OnInput = e =>
             {
                 if (!_isScripted) StopWalkthroughForGood();
+                if (Billing)
+                {
+                    SetQuery(e.Value);
+                    return;
+                }
                 _query = e.Value ?? string.Empty;
                 if (_mode == AiCommandPaletteMode.Search)
                 {
@@ -1702,6 +1828,30 @@ public sealed partial class AiCommandPalette : Component
             },
         };
         input.Attributes["data-slot"] = "arc-ai-command-palette-input";
+        return input;
+    }
+
+    // ---- Single-Build DOM Tree (BuildCount == 1!) ----
+
+    protected override Node Build()
+    {
+        _buildCount++;
+        _ = _labelsOverride is null ? AiCommandPaletteLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
+        InitializeOnce();
+
+        var labels = EffectiveLabels;
+
+        // 1. Leading input glyph surface
+        var inputGlyph = new DrawingSurface(_paintInputGlyph)
+        {
+            Ref = _inputGlyphRef,
+            Role = Role.Image,
+            Class = Billing ? "block size-4 shrink-0 pointer-events-none" : "block size-[18px] shrink-0 pointer-events-none",
+        };
+        inputGlyph.Attributes["aria-hidden"] = "true";
+
+        // 2. Focus-retaining input
+        Node input = Billing ? new PaletteEditor { Owner = this } : BuildInput();
 
         // 3. Mode toggle track with gliding pill surface behind two clickable buttons
         var modePill = new DrawingSurface(_paintModePill)
@@ -1715,11 +1865,13 @@ public sealed partial class AiCommandPalette : Component
         var searchBtn = new UIButton(labels.SearchMode)
         {
             Ref = _searchBtnRef,
-            Class = "relative z-10 flex h-[26px] w-[66px] items-center justify-center rounded-pill border-0 bg-transparent text-[11.5px] font-medium cursor-pointer outline-none",
+            Class = Billing ? "relative z-10 flex h-7 w-[59px] items-center justify-center rounded-[12px] border-0 bg-transparent text-xs cursor-pointer outline-none"
+                : "relative z-10 flex h-[26px] w-[66px] items-center justify-center rounded-pill border-0 bg-transparent text-[11.5px] font-medium cursor-pointer outline-none",
             OnClick = _ =>
             {
                 if (!_isScripted) StopWalkthroughForGood();
                 SwitchMode(AiCommandPaletteMode.Search, animate: true);
+                if (Billing) _inputRef.Current?.Focus();
             },
         };
         searchBtn.Attributes["type"] = "button";
@@ -1729,11 +1881,13 @@ public sealed partial class AiCommandPalette : Component
         var askBtn = new UIButton(labels.AskMode)
         {
             Ref = _askBtnRef,
-            Class = "relative z-10 flex h-[26px] w-[66px] items-center justify-center rounded-pill border-0 bg-transparent text-[11.5px] font-medium cursor-pointer outline-none",
+            Class = Billing ? "relative z-10 flex h-7 w-[59px] items-center justify-center rounded-[12px] border-0 bg-transparent text-xs cursor-pointer outline-none"
+                : "relative z-10 flex h-[26px] w-[66px] items-center justify-center rounded-pill border-0 bg-transparent text-[11.5px] font-medium cursor-pointer outline-none",
             OnClick = _ =>
             {
                 if (!_isScripted) StopWalkthroughForGood();
                 SwitchMode(AiCommandPaletteMode.Ask, animate: true);
+                if (Billing) _inputRef.Current?.Focus();
             },
         };
         askBtn.Attributes["type"] = "button";
@@ -1742,14 +1896,16 @@ public sealed partial class AiCommandPalette : Component
 
         var modeTrack = new Div
         {
-            Class = "relative flex h-[30px] shrink-0 items-center p-[2px]",
+            Class = Billing ? "relative flex h-8 shrink-0 items-center p-0.5"
+                : "relative flex h-[30px] shrink-0 items-center p-[2px]",
             Children = [modePill, searchBtn, askBtn],
         };
         modeTrack.Attributes["data-slot"] = "arc-ai-command-palette-mode-track";
 
         var topBar = new Div
         {
-            Class = "flex h-[56px] shrink-0 items-center gap-3 border-b border-border-subtle pl-[18px] pr-[12px]",
+            Class = Billing ? "flex h-12 shrink-0 items-center gap-2.5 border-b border-border pl-4 pr-2.5"
+                : "flex h-[56px] shrink-0 items-center gap-3 border-b border-border-subtle pl-[18px] pr-[12px]",
             Children = [inputGlyph, input, modeTrack],
         };
         topBar.Attributes["data-slot"] = "arc-ai-command-palette-topbar";
@@ -1768,7 +1924,13 @@ public sealed partial class AiCommandPalette : Component
             OnPointerDown = HandleResultsPointerDown,
             OnWheel = e =>
             {
+                float previous = _resultsEngine.ScrollOffset;
                 _resultsEngine.ScrollBy(e.DeltaY * 0.6f);
+                if (_resultsEngine.ScrollOffset != previous)
+                {
+                    StopWalkthroughForGood();
+                    e.PreventDefault();
+                }
                 InvalidateSurface(_resultsSurfaceRef);
             },
         };
@@ -1779,7 +1941,8 @@ public sealed partial class AiCommandPalette : Component
         {
             Ref = _footerSurfaceRef,
             Role = Role.Image,
-            Class = "block h-[40px] w-full shrink-0 border-t border-border-subtle bg-surface-muted/30",
+            Class = Billing ? "block h-9 w-full shrink-0 border-t border-border"
+                : "block h-[40px] w-full shrink-0 border-t border-border-subtle bg-surface-muted/30",
         };
         footerSurface.Attributes["data-slot"] = "arc-ai-command-palette-footer";
 
@@ -1792,7 +1955,9 @@ public sealed partial class AiCommandPalette : Component
         announcer.Attributes["aria-live"] = "polite";
         announcer.Attributes["data-slot"] = "arc-ai-command-palette-announcer";
 
-        string rootDefaults = IsElevated
+        string rootDefaults = Billing && !IsElevated
+            ? "flex w-full max-w-[680px] flex-col overflow-hidden rounded-[20px] border border-border bg-surface text-foreground"
+            : IsElevated
             ? "flex w-full max-w-[680px] flex-col overflow-hidden rounded-surface border border-border bg-surface shadow-floating text-foreground"
             : "flex w-full max-w-[680px] flex-col overflow-hidden rounded-surface border border-border bg-surface shadow-raised text-foreground";
 

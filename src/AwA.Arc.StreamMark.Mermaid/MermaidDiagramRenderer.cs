@@ -28,7 +28,7 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
     private readonly Dictionary<CacheKey, LinkedListNode<CachedDiagram>> _cacheMap = new();
     private readonly LinkedList<CachedDiagram> _cacheLru = new();
 
-    public MermaidTheme Theme { get; init; } = MermaidTheme.MermaidJs;
+    public MermaidTheme Theme { get; init; } = MermaidTheme.Native;
 
     public Func<MermaidRenderOptions, DiagramRenderContext, MermaidRenderOptions>? ConfigureOptions { get; init; }
 
@@ -145,7 +145,7 @@ public sealed class MermaidDiagramRenderer : IDiagramRenderer
 
     public static string ResolveSvg(string svg) => CssColorResolver.Resolve(svg);
 
-    public static MermaidRenderOptions CreateOptions(DiagramRenderContext context, MermaidTheme theme = MermaidTheme.MermaidJs)
+    public static MermaidRenderOptions CreateOptions(DiagramRenderContext context, MermaidTheme theme = MermaidTheme.Native)
     {
         ArgumentNullException.ThrowIfNull(context);
         var bg = OpaqueBackground(context);

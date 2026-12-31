@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using AwA.Arc;
 using AwA.Arc.Special.Ai;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 
 namespace AwA.Arc.Special.Tests.Fidelity;
@@ -94,6 +95,117 @@ public sealed partial class LlmCostCalculatorFidelityTests
         Assert.Equal(0.0, off.Cached, 6);
         Assert.Equal(0.0, LlmCostCalculator.ComputeCost(model, new LlmUsage(10_000, 1_000, 0, true)).PerRequest, 6);
         Assert.Equal(0.0, LlmCostCalculator.ComputeCost(model, new LlmUsage(10_000, 0, 100, true), cacheHitRate: 7.0).Input, 6);
+    }
+
+    [Theory]
+    [InlineData(304, true, true)]
+    [InlineData(570, true, true)]
+    [InlineData(571, true, false)]
+    [InlineData(599, true, false)]
+    [InlineData(650, true, false)]
+    [InlineData(651, false, false)]
+    [InlineData(773, false, false)]
+    public void Comparison_Reflows_Sliders_Separately_From_Model_Rows(int width, bool stacked, bool compact)
+    {
+        using var host = new SpecialTestHost(width, 1260);
+        var calc = LlmCostCalculator.CreateMonthlyComparison();
+        host.Mount(calc);
+        Assert.Equal(stacked, calc.IsNarrow);
+        Assert.Equal(compact, calc.IsCompact);
+        var first = host.FindBySlot("arc-llm-cost-calculator-slider-input")!.GetBoundingClientRect();
+        var last = host.FindBySlot("arc-llm-cost-calculator-slider-requests")!.GetBoundingClientRect();
+        Assert.True(stacked ? first.Bottom <= last.Y : first.Right <= last.X);
+        Assert.True(last.Right <= width);
+        Assert.Equal(4_437d, calc.SelectedCost.Total);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void PresetAndSliderKeysKeepTheActiveWorkloadInViewAndMoveRankFocus()
+    {
+        using var host = new SpecialTestHost(304, 1260);
+        var calc = LlmCostCalculator.CreateMonthlyComparison();
+        calc.MotionLevelOverride = ArcMotionLevel.Off;
+        host.Mount(calc);
+        var tabs = host.FindBySlot("ai-preview-tabs")!;
+        var segments = host.FindAllBySlot("arc-segmented-item");
+        Assert.Equal(5, segments.Count);
+        Assert.Single(segments, button => button.IsTabStop);
+        Assert.True(segments[1].IsTabStop);
+        host.KeyDown(segments[1], "ArrowRight");
+        Assert.True(segments[2].IsFocused);
+        Assert.Equal("agent", calc.MatchedPresetId);
+        host.KeyDown(null, "End");
+        Assert.True(segments[4].IsFocused);
+        Assert.Equal("agent", calc.MatchedPresetId);
+        host.KeyDown(null, "Home");
+        Assert.True(segments[0].IsFocused);
+        Assert.Equal("chat", calc.MatchedPresetId);
+        host.KeyDown(null, "ArrowRight");
+        Assert.Equal("rag", calc.MatchedPresetId);
+
+        var input = host.FindBySlot("arc-llm-cost-calculator-slider-input")!;
+        Assert.True(input.IsTabStop);
+        host.KeyDown(input, "ArrowRight", KeyModifiers.Shift);
+        Assert.True(input.IsFocused);
+        host.Frame();
+        Assert.Equal(14_373d, calc.SelectedCost.Total);
+        Assert.Null(calc.MatchedPresetId);
+        Assert.True(segments[4].IsTabStop);
+        Assert.True(tabs.ScrollController.OffsetX > 0);
+        Assert.True(segments[4].GetBoundingClientRect().Right <= tabs.GetBoundingClientRect().Right + 1);
+        host.KeyDown(input, "ArrowLeft", KeyModifiers.Shift);
+        Assert.Equal("rag", calc.MatchedPresetId);
+        Assert.True(segments[1].IsTabStop);
+        Assert.Equal(4_437d, calc.SelectedCost.Total);
+
+        var rows = host.FindAllBySlot("arc-llm-cost-calculator-model");
+        host.KeyDown(rows[6], "Home");
+        Assert.True(rows[0].IsFocused);
+        host.KeyDown(null, "ArrowDown");
+        Assert.True(rows[1].IsFocused);
+        Assert.Same(rows[1], Assert.Single(rows, el => el.IsTabStop));
+        Assert.Equal("luna", calc.SelectedModel!.Id);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void OctoberComparison_AllThirtyTwoMonthlyEstimatesAndRanksMatchTheFourWorkloads()
+    {
+        using var host = new SpecialTestHost(599, 1100);
+        ArcThemeManager.Apply(ArcThemeState.Default);
+        var calc = LlmCostCalculator.CreateMonthlyComparison();
+        host.Mount(calc);
+        Assert.Equal(4_437d, calc.SelectedCost.Total);
+        Assert.Equal("Claude Sonnet 5.5", calc.SelectedModel!.Name);
+        Assert.Contains("$0.30 cached", calc.ShownPriceLine);
+        int[][] costs =
+        [
+            [240, 600, 555, 1_350, 3_000, 4_500, 4_050, 6_750],
+            [281, 501, 584, 1_479, 3_540, 4_260, 4_437, 7_395],
+            [562, 1_002, 1_167, 2_958, 7_080, 8_520, 8_874, 14_790],
+            [2_700, 4_125, 4_538, 13_875, 28_500, 37_500, 41_625, 69_375],
+        ];
+        for (int i = 0; i < costs.Length; i++)
+        {
+            calc.SetUsageImperative(calc.DisplayedPresets[i].Usage);
+            for (int frame = 0; frame < 60; frame++) host.AdvanceClock(16);
+            Assert.Equal(8, calc.RankedRowEngines.Count);
+            int last = 0;
+            foreach (var row in calc.RankedRowEngines)
+            {
+                int index = -1;
+                for (int m = 0; m < calc.DisplayedModels.Count; m++)
+                    if (calc.DisplayedModels[m].Id == row.Model.Id) index = m;
+                Assert.True(index >= 0);
+                int expected = costs[i][index];
+                Assert.True(expected >= last);
+                calc.SelectModelByIndex(index);
+                Assert.Equal((double)expected, Math.Round(calc.SelectedCost.Total, MidpointRounding.AwayFromZero));
+                last = expected;
+            }
+        }
+        Assert.Empty(host.Diagnostics);
     }
 
     [Fact]

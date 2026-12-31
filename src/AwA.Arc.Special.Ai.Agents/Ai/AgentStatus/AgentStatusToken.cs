@@ -31,8 +31,8 @@ internal static class AgentStatusTokens
 
     public const float InlineButtonHeight = 30f;
     public const float InlineButtonRadius = 15f;
-    public const float PanelButtonHeight = 36f;
-    public const float PanelButtonRadius = 18f;
+    public const float PanelButtonHeight = 32f;
+    public const float PanelButtonRadius = 13f;
 
     // Face geometry (38px tall inside 1px border)
     public const float OrbSize = 24f;
@@ -132,6 +132,15 @@ internal static class AgentStatusIcons
 {
     private const string BotData =
         "M12 8V4H8 M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2z M2 14h2 M20 14h2 M15 13v2 M9 13v2";
+
+    private static SvgDocument Stroke(string path) => SvgDocument.Parse(
+        $"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{path}"/></svg>""");
+
+    public static SvgDocument ReadFile { get; } = Stroke("M6 2h8l6 6v11a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3 M13 2v7h7 M13 14a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M12 16l3 3");
+    public static SvgDocument EditFile { get; } = Stroke("M9 22H6a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3h8l6 6v2 M13 2v7h7 M12 22l1-4 6-6 3 3-6 6-4 1");
+    public static SvgDocument Files { get; } = Stroke("M10 2h5l5 5v9q0 2-2 2H9q-2 0-2-2V5q0-3 3-3 M14 2v6h6 M10 11h7 M10 14h5 M3 7v12q0 3 3 3h10");
+    public static SvgDocument Tests { get; } = Stroke("M8 2h8 M9 2v8L3 19q-1 3 2 3h14q3 0 2-3l-6-9V2 M6 15q3 2 6 0t6 0 M11 8h2");
+    public static SvgDocument Command { get; } = Stroke("M7 2h10a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5 M7 8l3 3-3 3 M12 15h5");
 
     private static SvgDocument? s_bot;
 

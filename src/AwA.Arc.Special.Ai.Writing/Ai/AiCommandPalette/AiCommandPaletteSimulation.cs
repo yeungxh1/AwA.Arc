@@ -64,7 +64,7 @@ public sealed class AiCommandPaletteSimulationAnswer
 /// Searches for 700 ms, lands source chips, pauses 250 ms, streams text chunks every 45 ms, and offers
 /// simulated actions that run for 1.1 s and resolve with <c>"Simulated, nothing was sent"</c>.
 /// </summary>
-public sealed class AiCommandPaletteSimulation
+public sealed partial class AiCommandPaletteSimulation
 {
     /// <summary>Pages and actions to search.</summary>
     public IReadOnlyList<AiCommandPaletteItem>? Items { get; set; }
@@ -212,7 +212,7 @@ public sealed class AiCommandPaletteSimulation
     public override bool Equals(object? obj)
     {
         if (ReferenceEquals(this, obj)) return true;
-        if (obj is not AiCommandPaletteSimulation other) return false;
+        if (obj is not AiCommandPaletteSimulation other || IsBilling != other.IsBilling || SimulateFailures != other.SimulateFailures) return false;
         if (!string.Equals(SearchQuery, other.SearchQuery, StringComparison.Ordinal)) return false;
         if (!ListEquals(Items, other.Items)) return false;
         if (!ListEquals(Questions, other.Questions)) return false;
@@ -258,6 +258,8 @@ public sealed class AiCommandPaletteSimulation
     public override int GetHashCode()
     {
         var h = new HashCode();
+        h.Add(IsBilling);
+        h.Add(SimulateFailures);
         h.Add(SearchQuery, StringComparer.Ordinal);
         h.Add(Items?.Count ?? 0);
         h.Add(Questions?.Count ?? 0);

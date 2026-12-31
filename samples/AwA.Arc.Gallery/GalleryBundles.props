@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup>
     <ArcGalleryBundle Condition="'$(ArcGalleryBundle)' == ''">All</ArcGalleryBundle>
+    <DefineConstants Condition="'$(ArcGalleryBundle)' == 'All' or '$(ArcGalleryBundle)' == 'Ai'">$(DefineConstants);ARC_GALLERY_AI</DefineConstants>
     <DefineConstants Condition="'$(ArcGalleryBundle)' == 'Core'">$(DefineConstants);ARC_BUNDLE_CORE</DefineConstants>
     <DefineConstants Condition="'$(ArcGalleryBundle)' == 'Ai'">$(DefineConstants);ARC_BUNDLE_AI</DefineConstants>
     <DefineConstants Condition="'$(ArcGalleryBundle)' == 'Blocks'">$(DefineConstants);ARC_BUNDLE_BLOCKS</DefineConstants>
@@ -9,6 +10,10 @@
     <DefineConstants Condition="'$(ArcGalleryBundle)' == 'Studio'">$(DefineConstants);ARC_BUNDLE_STUDIO</DefineConstants>
     <DefineConstants Condition="'$(ArcGalleryBundle)' == 'Office'">$(DefineConstants);ARC_BUNDLE_OFFICE</DefineConstants>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(ArcGalleryBundle)' != 'All' and '$(ArcGalleryBundle)' != 'Ai'">
+    <Compile Remove="Demos/Ai/**/*.cs" />
+  </ItemGroup>
 
   <ItemGroup Condition="'$(ArcGalleryBundle)' == 'Core'">
     <Compile Remove="Demos/DemosSpecial.cs;Demos/DemosBlocksAndMobile.cs;Demos/DemosHeadersFooters.cs;Demos/DemosApplications.cs;Demos/DemosEditorApps.cs;Demos/DemosCodeEditor.cs;Demos/DemosMarkdownAndEditor.cs;Demos/MediaDemoAssets.cs;Demos/DemosShowpieces.cs;Demos/StreamRevealPlaygroundDemo.cs" />

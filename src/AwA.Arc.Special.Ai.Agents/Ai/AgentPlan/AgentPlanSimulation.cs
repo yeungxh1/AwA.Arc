@@ -225,6 +225,51 @@ public sealed class AgentPlanSimulation
         return sim;
     }
 
+    /// <summary>A draft for the rate-limiting walkthrough, including the inserted fallback and a retryable test.</summary>
+    public static AgentPlanSimulation CreateRateLimit() => new()
+    {
+        IsRateLimit = true,
+        Goal = "Add rate limiting to the public API",
+        Model = new AgentPlanModel("Claude Opus 5.5", AiMarks.Claude),
+        Summary = "Rate limiting is on for all 23 public routes, with an in-memory fallback and 12 passing tests.",
+        Steps =
+        [
+            new("routes", "Map public API routes",
+                new(["Read 4 files", "Searched for router.get and router.post", "Found 23 public routes"], TimeSpan.FromSeconds(21))),
+            new("limiter", "Add a sliding window limiter",
+                new(["Read middleware/index.ts", "Created middleware/rate-limit.ts", "Edited 2 files"], TimeSpan.FromSeconds(48))),
+            new("redis", "Store counts in Redis",
+                new(["Read lib/redis.ts", "Edited middleware/rate-limit.ts", "Ran 6 tests"], TimeSpan.FromSeconds(37))
+                {
+                    Inserts = new("fallback", "Fall back to in-memory counters when Redis is down",
+                        new(["Edited lib/redis.ts", "Ran 8 tests"], TimeSpan.FromSeconds(29))),
+                    InsertAfterActivity = 1,
+                }),
+            new("headers", "Set retry headers on 429s",
+                new(["Edited middleware/rate-limit.ts", "Ran 4 tests"], TimeSpan.FromSeconds(24))),
+            new("tests", "Test bursts and resets",
+                new(["Created rate-limit.test.ts", "Ran 12 tests"], TimeSpan.FromSeconds(63))
+                {
+                    FailureReason = "2 of 12 tests failed: the window resets one second late",
+                    RetryActivities = ["Edited middleware/rate-limit.ts", "Ran 12 tests, all passed"],
+                    RetryDuration = TimeSpan.FromSeconds(63),
+                }),
+            new("docs", "Update the API reference",
+                new(["Read docs/api.md", "Edited docs/api.md"], TimeSpan.FromSeconds(19))),
+        ],
+        Suggestions =
+        [
+            new("enterprise", "Allow higher limits for enterprise API keys",
+                new(["Read lib/plans.ts", "Edited middleware/rate-limit.ts", "Ran 4 tests"], TimeSpan.FromSeconds(33))),
+            new("metric", "Emit a metric for every blocked request",
+                new(["Read lib/metrics.ts", "Edited middleware/rate-limit.ts"], TimeSpan.FromSeconds(21))),
+            new("benchmark", "Load test the limiter at 2,000 requests per second",
+                new(["Ran a load test", "Measured 38 ms p99"], TimeSpan.FromSeconds(69))),
+        ],
+        GenericScript = new(["Read 2 files", "Edited 3 files", "Ran 5 tests"], TimeSpan.FromSeconds(30)),
+    };
+
+    internal bool IsRateLimit { get; init; }
     public IReadOnlyList<AgentPlanScriptedStep> Steps { get; set; } = [];
     public IReadOnlyList<AgentPlanScriptedStep> Suggestions { get; set; } = [];
     public AgentPlanStepScript? GenericScript { get; set; }

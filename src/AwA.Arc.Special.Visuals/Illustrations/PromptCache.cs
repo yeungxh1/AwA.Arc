@@ -45,6 +45,7 @@ public sealed partial class PromptCache : Component
     private float _statsHeight = 68f;
     private bool _resizeScheduled;
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private IDisposable? _resizeTimer;
     private Action? _onFrameTickAction;
     private Action? _onResizeSyncAction;
@@ -238,6 +239,7 @@ public sealed partial class PromptCache : Component
 
     protected override void OnUnmount()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _resizeTimer?.Dispose();
@@ -398,6 +400,7 @@ public sealed partial class PromptCache : Component
         }
         else
         {
+            _viewport?.Cancel();
             _timer?.Dispose();
             _timer = null;
         }
@@ -407,6 +410,10 @@ public sealed partial class PromptCache : Component
     {
         _timer = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && !_engine.IsStepping &&
+            (_viewport ??= new(_stageRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         bool keepGoing = _engine.Tick(s_frameStep.TotalSeconds, EffectiveSpeed);
         InvalidateSurfaces();

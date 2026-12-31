@@ -33,9 +33,41 @@ public sealed class SimulatedDictationRecognizer : IDictationRecognizer
     ];
 
     private int _next;
+    internal bool IsComposer { get; init; }
 
     /// <summary>Creates a pre-populated simulated recognizer with <see cref="DefaultScripts"/>.</summary>
     public static SimulatedDictationRecognizer CreateDefault() => new() { Scripts = DefaultScripts };
+
+    /// <summary>Three composer examples with interim recognition errors that correct after each phrase.</summary>
+    public static SimulatedDictationRecognizer CreateComposer(bool deny = false) => new()
+    {
+        IsComposer = true,
+        Deny = deny,
+        WordInterval = TimeSpan.FromMilliseconds(150),
+        StartDelay = TimeSpan.Zero,
+        FinalizeDelay = TimeSpan.FromMilliseconds(620),
+        Scripts =
+        [
+            [
+                new("Draft a reply to Priya", "Draft a reply to Pria"),
+                new("saying the Q4 pricing review moves to Thursday at 2 PM,",
+                    "saying the cue for pricing review moves to Thursday at 2 PM"),
+                new("and ask her to bring the churn numbers from Stripe."),
+            ],
+            [
+                new("Summarize the open Linear issues tagged billing,", "Summarize the open linear issues tagged billing"),
+                new("group them by customer,"),
+                new("and flag anything that blocks the October 31 release.",
+                    "and flag anything that blocks the October 30 first release"),
+            ],
+            [
+                new("Rewrite this onboarding email so it's shorter and warmer.",
+                    "Rewrite this on boarding email so it's shorter and warmer"),
+                new("Keep the 14-day trial", "Keep the 14 day trial"),
+                new("and the link to the setup guide."),
+            ],
+        ],
+    };
 
     /// <summary>The scripts, played in turn, one per start. Empty speaks nothing: listening shows only a quiet noise floor.</summary>
     public IReadOnlyList<IReadOnlyList<DictationPhrase>> Scripts { get; set; } = [];
@@ -235,7 +267,7 @@ public sealed class SimulatedDictationRecognizer : IDictationRecognizer
                     return;
                 }
                 _stage = Stage.InitialPause;
-                _stageWait = 0.26;
+                _stageWait = _owner.IsComposer ? .38 : .26;
                 _startTcs.TrySetResult(this);
                 return;
             }
@@ -308,7 +340,7 @@ public sealed class SimulatedDictationRecognizer : IDictationRecognizer
                         }
                         _voiced = false;
                         _stage = Stage.SettlePause;
-                        _stageWait = interval * 1.8;
+                        _stageWait = _owner.IsComposer ? interval : interval * 1.8;
                         break;
 
                     case Stage.SettlePause:
@@ -321,7 +353,7 @@ public sealed class SimulatedDictationRecognizer : IDictationRecognizer
                         }
                         _phraseIndex++;
                         _stage = Stage.AfterPhrasePause;
-                        _stageWait = interval * 1.4;
+                        _stageWait = _owner.IsComposer ? interval : interval * 1.4;
                         break;
 
                     case Stage.AfterPhrasePause:
@@ -361,27 +393,29 @@ public sealed class SimulatedDictationRecognizer : IDictationRecognizer
             var phrase = _script[_phraseIndex];
             if (_wordIndex < _guessWords.Count)
             {
-                _wordIndex++;
+                // The composer delivers one or two words together, then corrects a phrase in place.
+                int batch = _owner.IsComposer && (_wordIndex + _phraseIndex) % 3 == 0 ? 2 : 1;
+                _wordIndex = Math.Min(_guessWords.Count, _wordIndex + batch);
                 _voiced = true;
                 int settledTake = Math.Min(_wordIndex, _settledWords.Count);
                 _speaking = string.Join(' ', _settledWords.GetRange(0, settledTake));
                 _handlers.OnTranscript(_final, string.Join(' ', _guessWords.GetRange(0, _wordIndex)));
                 int wordLen = _guessWords[_wordIndex - 1].Length;
-                _stageWait = interval * (0.7 + Math.Min(wordLen, 10) * 0.07);
+                _stageWait = _owner.IsComposer ? interval : interval * (0.7 + Math.Min(wordLen, 10) * 0.07);
                 return;
             }
 
             if (phrase.Guess is { } guess && !string.Equals(guess, phrase.Text, StringComparison.Ordinal))
             {
                 _stage = Stage.CorrectionPause;
-                _stageWait = interval;
+                _stageWait = _owner.IsComposer ? 0 : interval;
             }
             else
             {
                 _speaking = phrase.Text;
                 _voiced = false;
                 _stage = Stage.SettlePause;
-                _stageWait = interval * 1.8;
+                _stageWait = _owner.IsComposer ? interval : interval * 1.8;
             }
         }
 

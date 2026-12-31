@@ -94,7 +94,59 @@ public sealed partial class DataGrid
             };
         }
 
-        // 2. Searchable Lookup callback editor
+        // 2. Full Lookup picker editor (reusing AwA.Arc.Primitives Lookup in Dropdown or Modal mode)
+        if (col.LookupEditor is { } lookupOpts)
+        {
+            bool recentControlled = lookupOpts.RecentKeys is not null && lookupOpts.RecentKeysChanged is not null;
+            IReadOnlyList<string> recentKeys = recentControlled
+                ? lookupOpts.RecentKeys!
+                : GetOrInitLookupKeys(_lookupRecentKeys, col.Key, lookupOpts.RecentKeys);
+
+            bool favControlled = lookupOpts.FavoriteKeys is not null && lookupOpts.FavoriteKeysChanged is not null;
+            IReadOnlyList<string> favoriteKeys = favControlled
+                ? lookupOpts.FavoriteKeys!
+                : GetOrInitLookupKeys(_lookupFavoriteKeys, col.Key, lookupOpts.FavoriteKeys);
+
+            var lookupEditor = new DataGridLookupCellEditor
+            {
+                Key = $"dg-lkp-{row.Id}-{col.Key}",
+                Row = row,
+                Column = col,
+                Options = lookupOpts,
+                CurrentValue = currentVal,
+                InitialTypedText = _editSession.InitialTypedText,
+                HasValidationError = invalid,
+                RecentKeys = recentKeys,
+                RecentKeysChanged = next =>
+                {
+                    if (!recentControlled)
+                    {
+                        _lookupRecentKeys[col.Key] = next;
+                    }
+                    lookupOpts.RecentKeysChanged?.Invoke(next);
+                    BumpRevision();
+                },
+                FavoriteKeys = favoriteKeys,
+                FavoriteKeysChanged = next =>
+                {
+                    if (!favControlled)
+                    {
+                        _lookupFavoriteKeys[col.Key] = next;
+                    }
+                    lookupOpts.FavoriteKeysChanged?.Invoke(next);
+                    BumpRevision();
+                },
+                OnCommitSingle = (item, key, isCleared) =>
+                    CommitLookupSingleSelection(store, view, row, col, lookupOpts, item, key, isCleared),
+                OnCommitMultiple = (items, keys, closeAfterCommit) =>
+                    CommitLookupMultipleSelection(store, view, row, col, lookupOpts, items, keys, closeAfterCommit),
+                OnCancel = CancelActiveEdit,
+            };
+
+            return WrapValidationTooltip(lookupEditor, invalid);
+        }
+
+        // 2b. Legacy lightweight LookupProvider inline autocomplete editor (backward-compatible)
         if (col.ColumnType == DataGridColumnType.Lookup || col.LookupProvider is not null)
         {
             string draft = _editSession.DraftText;
@@ -360,6 +412,215 @@ public sealed partial class DataGrid
 
     private bool IsInlineImeComposing()
         => Root?.Input.TextInputMethod?.Client?.Composition is not null;
+
+    private static IReadOnlyList<string> GetOrInitLookupKeys(
+        Dictionary<string, IReadOnlyList<string>> cache,
+        string columnKey,
+        IReadOnlyList<string>? initial)
+    {
+        if (!cache.TryGetValue(columnKey, out IReadOnlyList<string>? existing))
+        {
+            existing = initial ?? Array.Empty<string>();
+            cache[columnKey] = existing;
+        }
+        return existing;
+    }
+
+    private DataGridValidationResult CommitLookupSingleSelection(
+        DataGridStore store,
+        DataGridView view,
+        DataGridRow row,
+        DataGridColumn col,
+        DataGridLookupEditorOptions opts,
+        LookupItem? selectedItem,
+        string selectedKey,
+        bool isCleared)
+    {
+        if (selectedItem is not null)
+        {
+            opts.RememberItem(selectedItem);
+        }
+
+        object? primaryCandidate = isCleared || string.IsNullOrEmpty(selectedKey) ? null : selectedKey;
+        IReadOnlyList<LookupItem> items = selectedItem is not null ? [selectedItem] : Array.Empty<LookupItem>();
+
+        return ExecuteLookupAtomicCommit(
+            store,
+            view,
+            row,
+            col,
+            opts,
+            selectedItem,
+            items,
+            primaryCandidate,
+            isCleared,
+            closeEditorOnSuccess: true);
+    }
+
+    private DataGridValidationResult CommitLookupMultipleSelection(
+        DataGridStore store,
+        DataGridView view,
+        DataGridRow row,
+        DataGridColumn col,
+        DataGridLookupEditorOptions opts,
+        IReadOnlyList<LookupItem> selectedItems,
+        IReadOnlyList<string> selectedKeys,
+        bool closeEditorOnSuccess)
+    {
+        opts.RememberItems(selectedItems);
+        object? primaryCandidate = opts.EncodeMultiValues(selectedKeys);
+        LookupItem? firstItem = selectedItems.Count > 0 ? selectedItems[0] : null;
+        bool isCleared = selectedKeys.Count == 0;
+
+        return ExecuteLookupAtomicCommit(
+            store,
+            view,
+            row,
+            col,
+            opts,
+            firstItem,
+            selectedItems,
+            primaryCandidate,
+            isCleared,
+            closeEditorOnSuccess);
+    }
+
+    private DataGridValidationResult ExecuteLookupAtomicCommit(
+        DataGridStore store,
+        DataGridView view,
+        DataGridRow row,
+        DataGridColumn col,
+        DataGridLookupEditorOptions opts,
+        LookupItem? selectedItem,
+        IReadOnlyList<LookupItem> selectedItems,
+        object? primaryCandidate,
+        bool isCleared,
+        bool closeEditorOnSuccess)
+    {
+        var fieldUpdates = new Dictionary<string, object?>(StringComparer.Ordinal);
+
+        if (opts.ReturnFieldMap is { Count: > 0 } fieldMap)
+        {
+            foreach (KeyValuePair<string, string> mapping in fieldMap)
+            {
+                if (string.IsNullOrWhiteSpace(mapping.Key))
+                {
+                    return FailLookupCommit(DataGridValidationResult.Error("Lookup return field mapping has an empty source field name."));
+                }
+                if (string.IsNullOrWhiteSpace(mapping.Value))
+                {
+                    return FailLookupCommit(DataGridValidationResult.Error($"Lookup return field mapping for '{mapping.Key}' has an empty target column key."));
+                }
+
+                DataGridColumn? targetCol = store.GetColumn(mapping.Value);
+                if (targetCol is null)
+                {
+                    return FailLookupCommit(DataGridValidationResult.Error($"Lookup return target column '{mapping.Value}' does not exist."));
+                }
+
+                if (isCleared)
+                {
+                    if (opts.ClearMappedFieldsOnClear)
+                    {
+                        fieldUpdates[targetCol.Key] = null;
+                    }
+                }
+                else if (selectedItem is not null)
+                {
+                    DataGridLookupEditorOptions.TryExtractFieldValue(selectedItem, mapping.Key, out string? rawFieldText);
+                    if (!DataGridValueParser.TryParse(rawFieldText, targetCol, EffectiveCulture, out object? parsedFieldVal))
+                    {
+                        return FailLookupCommit(DataGridValidationResult.Error(
+                            $"Cannot map lookup field '{mapping.Key}' value '{rawFieldText}' to {targetCol.Header}."));
+                    }
+                    fieldUpdates[targetCol.Key] = parsedFieldVal;
+                }
+            }
+        }
+
+        var ctx = new DataGridLookupSelectionContext(
+            row,
+            col,
+            store,
+            selectedItem,
+            selectedItems,
+            primaryCandidate,
+            fieldUpdates);
+
+        if (opts.OnLookupSelected is { } onSelected)
+        {
+            onSelected(ctx);
+            if (ctx.IsRejected)
+            {
+                return FailLookupCommit(DataGridValidationResult.Error(ctx.RejectionError ?? "Lookup selection rejected."));
+            }
+        }
+
+        var updates = new List<(string RowId, string ColumnKey, object? NewValue)>(1 + fieldUpdates.Count)
+        {
+            (row.Id, col.Key, ctx.PrimaryValue),
+        };
+
+        foreach (KeyValuePair<string, object?> kv in fieldUpdates)
+        {
+            if (string.Equals(kv.Key, col.Key, StringComparison.Ordinal))
+            {
+                updates[0] = (row.Id, col.Key, kv.Value);
+                continue;
+            }
+
+            DataGridColumn? targetCol = store.GetColumn(kv.Key);
+            if (targetCol is null)
+            {
+                return FailLookupCommit(DataGridValidationResult.Error($"Lookup target column '{kv.Key}' does not exist."));
+            }
+
+            object? candidateVal = kv.Value;
+            if (candidateVal is string strVal &&
+                targetCol.ColumnType is DataGridColumnType.Number or DataGridColumnType.Currency or DataGridColumnType.Percent
+                    or DataGridColumnType.Date or DataGridColumnType.DateTime or DataGridColumnType.Boolean or DataGridColumnType.Select)
+            {
+                if (!DataGridValueParser.TryParse(strVal, targetCol, EffectiveCulture, out object? parsed))
+                {
+                    return FailLookupCommit(DataGridValidationResult.Error(
+                        $"Invalid {targetCol.ColumnType.ToString().ToLowerInvariant()} value '{strVal}' for {targetCol.Header}."));
+                }
+                candidateVal = parsed;
+            }
+
+            updates.Add((row.Id, targetCol.Key, candidateVal));
+        }
+
+        DataGridValidationResult commitResult = store.SetCellsAtomic(
+            updates,
+            DataGridChangeReason.Edit,
+            $"Lookup {col.Header}");
+
+        if (!commitResult.IsValid)
+        {
+            return FailLookupCommit(commitResult);
+        }
+
+        if (closeEditorOnSuccess)
+        {
+            _editSession.Cancel();
+            FinishCommittedEdit(store, view, move: null);
+        }
+        else
+        {
+            RefreshValidationStateIfNeeded(store);
+            BumpRevision();
+        }
+
+        return DataGridValidationResult.Ok;
+    }
+
+    private DataGridValidationResult FailLookupCommit(DataGridValidationResult error)
+    {
+        _editSession.SetValidationError(error);
+        BumpRevision();
+        return error;
+    }
 
     private Action<KeyEvent> HandleInlineEditorKeyDown(DataGridStore store, DataGridView view) => e =>
     {

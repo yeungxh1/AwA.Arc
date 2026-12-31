@@ -53,6 +53,7 @@ public sealed partial class DnsResolution : Component
     private readonly State<int> _chromeRevision = new(0);
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastTickAt;
     private bool _hasLastTick;
 
@@ -731,6 +732,7 @@ public sealed partial class DnsResolution : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasLastTick = false;
@@ -740,6 +742,13 @@ public sealed partial class DnsResolution : Component
     {
         _timer = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && _stepTarget is null &&
+            (_viewport ??= new(_stageRef, UpdateLoop)).WaitIfHidden(Root))
+        {
+            _hasLastTick = false;
+            return;
+        }
 
         var clock = Root?.Clock;
         double dt = s_frameInterval.TotalSeconds;

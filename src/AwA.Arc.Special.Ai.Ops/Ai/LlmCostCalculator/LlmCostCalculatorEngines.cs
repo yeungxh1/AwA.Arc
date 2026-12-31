@@ -20,6 +20,7 @@ internal sealed class LlmRollingFigureEngine
 {
     private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
 
+    internal bool HideCurrency { get; init; }
     private LlmCostFigure? _target;
     private double _fromValue;
     private double _displayValue;
@@ -55,7 +56,7 @@ internal sealed class LlmRollingFigureEngine
                 return "—";
             }
             double rounded = Math.Round(_displayValue, fig.Decimals, MidpointRounding.AwayFromZero);
-            return "$" + rounded.ToString("N" + fig.Decimals, LlmCostCalculatorMath.UsCulture) + fig.Suffix;
+            return (HideCurrency ? "" : "$") + rounded.ToString("N" + fig.Decimals, LlmCostCalculatorMath.UsCulture) + fig.Suffix;
         }
     }
 
@@ -306,6 +307,7 @@ internal sealed class LlmRollingFigureEngine
 /// </summary>
 internal sealed class LlmTextCrossfadeEngine
 {
+    public bool Wrap { get; set; }
     private string _current = string.Empty;
     private string _previous = string.Empty;
     private double _elapsed = 1.0;
@@ -403,7 +405,7 @@ internal sealed class LlmTextCrossfadeEngine
         }
     }
 
-    private static void DrawLine(
+    private void DrawLine(
         DrawingContext dc,
         TextEngine engine,
         string text,
@@ -422,7 +424,7 @@ internal sealed class LlmTextCrossfadeEngine
             FontWeight = weight,
             Color = Color.Black,
         };
-        var para = new ParagraphStyle { TextStyle = style, MaxLines = 1, Ellipsis = "…" };
+        var para = new ParagraphStyle { TextStyle = style, MaxLines = Wrap ? 3 : 1, Ellipsis = "…" };
         var layout = engine.CreateLayout(text, para, MathF.Max(20f, maxWidth));
         float drawX = rightAligned ? MathF.Max(x, x + maxWidth - layout.Width) : x;
         layout.Paint(dc, new Point(drawX, y), new Paint(color));
@@ -436,6 +438,7 @@ internal sealed class LlmTextCrossfadeEngine
 /// </summary>
 internal sealed class LlmSliderEngine
 {
+    internal bool Comparison { get; set; }
     private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
 
     private string _label = string.Empty;
@@ -450,12 +453,13 @@ internal sealed class LlmSliderEngine
     private bool _dragging;
     private bool _disabled;
     private float _lastWidth = 180f;
+    private readonly LlmRollingFigureEngine _reading = new() { HideCurrency = true };
 
     public int StopIndex => _stopIndex;
     public double ShownFraction => _shownFraction;
     public double TargetFraction => _targetFraction;
     public bool IsDragging => _dragging;
-    public bool IsAnimating => Math.Abs(_shownFraction - _targetFraction) > 0.0005 || Math.Abs(_velocity) > 0.005;
+    public bool IsAnimating => _reading.IsRolling || Math.Abs(_shownFraction - _targetFraction) > 0.0005 || Math.Abs(_velocity) > 0.005;
 
     public void Update(
         string label,
@@ -468,6 +472,8 @@ internal sealed class LlmSliderEngine
     {
         _label = label;
         _valueText = valueText;
+        if (Comparison && int.TryParse(valueText, NumberStyles.AllowThousands, LlmCostCalculatorMath.UsCulture, out int n))
+            _reading.Show(new LlmCostFigure(n, 0, ""), animate, motionLevel);
         _stopCount = Math.Max(2, stopCount);
         _stopIndex = Math.Clamp(stopIndex, 0, _stopCount - 1);
         _disabled = disabled;
@@ -497,7 +503,7 @@ internal sealed class LlmSliderEngine
 
     public int HitTestStop(float localX)
     {
-        float pad = LlmCostCalculatorTokens.SliderThumbRadius + 2f;
+        float pad = Comparison ? 11f : LlmCostCalculatorTokens.SliderThumbRadius + 2f;
         float trackW = MathF.Max(1f, _lastWidth - pad * 2f);
         float t = Math.Clamp((localX - pad) / trackW, 0f, 1f);
         return Math.Clamp((int)MathF.Round(t * (_stopCount - 1)), 0, _stopCount - 1);
@@ -506,6 +512,7 @@ internal sealed class LlmSliderEngine
     public bool Step(double dt, ArcMotionLevel motionLevel)
     {
         if (!IsAnimating) return false;
+        if (Comparison) _reading.Step(dt, motionLevel);
         if (motionLevel != ArcMotionLevel.Full)
         {
             _shownFraction = _targetFraction;
@@ -527,18 +534,27 @@ internal sealed class LlmSliderEngine
         Color labelColor = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * alpha);
         Color valueColor = ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * alpha);
 
+        if (Comparison)
+        {
+            labelColor = ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha);
+            valueColor = ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, alpha);
+        }
         // Top row: label on left, tabular value on right
         var labelStyle = new TextStyle
         {
             FontFamilies = LlmCostCalculatorTokens.UiFonts,
-            FontSize = LlmCostCalculatorTokens.SliderLabelFontSize,
-            FontWeight = FontWeight.Normal,
+            FontSize = Comparison ? 13f : LlmCostCalculatorTokens.SliderLabelFontSize,
+            FontWeight = Comparison ? FontWeight.Medium : FontWeight.Normal,
             Color = Color.Black,
         };
         var labelLayout = engine.CreateLayout(_label, new ParagraphStyle { TextStyle = labelStyle, MaxLines = 1, Ellipsis = "…" }, MathF.Max(20f, w * 0.62f));
         labelLayout.Paint(dc, new Point(0f, 2f), new Paint(labelColor));
 
-        var valStyle = new TextStyle
+        if (Comparison && _reading.Target.HasValue)
+            _reading.Paint(dc, engine, w, 1.5f, 13f, FontWeight.Normal, valueColor, valueColor, rightAligned: true);
+        else
+        {
+            var valStyle = new TextStyle
         {
             FontFamilies = LlmCostCalculatorTokens.UiFonts,
             FontSize = LlmCostCalculatorTokens.SliderValueFontSize,
@@ -548,23 +564,24 @@ internal sealed class LlmSliderEngine
         };
         var valLayout = engine.CreateLayout(_valueText, new ParagraphStyle { TextStyle = valStyle, MaxLines = 1 }, MathF.Max(20f, w * 0.45f));
         valLayout.Paint(dc, new Point(MathF.Max(0f, w - valLayout.Width), 1.5f), new Paint(valueColor));
+        }
 
         // Track geometry
-        float thumbR = LlmCostCalculatorTokens.SliderThumbRadius;
+        float thumbR = Comparison ? 11f : LlmCostCalculatorTokens.SliderThumbRadius;
         float trackLeft = thumbR + 1f;
         float trackRight = MathF.Max(trackLeft + 4f, w - thumbR - 1f);
         float trackW = trackRight - trackLeft;
         float trackH = LlmCostCalculatorTokens.SliderTrackHeight;
-        float trackCy = h - thumbR - 5f;
+        float trackCy = Comparison ? 38f : h - thumbR - 5f;
         float trackTop = trackCy - trackH * 0.5f;
         float trackRadius = trackH * 0.5f;
 
-        Color trackFill = ArcSpecialAiParts.WithAlpha(tokens.SurfaceMuted, tokens.SurfaceMuted.A * alpha);
+        Color trackFill = Comparison ? ArcSpecialAiParts.WithAlpha(tokens.ControlTrack, alpha) : ArcSpecialAiParts.WithAlpha(tokens.SurfaceMuted, tokens.SurfaceMuted.A * alpha);
         dc.FillRoundRect(new RoundRect(new Rect(trackLeft, trackTop, trackW, trackH), trackRadius), trackFill);
 
         // Subtle stop tick dots along track
         Color tickColor = ArcSpecialAiParts.WithAlpha(tokens.BorderStrong, 0.35f * alpha);
-        for (int i = 0; i < _stopCount; i++)
+        for (int i = 0; !Comparison && i < _stopCount; i++)
         {
             float tx = trackLeft + trackW * (i / (float)(_stopCount - 1));
             ArcSpecialAiParts.DrawCircle(dc, tx, trackCy, 1.1f, tickColor);
@@ -588,6 +605,13 @@ internal sealed class LlmSliderEngine
             ArcSpecialAiParts.DrawCircle(dc, thumbX, trackCy, haloR, halo);
         }
 
+        if (Comparison)
+        {
+            ArcSpecialAiParts.DrawCircle(dc, thumbX, trackCy + 1f, thumbR + 1.5f, ArcSpecialAiParts.WithAlpha(Color.Black, .055f));
+            ArcSpecialAiParts.DrawCircle(dc, thumbX, trackCy, thumbR + 1f, tokens.Border);
+            ArcSpecialAiParts.DrawCircle(dc, thumbX, trackCy, thumbR, tokens.ControlThumb);
+            return;
+        }
         // Crisp thumb disc with accent border
         ArcSpecialAiParts.DrawCircle(dc, thumbX, trackCy, thumbR, tokens.Surface);
         ArcSpecialAiParts.StrokeCircle(dc, thumbX, trackCy, thumbR - 1f, accentFill, new Stroke(_dragging ? 2.4f : 2.0f));
@@ -602,6 +626,7 @@ internal sealed class LlmSliderEngine
 /// </summary>
 internal sealed class LlmModelRowEngine
 {
+    internal bool Comparison { get; set; }
     private readonly LlmRollingFigureEngine _costFigure = new();
 
     private double _shownY;
@@ -773,7 +798,7 @@ internal sealed class LlmModelRowEngine
         float h = size.Height;
         if (w <= 4f || h <= 4f) return;
 
-        float radius = LlmCostCalculatorTokens.RowCornerRadius;
+        float radius = Comparison ? 14f : LlmCostCalculatorTokens.RowCornerRadius;
 
         // 1. Hover background
         if (_hoverAlpha > 0.01)
@@ -787,20 +812,20 @@ internal sealed class LlmModelRowEngine
             float sa = (float)_selectionAlpha;
             dc.FillRoundRect(
                 new RoundRect(new Rect(0f, 0f, w, h), radius),
-                ArcSpecialAiParts.WithAlpha(tokens.AccentSubtle, tokens.AccentSubtle.A * sa));
+                Comparison ? ArcSpecialAiParts.WithAlpha(tokens.Accent, .075f * sa) : ArcSpecialAiParts.WithAlpha(tokens.AccentSubtle, tokens.AccentSubtle.A * sa));
 
             float accentBarW = LlmCostCalculatorTokens.AccentBarWidth;
             float insetY = LlmCostCalculatorTokens.AccentBarInsetY;
             float barH = MathF.Max(8f, h - insetY * 2f);
-            dc.FillRoundRect(
+            if (!Comparison) dc.FillRoundRect(
                 new RoundRect(new Rect(0f, insetY, accentBarW, barH), accentBarW * 0.5f),
                 ArcSpecialAiParts.WithAlpha(tokens.Accent, tokens.Accent.A * sa));
         }
 
-        float padX = LlmCostCalculatorTokens.RowPadX;
-        float gap = LlmCostCalculatorTokens.RowGap;
+        float padX = Comparison ? 8f : LlmCostCalculatorTokens.RowPadX;
+        float gap = Comparison ? (_compact ? 8f : 12f) : LlmCostCalculatorTokens.RowGap;
         float markSize = LlmCostCalculatorTokens.MarkSize;
-        float costColW = LlmCostCalculatorTokens.CostWidth;
+        float costColW = Comparison ? (_compact ? 62f : 88f) : LlmCostCalculatorTokens.CostWidth;
         float contentLeft = padX;
         float contentRight = w - padX;
         float topLineCy = _compact ? 20f : h * 0.5f;
@@ -816,10 +841,11 @@ internal sealed class LlmModelRowEngine
         // 4. Name & provider
         float nameAreaRight = _compact
             ? costLeftX - gap
+            : Comparison ? afterMarkX + MathF.Min(160f, w * .32f)
             : afterMarkX + MathF.Max(90f, (costLeftX - afterMarkX - gap * 2f) * 0.44f);
         float nameAreaW = MathF.Max(30f, nameAreaRight - afterMarkX);
 
-        Color nameColor = LlmCostCalculatorTokens.LerpColor(tokens.TextSecondary, tokens.Foreground, (float)_selectionAlpha);
+        Color nameColor = Comparison ? tokens.Foreground : LlmCostCalculatorTokens.LerpColor(tokens.TextSecondary, tokens.Foreground, (float)_selectionAlpha);
         var nameStyle = new TextStyle
         {
             FontFamilies = LlmCostCalculatorTokens.UiFonts,
@@ -833,7 +859,7 @@ internal sealed class LlmModelRowEngine
             nameAreaW);
         nameLayout.Paint(dc, new Point(afterMarkX, topLineCy - nameLayout.Height * 0.5f), new Paint(nameColor));
 
-        if (!string.IsNullOrEmpty(Model.Provider))
+        if (!Comparison && !string.IsNullOrEmpty(Model.Provider))
         {
             float provX = afterMarkX + nameLayout.Width + 6f;
             float provAvail = nameAreaRight - provX;
@@ -855,15 +881,16 @@ internal sealed class LlmModelRowEngine
         }
 
         // 5. Rolling monthly cost figure (right-aligned in fixed 84px column)
-        float costLineH = _costFigure.LineHeight(engine, LlmCostCalculatorTokens.CostFontSize, FontWeight.Medium);
+        var weight = Comparison ? FontWeight.Normal : FontWeight.Medium;
+        float costLineH = _costFigure.LineHeight(engine, LlmCostCalculatorTokens.CostFontSize, weight);
         _costFigure.Paint(
             dc,
             engine,
             costRightX,
             topLineCy - costLineH * 0.5f,
             LlmCostCalculatorTokens.CostFontSize,
-            FontWeight.Medium,
-            tokens.Foreground,
+            weight,
+            Comparison && !_selected ? tokens.TextSecondary : tokens.Foreground,
             tokens.TextMuted,
             rightAligned: true);
 
@@ -874,14 +901,14 @@ internal sealed class LlmModelRowEngine
         if (barW > 8f)
         {
             float barH = LlmCostCalculatorTokens.BarHeight;
-            float barY = _compact ? h - 16f : topLineCy - barH * 0.5f;
+            float barY = _compact ? h - (Comparison ? 15f : 16f) : topLineCy - barH * 0.5f;
             float barRadius = barH * 0.5f;
 
             // Quiet track
             dc.FillRoundRect(new RoundRect(new Rect(barLeft, barY, barW, barH), barRadius), tokens.SurfaceMuted);
 
             // Optional subtle cache-savings ghost segment (shows uncached spend reduced by prompt caching)
-            if (_uncachedFraction > _shownFraction + 0.015)
+            if (!Comparison && _uncachedFraction > _shownFraction + 0.015)
             {
                 float ghostW = MathF.Min(barW, MathF.Max(barH, barW * (float)_uncachedFraction));
                 dc.FillRoundRect(
@@ -1009,6 +1036,7 @@ internal sealed class LlmSkeletonEngine
 /// </summary>
 internal sealed class LlmHeaderTotalEngine
 {
+    internal bool Comparison { get; set; }
     private readonly LlmRollingFigureEngine _total = new();
     private readonly LlmTextCrossfadeEngine _selectedName = new();
     private string _unit = "/mo";
@@ -1052,7 +1080,7 @@ internal sealed class LlmHeaderTotalEngine
         float savingsH = _savingsText.Length > 0 ? 18f : 0f;
         float h = totalH + 2f + subH + (savingsH > 0f ? 2f + savingsH : 0f);
         float w = float.IsFinite(availableWidth) ? MathF.Min(availableWidth, compact ? availableWidth : 260f) : 220f;
-        return new Size(MathF.Max(140f, w), h);
+        return new Size(MathF.Max(140f, w), Comparison ? 42f : h);
     }
 
     public void Paint(DrawingContext dc, TextEngine engine, Size size, bool compact, ArcDesignTokens tokens)
@@ -1061,8 +1089,9 @@ internal sealed class LlmHeaderTotalEngine
         if (w <= 4f) return;
 
         bool rightAlign = !compact;
-        float totalFont = LlmCostCalculatorTokens.TotalFontSize;
-        float totalH = _total.LineHeight(engine, totalFont, FontWeight.Medium);
+        float totalFont = Comparison ? 20f : LlmCostCalculatorTokens.TotalFontSize;
+        var weight = Comparison ? FontWeight.Normal : FontWeight.Medium;
+        float totalH = _total.LineHeight(engine, totalFont, weight);
 
         // Unit text ("/mo")
         var unitStyle = new TextStyle
@@ -1074,21 +1103,21 @@ internal sealed class LlmHeaderTotalEngine
         };
         var unitLayout = engine.CreateLayout(_unit, new ParagraphStyle { TextStyle = unitStyle, MaxLines = 1 }, float.PositiveInfinity);
 
-        float unitW = _total.Target.HasValue ? unitLayout.Width + 4f : 0f;
+        float unitW = !Comparison && _total.Target.HasValue ? unitLayout.Width + 4f : 0f;
         float figureAnchorX = rightAlign ? w - unitW : 0f;
 
-        _total.Paint(
+        if (!Comparison || _total.Target.HasValue) _total.Paint(
             dc,
             engine,
             figureAnchorX,
             0f,
             totalFont,
-            FontWeight.Medium,
+            weight,
             tokens.Foreground,
             tokens.TextMuted,
             rightAligned: rightAlign);
 
-        if (_total.Target.HasValue)
+        if (!Comparison && _total.Target.HasValue)
         {
             float figW = _total.MeasureWidth(engine, totalFont, FontWeight.Medium);
             float unitX = rightAlign ? w - unitLayout.Width : figW + 4f;
@@ -1097,14 +1126,14 @@ internal sealed class LlmHeaderTotalEngine
         }
 
         // Crossfading selected model name subtitle
-        float subY = totalH + 2f;
+        float subY = Comparison ? 24f : totalH + 2f;
         _selectedName.Paint(
             dc,
             engine,
             0f,
             subY,
             w,
-            LlmCostCalculatorTokens.DescriptionFontSize,
+            Comparison ? 12f : LlmCostCalculatorTokens.DescriptionFontSize,
             FontWeight.Normal,
             tokens.TextSecondary,
             rightAligned: rightAlign);
@@ -1132,6 +1161,7 @@ internal sealed class LlmHeaderTotalEngine
 /// </summary>
 internal sealed class LlmBreakdownEngine
 {
+    internal bool Comparison { get; set; }
     private readonly LlmRollingFigureEngine _input = new();
     private readonly LlmRollingFigureEngine _cached = new();
     private readonly LlmRollingFigureEngine _output = new();
@@ -1169,7 +1199,10 @@ internal sealed class LlmBreakdownEngine
             _input.Show(LlmCostCalculatorMath.Monthly(c.Input), animate, motionLevel);
             _cached.Show(LlmCostCalculatorMath.Monthly(c.Cached), animate, motionLevel);
             _output.Show(LlmCostCalculatorMath.Monthly(c.Output), animate, motionLevel);
-            _perRequest.Show(LlmCostCalculatorMath.PerRequest(c.PerRequest), animate, motionLevel);
+            var perRequest = Comparison && c.PerRequest is >= .01 and < 1
+                ? new LlmCostFigure(Math.Round(c.PerRequest, 3, MidpointRounding.AwayFromZero), 3, "")
+                : LlmCostCalculatorMath.PerRequest(c.PerRequest);
+            _perRequest.Show(perRequest, animate, motionLevel);
         }
         else
         {
@@ -1206,7 +1239,8 @@ internal sealed class LlmBreakdownEngine
         float w = float.IsFinite(availableWidth) ? availableWidth : 640f;
         float cellH = 40f;
         float gridH = compact ? cellH * 2f + LlmCostCalculatorTokens.FigureGap : cellH;
-        float totalH = gridH + 14f + LlmCostCalculatorTokens.FinePrintLineHeight;
+        float totalH = Comparison ? gridH + (compact ? (w < 380 ? 44f : 27f) : 30f)
+            : gridH + 14f + LlmCostCalculatorTokens.FinePrintLineHeight;
         return new Size(w, totalH);
     }
 
@@ -1226,6 +1260,7 @@ internal sealed class LlmBreakdownEngine
         PaintCell(dc, engine, 3, cols, cellW, cellH, gap, _perRequestLabel, _perRequest, tokens);
 
         float priceY = (compact ? cellH * 2f + gap : cellH) + 12f;
+        _priceLine.Wrap = Comparison && compact;
         _priceLine.Paint(
             dc,
             engine,
@@ -1238,7 +1273,7 @@ internal sealed class LlmBreakdownEngine
             rightAligned: false);
     }
 
-    private static void PaintCell(
+    private void PaintCell(
         DrawingContext dc,
         TextEngine engine,
         int index,
@@ -1263,17 +1298,19 @@ internal sealed class LlmBreakdownEngine
             Color = Color.Black,
         };
         var labelLayout = engine.CreateLayout(label, new ParagraphStyle { TextStyle = labelStyle, MaxLines = 1, Ellipsis = "…" }, cellW);
-        labelLayout.Paint(dc, new Point(x, y), new Paint(tokens.TextMuted));
+        bool alignEnd = Comparison && index == 3;
+        if (alignEnd) x += cellW;
+        labelLayout.Paint(dc, new Point(alignEnd ? x - labelLayout.Width : x, y), new Paint(tokens.TextMuted));
 
         figure.Paint(
             dc,
             engine,
             x,
             y + 18f,
-            LlmCostCalculatorTokens.FigureFontSize,
-            FontWeight.Medium,
+            Comparison ? 13f : LlmCostCalculatorTokens.FigureFontSize,
+            Comparison ? FontWeight.Normal : FontWeight.Medium,
             tokens.Foreground,
             tokens.TextMuted,
-            rightAligned: false);
+            rightAligned: alignEnd);
     }
 }

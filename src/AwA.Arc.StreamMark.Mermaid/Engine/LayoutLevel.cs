@@ -327,7 +327,14 @@ internal sealed class LayoutLevel(double nodeSpacing, double layerSpacing)
         for (int l = 0; l < layerCount; l++) _layerStart[l + 1] += _layerStart[l];
         _order = new int[Vertices.Count];
 
-        int LabelGap(Edge e) => (Vertices[e.From].Layer + Vertices[e.To].Layer - 1) / 2;
+        int LabelGap(Edge e)
+        {
+            int from = Vertices[e.From].Layer, to = Vertices[e.To].Layer;
+            if (to - from <= 1 || Vertices[e.From].Kind == VertexKind.StartPort || Vertices[e.To].Kind == VertexKind.EndPort)
+                return (from + to - 1) / 2;
+            // Place long-span branch labels next to the branching node so parallel channels stay compact and legible
+            return e.Forward ? from : to - 1;
+        }
     }
 
     /// <summary>Edges past the virtual vertex budget have no segments and do not take part in ordering.</summary>
@@ -620,6 +627,11 @@ internal sealed class LayoutLevel(double nodeSpacing, double layerSpacing)
                 spread |= ends[j].Neighbor == ends[j - 1].Neighbor || Edges[ends[j].Edge].Forward != Edges[ends[i].Edge].Forward;
                 j++;
             }
+            int count = j - i;
+            if (!spread && count >= 3 && !ports.ContainsKey((ends[i].Vertex, ends[i].Outgoing)))
+            {
+                spread = true;
+            }
             if (!spread)
             {
                 for (int k = i; k < j; k++) AvoidPorts(ends[k]);
@@ -627,8 +639,7 @@ internal sealed class LayoutLevel(double nodeSpacing, double layerSpacing)
             else
             {
                 var v = Vertices[ends[i].Vertex];
-                int count = j - i;
-                double step = Math.Min(18, v.Before * 2 * 0.55 / (count - 1));
+                double step = Math.Min(16, v.Before * 2 * 0.55 / (count - 1));
                 for (int k = 0; k < count; k++)
                 {
                     double offset = (k - (count - 1) * 0.5) * step;
@@ -698,6 +709,7 @@ internal sealed class LayoutLevel(double nodeSpacing, double layerSpacing)
         // First propagate positions through the graph, then balance both sides; stop either once nothing moves visibly
         Sweep(CoordinateSweeps - 4, both: false);
         Sweep(4, both: true);
+        StraightenLongEdges();
 
         CrossMin = double.MaxValue;
         CrossMax = double.MinValue;
@@ -777,6 +789,254 @@ internal sealed class LayoutLevel(double nodeSpacing, double layerSpacing)
             weight += link.Weight;
         }
     }
+
+    /// <summary>
+    /// Aligns multi-layer virtual vertex chains into clean straight vertical/horizontal channels wherever
+    /// neighbor spacing permits, eliminating layer-by-layer lateral oscillation on parallel long-span edges.
+    /// </summary>
+    private void StraightenLongEdges()
+    {
+        List<int> longEdges = [];
+        for (int i = 0; i < Edges.Count; i++)
+        {
+            if (Edges[i].Via.Length >= 2) longEdges.Add(i);
+        }
+        if (longEdges.Count == 0) return;
+
+        int maxVia = 0;
+        foreach (int idx in longEdges) maxVia = Math.Max(maxVia, Edges[idx].Via.Length);
+        var minSafe = new double[maxVia];
+        var maxSafe = new double[maxVia];
+        var orderKeys = new (double Cross, int EdgeIndex)[longEdges.Count];
+
+        for (int pass = 0; pass < 6; pass++)
+        {
+            for (int k = 0; k < longEdges.Count; k++)
+            {
+                var via = Edges[longEdges[k]].Via;
+                double sum = 0;
+                foreach (int v in via) sum += _cross[v];
+                orderKeys[k] = (sum / via.Length, longEdges[k]);
+            }
+            Array.Sort(orderKeys, static (a, b) => a.Cross.CompareTo(b.Cross));
+            if (pass % 2 == 1) Array.Reverse(orderKeys);
+
+            double moved = 0;
+            foreach (var (_, edgeIndex) in orderKeys)
+            {
+                moved = Math.Max(moved, StraightenEdge(Edges[edgeIndex], minSafe, maxSafe));
+            }
+            if (moved < 0.05) break;
+        }
+    }
+
+    private double StraightenEdge(Edge e, double[] minSafe, double[] maxSafe)
+    {
+        var via = e.Via;
+        int m = via.Length;
+        double allLo = double.NegativeInfinity, allHi = double.PositiveInfinity;
+        for (int i = 0; i < m; i++)
+        {
+            int v = via[i];
+            int l = Vertices[v].Layer;
+            int pos = _position[v];
+            int start = _layerStart[l], end = _layerStart[l + 1];
+            double lo = pos > 0
+                ? _cross[_order[start + pos - 1]] + Separation(_order[start + pos - 1], v)
+                : double.NegativeInfinity;
+            double hi = start + pos + 1 < end
+                ? _cross[_order[start + pos + 1]] - Separation(v, _order[start + pos + 1])
+                : double.PositiveInfinity;
+            if (lo > hi) lo = hi = _cross[v];
+            minSafe[i] = lo;
+            maxSafe[i] = hi;
+            allLo = Math.Max(allLo, lo);
+            allHi = Math.Min(allHi, hi);
+        }
+
+        double fromX = _cross[e.From] + e.FromOffset;
+        double toX = _cross[e.To] + e.ToOffset;
+        double moved = 0;
+
+        // If neighboring virtual vertices block a single straight channel, check whether shifting only
+        // outward virtual neighbors (never real nodes/ports and never fighting inward neighbors) opens a straight channel.
+        if (allLo > allHi && TryStraightenThroughVirtuals(via, fromX, toX, allLo, allHi, out double pushedMove))
+        {
+            return pushedMove;
+        }
+
+        int s = 0;
+        while (s < m)
+        {
+            double lo = minSafe[s], hi = maxSafe[s];
+            int t = s;
+            while (t + 1 < m)
+            {
+                double nextLo = Math.Max(lo, minSafe[t + 1]);
+                double nextHi = Math.Min(hi, maxSafe[t + 1]);
+                if (nextLo > nextHi) break;
+                lo = nextLo;
+                hi = nextHi;
+                t++;
+            }
+
+            double target;
+            if (s == 0 && t == m - 1)
+            {
+                bool fromFits = fromX >= lo && fromX <= hi;
+                bool toFits = toX >= lo && toX <= hi;
+                if (fromFits && toFits) target = Math.Abs(fromX - toX) < 0.5 ? (fromX + toX) * 0.5 : toX;
+                else if (toFits) target = toX;
+                else if (fromFits) target = fromX;
+                else target = ClampToInterval((fromX + toX) * 0.5, lo, hi);
+            }
+            else if (s == 0)
+            {
+                double anchor = fromX >= lo && fromX <= hi ? fromX : ClampToInterval(fromX, minSafe[t + 1], maxSafe[t + 1]);
+                target = ClampToInterval(anchor, lo, hi);
+            }
+            else if (t == m - 1)
+            {
+                double prevX = _cross[via[s - 1]];
+                target = ClampToInterval(toX >= lo && toX <= hi ? toX : prevX, lo, hi);
+            }
+            else
+            {
+                target = ClampToInterval(_cross[via[s - 1]], lo, hi);
+            }
+
+            if (!double.IsFinite(target)) target = _cross[via[s]];
+            for (int k = s; k <= t; k++)
+            {
+                double old = _cross[via[k]];
+                moved = Math.Max(moved, Math.Abs(target - old));
+                _cross[via[k]] = target;
+            }
+            s = t + 1;
+        }
+        return moved;
+    }
+
+    private bool TryStraightenThroughVirtuals(int[] via, double fromX, double toX, double allLo, double allHi, out double moved)
+    {
+        moved = 0;
+        double hardLo = double.NegativeInfinity, hardHi = double.PositiveInfinity;
+        for (int i = 0; i < via.Length; i++)
+        {
+            int v = via[i];
+            int l = Vertices[v].Layer;
+            int pos = _position[v];
+            int start = _layerStart[l], end = _layerStart[l + 1];
+
+            // Nearest immovable (non-virtual) obstacle to the left + required separation across virtuals
+            double sepLeft = 0;
+            int cur = v;
+            for (int k = pos - 1; k >= 0; k--)
+            {
+                int left = _order[start + k];
+                sepLeft += Separation(left, cur);
+                if (Vertices[left].Kind is not (VertexKind.Bend or VertexKind.Label))
+                {
+                    hardLo = Math.Max(hardLo, _cross[left] + sepLeft);
+                    break;
+                }
+                cur = left;
+            }
+
+            // Nearest immovable (non-virtual) obstacle to the right + required separation across virtuals
+            double sepRight = 0;
+            cur = v;
+            for (int k = pos + 1; start + k < end; k++)
+            {
+                int right = _order[start + k];
+                sepRight += Separation(cur, right);
+                if (Vertices[right].Kind is not (VertexKind.Bend or VertexKind.Label))
+                {
+                    hardHi = Math.Min(hardHi, _cross[right] - sepRight);
+                    break;
+                }
+                cur = right;
+            }
+
+            if (hardLo > hardHi) return false;
+        }
+
+        // Prefer pushing strictly outward (away from the core nodes) so adjacent parallel channels converge monotonically
+        double lo = hardLo, hi = hardHi;
+        bool canPushLeftOnly = hardLo <= allHi;
+        bool canPushRightOnly = allLo <= hardHi;
+        if (canPushLeftOnly && canPushRightOnly)
+        {
+            if (double.IsNegativeInfinity(hardLo) && double.IsFinite(hardHi)) hi = allHi;
+            else if (double.IsPositiveInfinity(hardHi) && double.IsFinite(hardLo)) lo = allLo;
+            else
+            {
+                double mid = (fromX + toX) * 0.5;
+                if (Math.Abs(allHi - mid) <= Math.Abs(allLo - mid)) hi = allHi;
+                else lo = allLo;
+            }
+        }
+        else if (canPushLeftOnly)
+        {
+            hi = allHi;
+        }
+        else if (canPushRightOnly)
+        {
+            lo = allLo;
+        }
+
+        double target;
+        bool fromFits = fromX >= lo && fromX <= hi;
+        bool toFits = toX >= lo && toX <= hi;
+        if (fromFits && toFits) target = Math.Abs(fromX - toX) < 0.5 ? (fromX + toX) * 0.5 : toX;
+        else if (toFits) target = toX;
+        else if (fromFits) target = fromX;
+        else target = ClampToInterval((fromX + toX) * 0.5, lo, hi);
+        if (!double.IsFinite(target)) return false;
+
+        for (int i = 0; i < via.Length; i++)
+        {
+            int v = via[i];
+            int l = Vertices[v].Layer;
+            int pos = _position[v];
+            int start = _layerStart[l], end = _layerStart[l + 1];
+
+            // Push blocking virtual vertices to the left if needed
+            double limit = target;
+            int cur = v;
+            for (int k = pos - 1; k >= 0; k--)
+            {
+                int left = _order[start + k];
+                double req = limit - Separation(left, cur);
+                if (_cross[left] <= req) break;
+                moved = Math.Max(moved, _cross[left] - req);
+                _cross[left] = req;
+                limit = req;
+                cur = left;
+            }
+
+            // Push blocking virtual vertices to the right if needed
+            limit = target;
+            cur = v;
+            for (int k = pos + 1; start + k < end; k++)
+            {
+                int right = _order[start + k];
+                double req = limit + Separation(cur, right);
+                if (_cross[right] >= req) break;
+                moved = Math.Max(moved, req - _cross[right]);
+                _cross[right] = req;
+                limit = req;
+                cur = right;
+            }
+
+            moved = Math.Max(moved, Math.Abs(target - _cross[v]));
+            _cross[v] = target;
+        }
+        return true;
+    }
+
+    private static double ClampToInterval(double value, double lo, double hi) =>
+        value < lo ? lo : value > hi ? hi : value;
 
     private double Separation(int left, int right)
     {

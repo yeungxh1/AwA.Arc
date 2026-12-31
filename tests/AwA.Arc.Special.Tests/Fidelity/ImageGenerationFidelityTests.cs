@@ -47,6 +47,71 @@ public sealed partial class ImageGenerationFidelityTests
         return (host, mounted!);
     }
 
+    [Fact]
+    public void Filmstrip_ProgressiveSelection_FailedTileRetry_UpscaleAndSave()
+    {
+        using var source = new Bitmap(new PixelSize(96, 96));
+        source.Clear(Color.White);
+        var (host, card) = MountCard(width: 647, setup: c =>
+        {
+            c.Layout = ImageGenerationLayout.Filmstrip;
+            c.AutoGenerate = true;
+            c.Simulation = new ImageGenerationSimulation
+            {
+                Prompt = "Mediterranean summer on 35mm film",
+                Pictures = [new() { Image = source, AltText = "Open water" }],
+                FailIndex = 2,
+            };
+            c.AspectRatios = [ImageGenerationAspect.FromSize("4:5", "4:5", 96, 120)];
+        });
+        using (host)
+        {
+            Assert.NotNull(host.FindBySlot("arc-image-generation-frame"));
+            int builds = card.BuildCount;
+            host.AdvanceClock(3000);
+            Assert.True(card.IsGenerating);
+            Assert.Equal(builds, card.BuildCount);
+            using var progress = host.RenderBitmap(Color.White);
+            host.AdvanceClock(1900);
+            Assert.True(card.IsGenerating);
+            Assert.Equal(0, card.SelectedIndex);
+            Assert.Equal(426122, card.SelectedImage?.Seed);
+            Assert.Equal(TimeSpan.FromSeconds(4.7), card.SelectedImage?.Duration);
+            host.AdvanceClock(1300);
+            Assert.False(card.IsGenerating);
+            Assert.Equal(ImageGenerationTileState.Failed, card.GridEngine.Tiles[2].State);
+            card.SelectTile(1);
+            var second = card.SelectedImage;
+            Assert.Equal(434041, second?.Seed);
+            Assert.Equal("Open water", second?.Description);
+            card.RetryTile(2);
+            host.AdvanceClock(6000);
+            Assert.Same(second, card.SelectedImage);
+            Assert.Equal(ImageGenerationTileState.Done, card.GridEngine.Tiles[2].State);
+            card.Upscale();
+            Assert.True(card.IsUpscaling);
+            Assert.False(card.IsExpanded);
+            host.AdvanceClock(2400);
+            Assert.True(card.SelectedImage?.IsUpscaled);
+            using var output = card.SelectedImage?.RenderOutput();
+            Assert.Equal(192, output?.Width);
+            Assert.Equal(240, output?.Height);
+            card.SaveAsync = _ => Task.FromResult(false);
+            card.Download();
+            Assert.False(card.IsSaved);
+            card.SaveAsync = _ => Task.FromResult(true);
+            card.Download();
+            Assert.True(card.IsSaved);
+            host.AdvanceClock(1800);
+            Assert.False(card.IsSaved);
+            Assert.False(card.IsLoopActive);
+            card.Vary();
+            host.AdvanceClock(6200);
+            Assert.Equal(457798, card.SelectedImage?.Seed);
+            Assert.Same(second?.Source, card.GridEngine.Tiles[0].Request?.VariationOf?.Source);
+        }
+    }
+
     // ---- 1. Pure algorithm 1:1 parity tests (matching TKCode.Arc.Special.Tests/ImageGenerationTests.cs) ----
 
     [Fact]

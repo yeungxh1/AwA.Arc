@@ -60,6 +60,7 @@ public sealed partial class AgentLoop : Component
     private double _stageHeight = 326.0;
     private bool _resizeScheduled;
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private IDisposable? _resizeTimer;
 
     // Chrome snapshot to avoid unnecessary DOM updates
@@ -244,6 +245,7 @@ public sealed partial class AgentLoop : Component
 
     protected override void OnUnmount()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _resizeTimer?.Dispose();
@@ -601,6 +603,7 @@ public sealed partial class AgentLoop : Component
         }
         else
         {
+            _viewport?.Cancel();
             _timer?.Dispose();
             _timer = null;
         }
@@ -622,6 +625,10 @@ public sealed partial class AgentLoop : Component
     {
         _timer = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && _stepTarget is null &&
+            (_viewport ??= new(_stageRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = s_frameStep.TotalSeconds;
         _wallTime += dt;

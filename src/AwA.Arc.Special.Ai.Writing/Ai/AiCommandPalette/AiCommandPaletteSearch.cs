@@ -331,7 +331,7 @@ internal sealed class AiCommandPaletteWordQueue
 
     public List<AiCommandPaletteWord> Take(int count)
     {
-        var taken = new List<AiCommandPaletteWord>(Math.Min(count + 1, _words.Count));
+        var taken = new List<AiCommandPaletteWord>(Math.Min(count, _words.Count));
         int words = 0;
         while (words < count && _words.Count > 0)
         {

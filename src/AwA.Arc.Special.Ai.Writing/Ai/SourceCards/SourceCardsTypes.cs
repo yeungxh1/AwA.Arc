@@ -82,6 +82,9 @@ public sealed record SourceCardsSource(
     /// </summary>
     public SvgDocument? Icon { get; init; }
 
+    /// <summary>Optional compact hostname on the card. Does not change preview or link targets.</summary>
+    public string? DisplayDomain { get; init; }
+
     /// <summary>Optional relevance score (0..1) shown as a quiet badge in the preview when provided.</summary>
     public double? Relevance { get; init; }
 

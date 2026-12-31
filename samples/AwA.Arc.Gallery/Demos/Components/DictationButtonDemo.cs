@@ -18,32 +18,32 @@ namespace AwA.Arc.Gallery.Demos.Components;
 /// </summary>
 public static partial class DictationButtonDemo
 {
-    private static readonly (string Key, string Label, IReadOnlyList<DictationPhrase> Phrases)[] s_scripts =
+    private static readonly (string Key, string Label, AiPreview.Example<IReadOnlyList<DictationPhrase>> Phrases)[] s_scripts =
     [
         (
             "design",
             "Design team reply",
-            [
+            AiPreview.Capture<IReadOnlyList<DictationPhrase>>([
                 new("Draft a short reply to the design team", "Draft a short reply to the desk team"),
                 new("thanking them for the new onboarding screens,"),
                 new("and ask if the empty states can ship on Friday.", "and ask if the empty states can ship on fry day"),
-            ]
+            ])
         ),
         (
             "support",
             "Billing tickets",
-            [
+            AiPreview.Capture<IReadOnlyList<DictationPhrase>>([
                 new("Summarize the last three support tickets about billing", "Summarize the last free support tickets about billing"),
                 new("and list anything that still needs a refund."),
-            ]
+            ])
         ),
         (
             "release",
             "Release notes",
-            [
+            AiPreview.Capture<IReadOnlyList<DictationPhrase>>([
                 new("Ship the v2.4 release notes to the changelog", "Ship the too point for release notes"),
                 new("and notify the design team before 4 PM.", "and notify design team before four."),
-            ]
+            ])
         ),
     ];
 
@@ -59,17 +59,29 @@ public static partial class DictationButtonDemo
             new SpecialDemoItem(
                 "DictationButton",
                 "1:1 Arc voice-to-text composer with right-anchored morphing 36→216 px recording pill, 60 ms traveling audio waveform ring buffer, live interim-to-final word fade-in, tabular elapsed timer, transcribing spinner, responsive breakpoints, and 0 per-frame DOM rebuilds.",
-                static () => new DictationButton
-                {
-                    Model = new DictationModel("Atlas 3 Pro"),
-                    Placeholder = "Message Atlas...",
-                    AutoPlay = true,
-                }));
+                static () => Composer()));
     }
+
+    private static Node Composer() => new AiPreview.Scenarios
+    {
+        Names = ["Mic allowed", "Mic blocked"],
+        Below = true,
+        Class = "flex w-full min-h-[320px] flex-col items-center justify-center gap-5 px-4",
+        Example = index => new DictationButton
+        {
+            Model = new DictationModel("Claude Sonnet 5.5", AiMarks.Claude),
+            Placeholder = "Message Claude",
+            Simulation = SimulatedDictationRecognizer.CreateComposer(deny: index == 1),
+            AutoPlay = index == 0 && ArcThemeManager.MotionLevel == ArcMotionLevel.Full,
+            MinRows = 2,
+            Class = "max-w-[600px]",
+            Labels = new DictationButtonLabels { InsertKey = "↵", InsertHint = "Insert", CancelHint = "Cancel" },
+        },
+    };
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "DictationButton",
             [
                 new PlaygroundKnob(
@@ -146,7 +158,7 @@ public static partial class DictationButtonDemo
 
                 var sim = new SimulatedDictationRecognizer
                 {
-                    Scripts = [ResolveScript(scriptKey)],
+                    Scripts = [ResolveScript(scriptKey).Value],
                     Deny = denyMic,
                 };
 
@@ -182,34 +194,24 @@ public static partial class DictationButtonDemo
                 bool paused = KnobBool(values, "IsPaused", false);
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
-                sb.Append("<DictationButton");
-                if (modelName != "None") sb.Append($" ModelName=\"{modelName}\"");
-                else sb.Append(" ModelName=\"\"");
-                sb.Append(" Placeholder=\"Message Atlas...\"");
-                if (autoPlay && !denyMic) sb.Append(" AutoPlay=\"true\"");
-                if (disabled) sb.Append(" Disabled=\"true\"");
-                if (motion != "Full") sb.Append($" MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
-                if (paused) sb.Append(" IsPaused=\"true\"");
-                sb.Append(" />");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string modelName = KnobString(values, "Model", "Atlas 3 Pro");
-                bool denyMic = KnobBool(values, "DenyMic", false);
-                bool autoPlay = KnobBool(values, "AutoPlay", true);
-                bool disabled = KnobBool(values, "Disabled", false);
-                string motion = KnobString(values, "Motion", "Full");
-                bool paused = KnobBool(values, "IsPaused", false);
-
-                var sb = new StringBuilder();
                 sb.AppendLine("new DictationButton");
                 sb.AppendLine("{");
                 if (modelName != "None") sb.AppendLine($"    Model = new DictationModel(\"{modelName}\"),");
                 sb.AppendLine("    Placeholder = \"Message Atlas...\",");
-                if (denyMic) sb.AppendLine("    Simulation = new SimulatedDictationRecognizer { Deny = true },");
+                string script = ResolveScript(KnobString(values, "Script", "design")).Code;
+                sb.AppendLine("    Simulation = new SimulatedDictationRecognizer");
+                sb.AppendLine("    {");
+                sb.AppendLine($"        Scripts = [{script}],");
+                if (denyMic) sb.AppendLine("        Deny = true,");
+                sb.AppendLine("    },");
+                string width = KnobString(values, "Width", "Wide") switch
+                {
+                    "Narrow" => "440",
+                    "Compact" => "380",
+                    "Tiny" => "340",
+                    _ => "560",
+                };
+                sb.AppendLine($"    Class = \"max-w-[{width}px]\",");
                 if (autoPlay && !denyMic) sb.AppendLine("    AutoPlay = true,");
                 if (disabled) sb.AppendLine("    Disabled = true,");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
@@ -222,28 +224,16 @@ public static partial class DictationButtonDemo
             [
                 new ComponentDemoSection(
                     "Interactive voice composer with live word streaming",
-                    "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: press the 36 px mic to spring it leftward into a 216 px recording pill (240 ms critically damped spring), watch 60 ms traveling waveform bars and tabular timer tick without rebuilding the DOM, see interim guesses fade in muted and selectively refade when corrected, then press Enter to insert or Esc to cancel.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new DictationButton
-                            {
-                                Model = new DictationModel("Atlas 3 Pro"),
-                                Placeholder = "Message Atlas...",
-                                AutoPlay = true,
-                            },
-                        ],
-                    },
+                    "Watch a simulated mic transcribe, correct, and insert words. Press Enter to insert, Escape to cancel, or try blocked microphone access. No audio is recorded.",
+                    _ => Composer(),
                     """
                     new DictationButton
                     {
-                        Model = new DictationModel("Atlas 3 Pro"),
-                        Placeholder = "Message Atlas...",
+                        Model = new DictationModel("Claude Sonnet 5.5"),
+                        Placeholder = "Message Claude",
+                        Simulation = SimulatedDictationRecognizer.CreateComposer(),
+                        MinRows = 2,
                         AutoPlay = true,
-                        OnCommitted = text => Console.WriteLine($"Committed: {text}"),
-                        OnSend = message => Console.WriteLine($"Sent: {message}"),
                     };
                     """,
                     IsHero: true,
@@ -374,7 +364,7 @@ public static partial class DictationButtonDemo
         }
     }
 
-    private static IReadOnlyList<DictationPhrase> ResolveScript(string key)
+    private static AiPreview.Example<IReadOnlyList<DictationPhrase>> ResolveScript(string key)
     {
         for (int i = 0; i < s_scripts.Length; i++)
         {

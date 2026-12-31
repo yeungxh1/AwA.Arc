@@ -655,6 +655,17 @@ internal sealed class KittyGraphicsState
         return visible is null ? [] : visible;
     }
 
+    public IEnumerable<long> PlacementRows()
+    {
+        foreach (var placement in _placements) yield return placement.AbsRow;
+    }
+
+    public void RemapPlacements(Func<long, int, (long Row, int Col)> map)
+    {
+        foreach (var placement in _placements)
+            (placement.AbsRow, placement.Column) = map(placement.AbsRow, placement.Column);
+    }
+
     public void TrimScrollback(int removedTopRows)
     {
         if (removedTopRows <= 0 || _placements.Count == 0) return;

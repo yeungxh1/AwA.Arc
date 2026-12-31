@@ -43,6 +43,14 @@ public sealed class AgentCursorLabels
             Ready = count => count == 1
                 ? ArcLocalization.Text(localization, "arc.AgentCursor.ReadyOne", "1 edit ready")
                 : ArcLocalization.Text(localization, "arc.AgentCursor.Ready", "{0} edits ready", count),
+            ReadDoc = ArcLocalization.Text(localization, "arc.AgentCursor.ReadDoc", d.ReadDoc),
+            Dropped = ArcLocalization.Text(localization, "arc.AgentCursor.Dropped", d.Dropped),
+            BeforeEdits = ArcLocalization.Text(localization, "arc.AgentCursor.BeforeEdits", d.BeforeEdits),
+            ReviewReady = ArcLocalization.Text(localization, "arc.AgentCursor.ReviewReady", d.ReviewReady),
+            Edits = ArcLocalization.Text(localization, "arc.AgentCursor.Edits", d.Edits),
+            AcceptedEdits = ArcLocalization.Text(localization, "arc.AgentCursor.AcceptedEdits", d.AcceptedEdits),
+            UndidEdits = ArcLocalization.Text(localization, "arc.AgentCursor.UndidEdits", d.UndidEdits),
+            AcceptShort = ArcLocalization.Text(localization, "arc.AgentCursor.AcceptShort", d.AcceptShort),
             Accepted = ArcLocalization.Text(localization, "arc.AgentCursor.Accepted", d.Accepted),
             AcceptedBy = name => ArcLocalization.Text(localization, "arc.AgentCursor.AcceptedBy", "{0} accepted the changes", name),
             Reverted = ArcLocalization.Text(localization, "arc.AgentCursor.Reverted", d.Reverted),
@@ -72,6 +80,15 @@ public sealed class AgentCursorLabels
 
     /// <summary>The agent's name when the agent has none (on its cursor and in the statuses).</summary>
     public string Agent { get; init; } = "Agent";
+
+    public string ReadDoc { get; init; } = "Reading the doc";
+    public string Dropped { get; init; } = "Connection lost";
+    public string BeforeEdits { get; init; } = "Stopped before any edits";
+    public string ReviewReady { get; init; } = "{0} edits ready for review";
+    public string Edits { get; init; } = "{0} edits";
+    public string AcceptedEdits { get; init; } = "Accepted {0} edits";
+    public string UndidEdits { get; init; } = "Undid {0} edits";
+    public string AcceptShort { get; init; } = "Accept";
 
     /// <summary>The status before a run, from the agent's name: "Agent can edit this doc".</summary>
     public Func<string, string> Idle { get; init; } = static agent => agent + " can edit this doc";

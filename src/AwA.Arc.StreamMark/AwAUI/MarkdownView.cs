@@ -23,6 +23,7 @@ public class MarkdownView : Component, ISelectionHost
     private readonly Ref<Element> _hostRef = new();
     private readonly DocumentPresenter _presenter;
     private readonly SelectionController _selectionController;
+    private SelectionDragAutoScroll? _selectionAutoScroll;
     private readonly BlockStateStore _state = new();
 
     private StreamingDocument? _subscribed;
@@ -159,6 +160,8 @@ public class MarkdownView : Component, ISelectionHost
     {
         _attached = false;
         Subscribe(null);
+        _selectionController.EndDrag();
+        _selectionAutoScroll = null;
         if (Root is not null) Root.LayoutCompleted -= OnLayoutCompletedForAnchor;
         _state.Clear();
     }
@@ -567,6 +570,7 @@ public class MarkdownView : Component, ISelectionHost
             OnPointerDown = _selectionController.HandlePointerDown,
             OnPointerMove = _selectionController.HandlePointerMove,
             OnPointerUp = _selectionController.HandlePointerUp,
+            OnPointerCancel = _selectionController.HandlePointerUp,
             OnKeyDown = _selectionController.HandleKeyDown,
             Children = children,
         };
@@ -634,6 +638,16 @@ public class MarkdownView : Component, ISelectionHost
     DocumentSnapshot? ISelectionHost.GetSnapshot(int entry) => entry == 0 ? _presenter.Applied : null;
     string ISelectionHost.GetSource(int entry, int start, int length) => EffectiveDocument?.GetText(start, length) ?? "";
     void ISelectionHost.ScrollToPoint(TextPoint point) => ScrollToPoint(point);
+    void ISelectionHost.OnSelectionDrag(Point clientPoint)
+    {
+        if (Root is not { } root) return;
+        _selectionAutoScroll ??= new SelectionDragAutoScroll(
+            root,
+            () => _hostRef.Current?.GetScrollContainer(),
+            _selectionController.ExtendToClientPoint);
+        _selectionAutoScroll.Update(clientPoint);
+    }
+    void ISelectionHost.OnSelectionDragEnd() => _selectionAutoScroll?.Stop();
     void ISelectionHost.OnContextMenuRequested(Point clientPoint)
     {
         if (EffectiveServices.ContextMenu) _contextMenuPos.Value = clientPoint;

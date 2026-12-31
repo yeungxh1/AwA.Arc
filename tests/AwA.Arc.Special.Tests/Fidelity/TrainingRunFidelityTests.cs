@@ -42,6 +42,103 @@ public sealed partial class TrainingRunFidelityTests
         return (host, mounted!);
     }
 
+    [Theory]
+    [InlineData(304, 654, 44, 242)]
+    [InlineData(346, 654, 44, 242)]
+    [InlineData(347, 626, 50, 218)]
+    [InlineData(354, 626, 50, 218)]
+    [InlineData(355, 678, 44, 242)]
+    [InlineData(363, 650, 50, 218)]
+    [InlineData(374, 640, 40, 218)]
+    [InlineData(482, 640, 40, 218)]
+    [InlineData(483, 558, 40, 218)]
+    [InlineData(599, 548, 40, 218)]
+    [InlineData(640, 548, 40, 218)]
+    public void SupportTriage_AdaptsTheTitleStepReadoutAndDatasetToTheAvailableWidth(
+        int width, int height, int heading, int chartHeight)
+    {
+        var (host, card) = MountRun(c =>
+        {
+            c.Simulation = TrainingRunSimulation.CreateSupportTriage();
+            c.AutoPlay = false;
+        }, width: width + 32, height: 900);
+        using (host)
+        {
+            card.AdvanceSimulation(5.3);
+            host.Frame();
+            var surface = host.FindBySlot("arc-training-run")!;
+            var head = host.FindBySlot("arc-training-run-head")!;
+            var chart = host.FindBySlot("arc-training-run-chart")!;
+            Assert.Equal(width, surface.GetBoundingClientRect().Width);
+            Assert.Equal(heading, head.GetBoundingClientRect().Height);
+            Assert.Equal(chartHeight, chart.GetBoundingClientRect().Height);
+            Assert.Equal(height, surface.GetBoundingClientRect().Height);
+            Assert.Contains("Training", head.GetAttribute("aria-label"));
+            Assert.Contains(" / 1,860", card.ChartEngine.LegendTailText);
+            Assert.Equal(width <= 482, card.IsNarrow);
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
+    [Fact]
+    public void SupportTriage_QueueLoadingLossAndCompletionMatchTheExample()
+    {
+        var (host, card) = MountRun(c =>
+        {
+            c.Simulation = TrainingRunSimulation.CreateSupportTriage();
+            c.AutoPlay = false;
+        });
+        using (host)
+        {
+            Assert.Equal(1860, card.EffectiveTotalSteps);
+            Assert.Equal("Queued", card.StatusText);
+            Assert.Equal("Step 0 / 1,860", card.ChartEngine.LegendTailText);
+            card.AdvanceSimulation(1.4);
+            Assert.True(card.IsStartingUp);
+            Assert.Equal("Loading weights · 48,210 examples", card.EffectiveActivity);
+            card.AdvanceSimulation(.8 + 440.0 / 1860 * 14);
+            Assert.Equal(440, card.EffectiveStep);
+            Assert.Equal("0.680", card.ChartEngine.LegendTrainText);
+            Assert.Equal("0.812", card.ChartEngine.LegendValidationText);
+            Assert.Equal(2, card.EffectiveEvents.Count);
+            card.TriggerPause();
+            card.AdvanceSimulation(2);
+            Assert.Equal(440, card.EffectiveStep);
+            Assert.Equal(2, card.EffectiveEvents.Count);
+            card.TriggerResume();
+            card.AdvanceSimulation(13);
+            Assert.Equal(TrainingRunStatus.Completed, card.EffectiveStatus);
+            Assert.Equal(187, card.EffectiveLoss.Count);
+            Assert.Equal("0.262", card.ChartEngine.LegendTrainText);
+            Assert.Equal("0.474", card.ChartEngine.LegendValidationText);
+            Assert.Equal("$9.70", card.ComputeDefaultMetrics(card.Labels)[3].Value);
+            Assert.Equal("ft:qwen3.8-max:arcwork:support-triage-v3", card.Simulation!.Endpoint);
+        }
+    }
+
+    [Fact]
+    public void SupportTriage_OutOfMemoryResumesFromLastEpochAndPreservesFailure()
+    {
+        var player = new TrainingRunPlayer(TrainingRunScenario.Oom, TrainingRunSimulation.CreateSupportTriage());
+        player.Advance(11);
+        Assert.Equal(TrainingRunStatus.Failed, player.Status);
+        Assert.Equal(940, player.Step);
+        Assert.Equal(TimeSpan.FromSeconds(566), player.Elapsed);
+        Assert.Equal(.356, player.Loss[^1].Train!.Value, 3);
+        player.Retry();
+        Assert.Equal(620, player.Step);
+        Assert.Equal(620, player.Loss[^1].Step);
+        Assert.Equal("Resumed from checkpoint · epoch 1", player.Events[^1].Label);
+        Assert.Equal(TrainingRunEventKind.Error, player.Events[^2].Kind);
+        player.Advance(10);
+        Assert.Equal(TrainingRunStatus.Completed, player.Status);
+        Assert.Equal(1860, player.Step);
+        player.Restart();
+        Assert.Equal(TrainingRunStatus.Queued, player.Status);
+        Assert.Empty(player.Loss);
+        Assert.Empty(player.Events);
+    }
+
     // ---- 1. Pure Format & Algorithm 1:1 Parity ----
 
     [Fact]

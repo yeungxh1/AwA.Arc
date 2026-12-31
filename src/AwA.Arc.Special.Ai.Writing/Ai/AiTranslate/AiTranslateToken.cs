@@ -68,7 +68,7 @@ internal static class AiTranslateToken
     public static readonly SpringSpec GlideSpring = SpringSpec.FromVisual(GlideVisualDuration, 0.0);
 
     public static readonly string[] UiFonts =
-        ["Geist", "Inter", "SF Pro Text", "SF Pro Display", "Segoe UI", "system-ui", "sans-serif"];
+        ["Geist", "Inter", "SF Pro Text", "SF Pro Display", "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Noto Sans CJK JP", "system-ui", "sans-serif"];
 
     /// <summary>Arc standard easing: <c>cubic-bezier(0.2, 0, 0, 1)</c>.</summary>
     public static double StandardEase(double x) => CubicBezier(x, 0.2, 0.0, 0.0, 1.0);

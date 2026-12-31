@@ -108,7 +108,8 @@ internal sealed class SpeechPlayerPlayButtonEngine
         Rect bounds,
         ArcDesignTokens tokens,
         SpeechPlayerTokens sTokens,
-        ArcMotionLevel motionLevel)
+        ArcMotionLevel motionLevel,
+        bool roundedSquare = false)
     {
         float size = MathF.Min(bounds.Width, bounds.Height);
         if (size <= 2f)
@@ -124,7 +125,8 @@ internal sealed class SpeechPlayerPlayButtonEngine
             : Hovered
                 ? sTokens.PlayDiscHover
                 : tokens.Foreground;
-        ArcSpecialAiParts.DrawCircle(dc, cx, cy, r, disc);
+        if (roundedSquare) dc.FillRoundRect(new RoundRect(bounds, 12f), disc);
+        else ArcSpecialAiParts.DrawCircle(dc, cx, cy, r, disc);
 
         double p = Math.Clamp(_swapProgress, 0.0, 1.0);
         double ease = 1.0 - (1.0 - p) * (1.0 - p) * (1.0 - p);

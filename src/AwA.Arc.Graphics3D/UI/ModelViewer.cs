@@ -636,6 +636,9 @@ public sealed partial class ModelViewer : Component
             Samples = 4,
             Width = w,
             Height = h,
+            // Keep the rounded viewport inside the panel's border. Otherwise
+            // the right-hand corners overlap and require a full-size clip mask.
+            Class = "max-w-full",
             ForceSoftwareRenderer = ForceSoftwareRenderer,
             RenderVersion = rev,
             OnFrameRendering = HandleFrameRendering,
@@ -655,7 +658,7 @@ public sealed partial class ModelViewer : Component
 
         var stage = new Div
         {
-            Style = string.Format(CultureInfo.InvariantCulture, "width: {0:0.##}px; height: {1:0.##}px;", w, h),
+            Style = string.Format(CultureInfo.InvariantCulture, "width: 100%; height: {0:0.##}px;", h),
             Class = "relative overflow-hidden",
             Children = stageChildren,
         };

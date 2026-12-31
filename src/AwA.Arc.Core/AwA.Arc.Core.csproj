@@ -13,4 +13,28 @@
     <PackageReference Include="AwAUI.UI" />
     <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Share the internal showcase scheduler with the controls that use it. -->
+    <InternalsVisibleTo Include="AwA.Arc.AdvancedCharts" />
+    <InternalsVisibleTo Include="AwA.Arc.Blocks.Ai" />
+    <InternalsVisibleTo Include="AwA.Arc.Blocks.Analytics" />
+    <InternalsVisibleTo Include="AwA.Arc.Blocks.Marketing" />
+    <InternalsVisibleTo Include="AwA.Arc.EclipseToggle" />
+    <InternalsVisibleTo Include="AwA.Arc.Extras" />
+    <InternalsVisibleTo Include="AwA.Arc.Gallery" />
+    <InternalsVisibleTo Include="AwA.Arc.GradientMesh" />
+    <InternalsVisibleTo Include="AwA.Arc.Graphics3D" />
+    <InternalsVisibleTo Include="AwA.Arc.Primitives" />
+    <InternalsVisibleTo Include="AwA.Arc.Pro" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Agents" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Mascots" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Multimodal" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Ops" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Ai.Writing" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Growth" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Motion" />
+    <InternalsVisibleTo Include="AwA.Arc.Special.Visuals" />
+    <InternalsVisibleTo Include="AwA.Arc.Tests" />
+    <InternalsVisibleTo Include="AwA.Arc.Workflow" />
+  </ItemGroup>
 </Project>

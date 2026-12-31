@@ -98,6 +98,14 @@ public sealed partial class Cascader : Component
         });
 
         bool open = !Disabled && _open.Value;
+        UseEffect(() =>
+        {
+            if (Disabled && _open.Peek())
+            {
+                _open.Value = false;
+            }
+            return null;
+        }, Disabled);
         var selectedPath = FindPath(roots, current);
         string displayText;
         if (selectedPath.Count == 0)

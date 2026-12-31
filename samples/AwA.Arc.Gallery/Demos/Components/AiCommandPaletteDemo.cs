@@ -27,12 +27,35 @@ public static partial class AiCommandPaletteDemo
             "AiCommandPalette",
             new SpecialDemoItem(
                 "AiCommandPalette",
-                "1:1 Arc dual-mode Search & Ask AI command palette: ranked fuzzy/word-prefix search with match highlights, gliding active highlight bar & mode pill, fixed-height crossfading views, OKLCH thinking shimmer, numbered source chips with bidirectional [n] citation lighting, word-paced streaming answers, and animated follow-up actions.",
-                static () => new AiCommandPalette
-                {
-                    Simulation = AiCommandPaletteSimulation.CreateDefault(),
-                    AutoPlay = true,
-                }));
+                "Search a billing workspace, ask a question and try a suggested action.",
+                static () => new BillingDemo()));
+    }
+
+    private sealed partial class BillingDemo : Component
+    {
+        private readonly State<bool> _fail = new(false);
+
+        protected override Node Build()
+        {
+            bool fail = _fail.Value;
+            var workspace = AiCommandPaletteSimulation.CreateBilling();
+            workspace.SimulateFailures = fail;
+            return new Div
+            {
+                Class = "flex w-full min-w-0 flex-col items-end gap-4",
+                Children =
+                [
+                    new AiCommandPalette
+                    {
+                        Key = fail ? "errors" : "success",
+                        Class = "self-center",
+                        Simulation = workspace,
+                        AutoPlay = !fail,
+                    },
+                    AiPreview.Toggle("Simulate failures", fail, next => _fail.Value = next),
+                ],
+            };
+        }
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -77,7 +100,7 @@ public static partial class AiCommandPaletteDemo
                 return new AiCommandPalette
                 {
                     Key = FormattableString.Invariant($"acp-pg-{mode}-{autoPlay}-{elevated}-{motion}"),
-                    Simulation = AiCommandPaletteSimulation.CreateDefault(),
+                    Simulation = AiCommandPaletteSimulation.CreateBilling(),
                     DefaultMode = mode,
                     AutoPlay = autoPlay,
                     IsElevated = elevated,
@@ -92,10 +115,11 @@ public static partial class AiCommandPaletteDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<AiCommandPalette");
-                sb.AppendLine("    Simulation=\"AiCommandPaletteSimulation.CreateDefault()\"");
+                sb.AppendLine("    Simulation=\"AiCommandPaletteSimulation.CreateBilling()\"");
                 if (modeStr != "Search") sb.AppendLine($"    DefaultMode=\"AiCommandPaletteMode.{modeStr}\"");
                 if (autoPlay) sb.AppendLine("    AutoPlay=\"true\"");
                 if (elevated) sb.AppendLine("    IsElevated=\"true\"");
@@ -113,7 +137,7 @@ public static partial class AiCommandPaletteDemo
                 var sb = new StringBuilder();
                 sb.AppendLine("new AiCommandPalette");
                 sb.AppendLine("{");
-                sb.AppendLine("    Simulation = AiCommandPaletteSimulation.CreateDefault(),");
+                sb.AppendLine("    Simulation = AiCommandPaletteSimulation.CreateBilling(),");
                 if (modeStr != "Search") sb.AppendLine($"    DefaultMode = AiCommandPaletteMode.{modeStr},");
                 if (autoPlay) sb.AppendLine("    AutoPlay = true,");
                 if (elevated) sb.AppendLine("    IsElevated = true,");
@@ -126,33 +150,13 @@ public static partial class AiCommandPaletteDemo
             [
                 new ComponentDemoSection(
                     "Interactive Search & Ask AI command palette",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with strictly 0 per-frame DOM rebuilds: ranked fuzzy/word-prefix search with match highlights, 130 ms gliding active row highlight, 160 ms gliding Search / Ask AI mode pill, fixed 392 px crossfading results stage, 1.4 s OKLCH thinking shimmer, numbered source chips with bidirectional [n] citation lighting, word-paced streaming (140 ms per-batch fades), Copy → Check & Regenerate controls, and animated follow-up actions.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new Div
-                            {
-                                Class = "w-full max-w-[680px]",
-                                Children =
-                                [
-                                    new AiCommandPalette
-                                    {
-                                        Simulation = AiCommandPaletteSimulation.CreateDefault(),
-                                        AutoPlay = true,
-                                    },
-                                ],
-                            },
-                        ],
-                    },
+                    "Search for an invoice or ask why renewals failed. Inspect a citation or try a suggested action. Turn on simulated failures to try the retry controls.",
+                    _ => new BillingDemo(),
                     """
                     new AiCommandPalette
                     {
-                        Simulation = AiCommandPaletteSimulation.CreateDefault(),
+                        Simulation = AiCommandPaletteSimulation.CreateBilling(),
                         AutoPlay = true,
-                        OnItemInvoked = item => Console.WriteLine($"Invoked: {item.Label}"),
-                        OnActionCompletedDetail = (act, res) => Console.WriteLine($"{act.Label} -> {res}"),
                     };
                     """,
                     IsHero: true,

@@ -1,0 +1,7 @@
+<Project>
+  <!-- Pack UI and its closely coupled dependencies with a single version. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'AwAUI.UI' Or '$(MSBuildProjectName)' == 'AwAUI.Render'
+                         Or '$(MSBuildProjectName)' == 'AwAUI.Css' Or '$(MSBuildProjectName)' == 'AwAUI.Diagnostics'">
+    <PackageVersion>$(GalleryLocalVersion)</PackageVersion>
+  </PropertyGroup>
+</Project>

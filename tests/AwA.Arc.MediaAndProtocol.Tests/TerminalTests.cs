@@ -865,4 +865,21 @@ public sealed class TerminalTests
         public override void NotifyStateChanged() => NotifyCount++;
         public override void ResetComposition() => ResetCount++;
     }
+
+    [Fact]
+    public void Search_TraversesScreenOrderAndWrapsBothWays()
+    {
+        using var vt = new ManagedVtBackend(40, 10);
+        vt.Feed("needle\r\nneedle\r\nneedle");
+        vt.Search("needle");
+        Assert.Equal(2, vt.CaptureFrame().Search!.SelectedIndex);
+        vt.NextMatch();
+        Assert.Equal(0, vt.CaptureFrame().Search!.SelectedIndex);
+        vt.NextMatch();
+        Assert.Equal(1, vt.CaptureFrame().Search!.SelectedIndex);
+        vt.PreviousMatch();
+        Assert.Equal(0, vt.CaptureFrame().Search!.SelectedIndex);
+        vt.PreviousMatch();
+        Assert.Equal(2, vt.CaptureFrame().Search!.SelectedIndex);
+    }
 }

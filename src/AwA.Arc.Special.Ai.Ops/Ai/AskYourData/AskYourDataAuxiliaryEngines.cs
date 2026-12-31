@@ -16,6 +16,7 @@ internal sealed class AskYourDataLabelSwapEngine
     private static readonly string[] s_uiFonts = ["Inter", "SF Pro Text", "Segoe UI", "system-ui", "sans-serif"];
 
     private readonly float _fontSize;
+    internal bool SmallTitle { get; set; }
     private readonly FontWeight _fontWeight;
     private readonly bool _isMuted;
 
@@ -127,7 +128,7 @@ internal sealed class AskYourDataLabelSwapEngine
             TextStyle = new TextStyle
             {
                 FontFamilies = s_uiFonts,
-                FontSize = _fontSize,
+                FontSize = SmallTitle ? 13f : _fontSize,
                 FontWeight = _fontWeight,
                 Color = color,
             },
@@ -146,6 +147,11 @@ internal sealed class AskYourDataLegendEngine
 {
     private static readonly string[] s_uiFonts = ["Inter", "SF Pro Text", "Segoe UI", "system-ui", "sans-serif"];
     private static readonly FontFeature[] s_tabular = [new FontFeature("tnum", 1)];
+
+    internal bool Analytics { get; set; }
+    private float ItemGap => Analytics ? 16 : AskYourDataToken.LegendGap;
+    private float ItemHeight => Analytics ? 16 : 20;
+    private float RowPitch => Analytics ? 20 : 26;
 
     private AskYourDataResult? _result;
 
@@ -176,14 +182,14 @@ internal sealed class AskYourDataLegendEngine
             if (x > 0f && x + entryW > maxW)
             {
                 rows++;
-                x = entryW + AskYourDataToken.LegendGap;
+                x = entryW + ItemGap;
             }
             else
             {
-                x += entryW + AskYourDataToken.LegendGap;
+                x += entryW + ItemGap;
             }
         }
-        return new Size(maxW, rows * 20f + Math.Max(0, rows - 1) * 6f);
+        return new Size(maxW, (rows - 1) * RowPitch + ItemHeight);
     }
 
     public void Paint(DrawingContext dc, Rect contentBox, TextEngine engine, ArcDesignTokens tokens)
@@ -213,33 +219,34 @@ internal sealed class AskYourDataLegendEngine
             if (x > 0f && x + entryW > maxW)
             {
                 x = 0f;
-                y += 26f;
+                y += RowPitch;
             }
 
             var col = ArcSpecialAiParts.SeriesColor(tokens, s, sr.Color);
-            dc.FillRoundRect(new RoundRect(new Rect(x, y + 6f, 8f, 8f), 2f), col);
+            dc.FillRoundRect(new RoundRect(new Rect(x, y + (ItemHeight - 8) / 2, 8f, 8f), 2f), col);
             float cx = x + 14f;
-            lblLayout.Paint(dc, new Point(cx, y + (20f - lblLayout.Height) * 0.5f));
+            lblLayout.Paint(dc, new Point(cx, y + (ItemHeight - lblLayout.Height) * 0.5f));
             cx += lblLayout.Width;
 
             if (valLayout is not null)
             {
                 cx += 6f;
-                valLayout.Paint(dc, new Point(cx, y + (20f - valLayout.Height) * 0.5f));
+                valLayout.Paint(dc, new Point(cx, y + (ItemHeight - valLayout.Height) * 0.5f));
             }
 
-            x += entryW + AskYourDataToken.LegendGap;
+            x += entryW + ItemGap;
         }
 
         dc.Restore();
     }
 
-    private static ParagraphStyle LabelPara(ArcDesignTokens tokens) => new()
+    private ParagraphStyle LabelPara(ArcDesignTokens tokens) => new()
     {
         TextStyle = new TextStyle
         {
             FontFamilies = s_uiFonts,
             FontSize = 12f,
+            LetterSpacing = Analytics ? .20f : 0,
             FontWeight = FontWeight.Normal,
             Color = tokens.TextSecondary,
         },
@@ -247,12 +254,13 @@ internal sealed class AskYourDataLegendEngine
         WhiteSpace = WhiteSpace.NoWrap,
     };
 
-    private static ParagraphStyle ValuePara(ArcDesignTokens tokens) => new()
+    private ParagraphStyle ValuePara(ArcDesignTokens tokens) => new()
     {
         TextStyle = new TextStyle
         {
             FontFamilies = s_uiFonts,
             FontSize = 12f,
+            LetterSpacing = Analytics ? .20f : 0,
             FontWeight = FontWeight.Medium,
             Color = tokens.Foreground,
             Features = s_tabular,
@@ -272,11 +280,48 @@ internal sealed class AskYourDataTableEngine
 {
     private static readonly string[] s_uiFonts = ["Inter", "SF Pro Text", "Segoe UI", "system-ui", "sans-serif"];
     private static readonly FontFeature[] s_tabular = [new FontFeature("tnum", 1)];
-    private const float RowHeight = 30f;
+    internal bool Analytics { get; set; }
+    private float RowHeight => Analytics ? 32f : 30f;
 
     private AskYourDataResult? _result;
     private AskYourDataLabels _labels = AskYourDataLabels.Default;
     private float _scrollY;
+    private TextEngine? _columnEngine;
+    private float[] _columns = [];
+    private float _naturalWidth;
+
+    // Like an HTML table, let each label and the widest cell determine the column.
+    // Expand the columns proportionally only when there is extra room.
+    public float MeasureColumns(TextEngine engine, ArcDesignTokens tokens)
+    {
+        if (!Analytics || _result is not { HasData: true } result) return 0;
+        if (ReferenceEquals(engine, _columnEngine)) return _naturalWidth;
+        _columnEngine = engine;
+        var style = MakePara(tokens.TextSecondary, FontWeight.Normal, tabular: true);
+        float Width(string value) => engine.CreateLayout(value, style, float.PositiveInfinity).Width;
+        var format = result.FormatValue ?? AskYourDataFormat.Value;
+        bool total = result.Stacked && result.Series.Count > 1;
+        _columns = new float[1 + result.Series.Count + (total ? 1 : 0)];
+        _columns[0] = Width(result.CategoryLabel ?? _labels.Category);
+        for (int i = 0; i < result.Series.Count; i++)
+            _columns[i + 1] = Width(result.Series[i].Label) + 14;
+        if (total) _columns[^1] = Width(_labels.Total);
+        for (int i = 0; i < result.Categories.Count; ++i)
+        {
+            _columns[0] = MathF.Max(_columns[0], Width(result.Categories[i]));
+            for (int j = 0; j < result.Series.Count; j++)
+                _columns[j + 1] = MathF.Max(_columns[j + 1], Width(format(AskYourDataFormat.ValueAt(result.Series[j], i))));
+            if (total) _columns[^1] = MathF.Max(_columns[^1], Width(format(AskYourDataFormat.TotalAt(result, i))));
+        }
+
+        _naturalWidth = 0;
+        for (int i = 0; i < _columns.Length; i++)
+        {
+            _columns[i] += 24;
+            _naturalWidth += _columns[i];
+        }
+        return _naturalWidth;
+    }
 
     public int PaintCount { get; private set; }
 
@@ -285,6 +330,7 @@ internal sealed class AskYourDataTableEngine
         _result = result is { HasData: true } r ? r : null;
         _labels = labels ?? AskYourDataLabels.Default;
         _scrollY = 0f;
+        _columnEngine = null;
     }
 
     public bool ScrollBy(float deltaY, float viewportHeight)
@@ -308,11 +354,15 @@ internal sealed class AskYourDataTableEngine
         var format = result.FormatValue ?? AskYourDataFormat.Value;
         bool hasTotal = result.Stacked && result.Series.Count > 1;
         int numCols = result.Series.Count + (hasTotal ? 1 : 0);
-        float numColW = MathF.Max(64f, MathF.Min(110f, (w - 80f) / Math.Max(1, numCols)));
-        float catColW = MathF.Max(72f, w - numColW * numCols);
-
-        var headerPara = MakePara(tokens.TextMuted, FontWeight.Medium, tabular: false);
-        var headerNumPara = MakePara(tokens.TextMuted, FontWeight.Medium, tabular: true);
+        float preferred = MeasureColumns(engine, tokens);
+        float scale = preferred > 0 ? w / preferred : 1;
+        float defaultColumn = MathF.Max(64f, MathF.Min(110f, (w - 80f) / Math.Max(1, numCols)));
+        float catColW = Analytics ? _columns[0] * scale : MathF.Max(72f, w - defaultColumn * numCols);
+        float ColumnWidth(int index) => Analytics ? _columns[index + 1] * scale : defaultColumn;
+        float pad = Analytics ? 12 : 2;
+        var headerWeight = Analytics ? FontWeight.Normal : FontWeight.Medium;
+        var headerPara = MakePara(tokens.TextMuted, headerWeight, tabular: false);
+        var headerNumPara = MakePara(tokens.TextMuted, headerWeight, tabular: true);
         var catPara = MakePara(tokens.TextSecondary, FontWeight.Normal, tabular: false);
         var valPara = MakePara(tokens.Foreground, FontWeight.Normal, tabular: true);
         var totalPara = MakePara(tokens.Foreground, FontWeight.Medium, tabular: true);
@@ -325,16 +375,28 @@ internal sealed class AskYourDataTableEngine
 
         // Header row (sticky at top)
         string catHeader = result.CategoryLabel ?? _labels.Category;
-        DrawCellLeft(dc, engine, catHeader, headerPara, 2f, 0f, catColW - 4f, RowHeight);
+        DrawCellLeft(dc, engine, catHeader, headerPara, pad, 0f, catColW - 4f, RowHeight);
+        float colX = catColW;
         for (int s = 0; s < result.Series.Count; s++)
         {
-            float colX = catColW + s * numColW;
-            DrawCellRight(dc, engine, result.Series[s].Label, headerNumPara, colX, 0f, numColW - 4f, RowHeight);
+            float numColW = ColumnWidth(s);
+            string label = result.Series[s].Label;
+            if (Analytics)
+            {
+                var layout = engine.CreateLayout(label, headerNumPara, numColW - pad);
+                if (layout.Width + 14f < numColW - pad)
+                {
+                    var color = ArcSpecialAiParts.SeriesColor(tokens, s, result.Series[s].Color);
+                    dc.FillRoundRect(new RoundRect(new Rect(colX + numColW - pad - layout.Width - 14f, 12f, 8f, 8f), 2f), color);
+                }
+            }
+            DrawCellRight(dc, engine, label, headerNumPara, colX, 0f, numColW - pad, RowHeight);
+            colX += numColW;
         }
         if (hasTotal)
         {
-            float colX = catColW + result.Series.Count * numColW;
-            DrawCellRight(dc, engine, _labels.Total, headerNumPara, colX, 0f, numColW - 4f, RowHeight);
+            float numColW = ColumnWidth(result.Series.Count);
+            DrawCellRight(dc, engine, _labels.Total, headerNumPara, colX, 0f, numColW - pad, RowHeight);
         }
         dc.DrawLine(new Point(0f, RowHeight - 0.5f), new Point(w, RowHeight - 0.5f), tokens.Border, borderStroke);
 
@@ -346,18 +408,20 @@ internal sealed class AskYourDataTableEngine
             float y = RowHeight + i * RowHeight - _scrollY;
             if (y + RowHeight < RowHeight || y > h) continue;
 
-            DrawCellLeft(dc, engine, result.Categories[i], catPara, 2f, y, catColW - 4f, RowHeight);
+            DrawCellLeft(dc, engine, result.Categories[i], catPara, pad, y, catColW - 4f, RowHeight);
+            colX = catColW;
             for (int s = 0; s < result.Series.Count; s++)
             {
-                float colX = catColW + s * numColW;
+                float numColW = ColumnWidth(s);
                 string v = format(AskYourDataFormat.ValueAt(result.Series[s], i));
-                DrawCellRight(dc, engine, v, valPara, colX, y, numColW - 4f, RowHeight);
+                DrawCellRight(dc, engine, v, valPara, colX, y, numColW - pad, RowHeight);
+                colX += numColW;
             }
             if (hasTotal)
             {
-                float colX = catColW + result.Series.Count * numColW;
+                float numColW = ColumnWidth(result.Series.Count);
                 string tot = format(AskYourDataFormat.TotalAt(result, i));
-                DrawCellRight(dc, engine, tot, totalPara, colX, y, numColW - 4f, RowHeight);
+                DrawCellRight(dc, engine, tot, totalPara, colX, y, numColW - pad, RowHeight);
             }
             dc.DrawLine(new Point(0f, y + RowHeight - 0.5f), new Point(w, y + RowHeight - 0.5f), tokens.BorderSubtle, borderStroke);
         }
@@ -379,12 +443,13 @@ internal sealed class AskYourDataTableEngine
         layout.Paint(dc, new Point(rx, y + (rowH - layout.Height) * 0.5f));
     }
 
-    private static ParagraphStyle MakePara(Color color, FontWeight weight, bool tabular) => new()
+    private ParagraphStyle MakePara(Color color, FontWeight weight, bool tabular) => new()
     {
         TextStyle = new TextStyle
         {
             FontFamilies = s_uiFonts,
             FontSize = 12f,
+            LetterSpacing = Analytics ? .175f : 0,
             FontWeight = weight,
             Color = color,
             Features = tabular ? s_tabular : null,

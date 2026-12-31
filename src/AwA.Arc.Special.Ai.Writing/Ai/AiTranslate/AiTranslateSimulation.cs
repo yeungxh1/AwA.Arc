@@ -51,6 +51,33 @@ public sealed class AiTranslateSimulation
             [AiTranslateLanguage.Portuguese] = "Implantamos a versão 4.2 no cluster de Frankfurt esta manhã. Os tempos de resposta caíram 38% na primeira hora. Obrigado a toda a equipe pelo acompanhamento ao vivo.",
         };
 
+    /// <summary>Fail one simulated translation. The previous message remains visible for a retry.</summary>
+    public bool FailNextRequest { get; set; }
+
+    /// <summary>Fired when the simulated failure has been consumed.</summary>
+    public Action? OnFailure { get; set; }
+
+    internal bool MessageMenu { get; private init; }
+
+    /// <summary>Offline mode announcement, with five translations and an original-language toggle.</summary>
+    public static AiTranslateSimulation CreateOfflineMessage() => new()
+    {
+        MessageMenu = true,
+        Text = "Le mode hors ligne est prêt ! La synchronisation prend maintenant trois secondes. Peux-tu vérifier les traductions avant jeudi ?",
+        Author = new() { Name = "Chloé Nguyen", Role = "Mobile lead" },
+        Timestamp = "Oct 27, 09:14",
+        ModelName = "Claude",
+        Translations = new Dictionary<AiTranslateLanguage, string>
+        {
+            [AiTranslateLanguage.English] = "Offline mode is ready! Sync now takes three seconds. Can you check the translations before Thursday?",
+            [AiTranslateLanguage.German] = "Der Offline-Modus ist fertig! Die Synchronisierung dauert jetzt drei Sekunden. Kannst du die Übersetzungen vor Donnerstag prüfen?",
+            [AiTranslateLanguage.Japanese] = "オフラインモードが完成しました！同期にかかる時間は3秒になりました。木曜日までに翻訳を確認してもらえますか？",
+            [AiTranslateLanguage.Portuguese] = "O modo offline está pronto! A sincronização agora leva três segundos. Podes verificar as traduções antes de quinta-feira?",
+            [AiTranslateLanguage.Spanish] = "¡El modo sin conexión está listo! La sincronización ahora tarda tres segundos. ¿Puedes revisar las traducciones antes del jueves?",
+        },
+        Tour = [AiTranslateLanguage.English, AiTranslateLanguage.German, AiTranslateLanguage.Japanese, AiTranslateLanguage.Portuguese],
+    };
+
     /// <summary>Creates the default built-in release-window message simulation with all six languages.</summary>
     public static AiTranslateSimulation CreateDefault() => new()
     {

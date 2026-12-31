@@ -110,7 +110,7 @@ public struct AiMascotPose
                 p.GazeY = a * glanceY;
                 p.GazeStiffness = 34;
                 p.DotX = 78 + a * 2.2 * Math.Sin(Tau * t / 4.4);
-                p.DotY = 30 + a * (2.4 * Math.Sin(Tau * t / 3.1 + 0.6)) + p.BodyY * 0.5;
+                p.DotY = (frame.Compact ? 30 : 14) + a * (2.4 * Math.Sin(Tau * t / 3.1 + 0.6)) + p.BodyY * 0.5;
                 break;
             }
             case AiMascotStatus.Listening:
@@ -119,14 +119,14 @@ public struct AiMascotPose
                 p.ScaleX = 1.045 - 0.008 * breath;
                 p.ScaleY = 1.035 + 0.016 * breath;
                 p.BodyY = 0.6;
-                p.Tilt = 2.5;
+                p.Tilt = 0.8;
                 p.EyeOpen = 1.2;
                 p.EyeWide = 1.1;
                 p.GazeY = 0.12;
                 p.GazeStiffness = 24;
                 // Beside the head, clear of the body even at the loudest pulse.
-                p.DotX = frame.Compact ? 83 : 86;
-                p.DotY = frame.Compact ? 38 : 44;
+                p.DotX = frame.Compact ? 83 : 78;
+                p.DotY = frame.Compact ? 38 : 12;
                 p.DotR = DotRadius * (live ? 0.75 + 0.6 * VoiceLevel(t) : 1.2);
                 break;
             }
@@ -200,7 +200,7 @@ public struct AiMascotPose
                 p.GazeX = -0.1;
                 p.GazeY = 0.25;
                 p.DotX = frame.Compact ? 82 : 83;
-                p.DotY = 76;
+                p.DotY = frame.Compact ? 76 : 21;
                 p.DotR = DotRadius * 0.85;
                 p.DotOpacity = 0.6;
                 break;

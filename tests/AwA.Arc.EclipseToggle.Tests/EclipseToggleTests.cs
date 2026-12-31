@@ -284,6 +284,97 @@ public sealed class EclipseToggleTests
     }
 
     [Fact]
+    public void SeparatedTrailsGetSmallMasksAndTransitiveOverlapsStayTogether()
+    {
+        using var dc = new DrawingContext();
+        var particles = new EclipseParticlePaths();
+        particles.BeginFrame();
+        var trails = new PathBuilder();
+        trails.AddRect(new Rect(10, 10, 20, 10));
+        trails.AddRect(new Rect(50, 10, 20, 10));
+        trails.AddRect(new Rect(27, 11, 26, 8));
+        trails.AddRect(new Rect(600, 400, 10, 10));
+        particles.Fill(dc, trails.ToPathShared(), Color.White);
+        var list = dc.Finish();
+        Assert.Equal(2, list.CommandCount);
+        Assert.Collection(list.Resources,
+            group => Assert.Equal(new Rect(10, 10, 60, 10), Assert.IsType<VectorPath>(group).Bounds),
+            group => Assert.Equal(new Rect(600, 400, 10, 10), Assert.IsType<VectorPath>(group).Bounds));
+    }
+
+    [Fact]
+    public void MovingDustCannotOverwriteTheRecordedRestingStars()
+    {
+        using var dc = new DrawingContext();
+        var particles = new EclipseParticlePaths();
+        var dots = new PathBuilder();
+        particles.BeginFrame();
+        dots.AddCircle(new Point(35, 40), 1f);
+        particles.Fill(dc, dots.ToPathShared(), Color.White, circles: 1);
+        dots.Clear().AddCircle(new Point(88, 103), 2f).AddCircle(new Point(557, 380), 1f);
+        particles.Fill(dc, dots.ToPathShared(), Color.White, circles: 2);
+        dots.Clear().AddCircle(new Point(260, 207), 3f);
+        var list = dc.Finish();
+        Assert.Equal(3, list.CommandCount);
+        Assert.Collection(list.Resources,
+            item => Assert.Equal(new Point(36, 40), Assert.IsType<VectorPath>(item).Points[0]),
+            item => Assert.Equal(new Point(90, 103), Assert.IsType<VectorPath>(item).Points[0]),
+            item => Assert.Equal(new Point(558, 380), Assert.IsType<VectorPath>(item).Points[0]));
+    }
+
+    [Fact]
+    public void TinyScaleUsesOneMaskToPreservePixelCoverage()
+    {
+        using var dc = new DrawingContext();
+        dc.Transform(System.Numerics.Matrix3x2.CreateScale(0.125f));
+        var trails = new PathBuilder().AddRect(new Rect(4, 6, 2, 3)).AddRect(new Rect(432, 161, 1, 1));
+        var particles = new EclipseParticlePaths();
+        particles.BeginFrame();
+        var path = trails.ToPathShared();
+        particles.Fill(dc, path, Color.White);
+        Assert.Same(path, Assert.Single(dc.Finish().Resources));
+    }
+
+    [Fact]
+    public void HiddenShowcaseStopsTwinklingAndWakesWithoutCatchingUp()
+    {
+        const string key = "AwA.Arc.PauseOffscreenDemos";
+        bool previous = AppContext.TryGetSwitch(key, out bool value) && value;
+        AppContext.SetSwitch(key, true);
+        try
+        {
+            var toggle = new EclipseToggleControl { Mode = EclipseToggleMode.Stage, Width = 480f, Height = 320f, IsDark = true };
+            using var host = CreateHarness(640f, 320f, new Div
+            {
+                Style = "position: absolute; top: 500px; left: 20px; width: 500px;",
+                Children = [toggle],
+            });
+
+            double start = toggle.Engine.AmbientTime;
+            AdvanceMs(host, 1000);
+            Assert.Equal(start, toggle.Engine.AmbientTime);
+            host.Pipeline.SetViewport(new Size(640f, 700f), 2f);
+            host.RunFrames();
+            AdvanceMs(host, 64);
+            Assert.InRange(toggle.Engine.AmbientTime - start, 0.01, 0.10);
+            host.Pipeline.SetViewport(new Size(640f, 320f), 2f);
+            host.RunFrames();
+            double paused = toggle.Engine.AmbientTime;
+            AdvanceMs(host, 500);
+            Assert.Equal(paused, toggle.Engine.AmbientTime);
+            host.Root.Mount(new Div());
+            host.Pipeline.SetViewport(new Size(640f, 900f), 2f);
+            host.RunFrames();
+            AdvanceMs(host, 96);
+            Assert.Equal(paused, toggle.Engine.AmbientTime);
+        }
+        finally
+        {
+            AppContext.SetSwitch(key, previous);
+        }
+    }
+
+    [Fact]
     public void IdleDarkAndWideAspect_ZeroBrushRebuildsAndCleanStarBounds()
     {
         // 1. Steady-state 30fps Dark mode (twinkling stars + breathing corona) must rebuild 0 gradient brushes!

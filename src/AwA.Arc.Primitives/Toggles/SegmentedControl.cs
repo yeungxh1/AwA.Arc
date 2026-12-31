@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using AwAUI;
 using AwAUI.Controls.Primitives;
 using AwAUI.Css.Values;
 using AwAUI.Svg;
@@ -36,20 +37,15 @@ public sealed partial class SegmentedControl : Component
 
     // Use a 2-function affine translation so smooth spring interpolation stays active while avoiding
     // single-function leaf translation slots whose generation can go stale in cached parent display lists.
-    private static string FormatThumbTransform(float left) =>
-        string.Concat("translateX(", left.ToString("0.##", CultureInfo.InvariantCulture), "px) translateY(0px)");
+    private static string FormatThumbTransform(Rect bounds) =>
+        FormattableString.Invariant($"translateX({bounds.Left:0.##}px) translateY({bounds.Top:0.##}px)");
 
     private ControllableState<string> _value => field ??= new(StringComparer.Ordinal);
     private Ref<Element> _trackRef => field ??= new();
     private Ref<Element> _thumbRef => field ??= new();
     private Dictionary<string, Ref<Element>>? _itemRefs;
-    private State<(float Left, float Width, bool Ready)> _thumb => field ??= new((0f, 0f, false));
-    private float _lastTrackWidth = float.NaN;
-    private float _lastItemRelLeft = float.NaN;
-    private float _lastItemWidth = float.NaN;
-    private string? _lastMeasuredKey;
-    private float _appliedLeft;
-    private float _appliedWidth;
+    private State<bool> _thumbReady => field ??= new(false);
+    private Rect _thumbBounds;
 
     public IReadOnlyList<SegmentedOption>? Options { get; set; }
     public string? Value { get; set; }
@@ -57,6 +53,8 @@ public sealed partial class SegmentedControl : Component
     public Action<string>? ValueChanged { get; set; }
     public Action<string>? OnValueChange { get; set; }
     public ControlSize Size { get; set; } = ControlSize.Medium;
+    /// <summary>Use a single tab stop and select the next enabled segment with the arrow keys, Home or End.</summary>
+    public bool UseRovingFocus { get; set; }
     public bool FullWidth { get; set; }
     public bool Disabled { get; set; }
     public string? Class { get; set; }
@@ -66,12 +64,7 @@ public sealed partial class SegmentedControl : Component
     {
         _itemRefs?.Clear();
         _itemRefs = null;
-        _lastMeasuredKey = null;
-        _lastTrackWidth = float.NaN;
-        _lastItemRelLeft = float.NaN;
-        _lastItemWidth = float.NaN;
-        _appliedLeft = 0f;
-        _appliedWidth = 0f;
+        _thumbBounds = default;
     }
 
     private Ref<Element> GetItemRef(string key)
@@ -85,6 +78,22 @@ public sealed partial class SegmentedControl : Component
         return itemRef;
     }
 
+    private static readonly RovingFocusOptions s_navigation = new() { Loop = true };
+
+    private void Navigate(KeyEvent e, int selected)
+    {
+        if (e.DefaultPrevented || Disabled || Options is not { Count: > 0 } options) return;
+        int index = RovingFocus.HandleKeyDown(e.Key, e.Modifiers, selected, options.Count,
+            i => options[i].IsEnabled, s_navigation);
+        if (index < 0 || !options[index].IsEnabled) return;
+        e.PreventDefault();
+        e.StopPropagation();
+        string value = options[index].Value;
+        string key = value.Length > 0 ? value : index.ToString(CultureInfo.InvariantCulture);
+        GetItemRef(key).Current?.Focus(new FocusOptions { Origin = FocusOrigin.Keyboard });
+        _value.Set(value);
+    }
+
     protected override Node Build()
     {
         string fallbackDefault = DefaultValue.Length > 0
@@ -92,7 +101,7 @@ public sealed partial class SegmentedControl : Component
             : (Options is { Count: > 0 } ? Options[0].Value : "");
 
         string selectedValue = _value.Sync(Value, fallbackDefault, ValueChanged + OnValueChange);
-        var thumb = _thumb.Value;
+        bool thumbReady = _thumbReady.Value;
 
         string segmentSizeClass = Size switch
         {
@@ -108,11 +117,23 @@ public sealed partial class SegmentedControl : Component
             _ => "size-4 shrink-0 pointer-events-none",
         };
 
+        int selectedIndex = -1;
         string? activeKey = null;
         var optionsHash = new HashCode();
         var items = new NodeList();
         if (Options is not null)
         {
+            if (UseRovingFocus)
+            {
+                for (int i = 0; i < Options.Count; i++)
+                {
+                    if (!Options[i].IsEnabled) continue;
+                    if (selectedIndex < 0) selectedIndex = i;
+                    if (Options[i].Value != selectedValue) continue;
+                    selectedIndex = i;
+                    break;
+                }
+            }
             optionsHash.Add(Options.Count);
             for (int i = 0; i < Options.Count; i++)
             {
@@ -143,10 +164,11 @@ public sealed partial class SegmentedControl : Component
                     Key = itemKey,
                     Ref = GetItemRef(itemKey),
                     Role = Role.Radio,
+                    TabIndex = UseRovingFocus ? i == selectedIndex ? 0 : -1 : null,
                     Disabled = disabled,
                     Class = ArcParts.Cn(
                         SegmentBaseClass,
-                        thumb.Ready ? null : SegmentFallbackActiveClass,
+                        thumbReady ? null : SegmentFallbackActiveClass,
                         segmentSizeClass,
                         FullWidth ? "flex-1" : null),
                     OnClick = e =>
@@ -167,21 +189,15 @@ public sealed partial class SegmentedControl : Component
             }
         }
 
-        if (thumb.Ready && activeKey is not null)
+        if (thumbReady && activeKey is not null)
         {
-            float left = _appliedWidth > 0f ? _appliedLeft : thumb.Left;
-            float width = _appliedWidth > 0f ? _appliedWidth : thumb.Width;
             var slidingThumb = new Span
             {
                 Key = "__arc-segmented-thumb",
                 Ref = _thumbRef,
-                Class = "pointer-events-none absolute top-[3px] bottom-[3px] left-0 z-0 rounded-[calc(var(--arc-radius-control)-3px)] border border-border bg-surface shadow-resting",
-                Style = string.Concat(
-                    "transform: ",
-                    FormatThumbTransform(left),
-                    "; width: ",
-                    width.ToString("0.##", CultureInfo.InvariantCulture),
-                    "px;"),
+                Class = "pointer-events-none absolute top-0 left-0 z-0 rounded-[calc(var(--arc-radius-control)-3px)] border border-border bg-surface shadow-resting",
+                Style = FormattableString.Invariant(
+                    $"transform: {FormatThumbTransform(_thumbBounds)}; width: {_thumbBounds.Width:0.##}px; height: {_thumbBounds.Height:0.##}px;"),
             };
             slidingThumb.Attributes["aria-hidden"] = "true";
             slidingThumb.Attributes["data-slot"] = "arc-segmented-thumb";
@@ -198,7 +214,7 @@ public sealed partial class SegmentedControl : Component
                 if (_trackRef.Current is not { IsAttached: true } trackEl) return;
                 if (activeKey is null || _itemRefs is null || !_itemRefs.TryGetValue(activeKey, out var activeRef) || activeRef.Current is not { IsAttached: true } itemEl)
                 {
-                    if (_thumb.Peek().Ready) _thumb.Value = (0f, 0f, false);
+                    if (_thumbReady.Peek()) _thumbReady.Value = false;
                     return;
                 }
 
@@ -207,41 +223,34 @@ public sealed partial class SegmentedControl : Component
                 if (!trackRect.IsFinite || !itemRect.IsFinite || trackRect.Width <= 0f || itemRect.Width <= 0f) return;
 
                 // Pure scroll translates both track and item identically; skip ComputedStyle reads when relative geometry is unchanged.
-                float relLeft = itemRect.Left - trackRect.Left;
-                if (relLeft < -1f) return;
-                if (string.Equals(_lastMeasuredKey, activeKey, StringComparison.Ordinal)
-                    && _thumb.Peek().Ready
-                    && Math.Abs(_lastTrackWidth - trackRect.Width) <= 0.25f
-                    && Math.Abs(_lastItemRelLeft - relLeft) <= 0.25f
-                    && Math.Abs(_lastItemWidth - itemRect.Width) <= 0.25f)
-                {
-                    return;
-                }
-                _lastMeasuredKey = activeKey;
-                _lastTrackWidth = trackRect.Width;
-                _lastItemRelLeft = relLeft;
-                _lastItemWidth = itemRect.Width;
+                // The indicator is positioned inside the track border. Measure both axes
+                // so a wrapped group can slide to the second row without resizing the track.
+                var style = trackEl.ComputedStyle;
+                float borderLeft = style is not null && style.BorderLeftStyle is not (CssLineStyle.None or CssLineStyle.Hidden)
+                    ? style.BorderLeftWidth : 0f;
+                float borderTop = style is not null && style.BorderTopStyle is not (CssLineStyle.None or CssLineStyle.Hidden)
+                    ? style.BorderTopWidth : 0f;
+                float left = itemRect.Left - trackRect.Left - borderLeft;
+                float top = itemRect.Top - trackRect.Top - borderTop;
+                if (left < -1f || top < -1f || itemRect.Height <= 0f) return;
+                var bounds = new Rect(Math.Max(0f, left), Math.Max(0f, top), itemRect.Width, itemRect.Height);
+                if (_thumbReady.Peek() && Math.Abs(_thumbBounds.Left - bounds.Left) <= 0.25f
+                    && Math.Abs(_thumbBounds.Top - bounds.Top) <= 0.25f
+                    && Math.Abs(_thumbBounds.Width - bounds.Width) <= 0.25f
+                    && Math.Abs(_thumbBounds.Height - bounds.Height) <= 0.25f) return;
 
-                float borderLeft = trackEl.ComputedStyle is { } cs
-                    && cs.BorderLeftStyle is not (CssLineStyle.None or CssLineStyle.Hidden)
-                    ? cs.BorderLeftWidth
-                    : 0f;
-                float left = Math.Max(0f, relLeft - borderLeft);
-                float width = itemRect.Width;
-                _appliedLeft = left;
-                _appliedWidth = width;
-                var prev = _thumb.Peek();
-                if (prev.Ready && _thumbRef.Current is { IsAttached: true } thumbEl)
+                _thumbBounds = bounds;
+                if (_thumbReady.Peek() && _thumbRef.Current is { IsAttached: true } thumbEl)
                 {
                     thumbEl.SetStyleOverrides([
-                        new("transform", FormatThumbTransform(left)),
-                        new("width", string.Concat(width.ToString("0.##", CultureInfo.InvariantCulture), "px")),
+                        new("transform", FormatThumbTransform(bounds)),
+                        new("width", FormattableString.Invariant($"{bounds.Width:0.##}px")),
+                        new("height", FormattableString.Invariant($"{bounds.Height:0.##}px")),
                     ]);
-                    return;
                 }
-                if (!prev.Ready || Math.Abs(prev.Left - left) > 0.5f || Math.Abs(prev.Width - width) > 0.5f)
+                else
                 {
-                    _thumb.Value = (left, width, true);
+                    _thumbReady.Value = true;
                 }
             }
 
@@ -250,7 +259,7 @@ public sealed partial class SegmentedControl : Component
                 Action measure = Measure;
                 var watch = ArcLayoutWatch.Subscribe(root, measure);
                 root.RequestAfterLayout(measure);
-                if (_thumb.Peek().Ready) Measure();
+                if (_thumbReady.Peek()) Measure();
                 return watch.Dispose;
             }
 
@@ -259,7 +268,12 @@ public sealed partial class SegmentedControl : Component
         }, activeKey, selectedValue, optionsSignature, Size, FullWidth);
 
         var track = ArcParts.Style(
-            new Div { Ref = _trackRef, Children = items },
+            new Div
+            {
+                Ref = _trackRef,
+                OnKeyDown = UseRovingFocus ? e => Navigate(e, selectedIndex) : null,
+                Children = items,
+            },
             "arc-segmented-control",
             ArcParts.Cn(
                 "relative isolate inline-flex items-center gap-0.5 rounded-control border border-border bg-surface-muted p-[3px]",

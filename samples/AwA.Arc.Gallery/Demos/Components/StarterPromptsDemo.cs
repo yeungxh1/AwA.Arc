@@ -28,17 +28,12 @@ public static partial class StarterPromptsDemo
             new SpecialDemoItem(
                 "StarterPrompts",
                 "1:1 Arc empty-state AI launcher: gliding category filter pills, staggered 2-phase crossfade shuffle deck, spring hover lift & arrow reveal, connected app marks, loading skeleton breathing, and integrated composer with ArrowUp ↔ Stop morph.",
-                static () => new StarterPrompts
-                {
-                    Greeting = "What are we working on, Maya?",
-                    Description = "Pick a starter below or write your own instruction.",
-                    ModelName = "Model X",
-                }));
+                static () => StarterPrompts.CreateConversation()));
     }
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "StarterPrompts",
             [
                 new PlaygroundKnob(
@@ -114,35 +109,20 @@ public static partial class StarterPromptsDemo
                     MotionLevelOverride = motion,
                 };
             },
-            values => BuildCode(values, includeUsing: true),
-            values => BuildCode(values, includeUsing: false));
+            BuildCode);
 
         return new ComponentPageSpec(
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Filter across All, Write, Code, Analyze, and Plan with a 0.26 s gliding active pill. Shuffle rotates unseen starters with a 35 ms staggered crossfade and 2 px rise; hovering lifts cards and reveals an ArrowUpRight cue; clicking fills the composer with a 160 ms text fade-in — all with 0 per-frame DOM rebuilds.",
-                    _ => new Div
+                    "Pick a suggestion, edit it and send it. The demo simulates sending locally. Shift+Enter starts a new line.",
+                    _ => new AiPreview.Scenarios
                     {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new StarterPrompts
-                            {
-                                Greeting = "What are we working on, Maya?",
-                                ModelName = "Model X",
-                                Placeholder = "Ask anything, or pick a starter above",
-                            },
-                        ],
+                        Names = ["Live", "Loading", "Empty", "Failed"],
+                        Below = true,
+                        Example = index => StarterPrompts.CreateConversation(index == 1, index == 2, index == 3),
                     },
-                    """
-                    new StarterPrompts
-                    {
-                        Greeting = "What are we working on, Maya?",
-                        ModelName = "Model X",
-                        Placeholder = "Ask anything, or pick a starter above",
-                    };
-                    """,
+                    "StarterPrompts.CreateConversation();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(
@@ -168,7 +148,7 @@ public static partial class StarterPromptsDemo
                         Greeting = "Quick starters",
                         ShowsComposer = false,
                         VisibleCount = 4,
-                        OnPromptSelected = prompt => HandlePick(prompt),
+                        OnPromptSelected = prompt => Console.WriteLine(prompt),
                     };
                     """),
                 new ComponentDemoSection(
@@ -227,7 +207,7 @@ public static partial class StarterPromptsDemo
         _ => ArcMotionLevel.Full,
     };
 
-    private static string BuildCode(IReadOnlyDictionary<string, object> values, bool includeUsing)
+    private static string BuildCode(IReadOnlyDictionary<string, object> values)
     {
         string preset = KnobString(values, "Preset", "Full24");
         int count = ParseCount(KnobString(values, "VisibleCount", "4"));
@@ -236,12 +216,6 @@ public static partial class StarterPromptsDemo
         string motion = KnobString(values, "Motion", "Full");
 
         var sb = new StringBuilder();
-        if (includeUsing)
-        {
-            sb.AppendLine("using AwA.Arc;");
-            sb.AppendLine("using AwA.Arc.Special.Ai;");
-            sb.AppendLine();
-        }
         sb.AppendLine("new StarterPrompts");
         sb.AppendLine("{");
         sb.AppendLine("    Greeting = \"What are we working on, Maya?\",");

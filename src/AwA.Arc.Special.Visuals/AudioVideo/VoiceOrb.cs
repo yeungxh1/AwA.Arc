@@ -77,6 +77,7 @@ public sealed partial class VoiceOrb : Component
     private double _pulse;
     private double _pulseAt = double.NegativeInfinity;
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
 
     /// <summary>Creates a new <see cref="VoiceOrb"/>.</summary>
     public VoiceOrb()
@@ -178,6 +179,8 @@ public sealed partial class VoiceOrb : Component
         }
         _pulse = Math.Clamp(strength, 0.0, 1.0);
         _pulseAt = _model.Time;
+        // Keep the pulse decay on its original clock, even during a hidden preview.
+        if (_viewport is not null && IsMounted) EnsureTimer();
     }
 
     /// <summary>
@@ -264,6 +267,7 @@ public sealed partial class VoiceOrb : Component
 
     protected override void OnUnmount()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         DisposeTextureBitmap();
@@ -295,6 +299,7 @@ public sealed partial class VoiceOrb : Component
             {
                 _model.Snap();
                 _model.PoseStill();
+                _viewport?.Cancel();
                 _timer?.Dispose();
                 _timer = null;
                 UpdateFrame(invalidateSurface: true);
@@ -498,6 +503,10 @@ public sealed partial class VoiceOrb : Component
         {
             return;
         }
+        if (DemoViewport.Enabled && LevelSource is null && _model.Time - _pulseAt >= PulseHold &&
+            (_viewport ??= new(_surfaceRef, EnsureTimer)).WaitIfHidden(Root))
+            return;
+
         Step(s_frameInterval.TotalSeconds);
         var st = State ?? _state.Peek();
         bool keepRunning = AutoPlay || st != VoiceOrbState.Idle || _model.IsSettling || _model.Envelope > 0.005;

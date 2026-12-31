@@ -9,7 +9,6 @@ using AwAUI.Platform;
 using AwAUI.Text;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
-using UIInput = AwAUI.UI.Input;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
@@ -21,7 +20,7 @@ namespace AwA.Arc.Special.Ai;
 /// <list type="bullet">
 ///   <item>Header with model mark, <c>"Plan · N steps"</c> rolling tabular counter, crossfading model name / <c>"M of N"</c> rolling position, goal subtitle, and 2 px spring-animated bottom Accent progress hairline.</item>
 ///   <item>Draft editing: inline title editing (Enter commits, Escape reverts, Backspace on empty or empty blur removes, Alt+Up/Down reorders), pointer drag-to-reorder with 1:1 tracking and FLIP/Drop spring settling, keyboard arrow reorder on drag handle, Add step, Remove step, and Keep planning chunked word streaming.</item>
-///   <item>Live run checklist: 6 distinct vector step glyphs (Pending ring, Active 450°/s quarter-arc spinner with Reduced-motion breath pulse, Paused ring+bars, Done disc + 45 ms delayed 200 ms check stroke draw-in, Failed disc+exclamation, Skipped dashed ring+bar), 1.8 s bell-band active title shimmer, 240 ms OKLab title settling, spring-animated verb-icon activity lines, mid-run agent-inserted 8% Accent wash, and inline Failure block with Retry &amp; Skip.</item>
+///   <item>Live run checklist: 6 distinct vector step glyphs (Pending ring, Active 450°/s quarter-arc spinner with Reduced-motion breath pulse, Paused ring+bars, Done with a 45 ms delayed 220 ms check stroke draw-in, Failed ring+exclamation, Skipped dashed ring+bar), 1.8 s bell-band active title shimmer, 240 ms OKLab title settling, spring-animated verb-icon activity lines, mid-run agent-inserted 8% Accent wash, and inline Failure block with Retry &amp; Skip.</item>
 ///   <item>Built-in 6-step <see cref="AgentPlanSimulation"/> with exact measured beats, Light/Dark OKLCH palette, responsive &lt; 420 px narrow layout, and Full/Reduced/Off motion compliance.</item>
 /// </list>
 /// </summary>
@@ -82,6 +81,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
     private readonly Ref<Element> _footerWrapRef = new();
     private readonly Ref<Element> _draftRowRef = new();
     private readonly Ref<Element> _keepButtonRef = new();
+    private readonly Ref<Element> _addButtonRef = new();
     private readonly Ref<Element> _keepSpinnerRef = new();
     private readonly Ref<Element> _approveButtonRef = new();
     private readonly Ref<Element> _statusTextSurfaceRef = new();
@@ -501,6 +501,9 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
         StepEngines(Math.Max(0.0, seconds), EffectiveMotionLevel);
     }
 
+    private ArcDesignTokens PlanTokens => ActiveSimulation?.IsRateLimit == true
+        ? ArcSpecialAiParts.ExampleTokens : ArcThemeManager.PeekTokens();
+
     private ArcMotionLevel EffectiveMotionLevel => _motionLevelOverride ?? ArcThemeManager.MotionLevel;
     private AgentPlanLabels EffectiveLabels =>
         _labels ?? AgentPlanLabels.ResolveCached(ArcLocalization.ResolveManager(this));
@@ -638,11 +641,12 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
         }
         var step = new AgentPlanStep();
         _steps.Add(step);
-        EnsureRow(step);
+        var row = EnsureRow(step);
         RaiseChanged(AgentPlanChangeKind.Add, step);
         Announce(EffectiveLabels.AnnounceAdded);
         SyncAll(animate: true);
         Invalidate();
+        Root?.RequestAfterLayout(() => row.TitleInputRef.Current?.Focus());
         UpdateClock();
     }
 
@@ -963,7 +967,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
         if (streamSuggestion)
         {
             row.IsStreaming = true;
-            var tokens = ArcThemeManager.PeekTokens();
+            var tokens = PlanTokens;
             row.TitleEngine.Configure(step.Title, null, tokens.Foreground, isShimmering: false, EffectiveMotionLevel, animate: false);
             row.TitleEngine.Stream(0, EffectiveMotionLevel, IsMounted);
         }
@@ -1016,7 +1020,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
         var status = CurrentStatus;
         bool isDraft = status == AgentPlanStatus.Draft;
         var labels = EffectiveLabels;
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = PlanTokens;
         var motion = EffectiveMotionLevel;
 
         SyncHeader(animate: false);
@@ -1094,8 +1098,9 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
         {
             var addBtn = new UIButton
             {
+                Ref = _addButtonRef,
                 AriaLabel = labels.AddStep,
-                Class = "flex h-9 w-full cursor-pointer items-center gap-3 rounded-[14px] border-0 bg-transparent px-3 py-2 text-left text-sm leading-5 text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
+                Class = "mt-0.5 flex h-8 w-full cursor-pointer items-center justify-start gap-2.5 rounded-[14px] border-0 bg-transparent px-3 text-left text-[13px] leading-5 text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
                 OnClick = _ => AddStep(),
                 Children =
                 [
@@ -1104,7 +1109,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
                         Class = "flex w-5 shrink-0 items-center justify-center text-muted",
                         Children = [ArcSpecialAiParts.Glyph(ArcIcons.Plus, "size-4 pointer-events-none")],
                     },
-                    new UIText(labels.AddStep) { Class = "text-sm leading-5 tracking-[-0.01em]" },
+                    new UIText(labels.AddStep) { Class = "text-[13px] font-medium leading-5 tracking-[-0.01em]" },
                 ],
             };
             addBtn.Attributes["type"] = "button";
@@ -1117,7 +1122,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             Ref = _listWrapRef,
             Role = Role.List,
             AriaLabel = labels.StepsName,
-            Class = _isNarrow ? "flex w-full flex-col px-1 py-1.5" : "flex w-full flex-col px-2 py-1.5",
+            Class = "flex w-full flex-col p-1",
             OnPointerMove = OnListPointerMove,
             OnPointerUp = OnListPointerUp,
             OnPointerCancel = OnListPointerCancel,
@@ -1129,9 +1134,8 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
         var footerWrap = new Div
         {
             Ref = _footerWrapRef,
-            Class = _isNarrow
-                ? "w-full border-t border-border px-4 pt-[11px] pb-3"
-                : "w-full border-t border-border px-5 pt-[11px] pb-3",
+            Class = _isNarrow ? "w-full border-t border-border px-3 pt-[9px] pb-2.5" : "w-full border-t border-border px-4 pt-[9px] pb-2.5",
+            Key = isDraft ? "draft-footer" : status == AgentPlanStatus.Completed ? "done-footer" : "run-footer",
             Children = [BuildFooterContent(status, labels)],
         };
         footerWrap.Attributes["data-slot"] = "arc-agent-plan-footer";
@@ -1160,7 +1164,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
         return ArcSpecialAiParts.Style(
             root,
             "arc-agent-plan",
-            "relative flex w-full max-w-[560px] flex-col overflow-hidden rounded-[26px] border border-border bg-surface text-foreground",
+            "relative flex w-full max-w-[560px] flex-col overflow-hidden rounded-[20px] border border-border bg-surface text-foreground",
             Class,
             Rest);
     }
@@ -1189,7 +1193,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             {
                 Ref = row.GripRef,
                 AriaLabel = labels.MoveName(pos, titleLabel),
-                Class = "inline-flex h-7 w-6 -mx-0.5 -my-1 cursor-grab items-center justify-center rounded-[8px] border-0 bg-transparent text-muted transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
+                Class = "inline-flex size-6 -mx-0.5 -my-0.5 cursor-grab items-center justify-center rounded-[8px] border-0 bg-transparent text-muted transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
                 OnKeyDown = e => OnGripKeyDown(row, e),
                 OnPointerDown = e => OnGripPointerDown(row, e),
                 OnPointerMove = e => OnGripPointerMove(row, e),
@@ -1219,25 +1223,43 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
         var bodyChildren = new NodeList(4);
         if (isDraft && !row.IsStreaming)
         {
-            var titleInput = new UIInput
+            var titleInput = new TextArea
             {
                 Ref = row.TitleInputRef,
                 Value = step.Title,
                 Placeholder = labels.TitlePlaceholder,
                 AriaLabel = labels.TitleName(pos),
-                Class = "w-full min-w-0 -my-0.5 rounded-[8px] border border-transparent bg-transparent px-1.5 py-0.5 text-left text-sm leading-5 tracking-[-0.01em] text-foreground placeholder:text-muted transition-colors hover:bg-surface-muted focus:border-border-strong focus:bg-surface focus:outline-none",
+                Style = "min-height:0;resize:none;padding:3px 7px",
+                Class = "absolute inset-0 min-w-0 h-full w-full rounded-[12px] border border-transparent bg-transparent text-left text-[13px] leading-5 tracking-[-0.01em] text-foreground placeholder:text-muted transition-colors hover:bg-surface-muted focus:border-border-strong focus:bg-surface focus:outline-none",
                 OnFocus = _ => row.EscapeBase = row.Step.Title,
                 OnInput = e =>
                 {
                     row.Step = row.Step with { Title = e.Value };
                     int curIdx = FindStepIndex(row.Id);
                     if (curIdx >= 0) _steps[curIdx] = row.Step;
+                    row.TitleEngine.Configure(e.Value, null, PlanTokens.Foreground,
+                        isShimmering: false, EffectiveMotionLevel, animate: false);
+                    (row.TitleSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
                 },
                 OnBlur = _ => OnTitleBlur(row),
                 OnKeyDown = e => OnTitleKeyDown(row, e),
             };
             titleInput.Attributes["data-slot"] = "arc-agent-plan-title-input";
-            bodyChildren.Add(titleInput);
+            // Measure the same wrapped title used outside edit mode. The input
+            // stays mounted while the row expands, preserving the caret and IME.
+            var measure = new DrawingSurface
+            {
+                Ref = row.TitleSurfaceRef,
+                Class = "block w-full pointer-events-none",
+                Measure = row.MeasureTitle,
+            };
+            measure.Attributes["aria-hidden"] = "true";
+            bodyChildren.Add(new Div
+            {
+                Key = "editor",
+                Class = "relative -mx-2 -my-1 px-2 py-1",
+                Children = [measure, titleInput],
+            });
         }
         else
         {
@@ -1252,7 +1274,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             bodyChildren.Add(titleSurface);
         }
 
-        // Optional note row (Suggested / Added by the agent / custom Note / legacy Detail)
+        // Optional note row (Suggested / Added by agent / custom Note / legacy Detail)
         string? noteText = ResolveNoteText(step, labels);
         if (!string.IsNullOrEmpty(noteText))
         {
@@ -1273,7 +1295,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             noteItems.Add(new UIText(noteText) { Class = "text-xs leading-4 tracking-[-0.01em] text-muted" });
             var noteRow = new Div
             {
-                Class = "mt-0.5 flex items-center gap-1.5 min-h-[16px]",
+                Class = "flex items-center gap-1 min-h-[16px]",
                 Children = noteItems,
             };
             noteRow.Attributes["data-slot"] = "arc-agent-plan-note";
@@ -1308,11 +1330,11 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             {
                 Ref = row.RetryButtonRef,
                 AriaLabel = labels.Retry + ": " + step.Title,
-                Class = "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-accent bg-accent px-2.5 text-xs font-medium leading-4 text-accent-foreground transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
+                Class = "inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-[13px] border border-accent bg-accent px-3 text-[13px] font-medium leading-5 text-accent-foreground transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
                 OnClick = _ => RequestStepAction(AgentPlanStepActionKind.Retry, row.Step),
                 Children =
                 [
-                    ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5 pointer-events-none"),
+                    ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-4 pointer-events-none"),
                     new UIText(labels.Retry),
                 ],
             };
@@ -1323,11 +1345,11 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             {
                 Ref = row.SkipButtonRef,
                 AriaLabel = labels.Skip + ": " + step.Title,
-                Class = "inline-flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-border bg-surface px-2.5 text-xs font-medium leading-4 text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
+                Class = "inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-[13px] border border-border bg-surface px-3 text-[13px] font-medium leading-5 text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
                 OnClick = _ => RequestStepAction(AgentPlanStepActionKind.Skip, row.Step),
                 Children =
                 [
-                    ArcSpecialAiParts.Glyph(AgentPlanIcons.SkipForward, "size-3.5 pointer-events-none"),
+                    ArcSpecialAiParts.Glyph(AgentPlanIcons.SkipForward, "size-4 pointer-events-none"),
                     new UIText(labels.Skip),
                 ],
             };
@@ -1336,9 +1358,10 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
 
             var failContainer = new Div
             {
+                Key = "failure",
                 Ref = row.FailContainerRef,
                 Style = isFailed ? "display:flex;" : "display:none;",
-                Class = "mt-1.5 mb-0.5 flex-col gap-2",
+                Class = "mt-1 mb-0.5 flex-col gap-1.5",
                 Children =
                 [
                     failTextSurface,
@@ -1357,13 +1380,13 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             {
                 Ref = row.RemoveButtonRef,
                 AriaLabel = labels.RemoveName(pos, titleLabel),
-                Class = "inline-flex size-6 -mr-1 cursor-pointer items-center justify-center rounded-[8px] border-0 bg-transparent text-muted opacity-70 transition-all hover:bg-surface-muted hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
+                Class = "inline-flex size-8 -my-1.5 cursor-pointer items-center justify-center rounded-[13px] border-0 bg-transparent text-secondary opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-all hover:bg-surface-muted hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring",
                 OnClick = _ => RemoveStep(row.Id),
                 Children = [ArcSpecialAiParts.Glyph(ArcIcons.X, "size-3.5 pointer-events-none")],
             };
             removeBtn.Attributes["type"] = "button";
             removeBtn.Attributes["data-slot"] = "arc-agent-plan-remove";
-            trailNode = new Div { Class = "flex w-12 shrink-0 justify-end", Children = [removeBtn] };
+            trailNode = new Div { Class = "flex w-11 shrink-0 justify-end", Children = [removeBtn] };
         }
         else
         {
@@ -1372,7 +1395,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
                 Ref = row.TrailSurfaceRef,
                 Measure = static _ => new Size(AgentPlanTokens.TrailWidth, 20f),
                 ClipToBounds = false,
-                Class = "block h-5 w-12 shrink-0 select-none",
+                Class = "block h-5 w-11 shrink-0 select-none",
             };
             trailSurface.Attributes["data-slot"] = "arc-agent-plan-trail";
             trailNode = trailSurface;
@@ -1390,13 +1413,13 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             Role = Role.ListItem,
             AriaLabel = isDraft ? titleLabel : labels.StateWord(step.State) + ": " + step.Title,
             Style = rowStyle,
-            Class = "relative flex w-full items-start gap-3 rounded-[14px] px-3 py-2",
+            Class = "group relative flex w-full items-start gap-2.5 rounded-[14px] px-3 py-1.5",
             Children =
             [
                 backdrop,
                 new Div { Class = "relative z-10 flex h-5 w-5 shrink-0 items-center justify-center", Children = [leadNode] },
-                new Div { Class = "relative z-10 flex min-w-0 flex-1 flex-col", Children = bodyChildren },
-                new Div { Class = "relative z-10 flex h-5 w-12 shrink-0 items-start justify-end", Children = [trailNode] },
+                new Div { Key = isDraft ? "draft" : "run", Class = "relative z-10 flex min-w-0 flex-1 flex-col", Children = bodyChildren },
+                new Div { Class = "relative z-10 flex h-5 w-11 shrink-0 items-start justify-end", Children = [trailNode] },
             ],
         };
         rowDiv.Attributes["data-slot"] = "arc-agent-plan-step";
@@ -1421,7 +1444,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
                 };
                 keepChildren.Add(spinSurface);
             }
-            keepChildren.Add(new UIText(labels.KeepPlanning));
+            keepChildren.Add(new UIText(labels.KeepPlanning) { Class = "min-w-0 truncate" });
 
             var keepBtn = new UIButton
             {
@@ -1429,7 +1452,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
                 AriaLabel = labels.KeepPlanning,
                 Disabled = !_canKeepPlanning || _isPlanning,
                 Class = ArcSpecialAiParts.Cn(
-                    "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    "inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[13px] border border-border bg-surface px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                     _isNarrow ? "flex-1" : null),
                 OnClick = _ => KeepPlanning(),
                 Children = keepChildren,
@@ -1443,10 +1466,10 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
                 AriaLabel = labels.Approve,
                 Disabled = _steps.Count == 0,
                 Class = ArcSpecialAiParts.Cn(
-                    "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border border-accent bg-accent px-3 text-xs font-medium text-accent-foreground transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                    "inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[13px] border border-accent bg-accent px-3 text-[13px] font-medium text-accent-foreground transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                     _isNarrow ? "flex-1" : null),
                 OnClick = _ => Approve(),
-                Children = [new UIText(labels.Approve)],
+                Children = [new UIText(labels.Approve) { Class = "min-w-0 truncate" }],
             };
             approveBtn.Attributes["type"] = "button";
             approveBtn.Attributes["data-slot"] = "arc-agent-plan-approve";
@@ -1454,7 +1477,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             return new Div
             {
                 Ref = _draftRowRef,
-                Class = _isNarrow ? "flex w-full items-center gap-2" : "flex w-full items-center justify-end gap-2",
+                Class = "flex w-full items-center justify-end gap-1.5",
                 Children = [keepBtn, approveBtn],
             };
         }
@@ -1473,7 +1496,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             var resetBtn = new UIButton
             {
                 AriaLabel = labels.StartOver,
-                Class = "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] border-0 bg-transparent px-2.5 text-xs font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = "inline-flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-[13px] border-0 bg-transparent px-3 text-[13px] font-medium text-secondary transition-colors hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = _ => StartOver(),
                 Children =
                 [
@@ -1486,7 +1509,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
 
             return new Div
             {
-                Class = "flex w-full items-start justify-between gap-2",
+                Class = "flex w-full items-start justify-between gap-1.5",
                 Children = [doneSurface, resetBtn],
             };
         }
@@ -1505,11 +1528,11 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             var resetFailBtn = new UIButton
             {
                 AriaLabel = labels.StartOver,
-                Class = "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+                Class = "inline-flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-[13px] border border-border bg-surface px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
                 OnClick = _ => StartOver(),
                 Children =
                 [
-                    ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5 pointer-events-none"),
+                    ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-4 pointer-events-none"),
                     new UIText(labels.StartOver),
                 ],
             };
@@ -1518,7 +1541,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
 
             return new Div
             {
-                Class = "flex w-full items-center justify-between gap-2",
+                Class = "flex w-full items-center justify-between gap-1.5",
                 Children = [statusSurfaceFail, resetFailBtn],
             };
         }
@@ -1541,7 +1564,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             Ref = paused ? _resumeButtonRef : _pauseButtonRef,
             AriaLabel = paused ? labels.Resume : labels.Pause,
             Style = hasFailedStep ? "display:none;" : null,
-            Class = "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
+            Class = "inline-flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-[13px] border border-border bg-surface px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
             OnClick = _ => SetPaused(!paused),
             Children =
             [
@@ -1554,7 +1577,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
 
         return new Div
         {
-            Class = "flex w-full items-center justify-between gap-2",
+            Class = "flex w-full items-center justify-between gap-1.5",
             Children = [statusSurface, pauseBtn],
         };
     }
@@ -1579,16 +1602,16 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             EscapeBase = step.Title,
         };
         row.TitleEngine.StreamCompleted += () => OnRowStreamCompleted(row);
-        row.PaintBackdrop = ctx => row.VisualEngine.PaintBackdrop(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
-        row.PaintGlyph = ctx => row.GlyphEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
-        row.MeasureTitle = ctx => row.TitleEngine.Measure(ctx.TextEngine, ctx.AvailableWidth, ArcThemeManager.PeekTokens().Foreground);
+        row.PaintBackdrop = ctx => row.VisualEngine.PaintBackdrop(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), PlanTokens);
+        row.PaintGlyph = ctx => row.GlyphEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), PlanTokens, EffectiveMotionLevel);
+        row.MeasureTitle = ctx => row.TitleEngine.Measure(ctx.TextEngine, ctx.AvailableWidth, PlanTokens.Foreground);
         row.PaintTitle = ctx =>
         {
-            var t = ArcThemeManager.PeekTokens();
+            var t = PlanTokens;
             row.TitleEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), t.Foreground, t.TextMuted, EffectiveMotionLevel);
         };
         row.MeasureActivities = ctx => row.ActivitiesEngine.Measure(ctx.AvailableWidth);
-        row.PaintActivities = ctx => row.ActivitiesEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons);
+        row.PaintActivities = ctx => row.ActivitiesEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), PlanTokens, _icons);
         row.MeasureFailText = ctx => MeasureRowFailText(row, ctx);
         row.PaintFailText = ctx => PaintRowFailText(row, ctx);
         row.PaintTrail = ctx => row.TrailEngine.Paint(
@@ -1597,7 +1620,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
             AgentPlanTokens.MetaFontSize,
             AgentPlanTokens.MetaLineHeight,
-            ArcThemeManager.PeekTokens().TextMuted,
+            PlanTokens.TextMuted,
             alignRight: true,
             tabular: true);
 
@@ -1628,7 +1651,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
     private void SyncAll(bool animate)
     {
         SyncHeader(animate);
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = PlanTokens;
         var motion = EffectiveMotionLevel;
         for (int i = 0; i < _steps.Count; i++)
         {
@@ -1700,12 +1723,13 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
 
     private void SyncRowImperative(RowState row, int index, bool animate)
     {
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = PlanTokens;
         var motion = EffectiveMotionLevel;
         var labels = EffectiveLabels;
         bool isDraft = CurrentStatus == AgentPlanStatus.Draft;
 
         SyncRowEnginesOnly(row, index, tokens, motion, animate);
+        if (isDraft) ArcSpecialAiParts.SyncInput(row.TitleInputRef.Current, row.Step.Title);
 
         (row.BackdropRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
         (row.GlyphSurfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
@@ -1787,7 +1811,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
     private void SyncDoneText(bool stream)
     {
         var labels = EffectiveLabels;
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = PlanTokens;
         var motion = EffectiveMotionLevel;
         string total = labels.Duration(AgentPlanFormat.Total(_steps));
         string prefix = labels.DoneIn(total);
@@ -1829,7 +1853,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
 
     // Surface paint callbacks
     private void PaintHeaderSurface(DrawingSurfacePaintContext ctx)
-        => _headerEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), _icons);
+        => _headerEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), PlanTokens, _icons);
 
     private void PaintStatusTextSurface(DrawingSurfacePaintContext ctx)
         => _statusTextEngine.Paint(
@@ -1838,20 +1862,20 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             new Size(ctx.ContentBox.Width, ctx.ContentBox.Height),
             AgentPlanTokens.BodyFontSize,
             AgentPlanTokens.BodyLineHeight,
-            ArcThemeManager.PeekTokens().TextSecondary,
+            PlanTokens.TextSecondary,
             alignRight: false);
 
     private Size MeasureDoneTextSurface(DrawingSurfaceMeasureContext ctx)
-        => _doneTextEngine.Measure(ctx.TextEngine, ctx.AvailableWidth, ArcThemeManager.PeekTokens().Foreground);
+        => _doneTextEngine.Measure(ctx.TextEngine, ctx.AvailableWidth, PlanTokens.Foreground);
 
     private void PaintDoneTextSurface(DrawingSurfacePaintContext ctx)
     {
-        var t = ArcThemeManager.PeekTokens();
+        var t = PlanTokens;
         _doneTextEngine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), t.Foreground, t.TextMuted, EffectiveMotionLevel);
     }
 
     private void PaintKeepSpinnerSurface(DrawingSurfacePaintContext ctx)
-        => _keepSpinnerEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+        => _keepSpinnerEngine.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), PlanTokens);
 
     private Size MeasureRowFailText(RowState row, DrawingSurfaceMeasureContext ctx)
     {
@@ -1869,7 +1893,7 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
         float width = ctx.ContentBox.Width;
         float height = ctx.ContentBox.Height;
         if (width <= 1f || height <= 1f) return;
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = PlanTokens;
         var labels = EffectiveLabels;
         string prefix = labels.FailedPrefix;
         string reason = row.Step.Error ?? string.Empty;
@@ -2096,15 +2120,9 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
         SyncHeader(animate: false);
         SyncRootAttributes();
 
-        if (_listWrapRef.Current is { } listEl)
-        {
-            string px = _isNarrow ? "4px" : "8px";
-            listEl.SetStyleOverride("padding-left", px);
-            listEl.SetStyleOverride("padding-right", px);
-        }
         if (_footerWrapRef.Current is { } footEl)
         {
-            string px = _isNarrow ? "16px" : "20px";
+            string px = _isNarrow ? "12px" : "16px";
             footEl.SetStyleOverride("padding-left", px);
             footEl.SetStyleOverride("padding-right", px);
         }
@@ -2173,17 +2191,18 @@ public sealed partial class AgentPlan : Component, IAgentPlanSimulationHost
             {
                 row.Step = row.Step with { Title = row.EscapeBase };
                 _steps[idx] = row.Step;
-                if (row.TitleInputRef.Current is InputElement inp)
-                {
-                    inp.SetAttributeOverride("value", row.EscapeBase);
-                }
-                Invalidate();
+                SyncRowImperative(row, idx, animate: false);
             }
         }
         else if (string.Equals(e.Key, "Backspace", StringComparison.Ordinal) && string.IsNullOrEmpty(row.Step.Title))
         {
             e.PreventDefault();
+            int index = FindStepIndex(row.Id);
+            if (index < 0) return;
             RemoveStep(row.Id);
+            var focus = _steps.Count > 0 && _rowMap.TryGetValue(_steps[Math.Max(0, index - 1)].Id, out var neighbor)
+                ? neighbor.TitleInputRef : _addButtonRef;
+            Root?.RequestAfterLayout(() => focus.Current?.Focus());
         }
         else if (alt && string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal))
         {

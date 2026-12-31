@@ -110,7 +110,7 @@ internal sealed class DesignToCodeStatusEngine
         double p = DesignToCodeToken.StandardEase(_fade);
         if (_fading && _leaving is { } leave)
         {
-            float a = (float)(1.0 - p);
+            float a = DesignToCodeToken.OutgoingAlpha(_fade);
             if (a > 0.004f)
             {
                 DrawParts(dc, contentBox.Width, contentBox.Height, engine, tokens, icons, leave, a, useCache: false);
@@ -415,6 +415,9 @@ internal sealed class DesignToCodeMainLabelEngine
             _fade = 1.0;
             _fading = false;
         }
+        // A reset has no active animation loop. Measure the new text at its
+        // final width immediately instead of leaving it at the last label width.
+        if (!animate || level != ArcMotionLevel.Full) _widthInitialized = false;
         _label = label;
         _isSecondary = isSecondary;
         _layout = null;
@@ -489,7 +492,7 @@ internal sealed class DesignToCodeMainLabelEngine
 
         if (_fading && !string.IsNullOrEmpty(_leaving))
         {
-            float la = (float)(1.0 - p);
+            float la = DesignToCodeToken.OutgoingAlpha(_fade);
             if (la > 0.004f)
             {
                 var leaveLayout = CreateLayout(engine, _leaving!, color);

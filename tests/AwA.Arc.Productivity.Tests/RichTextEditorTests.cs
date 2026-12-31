@@ -162,6 +162,34 @@ public sealed class RichTextEditorTests
         Assert.True(painted > 5000, $"Expected RichTextEditor to render toolbar + WYSIWYG canvas + highlighted CodeBlock, got {painted} pixels.");
     }
 
+    [Theory]
+    [InlineData(KeyModifiers.None)]
+    [InlineData(KeyModifiers.Shift)]
+    public void SpaceInEditableSurfaceCommitsOnceWithoutReachingThePage(KeyModifiers modifiers)
+    {
+        using var host = new ProductivityHost(960, 680);
+        var editor = new AwA.Arc.RichTextEditor.RichTextEditor { Markdown = string.Empty };
+        bool reachedPage = false;
+        host.Mount(new Div
+        {
+            Class = "w-[960px] p-4",
+            OnKeyDown = _ => reachedPage = true,
+            Children = [editor],
+        });
+        host.FindAll(e => e.GetAttribute("data-slot") == "arc-rte-surface").Single().Focus();
+        host.Frame();
+
+        host.Root.Input.DispatchTextInput("a");
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Down, PhysicalKey.Space, modifiers, false, 0, TimeSpan.FromMilliseconds(16), " "));
+        host.Root.Input.DispatchTextInput(" ");
+        host.Root.Input.DispatchKey(new RawKeyEvent(RawKeyEventType.Up, PhysicalKey.Space, modifiers, false, 0, TimeSpan.FromMilliseconds(32), " "));
+        host.Root.Input.DispatchTextInput("b");
+        host.Frame();
+
+        Assert.False(reachedPage);
+        Assert.Equal("a b", editor.Engine.Blocks[0].PlainText);
+    }
+
     [Fact]
     public void RichTextEditor_DirectCanvasTypingSelectionAndSlashCommand()
     {
@@ -356,5 +384,30 @@ public sealed class RichTextEditorTests
         host.Clock.Advance(TimeSpan.FromMilliseconds(700));
         host.Frame();
         Assert.True(handle.VisualOverride.Opacity <= 0.02f, "Handle should fade out cleanly after leaving editor.");
+    }
+
+    [Theory]
+    [InlineData("**not bold** and `literal` *x* ~~x~~ _word_ [x](a)")]
+    [InlineData("# not a heading")]
+    [InlineData("1. not a list")]
+    [InlineData(@"- not a list \* <u>literal</u>")]
+    [InlineData("> not a quote")]
+    public void Markdown_PreservesLiteralMarkup(string text)
+    {
+        var doc = RichTextDocument.FromPlainText(text);
+        var restored = RichTextDocument.FromMarkdown(doc.ToMarkdown());
+        Assert.True(doc.ContentEquals(restored), restored.PlainText);
+    }
+
+    [Theory]
+    [InlineData("a`b")]
+    [InlineData("`**code**`")]
+    [InlineData("a``b")]
+    [InlineData(" padded ")]
+    public void Markdown_PreservesInlineCode(string text)
+    {
+        var run = new RichTextRun(text, RichTextMarks.InlineCode);
+        var doc = new RichTextDocument([new RichTextBlock(RichTextBlockKind.Paragraph, [run])]);
+        Assert.True(doc.ContentEquals(RichTextDocument.FromMarkdown(doc.ToMarkdown())), doc.ToMarkdown());
     }
 }

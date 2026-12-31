@@ -144,7 +144,9 @@ public sealed partial class RealtimeStream : Component
     private ArcMotionLevel _lastMotionLevel = ArcMotionLevel.Full;
 
     // UIClock animation loop & cached delegates
+    private Ref<Element>? _demoRoot;
     private IDisposable? _loopTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastLoopTick;
     private bool _hasLastLoopTick;
     private bool _inTick;
@@ -1136,6 +1138,10 @@ public sealed partial class RealtimeStream : Component
             return;
         }
 
+        if (DemoViewport.Enabled && _demoRoot is not null && IsBuiltInFeedActive && !_externalFeed &&
+            (_viewport ??= new(_demoRoot, EnsureLoop)).WaitIfHidden(Root))
+            return;
+
         double dt = _hasLastLoopTick ? (clk.Now - _lastLoopTick).TotalSeconds : 1.0 / 60.0;
         _lastLoopTick = clk.Now;
         _hasLastLoopTick = true;
@@ -1163,6 +1169,7 @@ public sealed partial class RealtimeStream : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
         _hasLastLoopTick = false;
@@ -2321,7 +2328,7 @@ public sealed partial class RealtimeStream : Component
             });
         }
 
-        var rootDiv = new Div { Children = rootChildren };
+        var rootDiv = new Div { Ref = DemoViewport.Enabled ? _demoRoot ??= new() : null, Children = rootChildren };
         rootDiv.Attributes["data-empty"] = IsEmpty ? "true" : "false";
         rootDiv.Attributes["data-paused"] = _isHeld ? "true" : "false";
 

@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Agents`
 - Gallery: https://awaui.com/arc/ai/ai-workflow
 - Canonical markdown: https://awaui.com/arc/components/ai-workflow.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -45,8 +45,8 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 new AiWorkflow
 {
-    OnStepsChanged = steps => Console.WriteLine($"Now {steps.Count} top-level steps"),
-    OnRunCompletedDetail = e => Console.WriteLine($"{e.Status} in {e.Duration.TotalMilliseconds:0}ms"),
+    Simulation = AiWorkflowSimulation.CreateSupportTriage(),
+    AutoPlay = true,
 };
 ````
 
@@ -133,6 +133,20 @@ Every word AiWorkflow shows or says, in English by default (1:1 port of `TKCode.
 
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
+| `Confidence` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `RunAgain` | `string` | `` | Text data supplied by the consuming application. |
+| `Now` | `string` | `` | Text data supplied by the consuming application. |
+| `Trigger` | `string` | `` | Text data supplied by the consuming application. |
+| `AiStep` | `string` | `` | Text data supplied by the consuming application. |
+| `Branch` | `string` | `` | Text data supplied by the consuming application. |
+| `ActionStep` | `string` | `` | Text data supplied by the consuming application. |
+| `AddTo` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `StepsReady` | `Func<int, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `SimulatedPassed` | `Func<string, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `TriggerHeading` | `string` | `` | Text data supplied by the consuming application. |
+| `TriggerHint` | `string` | `` | Text data supplied by the consuming application. |
+| `LoadingSteps` | `string` | `` | Text data supplied by the consuming application. |
+| `RunningTest` | `string` | `` | Text data supplied by the consuming application. |
 | `TestRun` | `string` | `` | Text data supplied by the consuming application. |
 | `Stop` | `string` | `` | Text data supplied by the consuming application. |
 | `Retry` | `string` | `` | Text data supplied by the consuming application. |
@@ -209,6 +223,7 @@ A flow an AiWorkflow shows and test-runs on its own while the app sets no Steps 
 | `Description` | `string?` | `` | One line of context under the name (the card's own Description wins). |
 | `Steps` | `IList<AiWorkflowStep>?` | `` | The steps, in order; a branch carries its paths and must be the last top-level step. Adding or removing a step produces a new list and leaves this simulation intact. |
 | `Catalog` | `IList<AiWorkflowCatalogItem>?` | `` | The add-step menu's entries while this flow is shown (the card's own Catalog wins). |
+| `ShowActivityLog` | `bool` | `` | Show app marks, step types and a simulated run summary in the activity log. |
 
 ### `AiWorkflowStep` (record)
 
@@ -307,13 +322,13 @@ Use AiWorkflow to visualize, edit, and test-run multi-step AI automation pipelin
 
 ### Interactive AI workflow card
 
-Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: press Test run to glide the 5 px Accent dot down the hairline rail, watch shimmering running activities and 450°/s spinners, inspect streamed inline previews across Email, Label, Route, Message, Record, and Text outputs, switch branch path tabs with a gliding pill and crossfade, or open Add step to search and insert catalog nodes.
+Watch an incoming email move through classification and branching. Switch to Fails and retry the Linear step, or start a new flow with Empty. All actions are simulated.
 
 ````csharp
 new AiWorkflow
 {
-    OnStepsChanged = steps => Console.WriteLine($"Now {steps.Count} top-level steps"),
-    OnRunCompletedDetail = e => Console.WriteLine($"{e.Status} in {e.Duration.TotalMilliseconds:0}ms"),
+    Simulation = AiWorkflowSimulation.CreateSupportTriage(),
+    AutoPlay = true,
 };
 ````
 
@@ -326,7 +341,7 @@ new AiWorkflow
 {
     Title = "Production checkout triage",
     Description = "Live async runner with custom branch routing and Retry",
-    Steps = steps,
+    Steps = AiWorkflowSimulation.CreateDefaultSteps(),
     RunStep = async (step, ctx) =>
     {
         await Task.Delay(350, ctx.Cancellation);
@@ -354,8 +369,15 @@ new Div
 With Simulation = null and an empty step list, the card offers the catalog's triggers directly; setting IsLoading = true displays three measured skeleton rows while disabling Run and hiding the footer.
 
 ````csharp
-new AiWorkflow { Simulation = null, Catalog = AiWorkflowSimulation.CreateDefaultCatalog() };
-new AiWorkflow { IsLoading = true };
+new Div
+{
+    Class = "flex w-full min-w-0 flex-col gap-4",
+    Children =
+    [
+        new AiWorkflow { Simulation = null, Catalog = AiWorkflowSimulation.CreateDefaultCatalog() },
+        new AiWorkflow { IsLoading = true },
+    ],
+};
 ````
 
 ## Related
@@ -372,4 +394,4 @@ new AiWorkflow { IsLoading = true };
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

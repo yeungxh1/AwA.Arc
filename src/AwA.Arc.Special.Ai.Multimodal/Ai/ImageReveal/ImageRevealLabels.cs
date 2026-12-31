@@ -35,6 +35,7 @@ public sealed class ImageRevealLabels
         return new ImageRevealLabels
         {
             Queued = ArcLocalization.Text(localization, "arc.ImageReveal.Queued", d.Queued),
+            Decoding = ArcLocalization.Text(localization, "arc.ImageReveal.Decoding", d.Decoding),
             Generating = ArcLocalization.Text(localization, "arc.ImageReveal.Generating", d.Generating),
             Done = ArcLocalization.Text(localization, "arc.ImageReveal.Done", d.Done),
             Failed = ArcLocalization.Text(localization, "arc.ImageReveal.Failed", d.Failed),
@@ -55,6 +56,9 @@ public sealed class ImageRevealLabels
 
     /// <summary>The chip while queued.</summary>
     public string Queued { get; init; } = "Queued";
+
+    /// <summary>The chip after the last simulated step, before the full image appears.</summary>
+    public string Decoding { get; init; } = "Decoding";
 
     /// <summary>The pill's label while generating (sizes Medium and Large).</summary>
     public string Generating { get; init; } = "Generating";

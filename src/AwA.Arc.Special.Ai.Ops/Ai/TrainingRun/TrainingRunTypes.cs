@@ -300,6 +300,20 @@ public sealed class TrainingRunSimulation
     /// <summary>The address a simulated deploy returns; null deploys without one.</summary>
     public string? Endpoint { get; set; }
 
+    internal bool SupportTriage { get; private init; }
+
+    /// <summary>Offline Qwen training example with evaluations, epoch checkpoints and a simulated endpoint.</summary>
+    public static TrainingRunSimulation CreateSupportTriage() => new()
+    {
+        SupportTriage = true,
+        JobName = "support-triage-v3",
+        Model = new("Qwen3.8 Max", AiMarks.Qwen),
+        Details = ["LoRA r16", "8× H200"],
+        Dataset = new("arcwork/support-tickets-oct", 48_210, AiMarks.Dataset),
+        Hardware = "8× H200",
+        Endpoint = "ft:qwen3.8-max:arcwork:support-triage-v3",
+    };
+
     /// <summary>Creates the default rich fine-tuning simulation used when <see cref="TrainingRun"/> is instantiated with defaults.</summary>
     public static TrainingRunSimulation CreateDefault() => new()
     {

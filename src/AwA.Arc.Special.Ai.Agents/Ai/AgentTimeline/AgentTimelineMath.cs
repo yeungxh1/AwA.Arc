@@ -93,9 +93,9 @@ internal static class AgentTimelineMath
     /// <summary>
     /// The tick step for an axis of <paramref name="axis"/> seconds drawn <paramref name="width"/> px wide: the smallest
     /// nice step (0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30 s, 1, 2, 5, 10, 15, 30 min, ...) that gives at most six ticks from zero
-    /// and keeps them at least 40 px apart.
+    /// and keeps them at least <paramref name="minimumSpacing"/> px apart.
     /// </summary>
-    public static double TickStep(double axis, double width = double.PositiveInfinity)
+    public static double TickStep(double axis, double width = double.PositiveInfinity, double minimumSpacing = MinTickSpacing)
     {
         if (!(axis > 0) || !double.IsFinite(axis))
         {
@@ -109,7 +109,7 @@ internal static class AgentTimelineMath
             {
                 continue;
             }
-            if (double.IsFinite(width) && width > 0 && step / axis * width < MinTickSpacing && ticks > 2)
+            if (double.IsFinite(width) && width > 0 && step / axis * width < minimumSpacing && ticks > 2)
             {
                 continue;
             }

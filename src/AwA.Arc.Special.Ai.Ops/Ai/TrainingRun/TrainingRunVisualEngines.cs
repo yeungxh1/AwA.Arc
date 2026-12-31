@@ -17,8 +17,9 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal sealed class TrainingRunHeaderEngine
 {
+    internal bool Triage { get; set; }
     private TextEngine? _lastEngine;
-    private readonly Dictionary<(string Text, float Size, FontWeight Weight, float MaxW), TextLayout> _textCache = new(32);
+    private readonly Dictionary<(string Text, float Size, FontWeight Weight, float MaxW, bool Wrap), TextLayout> _textCache = new(32);
 
     private string _title = string.Empty;
     private string _subtitle = string.Empty;
@@ -30,6 +31,7 @@ internal sealed class TrainingRunHeaderEngine
     private double _spinAngleDeg;
     private double _pulsePhase;
 
+    internal bool Deployed { get; set; }
     public string StatusWord => _statusWord;
     public double SpinAngleDegrees => _spinAngleDeg;
     public bool IsSpinning => _status == TrainingRunStatus.Running;
@@ -128,7 +130,8 @@ internal sealed class TrainingRunHeaderEngine
     public Size Measure(float availableWidth)
     {
         float w = float.IsFinite(availableWidth) && availableWidth > 0f ? availableWidth : 520f;
-        return new Size(w, TrainingRunTokens.HeadHeight);
+        if (!Triage) return new Size(w, TrainingRunTokens.HeadHeight);
+        return new Size(w, w <= TrainingRunTokens.TriageStackWidth ? 44f : w < 332f ? 50f : 40f);
     }
 
     public void Paint(DrawingSurfacePaintContext ctx, ArcDesignTokens tokens, ArcMotionLevel motionLevel)
@@ -139,7 +142,8 @@ internal sealed class TrainingRunHeaderEngine
         if (bounds.Width <= 1f || bounds.Height <= 1f) return;
         EnsureEngine(text);
 
-        float cy = bounds.Y + bounds.Height * 0.5f;
+        bool stack = Triage && bounds.Width <= TrainingRunTokens.TriageStackWidth;
+        float cy = bounds.Y + (stack ? 12f : bounds.Height * 0.5f);
 
         // 1. Model mark (24px) or monogram badge
         float markSize = TrainingRunTokens.MarkSize;
@@ -163,18 +167,32 @@ internal sealed class TrainingRunHeaderEngine
         }
 
         // 2. Right-side status indicator (glyph/spinner + crossfading word)
-        var statusLayout = GetLayout(text, _statusWord, 13f, FontWeight.Medium);
+        var statusLayout = GetLayout(text, _statusWord, Triage ? 12f : 13f, FontWeight.Medium);
         float statusWordW = statusLayout.Width;
         if (_prevStatusWord is not null)
         {
-            var prevLayout = GetLayout(text, _prevStatusWord, 13f, FontWeight.Medium);
+            var prevLayout = GetLayout(text, _prevStatusWord, Triage ? 12f : 13f, FontWeight.Medium);
             statusWordW = MathF.Max(statusWordW, prevLayout.Width);
         }
         float glyphSize = TrainingRunTokens.StatusGlyphSize;
         float statusBlockW = glyphSize + TrainingRunTokens.StatusGap + statusWordW;
-        float statusLeft = bounds.Right - statusBlockW;
+        float statusLeft = bounds.Right - statusBlockW - (Triage ? 10f : 0f);
         var glyphBox = new Rect(statusLeft, cy - glyphSize * 0.5f, glyphSize, glyphSize);
         Color statusColor = TrainingRunTokens.StatusColor(_status, tokens);
+        if (Triage)
+        {
+            statusColor = _status switch
+            {
+                TrainingRunStatus.Running => TrainingRunTokens.TriageBlue(tokens),
+                TrainingRunStatus.Failed => tokens.Danger,
+                TrainingRunStatus.Completed => tokens.Success,
+                _ => tokens.TextSecondary,
+            };
+            var tag = new RoundRect(new Rect(statusLeft - 10f, cy - 12f, statusBlockW + 20f, 24f), 12f);
+            dc.FillRoundRect(tag, ArcSpecialAiParts.WithAlpha(statusColor, .065f));
+            dc.StrokeRoundRect(tag, ArcSpecialAiParts.WithAlpha(statusColor, .15f), new Stroke(1f));
+        }
+        Color labelInk = Triage ? statusColor : tokens.Foreground;
 
         if (_status == TrainingRunStatus.Running)
         {
@@ -184,33 +202,44 @@ internal sealed class TrainingRunHeaderEngine
         }
         else
         {
-            TrainingRunIcons.PaintIcon24(dc, TrainingRunIcons.ForStatus(_status), glyphBox, statusColor, 2f);
+            if (Triage && Deployed) TrainingRunIcons.Rocket.Draw(dc, glyphBox, new SvgRenderOptions { CurrentColor = statusColor });
+            else TrainingRunIcons.PaintIcon24(dc, TrainingRunIcons.ForStatus(_status), glyphBox, statusColor, 2f);
         }
 
         float wordX = statusLeft + glyphSize + TrainingRunTokens.StatusGap;
         if (_prevStatusWord is not null && _swapProgress < 1.0)
         {
             double ease = TrainingRunTokens.StandardEase(_swapProgress);
-            var prevLayout = GetLayout(text, _prevStatusWord, 13f, FontWeight.Medium);
+            var prevLayout = GetLayout(text, _prevStatusWord, Triage ? 12f : 13f, FontWeight.Medium);
             float outY = cy - prevLayout.Height * 0.5f - (float)(2.0 * ease);
-            prevLayout.Paint(dc, new Point(wordX, outY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, (float)(1.0 - ease))));
+            prevLayout.Paint(dc, new Point(wordX, outY), new Paint(ArcSpecialAiParts.WithAlpha(labelInk, (float)(1.0 - ease))));
 
             float inY = cy - statusLayout.Height * 0.5f + (float)(2.0 * (1.0 - ease));
-            statusLayout.Paint(dc, new Point(wordX, inY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, (float)ease)));
+            statusLayout.Paint(dc, new Point(wordX, inY), new Paint(ArcSpecialAiParts.WithAlpha(labelInk, (float)ease)));
         }
         else
         {
-            statusLayout.Paint(dc, new Point(wordX, cy - statusLayout.Height * 0.5f), new Paint(tokens.Foreground));
+            statusLayout.Paint(dc, new Point(wordX, cy - statusLayout.Height * 0.5f), new Paint(labelInk));
         }
 
         // 3. Title & Subtitle in remaining center width
-        float textLeft = bounds.X + markSize + TrainingRunTokens.HeadGap;
-        float textMaxW = MathF.Max(1f, statusLeft - textLeft - TrainingRunTokens.HeadGap);
+        float textLeft = bounds.X + markSize + (stack ? 8f : TrainingRunTokens.HeadGap);
+        float textMaxW = MathF.Max(1f, statusLeft - textLeft - (Triage ? stack ? 18f : 22f : TrainingRunTokens.HeadGap));
 
-        var titleLayout = GetLayout(text, _title, TrainingRunTokens.TitleFontSize, FontWeight.Medium, textMaxW);
+        var titleLayout = GetLayout(text, _title, Triage ? 13f : TrainingRunTokens.TitleFontSize, FontWeight.Medium, textMaxW);
         if (!string.IsNullOrEmpty(_subtitle))
         {
-            var subLayout = GetLayout(text, _subtitle, TrainingRunTokens.SubtitleFontSize, FontWeight.Normal, textMaxW);
+            var subLayout = GetLayout(text, _subtitle, Triage ? 12f : TrainingRunTokens.SubtitleFontSize, FontWeight.Normal,
+                stack ? bounds.Width : textMaxW, wrap: Triage && !stack && bounds.Height > 44f);
+            if (Triage)
+            {
+                float titleY = stack ? cy : cy - (bounds.Height > 44f ? 18f : 9f);
+                titleLayout.Paint(dc, new Point(textLeft, titleY - titleLayout.Height * .5f), new Paint(tokens.Foreground));
+                float subY = stack ? bounds.Y + 35f - subLayout.Height * .5f
+                    : bounds.Height > 44f ? titleY + 7f : titleY + 16f - subLayout.Height * .5f;
+                subLayout.Paint(dc, new Point(stack ? bounds.X : textLeft, subY), new Paint(tokens.TextMuted));
+                return;
+            }
             float totalH = titleLayout.Height + 1f + subLayout.Height;
             float topY = cy - totalH * 0.5f;
             titleLayout.Paint(dc, new Point(textLeft, topY), new Paint(tokens.Foreground));
@@ -243,22 +272,23 @@ internal sealed class TrainingRunHeaderEngine
         }
     }
 
-    private TextLayout GetLayout(TextEngine engine, string text, float size, FontWeight weight, float maxW = float.PositiveInfinity)
+    private TextLayout GetLayout(TextEngine engine, string text, float size, FontWeight weight, float maxW = float.PositiveInfinity, bool wrap = false)
     {
         float quantW = float.IsFinite(maxW) ? MathF.Round(maxW) : float.PositiveInfinity;
-        var key = (text, size, weight, quantW);
+        var key = (text, size, weight, quantW, wrap);
         if (_textCache.TryGetValue(key, out var layout)) return layout;
         var style = new TextStyle
         {
             FontFamilies = TrainingRunTokens.UiFonts,
             FontSize = size,
+            LetterSpacing = Triage && size == 12f && weight == FontWeight.Normal ? .3f : 0f,
             FontWeight = weight,
             Color = Color.Black,
         };
         var para = new ParagraphStyle
         {
             TextStyle = style,
-            MaxLines = 1,
+            MaxLines = wrap ? 2 : 1,
             Ellipsis = float.IsFinite(quantW) ? "…" : null,
         };
         layout = engine.CreateLayout(text, para, quantW);
@@ -452,7 +482,7 @@ internal sealed class TrainingRunRollingReadout
                     glyphCache[s] = ml;
                 }
                 ml.Paint(dc, new Point(x, origin.Y), new Paint(color));
-                x += ml.Width;
+                x += c == ' ' ? fontSize * .26f : ml.Width;
             }
         }
 
@@ -483,6 +513,7 @@ internal sealed class TrainingRunRollingReadout
 /// </summary>
 internal sealed class TrainingRunStatsEngine
 {
+    internal bool Triage { get; set; }
     private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
 
     private readonly TrainingRunRollingReadout[] _readouts =
@@ -541,43 +572,65 @@ internal sealed class TrainingRunStatsEngine
         _statLabels[3] = labels.Eta;
 
         // Live stats readouts
-        if (status == TrainingRunStatus.Queued)
+        if (Triage)
         {
-            _readouts[0].SetText(labels.Missing, motionLevel, instant);
-        }
-        else
-        {
-            _readouts[0].SetText(TrainingRunFormat.Count(step) + labels.StepTotal(totalSteps), motionLevel, instant);
-        }
+            _statLabels[0] = "Epoch";
+            int epoch = step > 0 ? TrainingRunFormat.EpochOf(step, totalSteps, 3) : 0;
+            _readouts[0].SetText($"{epoch} of 3", motionLevel, instant: true);
+            _readouts[1].SetText(learningRate is > 0 ? TrainingRunFormat.LearningRate(learningRate.Value) : "0", motionLevel, instant: true);
+            _readouts[2].SetText(Clock(elapsed ?? TimeSpan.Zero), motionLevel, instant: true);
+            _readouts[3].SetText(status switch
+            {
+                TrainingRunStatus.Paused => "On hold",
+                TrainingRunStatus.Failed or TrainingRunStatus.Cancelled => "Stopped",
+                TrainingRunStatus.Queued => labels.About + " " + Clock(eta ?? TimeSpan.Zero),
+                _ => Clock(eta ?? TimeSpan.Zero),
+            }, motionLevel, instant: true);
 
-        if (learningRate is { } lr && status != TrainingRunStatus.Queued)
-        {
-            _readouts[1].SetText(TrainingRunFormat.LearningRate(lr), motionLevel, instant);
+            static string Clock(TimeSpan duration) => duration.TotalMinutes < 1
+                ? FormattableString.Invariant($"{duration.Seconds}s")
+                : FormattableString.Invariant($"{(int)duration.TotalMinutes}m {duration.Seconds:00}s");
         }
         else
         {
-            _readouts[1].SetText(labels.Missing, motionLevel, instant);
-        }
+            if (status == TrainingRunStatus.Queued)
+            {
+                _readouts[0].SetText(labels.Missing, motionLevel, instant);
+            }
+            else
+            {
+                _readouts[0].SetText(TrainingRunFormat.Count(step) + labels.StepTotal(totalSteps), motionLevel, instant);
+            }
 
-        if (elapsed is { } el && status != TrainingRunStatus.Queued)
-        {
-            _readouts[2].SetText(TrainingRunFormat.Time(el, labels), motionLevel, instant);
-        }
-        else
-        {
-            _readouts[2].SetText(labels.Missing, motionLevel, instant);
-        }
+            if (learningRate is { } lr && status != TrainingRunStatus.Queued)
+            {
+                _readouts[1].SetText(TrainingRunFormat.LearningRate(lr), motionLevel, instant);
+            }
+            else
+            {
+                _readouts[1].SetText(labels.Missing, motionLevel, instant);
+            }
 
-        bool showsEta = status is TrainingRunStatus.Queued or TrainingRunStatus.Running or TrainingRunStatus.Paused;
-        if (eta is { } remaining && showsEta)
-        {
-            string timeText = TrainingRunFormat.Time(remaining, labels);
-            string full = status == TrainingRunStatus.Queued ? labels.About + " " + timeText : timeText;
-            _readouts[3].SetText(full, motionLevel, instant);
-        }
-        else
-        {
-            _readouts[3].SetText(labels.Missing, motionLevel, instant);
+            if (elapsed is { } el && status != TrainingRunStatus.Queued)
+            {
+                _readouts[2].SetText(TrainingRunFormat.Time(el, labels), motionLevel, instant);
+            }
+            else
+            {
+                _readouts[2].SetText(labels.Missing, motionLevel, instant);
+            }
+
+            bool showsEta = status is TrainingRunStatus.Queued or TrainingRunStatus.Running or TrainingRunStatus.Paused;
+            if (eta is { } remaining && showsEta)
+            {
+                string timeText = TrainingRunFormat.Time(remaining, labels);
+                string full = status == TrainingRunStatus.Queued ? labels.About + " " + timeText : timeText;
+                _readouts[3].SetText(full, motionLevel, instant);
+            }
+            else
+            {
+                _readouts[3].SetText(labels.Missing, motionLevel, instant);
+            }
         }
 
         // Completion results
@@ -642,6 +695,7 @@ internal sealed class TrainingRunStatsEngine
     {
         float w = float.IsFinite(availableWidth) && availableWidth > 0f ? availableWidth : 520f;
         int rows = _isNarrow ? 2 : 1;
+        if (Triage) return new Size(w, _isNarrow ? 92f : 40f);
         float h = rows * TrainingRunTokens.StatRowHeight + (rows - 1) * TrainingRunTokens.StatRowGap;
         return new Size(w, h);
     }
@@ -655,7 +709,7 @@ internal sealed class TrainingRunStatsEngine
         EnsureMetrics(text);
 
         int cols = _isNarrow ? 2 : 4;
-        float gapX = TrainingRunTokens.StatColGap;
+        float gapX = Triage ? 16f : TrainingRunTokens.StatColGap;
         float colW = MathF.Max(1f, (bounds.Width - gapX * (cols - 1)) / cols);
         float alpha = (float)TrainingRunTokens.StandardEase(_fadeAlpha);
 
@@ -667,7 +721,7 @@ internal sealed class TrainingRunStatsEngine
             int col = i % cols;
             int row = i / cols;
             float cx = bounds.X + col * (colW + gapX);
-            float cy = bounds.Y + row * (TrainingRunTokens.StatRowHeight + TrainingRunTokens.StatRowGap);
+            float cy = bounds.Y + (Triage ? 2f + row * 52f : row * (TrainingRunTokens.StatRowHeight + TrainingRunTokens.StatRowGap));
 
             if (_showsMetrics)
             {
@@ -677,13 +731,16 @@ internal sealed class TrainingRunStatsEngine
                 var lbl = GetLayout(text, metric.Label, TrainingRunTokens.StatLabelFontSize, FontWeight.Normal, false, colW);
                 lbl.Paint(dc, new Point(cx, cy), new Paint(mutedColor));
 
-                var val = GetLayout(text, metric.Value, TrainingRunTokens.StatValueFontSize, FontWeight.Medium, true, colW);
+                var val = GetLayout(text, metric.Value, Triage ? 13f : TrainingRunTokens.StatValueFontSize, Triage ? FontWeight.Normal : FontWeight.Medium, true, colW);
                 val.Paint(dc, new Point(cx, cy + lbl.Height + 2f), new Paint(fgColor));
 
                 if (!string.IsNullOrEmpty(metric.Hint))
                 {
-                    var hint = GetLayout(text, metric.Hint!, TrainingRunTokens.StatHintFontSize, FontWeight.Normal, false, colW);
-                    hint.Paint(dc, new Point(cx, cy + lbl.Height + 2f + _valueLineH + 2f), new Paint(mutedColor));
+                    var hint = GetLayout(text, metric.Hint!, TrainingRunTokens.StatHintFontSize, FontWeight.Normal, false,
+                        Triage ? MathF.Max(16f, colW - val.Width - 6f) : colW);
+                    var hintOrigin = Triage ? new Point(cx + val.Width + 6f, cy + lbl.Height + 3f)
+                        : new Point(cx, cy + lbl.Height + 2f + _valueLineH + 2f);
+                    hint.Paint(dc, hintOrigin, new Paint(mutedColor));
                 }
             }
             else
@@ -701,8 +758,8 @@ internal sealed class TrainingRunStatsEngine
                     _digitCellW,
                     _valueLineH,
                     _miscGlyphCache,
-                    FontWeight.Medium,
-                    TrainingRunTokens.StatValueFontSize);
+                    Triage ? FontWeight.Normal : FontWeight.Medium,
+                    Triage ? 13f : TrainingRunTokens.StatValueFontSize);
             }
         }
     }
@@ -720,8 +777,8 @@ internal sealed class TrainingRunStatsEngine
         var style = new TextStyle
         {
             FontFamilies = TrainingRunTokens.UiFonts,
-            FontSize = TrainingRunTokens.StatValueFontSize,
-            FontWeight = FontWeight.Medium,
+            FontSize = Triage ? 13f : TrainingRunTokens.StatValueFontSize,
+            FontWeight = Triage ? FontWeight.Normal : FontWeight.Medium,
             Color = Color.Black,
             Features = s_tabularFeatures,
         };
@@ -774,6 +831,7 @@ internal sealed class TrainingRunStatsEngine
 /// </summary>
 internal sealed class TrainingRunEventListEngine
 {
+    internal bool Triage { get; set; }
     private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
 
     private readonly TrainingRunEvent?[] _slots = new TrainingRunEvent?[TrainingRunTokens.VisibleEventRows + 1];
@@ -851,7 +909,7 @@ internal sealed class TrainingRunEventListEngine
     public Size Measure(float availableWidth)
     {
         float w = float.IsFinite(availableWidth) && availableWidth > 0f ? availableWidth : 520f;
-        return new Size(w, TrainingRunTokens.EventRowHeight * TrainingRunTokens.VisibleEventRows);
+        return new Size(w, (Triage ? 32f : TrainingRunTokens.EventRowHeight) * TrainingRunTokens.VisibleEventRows);
     }
 
     public void Paint(DrawingSurfacePaintContext ctx, ArcDesignTokens tokens)
@@ -862,7 +920,13 @@ internal sealed class TrainingRunEventListEngine
         if (bounds.Width <= 1f || bounds.Height <= 1f) return;
         EnsureEngine(text);
 
-        float rowH = TrainingRunTokens.EventRowHeight;
+        if (Triage && _slots[0] is null)
+        {
+            var waiting = GetLayout(text, "Waiting for checkpoints", tabular: false, maxW: bounds.Width);
+            waiting.Paint(dc, new Point(bounds.X, bounds.Y + 7f), new Paint(tokens.TextMuted));
+            return;
+        }
+        float rowH = Triage ? 32f : TrainingRunTokens.EventRowHeight;
         float glyphSize = TrainingRunTokens.EventGlyphSize;
         float shift = -(1f - (float)_slideProgress) * rowH;
 
@@ -885,21 +949,27 @@ internal sealed class TrainingRunEventListEngine
             float cy = rowTop + rowH * 0.5f;
 
             // Kind icon
-            Color iconColor = ArcSpecialAiParts.WithAlpha(TrainingRunTokens.EventColor(ev.Kind, tokens), alpha);
-            TrainingRunIcons.PaintIcon24(dc, TrainingRunIcons.ForEvent(ev.Kind), new Rect(bounds.X, cy - glyphSize * 0.5f, glyphSize, glyphSize), iconColor, 2f);
+            Color ink = Triage && ev.Kind is not (TrainingRunEventKind.Done or TrainingRunEventKind.Error)
+                ? tokens.TextMuted : TrainingRunTokens.EventColor(ev.Kind, tokens);
+            Color iconColor = ArcSpecialAiParts.WithAlpha(ink, alpha);
+            var mark = new Rect(bounds.X, cy - glyphSize * .5f, glyphSize, glyphSize);
+            if (Triage && ev.Kind is TrainingRunEventKind.Eval or TrainingRunEventKind.Done)
+                (ev.Kind == TrainingRunEventKind.Eval ? TrainingRunIcons.Flask : ArcIcons.Check)
+                    .Draw(dc, mark, new SvgRenderOptions { CurrentColor = iconColor });
+            else TrainingRunIcons.PaintIcon24(dc, TrainingRunIcons.ForEvent(ev.Kind), mark, iconColor, Triage ? 1.5f : 2f);
 
             // Step readout at right edge
             float stepW = 0f;
-            if (ev.Step is { } step)
+            if (ev.Step is { } step && (!Triage || bounds.Width > TrainingRunTokens.TriageStackWidth))
             {
-                string stepStr = _labels.StepAt(step);
+                string stepStr = Triage ? _labels.Step + " " + TrainingRunFormat.Count(step) : _labels.StepAt(step);
                 var stepLayout = GetLayout(text, stepStr, tabular: true, maxW: float.PositiveInfinity);
                 stepW = stepLayout.Width + 12f;
                 stepLayout.Paint(dc, new Point(bounds.Right - stepLayout.Width, cy - stepLayout.Height * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * alpha)));
             }
 
             // Label truncated cleanly
-            float labelLeft = bounds.X + glyphSize + 10f;
+            float labelLeft = bounds.X + glyphSize + (Triage ? 8f : 10f);
             float labelMaxW = MathF.Max(1f, bounds.Right - labelLeft - stepW);
             var labelLayout = GetLayout(text, ev.Label, tabular: false, maxW: labelMaxW);
             labelLayout.Paint(dc, new Point(labelLeft, cy - labelLayout.Height * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * alpha)));
@@ -925,7 +995,7 @@ internal sealed class TrainingRunEventListEngine
         var style = new TextStyle
         {
             FontFamilies = TrainingRunTokens.UiFonts,
-            FontSize = TrainingRunTokens.EventFontSize,
+            FontSize = Triage && tabular ? 12f : TrainingRunTokens.EventFontSize,
             FontWeight = FontWeight.Normal,
             Color = Color.Black,
             Features = tabular ? s_tabularFeatures : [],
@@ -949,6 +1019,7 @@ internal sealed class TrainingRunEventListEngine
 /// </summary>
 internal sealed class TrainingRunFooterInfoEngine
 {
+    internal bool Triage { get; set; }
     internal enum Mode
     {
         None,
@@ -1002,9 +1073,15 @@ internal sealed class TrainingRunFooterInfoEngine
         return _fadeAlpha < 1.0;
     }
 
+    public bool Narrow { get; set; }
+
+    private bool SplitDataset(float width) => Narrow ? width <= TrainingRunTokens.TriageStackWidth : width < 283f;
+
     public Size Measure(TextEngine engine, float availableWidth)
     {
         float w = float.IsFinite(availableWidth) && availableWidth > 0f ? availableWidth : 280f;
+        if (Triage && _mode == Mode.Dataset && !string.IsNullOrEmpty(_secondary))
+            return new Size(w, SplitDataset(w) ? 42f : 32f);
         if (_mode is Mode.Error or Mode.DeployFailed && !string.IsNullOrEmpty(_primary))
         {
             EnsureEngine(engine);
@@ -1034,6 +1111,9 @@ internal sealed class TrainingRunFooterInfoEngine
         {
             case Mode.Dataset:
             {
+                bool split = Triage && SplitDataset(bounds.Width);
+                if (Triage) textLeft += 2f;
+                if (split) cy = bounds.Y + 10f;
                 var markRect = new Rect(bounds.X, cy - glyphSize * 0.5f, glyphSize, glyphSize);
                 Color secColor = ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, tokens.TextSecondary.A * alpha);
                 if (_customMark is { } svg)
@@ -1048,10 +1128,12 @@ internal sealed class TrainingRunFooterInfoEngine
                 if (!string.IsNullOrEmpty(_secondary))
                 {
                     var countLayout = GetLayout(text, _secondary!, mono: false, tabular: true, maxW: float.PositiveInfinity, wrap: false);
-                    float nameMaxW = MathF.Max(1f, textAvail - countLayout.Width - 6f);
+                    float nameMaxW = MathF.Max(1f, bounds.Right - textLeft - (split ? 0f : countLayout.Width + 6f));
                     var nameLayout = GetLayout(text, _primary, mono: false, tabular: false, maxW: nameMaxW, wrap: false);
                     nameLayout.Paint(dc, new Point(textLeft, cy - nameLayout.Height * 0.5f), new Paint(secColor));
-                    countLayout.Paint(dc, new Point(textLeft + nameLayout.Width + 6f, cy - countLayout.Height * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * alpha)));
+                    var countOrigin = split ? new Point(bounds.X, cy + 22f - countLayout.Height * .5f)
+                        : new Point(textLeft + nameLayout.Width + 6f, cy - countLayout.Height * .5f);
+                    countLayout.Paint(dc, countOrigin, new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextMuted, tokens.TextMuted.A * alpha)));
                 }
                 else
                 {
@@ -1073,6 +1155,12 @@ internal sealed class TrainingRunFooterInfoEngine
             {
                 Color success = ArcSpecialAiParts.WithAlpha(tokens.Success, tokens.Success.A * alpha);
                 TrainingRunIcons.PaintIcon24(dc, TrainingRunIcons.CircleCheck24, new Rect(bounds.X, cy - glyphSize * 0.5f, glyphSize, glyphSize), success, 2f);
+                if (Triage && _secondary is { Length: > 0 } endpoint)
+                {
+                    var address = GetLayout(text, endpoint, mono: true, tabular: false, maxW: textAvail, wrap: false);
+                    address.Paint(dc, new Point(textLeft, cy - address.Height * .5f), new Paint(tokens.Foreground));
+                    break;
+                }
                 var wordLayout = GetLayout(text, _primary, mono: false, tabular: false, maxW: textAvail, wrap: false);
                 wordLayout.Paint(dc, new Point(textLeft, cy - wordLayout.Height * 0.5f), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * alpha)));
                 if (!string.IsNullOrEmpty(_secondary))
@@ -1104,7 +1192,7 @@ internal sealed class TrainingRunFooterInfoEngine
         var style = new TextStyle
         {
             FontFamilies = mono ? TrainingRunTokens.MonoFonts : TrainingRunTokens.UiFonts,
-            FontSize = TrainingRunTokens.FooterFontSize,
+            FontSize = Triage ? 12f : TrainingRunTokens.FooterFontSize,
             FontWeight = FontWeight.Normal,
             Color = Color.Black,
             Features = tabular ? s_tabularFeatures : [],

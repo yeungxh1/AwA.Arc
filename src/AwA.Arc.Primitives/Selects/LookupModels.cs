@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -28,6 +30,23 @@ public enum LookupFilterTab
     All,
     Recent,
     Favorites,
+}
+
+/// <summary>Policy governing existing selections and modal drafts when <see cref="Lookup.QueryContext"/> changes.</summary>
+public enum LookupContextChangePolicy
+{
+    /// <summary>Preserve existing selections and modal drafts unchanged (default).</summary>
+    Keep,
+
+    /// <summary>
+    /// Clear only selected values and modal drafts that no longer match the new context
+    /// (in local mode via <see cref="Lookup.ContextFilter"/> and current <see cref="Lookup.Items"/>;
+    /// in remote mode via <see cref="Lookup.ContextFilter"/> when supplied, or clearing all stale remote keys otherwise).
+    /// </summary>
+    ClearInvalid,
+
+    /// <summary>Unconditionally clear selected values and modal drafts whenever <see cref="Lookup.QueryContext"/> changes.</summary>
+    ClearAll,
 }
 
 /// <summary>Column definition for the multi-column table inside <see cref="Lookup"/>.</summary>
@@ -93,11 +112,144 @@ public sealed record LookupItem(
     }
 }
 
-/// <summary>Paging and search parameters passed to <see cref="LookupAsyncLoader"/>.</summary>
-public sealed record LookupQuery(string SearchText, int PageIndex, int PageSize);
+/// <summary>Paging, search, and contextual filter parameters passed to <see cref="LookupAsyncLoader"/>.</summary>
+public sealed record LookupQuery(string SearchText, int PageIndex, int PageSize)
+{
+    /// <summary>Shared empty immutable context dictionary.</summary>
+    public static IReadOnlyDictionary<string, string?> EmptyContext => LookupContextUtility.Empty;
+
+    /// <summary>Immutable snapshot of contextual filter values for this query (empty when no context is set).</summary>
+    [AllowNull]
+    public IReadOnlyDictionary<string, string?> Context
+    {
+        get => field;
+        init => field = LookupContextUtility.Snapshot(value);
+    } = LookupContextUtility.Empty;
+
+    /// <summary>Initializes a <see cref="LookupQuery"/> with optional contextual filter values.</summary>
+    public LookupQuery(
+        string searchText,
+        int pageIndex,
+        int pageSize,
+        IReadOnlyDictionary<string, string?>? context)
+        : this(searchText, pageIndex, pageSize)
+    {
+        Context = context;
+    }
+
+    /// <summary>Compares two <see cref="LookupQuery"/> instances including contextual filter entries by value.</summary>
+    public bool Equals(LookupQuery? other)
+    {
+        if (ReferenceEquals(this, other)) return true;
+        if (other is null) return false;
+        return string.Equals(SearchText, other.SearchText, StringComparison.Ordinal)
+            && PageIndex == other.PageIndex
+            && PageSize == other.PageSize
+            && LookupContextUtility.AreEqual(Context, other.Context);
+    }
+
+    /// <inheritdoc />
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(SearchText, StringComparer.Ordinal);
+        hash.Add(PageIndex);
+        hash.Add(PageSize);
+        hash.Add(LookupContextUtility.GetHashCode(Context));
+        return hash.ToHashCode();
+    }
+}
 
 /// <summary>Result page returned by <see cref="LookupAsyncLoader"/>.</summary>
 public sealed record LookupPageResult(IReadOnlyList<LookupItem> Items, int TotalCount);
 
 /// <summary>Cancellable async page loader callback for remote <see cref="Lookup"/> queries.</summary>
 public delegate Task<LookupPageResult> LookupAsyncLoader(LookupQuery query, CancellationToken cancellationToken);
+
+internal sealed class LookupContextSnapshot : ReadOnlyDictionary<string, string?>
+{
+    internal LookupContextSnapshot(IDictionary<string, string?> dictionary)
+        : base(dictionary)
+    {
+    }
+}
+
+internal static class LookupContextUtility
+{
+    internal static IReadOnlyDictionary<string, string?> Empty { get; } =
+        new LookupContextSnapshot(new Dictionary<string, string?>(0, StringComparer.Ordinal));
+
+    internal static IReadOnlyDictionary<string, string?> Snapshot(IReadOnlyDictionary<string, string?>? source)
+    {
+        if (source is null || source.Count == 0)
+        {
+            return Empty;
+        }
+
+        if (source is LookupContextSnapshot existing)
+        {
+            return existing;
+        }
+
+        var copy = new Dictionary<string, string?>(source.Count, StringComparer.Ordinal);
+        foreach (var kv in source)
+        {
+            copy[kv.Key] = kv.Value;
+        }
+        return new LookupContextSnapshot(copy);
+    }
+
+    /// <summary>
+    /// Compares an immutable Ordinal <paramref name="snapshot"/> against a candidate dictionary by value equality.
+    /// Null and empty dictionaries are treated as equal.
+    /// </summary>
+    internal static bool AreEqual(
+        IReadOnlyDictionary<string, string?>? snapshot,
+        IReadOnlyDictionary<string, string?>? candidate)
+    {
+        if (ReferenceEquals(snapshot, candidate))
+        {
+            return true;
+        }
+
+        int leftCount = snapshot?.Count ?? 0;
+        int rightCount = candidate?.Count ?? 0;
+        if (leftCount != rightCount)
+        {
+            return false;
+        }
+
+        if (leftCount == 0)
+        {
+            return true;
+        }
+
+        foreach (var kv in candidate!)
+        {
+            if (!snapshot!.TryGetValue(kv.Key, out var expected)
+                || !string.Equals(expected, kv.Value, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    internal static int GetHashCode(IReadOnlyDictionary<string, string?>? context)
+    {
+        if (context is null || context.Count == 0)
+        {
+            return 0;
+        }
+
+        int acc = 0;
+        foreach (var kv in context)
+        {
+            acc ^= HashCode.Combine(
+                StringComparer.Ordinal.GetHashCode(kv.Key),
+                kv.Value is null ? 0 : StringComparer.Ordinal.GetHashCode(kv.Value));
+        }
+        return HashCode.Combine(context.Count, acc);
+    }
+}

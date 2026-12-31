@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Multimodal`
 - Gallery: https://awaui.com/arc/ai/speech-player
 - Canonical markdown: https://awaui.com/arc/components/speech-player.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -45,7 +45,12 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 new SpeechPlayer
 {
-    Simulation = SpeechSimulation.CreateDefaultSample(),
+    Simulation = SpeechSimulation.CreateFlight(),
+    Variant = SpeechPlayerVariant.Plain,
+    ScrubberStyle = SpeechScrubberStyle.Track,
+    ShowsSkipControls = false,
+    DurationSeconds = 10,
+    Class = "w-full px-4 pt-4 pb-3",
 };
 ````
 
@@ -138,11 +143,12 @@ Every word SpeechPlayer shows or says, in English by default. Replace the whole 
 | `Progress` | `string` | `` | The name of the progress bar. |
 | `PositionOf` | `Func<string, string, string>` | `` | The progress bar's value text: "0:04 of 0:22". |
 | `SpeedButton` | `Func<string, string>` | `` | The speed button's name: "Playback speed, 1×". |
-| `VoiceButton` | `Func<string, string>` | `` | The voice button's name: "Voice, Ava". |
+| `VoiceButton` | `Func<string, string>` | `` | The voice button's name: "Voice: Ava". |
 | `DefaultVoice` | `string` | `` | The name of the one voice offered when the player has no voices (your service's default voice). |
 | `SimulatedNote` | `string` | `` | The note in the voice menu when no audio plays. |
 | `StopReading` | `string` | `` | The Stop reading button. |
-| `Failed` | `string` | `` | The headline of a failure, shown with an alert icon and the reason. |
+| `Timeout` | `Func<string, string>` | `` | The headline of a failure, shown with an alert icon and the reason. |
+| `Failed` | `string` | `` | Message shown after a failed synthesis. |
 | `Copy` | `string` | `` | The default action buttons: Copy, Good response, and Bad response. |
 | `Copied` | `string` | `` | Announced when copy succeeds. |
 | `GoodResponse` | `string` | `` | Text data supplied by the consuming application. |
@@ -207,6 +213,7 @@ A self-playing reading for Simulation, for demos and prototypes: the reply to re
 | `Text` | `string?` | `` | The reply the simulation reads. Blank lines start new paragraphs. |
 | `AuthorName` | `string?` | `` | Who wrote the reply, shown above it while the simulation plays (unless the player has its own AuthorName). |
 | `Voices` | `IReadOnlyList<SpeechVoice>` | `` | The voices the picker offers while the simulation plays (unless the player has its own Voices); the loop alternates the first two. |
+| `FailNextRequest` | `bool` | `` | Fail the next uncached simulated voice request. A retry will then succeed. |
 
 ### `SpeechSpeed` (enum)
 
@@ -272,12 +279,17 @@ Use SpeechPlayer to give AI replies synchronized read-aloud playback with zero p
 
 ### Read aloud with synchronized word highlight & waveform scrubber
 
-Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: press Read aloud to swap the 32 px action row into a compact player, watch the rounded AccentSubtle pill glide smoothly word-by-word while upcoming words dim to 58%, click any word to seek directly, hover the waveform scrubber for a live timestamp preview, or cycle 0.75×–2× speed and switch voices.
+Click a word or the track to seek, change the playback speed, or switch voices. The offline simulation highlights each word without playing audio.
 
 ````csharp
 new SpeechPlayer
 {
-    Simulation = SpeechSimulation.CreateDefaultSample(),
+    Simulation = SpeechSimulation.CreateFlight(),
+    Variant = SpeechPlayerVariant.Plain,
+    ScrubberStyle = SpeechScrubberStyle.Track,
+    ShowsSkipControls = false,
+    DurationSeconds = 10,
+    Class = "w-full px-4 pt-4 pb-3",
 };
 ````
 
@@ -303,16 +315,19 @@ new SpeechPlayer
 When a custom Synthesize provider rejects, the timeline shows the alert glyph and error message while the circular play disc morphs into Retry. Pressing Retry re-invokes the provider cleanly.
 
 ````csharp
-int attempts = 0;
-new SpeechPlayer
+Node BuildExample()
 {
-    Text = "Retry recovers seamlessly when the voice backend comes back.",
-    Voices = SpeechSimulation.DefaultVoices,
-    Synthesize = req => SpeechSimulation.SynthesizeAsync(req, new SpeechSimulationOptions
+    int attempts = 0;
+    return new SpeechPlayer
     {
-        Fail = ++attempts == 1,
-    }),
-};
+        Text = "Retry recovers seamlessly when the voice backend comes back.",
+        Voices = SpeechSimulation.DefaultVoices,
+        Synthesize = req => SpeechSimulation.SynthesizeAsync(req, new SpeechSimulationOptions
+        {
+            Fail = ++attempts == 1,
+        }),
+    };
+}
 ````
 
 ### Motion compliance (Reduced & Off)
@@ -343,4 +358,4 @@ new SpeechPlayer
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

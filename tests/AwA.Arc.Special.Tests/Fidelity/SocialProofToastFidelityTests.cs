@@ -5,6 +5,7 @@ using AwA.Arc;
 using AwA.Arc.Special.Ai;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
 
 namespace AwA.Arc.Special.Tests.Fidelity;
@@ -23,6 +24,62 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed partial class SocialProofToastFidelityTests
 {
+    [Fact]
+    public void RecentActivity_OnlyFansOverTheCardsAndRetainsTheElapsedTime()
+    {
+        using var host = new SpecialTestHost(599, 490);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Full });
+        var toast = SocialProofToast.CreateActivity();
+        host.Mount(toast);
+        Assert.False(toast.ShowDwellHairline);
+        Assert.Equal(3200, toast.IntervalMs);
+        Assert.Equal(3.2, toast.Remaining, 1);
+        Assert.Equal(["linear", "sofia"], toast.VisibleEvents.Select(x => x.Id));
+        var surface = host.FindBySlot("arc-social-proof-toast-stack")!.GetBoundingClientRect();
+        host.MoveTo(new Point(surface.Center.X, surface.Top + 8));
+        Assert.False(toast.IsHovered);
+        host.AdvanceClock(toast.Remaining * 1000 + 550);
+        Assert.Equal(["daniel", "linear", "sofia"], toast.VisibleEvents.Select(x => x.Id));
+        var card = toast.GetCardVisualRect(0);
+        Assert.Equal(360, card.Width, 1);
+        Assert.Equal(64, card.Height, 1);
+        Assert.Equal(20, card.Top - toast.GetCardVisualRect(2).Top, 1);
+        host.MoveTo(new Point(surface.X + card.Center.X, surface.Y + card.Center.Y));
+        Assert.True(toast.IsFanned);
+        double remaining = toast.Remaining;
+        host.AdvanceClock(4800);
+        Assert.Equal(remaining, toast.Remaining, 3);
+        Assert.False(toast.HasActiveLoop);
+        Assert.Equal(144, card.Top - toast.GetCardVisualRect(2).Top, 1);
+        var dismiss = toast.GetDismissVisualRect(1).Center;
+        host.ClickAt(new Point(surface.X + dismiss.X, surface.Y + dismiss.Y));
+        host.AdvanceClock(500);
+        Assert.Equal(["daniel", "sofia"], toast.VisibleEvents.Select(x => x.Id));
+        Assert.Contains("Linear", toast.LastAnnouncement);
+        Assert.Equal(1, toast.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void RecentActivity_DismissControlsFollowTheVisibleFeed()
+    {
+        using var host = new SpecialTestHost(342, 480);
+        var toast = SocialProofToast.CreateActivity();
+        host.Mount(toast);
+        host.AdvanceClock(100);
+        var action = host.FindBySlot("arc-social-proof-toast-dismiss")!;
+        action.Focus();
+        host.AdvanceClock(320);
+        Assert.True(toast.IsFanned);
+        host.KeyDown(action, PhysicalKey.Escape);
+        host.AdvanceClock(420);
+        Assert.Equal("sofia", Assert.Single(toast.VisibleEvents).Id);
+        host.KeyDown(action, PhysicalKey.Enter);
+        host.AdvanceClock(360);
+        Assert.Empty(toast.VisibleEvents);
+        Assert.Empty(host.Diagnostics);
+    }
+
     private static readonly DateTimeOffset s_now = new(2026, 10, 29, 12, 0, 0, TimeSpan.Zero);
 
     private static SocialProofEvent Ev(string id, string name = "Sofia", string action = "started a Pro trial", bool verified = false) =>

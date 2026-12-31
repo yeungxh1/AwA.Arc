@@ -81,6 +81,7 @@ public sealed partial class MixtureOfExperts : Component
         (-2, default, default, -1, -1);
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClockNow;
     private bool _hasClockNow;
     private bool _readyFired;
@@ -366,6 +367,7 @@ public sealed partial class MixtureOfExperts : Component
 
     protected override void OnUnmount()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
     }
@@ -405,6 +407,12 @@ public sealed partial class MixtureOfExperts : Component
         _timer = null;
         if (!IsMounted || Root?.Clock is null)
         {
+            return;
+        }
+
+        if (DemoViewport.Enabled && (_viewport ??= new(_stageRef, EnsureTickScheduled)).WaitIfHidden(Root))
+        {
+            _hasClockNow = false;
             return;
         }
 

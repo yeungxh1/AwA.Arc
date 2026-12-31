@@ -53,6 +53,34 @@ public sealed class SocialProofToastSimulation
         ],
     };
 
+    internal static SocialProofToastSimulation Activity() => new()
+    {
+        Events =
+        [
+            Recent("sofia", "Sofia", "started a Pro trial", "Madrid", 2),
+            Recent("linear", "Linear", "upgraded to Business", "48 seats", 4, AiMarks.Linear),
+            Recent("daniel", "Daniel", "subscribed to Pro yearly", "Seoul", 7, verified: true),
+            Recent("vercel", "Vercel", "added 12 seats to Team", "San Francisco", 11, AiMarks.Vercel),
+            Recent("chloe", "Chloe", "booked a product demo", "Melbourne", 14),
+            Recent("supabase", "Supabase", "moved to annual billing", "Enterprise", 18, GrowthMarks.Supabase),
+            Recent("hannah", "Hannah", "started a Pro trial", "Dublin", 21),
+            Recent("raycast", "Raycast", "upgraded to Business", "32 seats", 26, GrowthMarks.Raycast),
+            Recent("mateo", "Mateo", "invited 6 teammates", "Buenos Aires", 30),
+            Recent("resend", "Resend", "renewed Enterprise", "Annual plan", 34, GrowthMarks.Resend),
+        ],
+    };
+
+    private static SocialProofToastSimulationEvent Recent(
+        string id, string name, string action, string meta, int minutes,
+        AwAUI.Svg.SvgDocument? logo = null, bool verified = false) =>
+        new()
+        {
+            Event = new SocialProofEvent(id, name, action, meta,
+                Actor: logo is null ? SocialProofActor.Person : SocialProofActor.Company,
+                IsVerified: verified || logo is not null, Logo: logo),
+            Ago = TimeSpan.FromMinutes(minutes),
+        };
+
     private static SocialProofToastSimulationEvent Entry(
         string id,
         string name,

@@ -399,6 +399,8 @@ internal sealed class GenerationStatsGlyphEngine
 /// </summary>
 internal sealed class GenerationStatsHeaderEngine
 {
+    internal bool Tour { get; set; }
+    internal bool Stacked { get; set; }
     private readonly GenerationStatsGlyphEngine _currentGlyph = new();
     private readonly GenerationStatsGlyphEngine _previousGlyph = new();
     private readonly Dictionary<(string Letter, float Size), TextLayout> _markLetterCache = new(16);
@@ -502,7 +504,7 @@ internal sealed class GenerationStatsHeaderEngine
     }
 
     public Size MeasureCardHead(float availW)
-        => new(float.IsFinite(availW) && availW > 0f ? availW : 400f, GenerationStatsTokens.HeadHeight);
+        => new(float.IsFinite(availW) && availW > 0f ? availW : 400f, Tour && !Stacked ? 40f : GenerationStatsTokens.HeadHeight);
 
     public Size MeasureInlineModel(TextEngine engine)
     {
@@ -525,10 +527,10 @@ internal sealed class GenerationStatsHeaderEngine
     public void PaintCardHead(DrawingContext dc, TextEngine engine, Size size, ArcDesignTokens tokens, ArcMotionLevel level)
     {
         EnsureEngine(engine);
-        float cy = size.Height * 0.5f;
+        float cy = Stacked ? 10 : size.Height * 0.5f;
 
         // 1. Model mark (20x20)
-        float markSize = GenerationStatsTokens.MarkSize;
+        float markSize = Tour ? 16f : GenerationStatsTokens.MarkSize;
         GenerationStatsMarkHelper.PaintMark(
             dc,
             engine,
@@ -537,6 +539,17 @@ internal sealed class GenerationStatsHeaderEngine
             _modelName,
             tokens,
             _markLetterCache);
+
+        if (Tour)
+        {
+            float x = markSize + (Stacked ? 6 : GenerationStatsTokens.HeadGap);
+            float statusWidth = Stacked ? 0 : 28 + MeasureStatusWidth(engine, _currentText, 12);
+            float maxName = MathF.Max(18, size.Width - x - statusWidth);
+            var title = GetTextLayout(engine, _modelName, 13, FontWeight.Medium, maxName);
+            title.Paint(dc, new Point(x, cy - title.Height / 2), new Paint(tokens.Foreground));
+            PaintStatusSlot(dc, engine, Stacked ? 0 : x + MathF.Min(maxName, title.Width) + 10, Stacked ? 37 : cy, false, 12, tokens, level);
+            return;
+        }
 
         // 2. Right-aligned status slot
         float statusW = MeasureStatusWidth(engine, _currentText, GenerationStatsTokens.StatusFontSize);
@@ -632,6 +645,22 @@ internal sealed class GenerationStatsHeaderEngine
         float totalW = glyphSize + GenerationStatsTokens.StatusGap + layout.Width;
         float startX = rightAligned ? anchorX - totalW : anchorX;
 
+        if (Tour)
+        {
+            Color tint = status switch
+            {
+                GenerationStatus.Done => tokens.Success,
+                GenerationStatus.Error => tokens.Danger,
+                GenerationStatus.Streaming => tokens.Accent,
+                _ => tokens.TextSecondary,
+            };
+            var outline = new RoundRect(new Rect(startX + .5f, cy - 10.5f, totalW + 17, 21), 11);
+            dc.FillRoundRect(outline, ArcSpecialAiParts.WithAlpha(tint, .064f * opacity));
+            dc.StrokeRoundRect(outline, ArcSpecialAiParts.WithAlpha(tint, .13f * opacity), new Stroke(1));
+            glyph.Paint(dc, new Rect(startX + 9, cy - 7, 14, 14), tokens, level, opacity);
+            layout.Paint(dc, new Point(startX + 29, cy - layout.Height / 2), new Paint(ArcSpecialAiParts.WithAlpha(tint, tint.A * opacity)));
+            return;
+        }
         glyph.Paint(dc, new Rect(startX, cy - glyphSize * 0.5f, glyphSize, glyphSize), tokens, level, opacity);
 
         Color baseFg = status == GenerationStatus.Error ? tokens.Danger : tokens.TextSecondary;
@@ -691,6 +720,7 @@ internal sealed class GenerationStatsHeaderEngine
 /// </summary>
 internal sealed class GenerationStatsSparklineEngine
 {
+    internal bool Tour { get; set; }
     private static readonly Stroke s_stroke = new(1.5f, StrokeCap.Round, StrokeJoin.Round);
 
     private readonly List<double> _samples = new(GenerationStatsFormat.MaxSpeedSamples);
@@ -748,9 +778,16 @@ internal sealed class GenerationStatsSparklineEngine
             BuildPaths(size);
         }
 
-        dc.FillPath(_areaPath!, GenerationStatsTokens.ResolveSparklineFill(strokeColor));
+        if (Tour)
+        {
+            dc.FillRect(new Rect(2.5f, size.Height - 3, size.Width - 5, 1), ArcSpecialAiParts.WithAlpha(strokeColor, .08f));
+            dc.FillCircle(_lastPoint, 2, strokeColor);
+        }
+        else dc.FillPath(_areaPath!, GenerationStatsTokens.ResolveSparklineFill(strokeColor));
         dc.StrokePath(_linePath!, strokeColor, s_stroke);
     }
+
+    private Point _lastPoint;
 
     private void BuildPaths(Size size)
     {
@@ -762,7 +799,7 @@ internal sealed class GenerationStatsSparklineEngine
         }
         double max = peak * 1.1;
 
-        const float pad = 1.5f;
+        float pad = Tour ? 2.5f : 1.5f;
         float w = size.Width - 2f * pad;
         float h = size.Height - 2f * pad;
         int last = _samples.Count - 1;
@@ -773,9 +810,10 @@ internal sealed class GenerationStatsSparklineEngine
 
         for (int i = 0; i < _samples.Count; i++)
         {
-            float x = pad + w * i / last;
+            float x = pad + w * i / (Tour ? Math.Max(23, last) : last);
             float norm = (float)Math.Clamp(_samples[i] / max, 0.0, 1.0);
             float y = pad + h - h * norm;
+            if (i == last) _lastPoint = new Point(x, y);
             if (i == 0) linePb.MoveTo(x, y);
             else linePb.LineTo(x, y);
             areaPb.LineTo(x, y);
@@ -921,6 +959,7 @@ internal sealed class GenerationStatsTableRow
 /// </summary>
 internal sealed class GenerationStatsBreakdownEngine
 {
+    internal bool Tour { get; set; }
     private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
 
     private readonly GenerationStatsLatencyBarEngine _latencyBar = new();
@@ -965,6 +1004,8 @@ internal sealed class GenerationStatsBreakdownEngine
         _latencyBar.SetTimes(ttftMs, ttftLive ? ttftMs : totalMs);
     }
 
+    private bool _hideReasoning;
+
     public void UpdateTable(
         GenerationStatsLabels labels,
         GenerationUsage usage,
@@ -975,6 +1016,7 @@ internal sealed class GenerationStatsBreakdownEngine
         _tableCaption = labels.TokenUsage;
         var costs = GenerationStatsFormat.CostRows(usage, pricing, usage.CostUsd);
         bool showsRate = pricing is not null && !isCompact;
+        _hideReasoning = Tour && usage.ReasoningTokens is null;
         long? cached = usage.CachedTokens;
         long? uncached = usage.InputTokens is { } all ? Math.Max(0L, all - (cached ?? 0L)) : null;
 
@@ -1013,6 +1055,7 @@ internal sealed class GenerationStatsBreakdownEngine
         EnsureEngine(engine);
         float w = float.IsFinite(availableWidth) && availableWidth > 0f ? availableWidth : 520f;
         float legendH = MeasureLegendHeight(engine, w);
+        if (Tour) return new Size(w, 14 + legendH + 14 + (_hideReasoning ? 5 : 6) * 32);
         // Latency block: heading (16) + 8 + bar (8) + 8 + legendH
         float latencyH = 16f + 8f + GenerationStatsTokens.LatencyBarHeight + 8f + legendH;
         // Table block: caption (16) + 4 + 6 rows * 30
@@ -1028,34 +1071,46 @@ internal sealed class GenerationStatsBreakdownEngine
 
         float y = 0f;
 
-        // 1. Latency heading
-        var latHeading = GetTextLayout(engine, _latencyHeading, GenerationStatsTokens.BreakdownHeadingFontSize, FontWeight.Medium, tabular: false, w);
-        latHeading.Paint(dc, new Point(0f, y), new Paint(tokens.TextMuted));
-        y += 16f + 8f;
+        if (!Tour)
+        {
+            // 1. Latency heading
+            var latHeading = GetTextLayout(engine, _latencyHeading, GenerationStatsTokens.BreakdownHeadingFontSize, FontWeight.Medium, tabular: false, w);
+            latHeading.Paint(dc, new Point(0f, y), new Paint(tokens.TextMuted));
+            y += 16f + 8f;
 
-        // 2. Latency bar (8px tall)
-        _latencyBar.Paint(dc, new Rect(0f, y, w, GenerationStatsTokens.LatencyBarHeight), tokens);
-        y += GenerationStatsTokens.LatencyBarHeight + 8f;
+            // 2. Latency bar (8px tall)
+            _latencyBar.Paint(dc, new Rect(0f, y, w, GenerationStatsTokens.LatencyBarHeight), tokens);
+            y += GenerationStatsTokens.LatencyBarHeight + 8f;
+        }
+        else
+        {
+            _latencyBar.Paint(dc, new Rect(0, 0, w, 6), tokens);
+            y = 14;
+        }
 
         // 3. Latency legend (wrapping with 16px horizontal gap, 4px line gap)
         y += PaintLegend(dc, engine, 0f, y, w, tokens);
         y += GenerationStatsTokens.SectionGap;
 
-        // 4. Token usage table caption
-        var capLayout = GetTextLayout(engine, _tableCaption, GenerationStatsTokens.BreakdownHeadingFontSize, FontWeight.Medium, tabular: false, w);
-        capLayout.Paint(dc, new Point(0f, y), new Paint(tokens.TextMuted));
-        y += 16f + 4f;
+        if (!Tour)
+        {
+            // 4. Token usage table caption
+            var capLayout = GetTextLayout(engine, _tableCaption, GenerationStatsTokens.BreakdownHeadingFontSize, FontWeight.Medium, tabular: false, w);
+            capLayout.Paint(dc, new Point(0f, y), new Paint(tokens.TextMuted));
+            y += 16f + 4f;
+        }
 
         // 5. Six table rows
-        float rowH = GenerationStatsTokens.TableRowHeight;
+        float rowH = Tour ? 32 : GenerationStatsTokens.TableRowHeight;
         float costW = GenerationStatsTokens.TableCostWidth;
-        float rateW = GenerationStatsTokens.TableRateWidth;
+        float rateW = Tour ? 77 : GenerationStatsTokens.TableRateWidth;
         float tokW = GenerationStatsTokens.TableTokensWidth;
 
         for (int i = 0; i < _rows.Length; i++)
         {
             var row = _rows[i];
-            float rowTop = y + i * rowH;
+            if (_hideReasoning && i == 4) continue;
+            float rowTop = y + (_hideReasoning && i == 5 ? 4 : i) * rowH;
             float rowCy = rowTop + rowH * 0.5f;
 
             if (row.IsHeader)
@@ -1228,6 +1283,7 @@ internal sealed class GenerationStatsBreakdownEngine
 /// </summary>
 internal sealed class GenerationStatsDetailsButtonEngine
 {
+    internal bool Tour { get; set; }
     private static readonly Stroke s_chevronStroke = new(2.0f, StrokeCap.Round, StrokeJoin.Round);
 
     private double _angleDeg;
@@ -1280,6 +1336,7 @@ internal sealed class GenerationStatsDetailsButtonEngine
 
     public Size Measure(TextEngine engine)
     {
+        if (Tour) return new Size(_compact ? 32 : MathF.Max(90, MathF.Ceiling(GetLayout(engine).Width) + 46), 32);
         if (_compact)
         {
             return new Size(GenerationStatsTokens.ActionHeight, GenerationStatsTokens.ActionHeight);
@@ -1307,10 +1364,10 @@ internal sealed class GenerationStatsDetailsButtonEngine
         }
 
         var layout = GetLayout(engine);
-        float contentW = layout.Width + 4f + 14f;
-        float startX = (size.Width - contentW) * 0.5f;
+        float contentW = layout.Width + (Tour ? 24 : 18);
+        float startX = (size.Width - contentW) * 0.5f + (Tour ? 1 : 0);
         layout.Paint(dc, new Point(startX, cy - layout.Height * 0.5f), new Paint(textColor));
-        PaintChevron(dc, startX + layout.Width + 4f + 7f, cy, 14f, chevColor);
+        PaintChevron(dc, startX + layout.Width + (Tour ? 16 : 11), cy, Tour ? 16 : 14, chevColor);
     }
 
     private void PaintChevron(DrawingContext dc, float cx, float cy, float iconSize, Color color)
@@ -1336,7 +1393,7 @@ internal sealed class GenerationStatsDetailsButtonEngine
         var style = new TextStyle
         {
             FontFamilies = GenerationStatsTokens.UiFonts,
-            FontSize = 12f,
+            FontSize = Tour ? 13f : 12f,
             FontWeight = FontWeight.Medium,
             Color = Color.Black,
         };

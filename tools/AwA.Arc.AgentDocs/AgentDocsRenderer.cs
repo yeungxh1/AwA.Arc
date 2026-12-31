@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using AwA.Arc.Gallery.Catalog;
+using AwA.Arc.Gallery.Docs;
 
 namespace AwA.Arc.AgentDocs;
 
@@ -35,7 +37,28 @@ public static class AgentDocsRenderer
         File.WriteAllText(Path.Combine(outputRoot, "llms-small.txt"), RenderLlms(items, baseUrl, version, small: true), new UTF8Encoding(false));
         WriteFullCorpus(items, outputRoot, baseUrl, version);
         WriteCatalog(items, outputRoot, baseUrl, version);
+        WriteGalleryIndex(outputRoot);
         File.WriteAllText(Path.Combine(outputRoot, "schema", "catalog.schema.json"), CatalogSchema, new UTF8Encoding(false));
+    }
+
+    // Resolve short links before downloading Wasm, without fetching the full API catalog.
+    public static void WriteGalleryIndex(string outputRoot)
+    {
+        Directory.CreateDirectory(outputRoot);
+        var entries = GalleryCatalog.Docs.Concat(GalleryCatalog.AllComponents).Select(entry =>
+        {
+            string path = GalleryDocs.GetRelativePath(entry, GalleryDocLanguages.EnUs);
+            return JsonSerializer.Serialize(new
+            {
+                slug = entry.Slug,
+                title = entry.Title,
+                zh = GalleryDocs.TryGet(entry, GalleryDocLanguages.ZhCn)?.Title,
+                type = entry.ClassName,
+                bundle = entry.IsDoc ? "core" : GalleryBundleRouter.BundleForEntry(entry),
+                directory = path[..path.LastIndexOf('/')],
+            });
+        });
+        File.WriteAllText(Path.Combine(outputRoot, "gallery-index.json"), "[\n" + string.Join(",\n", entries) + "\n]\n");
     }
 
     private static string RenderItem(AgentDocItem item, IReadOnlyList<AgentDocItem> allItems, string version)

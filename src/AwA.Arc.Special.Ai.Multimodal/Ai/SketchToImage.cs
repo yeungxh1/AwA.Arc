@@ -78,6 +78,7 @@ public sealed partial class SketchToImage : Component
     private List<Point>? _activeFreehandStroke;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
 
@@ -184,6 +185,9 @@ public sealed partial class SketchToImage : Component
 
     /// <summary>The finished picture (your real result), uniform-to-fill covering the canvas; overrides the scene's own.</summary>
     public Bitmap? Image { get; set; }
+
+    /// <summary>Draw an additional scan line while refining. Turn off to use only the two photo passes, grain and light.</summary>
+    public bool ShowScanSweep { get; set; } = true;
 
     /// <summary>Optional explicit canvas width override in px (defaults to responsive 3:2 within <see cref="Size"/> max width).</summary>
     public float CanvasWidth
@@ -400,6 +404,44 @@ public sealed partial class SketchToImage : Component
         ?? _progress
         ?? (Status is { } status ? SketchToImageTimeline.EndOf(status) : IsEmpty ? 0.0 : null);
 
+    // Preserve the distinction between an unset option and its resolved value.
+    // In particular, copying CanvasHeight would pin the intrinsic desktop height
+    // on the first stage change, stretching the paper in narrower layouts.
+    protected override void AdoptProps(Component other)
+    {
+        var next = (SketchToImage)other;
+        Status = next.Status;
+        _progress = next._progress;
+        Duration = next.Duration;
+        _isLooping = next._isLooping;
+        AutoPlay = next.AutoPlay;
+        IsPaused = next.IsPaused;
+        Size = next.Size;
+        Tone = next.Tone;
+        _promptExplicit = next._promptExplicit;
+        _prompt = next._prompt;
+        _sceneExplicit = next._sceneExplicit;
+        _scene = next._scene;
+        Image = next.Image;
+        ShowScanSweep = next.ShowScanSweep;
+        _canvasWidthOverride = next._canvasWidthOverride;
+        _canvasHeightOverride = next._canvasHeightOverride;
+        ShowsReplay = next.ShowsReplay;
+        ShowsPlayToggle = next.ShowsPlayToggle;
+        InteractiveScrub = next.InteractiveScrub;
+        AllowFreehandSketch = next.AllowFreehandSketch;
+        CompareSplit = next.CompareSplit;
+        _labelsOverride = next._labelsOverride;
+        MotionLevelOverride = next.MotionLevelOverride;
+        OnStageChanged = next.OnStageChanged;
+        OnReplay = next.OnReplay;
+        OnCompleted = next.OnCompleted;
+        OnCompareSplitChanged = next.OnCompareSplitChanged;
+        OnReady = next.OnReady;
+        Class = next.Class;
+        Rest = next.Rest;
+    }
+
     protected override void OnMount()
     {
         _tokens = ArcThemeManager.PeekTokens();
@@ -428,6 +470,7 @@ public sealed partial class SketchToImage : Component
     protected override void OnUnmount()
     {
         StopLoop();
+        _canvas.ReleasePasses();
         if (_themeSubscribed)
         {
             ArcThemeManager.Changed -= _onThemeChanged;
@@ -710,6 +753,7 @@ public sealed partial class SketchToImage : Component
             _prepared = SketchToImagePrepared.From(scene);
         }
         _canvas.SetScene(_prepared, Image);
+        _canvas.ShowScanSweep = ShowScanSweep;
     }
 
     private SketchToImageStatus ComputeCurrentStage()
@@ -831,6 +875,7 @@ public sealed partial class SketchToImage : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -844,6 +889,15 @@ public sealed partial class SketchToImage : Component
             _hasClock = false;
             return;
         }
+        if (!DemoViewport.Enabled && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _timer))
+        {
+            _hasClock = false;
+            return;
+        }
+
+        if (DemoViewport.Enabled && (!_player.IsControlled || !_player.IsMoving) &&
+            (_viewport ??= new(_rootRef, Drive)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasClock ? (clock.Now - _lastClock).TotalSeconds : s_frameInterval.TotalSeconds;
         _lastClock = clock.Now;

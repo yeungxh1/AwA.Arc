@@ -11,11 +11,16 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 public sealed class SmartFormFillSimulation
 {
+    internal bool ContactExample { get; private init; }
+
     /// <summary>The texts behind Try sample / sample pills, cycled in order.</summary>
     public IReadOnlyList<SmartFormFillSample>? Samples { get; set; }
 
     /// <summary>The model named beside the paste area when <see cref="SmartFormFill.ModelName"/> is unset.</summary>
     public string? ModelName { get; set; }
+
+    /// <summary>Short plain-text example to display in the empty editor.</summary>
+    public string? Example { get; set; }
 
     /// <summary>Optional field schema override for this simulation preset.</summary>
     public IReadOnlyList<SmartFormFillField>? Fields { get; set; }
@@ -31,7 +36,33 @@ public sealed class SmartFormFillSimulation
 
     private static readonly SmartFormFillField[] s_defaultFields = SmartFormFillField.ContactFields();
     private static readonly SmartFormFillField[] s_invoiceFields = SmartFormFillField.InvoiceFields();
-    private static readonly SmartFormFillSample[] s_defaultSamples = CreateContactSamples();
+    private static readonly SmartFormFillSample[] s_defaultSamples =
+    [
+        new("sig", "Email signature",
+            "Thanks again for the walkthrough on Tuesday. Redlines coming by Friday.\n\nMaya Okafor\nHead of Partnerships, Stripe\nm +1 (415) 555-0142 · o +1 (415) 555-0100\nmaya.okafor@stripe.com\n354 Oyster Pt Blvd, S. San Francisco 94080",
+            new SmartFormFillResult
+            {
+                ["name"] = new("Maya Okafor", .99),
+                ["title"] = new("Head of Partnerships", .97),
+                ["company"] = new("Stripe", .98),
+                ["email"] = new("maya.okafor@stripe.com", .99),
+                ["phone"] = new("+1 (415) 555-0142", .72, "Two numbers found, picked the mobile one"),
+                ["address"] = new("354 Oyster Point Blvd, South San Francisco, CA 94080", .68,
+                    "Expanded abbreviations and added the state", "354 Oyster Pt Blvd, S. San Francisco 94080"),
+            }),
+        new("note", "Forwarded note",
+            "fwd from Jonas: met Priya Raman at Config last week,\nshe runs design eng at linear. priya@linear.app\ncell is 628 555 0199, wants a follow up call\noffice near 1 Letterman Dr SF? not 100% sure",
+            new SmartFormFillResult
+            {
+                ["name"] = new("Priya Raman", .96),
+                ["title"] = new("Design Engineering Lead", .66, "Paraphrased from “runs design eng”", "runs design eng"),
+                ["company"] = new("Linear", .94, Source: "linear"),
+                ["email"] = new("priya@linear.app", .99),
+                ["phone"] = new("+1 (628) 555-0199", .90, Source: "628 555 0199"),
+                ["address"] = new("1 Letterman Drive, San Francisco, CA 94129", .48,
+                    "The note itself says it is not sure", "1 Letterman Dr SF"),
+            }),
+    ];
     private static readonly SmartFormFillSample[] s_invoiceSamples =
     [
         new(
@@ -63,14 +94,15 @@ public sealed class SmartFormFillSimulation
     ];
 
     /// <summary>
-    /// Built-in contact extraction simulation with 3 rich samples (email signature, CRM handoff note,
-    /// and forwarded conference intro), complete with source substrings and review notes.
+    /// The two contact examples shown in the gallery, with source ranges and review notes.
     /// </summary>
     public static SmartFormFillSimulation CreateDefault() => new()
     {
-        ModelName = "Claude Sonnet 4",
+        ContactExample = true,
+        ModelName = "Claude Haiku 5.5",
+        Example = "Maya Okafor\nHead of Partnerships, Stripe\nmaya.okafor@stripe.com",
         Title = "New contact",
-        Description = "Paste a signature or notes. AI fills each field and shows where it found it.",
+        Description = "Paste contact details or try a sample.",
         SubmitLabel = "Save contact",
         Fields = s_defaultFields,
         Samples = s_defaultSamples,
@@ -91,7 +123,9 @@ public sealed class SmartFormFillSimulation
     {
         if (ReferenceEquals(this, obj)) return true;
         if (obj is not SmartFormFillSimulation other) return false;
-        if (!string.Equals(ModelName, other.ModelName, StringComparison.Ordinal)
+        if (ContactExample != other.ContactExample
+            || !string.Equals(ModelName, other.ModelName, StringComparison.Ordinal)
+            || !string.Equals(Example, other.Example, StringComparison.Ordinal)
             || !string.Equals(Title, other.Title, StringComparison.Ordinal)
             || !string.Equals(Description, other.Description, StringComparison.Ordinal)
             || !string.Equals(SubmitLabel, other.SubmitLabel, StringComparison.Ordinal))
@@ -106,7 +140,9 @@ public sealed class SmartFormFillSimulation
     public override int GetHashCode()
     {
         var h = new HashCode();
+        h.Add(ContactExample);
         h.Add(ModelName, StringComparer.Ordinal);
+        h.Add(Example, StringComparer.Ordinal);
         h.Add(Title, StringComparer.Ordinal);
         h.Add(Description, StringComparer.Ordinal);
         h.Add(SubmitLabel, StringComparer.Ordinal);
@@ -154,7 +190,7 @@ public sealed class SmartFormFillSimulation
         return true;
     }
 
-    /// <summary>Default contact samples shared between <see cref="CreateDefault"/> and zero-config <see cref="SmartFormFill"/>.</summary>
+    /// <summary>Original sample set retained for callers that do not specify a simulation.</summary>
     public static SmartFormFillSample[] DefaultContactSamples() => CreateContactSamples();
 
     private static SmartFormFillSample[] CreateContactSamples() =>

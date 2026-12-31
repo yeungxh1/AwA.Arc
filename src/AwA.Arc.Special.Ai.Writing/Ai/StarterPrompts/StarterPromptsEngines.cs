@@ -15,6 +15,7 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal sealed class StarterPromptsTabGlideEngine
 {
+    public bool Conversation { get; set; }
     private double _x;
     private double _vx;
     private double _targetX;
@@ -87,9 +88,9 @@ internal sealed class StarterPromptsTabGlideEngine
         PaintCount++;
         if (!_hasTarget || _width <= 1.0 || bounds.Height <= 1.0) return;
 
-        float pad = StarterPromptsToken.TabTrackPadding;
+        float pad = Conversation ? 4 : StarterPromptsToken.TabTrackPadding;
         float h = MathF.Max(1f, bounds.Height - pad * 2f);
-        float radius = h * 0.5f;
+        float radius = Conversation ? 10f : h * 0.5f;
         var pill = new Rect((float)_x, pad, (float)_width, h);
 
         bool dark = StarterPromptsToken.IsDarkPalette(tokens);
@@ -196,6 +197,7 @@ internal sealed class StarterPromptsShuffleEngine
 /// </summary>
 internal sealed class StarterPromptsCardEngine
 {
+    public bool Conversation { get; set; }
     private static readonly Stroke s_focusRingStroke = new(2f);
     private static readonly Stroke s_cardBorderStroke = new(1f);
     private static readonly ParagraphStyle s_letterPara = new()
@@ -528,20 +530,20 @@ internal sealed class StarterPromptsCardEngine
         }
 
         // Inset 3px so focus ring & -2px hover lift fit cleanly inside surface bounds without clipping
-        const float inset = 3f;
+        float inset = Conversation ? .5f : 3f;
         float hoverT = (float)Math.Clamp(_hoverProgress, 0.0, 1.0);
-        float liftY = (_isLoading || level != ArcMotionLevel.Full) ? 0f : -StarterPromptsToken.CardHoverLiftPx * hoverT;
-        if (_pressed && !_isLoading) liftY += 0.75f;
+        float liftY = (Conversation || _isLoading || level != ArcMotionLevel.Full) ? 0f : -StarterPromptsToken.CardHoverLiftPx * hoverT;
+        if (!Conversation && _pressed && !_isLoading) liftY += 0.75f;
 
         var frameRect = new Rect(
             inset,
             inset + liftY,
             MathF.Max(1f, bounds.Width - inset * 2f),
             MathF.Max(1f, bounds.Height - inset * 2f));
-        float radius = StarterPromptsToken.CardCornerRadius;
+        float radius = Conversation ? 14 : StarterPromptsToken.CardCornerRadius;
 
         // Focus ring (2px, 3px outside card frame)
-        if (_focused && !_isLoading && _targetPrompt is not null)
+        if (!Conversation && _focused && !_isLoading && _targetPrompt is not null)
         {
             var ringRect = new Rect(
                 frameRect.X - 2f,
@@ -560,17 +562,19 @@ internal sealed class StarterPromptsCardEngine
         if (_isLoading)
         {
             bg = tokens.Surface;
-            border = tokens.BorderSubtle;
+            border = Conversation ? tokens.Border : tokens.BorderSubtle;
         }
         else
         {
             bg = StarterPromptsToken.LerpColor(tokens.Surface, tokens.SurfaceMuted, hoverT);
-            border = StarterPromptsToken.LerpColor(tokens.Border, tokens.BorderStrong, hoverT);
+            border = Conversation && (_focused || (Selected is not null && _displayedPrompt == Selected))
+                ? tokens.BorderStrong
+                : StarterPromptsToken.LerpColor(tokens.Border, tokens.BorderStrong, Conversation ? hoverT * .65f : hoverT);
         }
 
         // Subtle resting/hover shadow
         bool dark = StarterPromptsToken.IsDarkPalette(tokens);
-        if (!_isLoading && hoverT > 0.02f)
+        if (!Conversation && !_isLoading && hoverT > 0.02f)
         {
             Color shadowCol = dark
                 ? new Color(0f, 0f, 0f, 0.24f * hoverT)
@@ -601,6 +605,12 @@ internal sealed class StarterPromptsCardEngine
 
         float alpha = (float)Math.Clamp(_contentOpacity, 0.0, 1.0);
         float riseY = _contentRise;
+        if (Conversation)
+        {
+            if (textEngine is not null)
+                PaintConversationCard(dc, textEngine, icons, prompt, bounds.Width, tokens, alpha, riseY);
+            return;
+        }
 
         // 1. Mark square (26x26, radius 8) + App name + top-right hover arrow
         var app = prompt.ResolveApp();
@@ -711,12 +721,76 @@ internal sealed class StarterPromptsCardEngine
         }
     }
 
+    public int Index { get; init; }
+    public StarterPrompt? Selected { get; set; }
+    internal static readonly string[] ConversationFonts = ["Geist", "Inter", "system-ui", "sans-serif"];
+    private static readonly ParagraphStyle s_meta = ConversationStyle(12, FontWeight.Normal);
+    private static readonly ParagraphStyle s_head = ConversationStyle(13, FontWeight.Medium);
+    private static readonly ParagraphStyle s_detail = ConversationStyle(13, FontWeight.Normal);
+    private StarterPrompt? _cachedPrompt;
+    private TextLayout? _categoryLayout;
+
+    private static ParagraphStyle ConversationStyle(float size, FontWeight weight) => new()
+    {
+        TextStyle = new TextStyle { FontFamilies = ConversationFonts, FontSize = size, FontWeight = weight, Color = Color.Black },
+        MaxLines = 1,
+        Ellipsis = ParagraphStyle.HorizontalEllipsis,
+    };
+
+    private void PaintConversationCard(DrawingContext dc, TextEngine engine, StarterPromptsIconCache icons,
+        StarterPrompt prompt, float width, ArcDesignTokens tokens, float opacity, float rise)
+    {
+        float room = MathF.Max(1, width - 34);
+        var app = prompt.ResolveApp();
+        if (engine != _cachedEngine || _cachedPrompt != prompt || MathF.Abs(_cachedTitleW - room) >= .5f)
+        {
+            _cachedEngine = engine;
+            _cachedPrompt = prompt;
+            _cachedTitleW = room;
+            string category = prompt.Category.Length == 0 ? string.Empty : char.ToUpperInvariant(prompt.Category[0]) + prompt.Category[1..];
+            _categoryLayout = engine.CreateLayout(category, s_meta, room);
+            _titleLayout = engine.CreateLayout(prompt.Title, s_head, room);
+            _descLayout = engine.CreateLayout(prompt.Description ?? prompt.Prompt, s_detail, room);
+            _appLayout = app is null ? null : engine.CreateLayout(app.Name, s_meta, MathF.Max(1, room - 108));
+        }
+
+        Color ink = prompt.Category switch
+        {
+            "write" => new Color(.16f, .54f, 1),
+            "code" => new Color(.6f, .29f, .95f),
+            "analyze" => new Color(1, .55f, 0),
+            _ => new Color(0, .7f, .58f),
+        };
+        if (opacity < 1f) dc.PushLayer(new LayerOptions(opacity));
+        icons.Draw(dc, StarterPromptsPresets.FallbackCategoryIcon(prompt.Category), new Rect(17, 16 + rise, 14, 14), ink);
+        PaintText(_categoryLayout!, 37, 23, tokens.TextMuted);
+        if (_appLayout is not null && app is not null)
+        {
+            float x = width - 17 - _appLayout.Width;
+            if (app.Mark is not null) icons.Draw(dc, app.Mark, new Rect(x - 20, 16 + rise, 14, 14), tokens.Foreground);
+            PaintText(_appLayout, x, 23, tokens.TextMuted);
+        }
+        PaintText(_titleLayout!, 17, 51, tokens.Foreground);
+        PaintText(_descLayout!, 17, 73, tokens.TextMuted);
+        if (opacity < 1f) dc.PopLayer();
+
+        void PaintText(TextLayout text, float x, float y, Color color)
+            => text.Paint(dc, new Point(x, y + rise - text.Height / 2), new Paint(color));
+    }
+
     private void PaintSkeleton(DrawingContext dc, float x, float y, float w, ArcDesignTokens tokens, ArcMotionLevel level)
     {
         float breath = level == ArcMotionLevel.Full
             ? 0.75f + 0.25f * MathF.Cos((float)(_skeletonPhase * Math.PI * 2.0))
             : 0.85f;
         Color bar = ArcSpecialAiParts.ScaleAlpha(tokens.SurfaceMuted, breath);
+        if (Conversation)
+        {
+            dc.FillRoundRect(new RoundRect(new Rect(17, 19, 64, 8), 4), bar);
+            dc.FillRoundRect(new RoundRect(new Rect(17, 46, w * (.67f - .07f * (Index % 4)), 10), 5), bar);
+            dc.FillRoundRect(new RoundRect(new Rect(17, 68, w * (.81f - .05f * (Index % 4)), 10), 5), bar);
+            return;
+        }
 
         float markSize = StarterPromptsToken.MarkSize;
         dc.FillRoundRect(new RoundRect(new Rect(x, y, markSize, markSize), StarterPromptsToken.MarkCornerRadius), bar);
@@ -741,6 +815,7 @@ internal sealed class StarterPromptsCardEngine
 /// </summary>
 internal sealed class StarterPromptsStatusEngine
 {
+    public bool Conversation { get; set; }
     private StarterPromptsSendStatus _status = StarterPromptsSendStatus.Idle;
     private string _text = string.Empty;
     private double _fade = 1.0;
@@ -811,10 +886,11 @@ internal sealed class StarterPromptsStatusEngine
 
         float alpha = (float)StarterPromptsToken.EaseEnter(_fade);
         float cy = bounds.Height * 0.5f;
+        bool spinnerOnButton = Conversation && _status == StarterPromptsSendStatus.Sending;
         float glyphSize = StarterPromptsToken.StatusGlyphSize;
         float x = 0f;
 
-        if (_status == StarterPromptsSendStatus.Sending)
+        if (!spinnerOnButton && _status == StarterPromptsSendStatus.Sending)
         {
             // Rotating 12px arc spinner
             float r = 5.5f;
@@ -838,7 +914,7 @@ internal sealed class StarterPromptsStatusEngine
                     stroke);
             }
         }
-        else
+        else if (!spinnerOnButton)
         {
             SvgDocument glyph = _status switch
             {
@@ -857,7 +933,7 @@ internal sealed class StarterPromptsStatusEngine
         }
 
         if (textEngine is null) return;
-        float textX = glyphSize + 6f;
+        float textX = spinnerOnButton ? 0 : glyphSize + 6f;
         float room = MathF.Max(1f, bounds.Width - textX);
         Color textColor = _status == StarterPromptsSendStatus.Failed
             ? ArcSpecialAiParts.WithAlpha(tokens.Danger, alpha)
@@ -865,7 +941,7 @@ internal sealed class StarterPromptsStatusEngine
 
         var style = new TextStyle
         {
-            FontFamilies = StarterPromptsToken.UiFonts,
+            FontFamilies = Conversation ? StarterPromptsCardEngine.ConversationFonts : StarterPromptsToken.UiFonts,
             FontSize = StarterPromptsToken.StatusFontSize,
             FontWeight = FontWeight.Normal,
             Color = textColor,
@@ -884,9 +960,11 @@ internal sealed class StarterPromptsStatusEngine
 /// </summary>
 internal sealed class StarterPromptsSendEngine
 {
+    public bool Conversation { get; set; }
     private bool _isSending;
     private bool _isEnabled;
     private bool _hovered;
+    private float _angle;
     private double _morph; // 0 = ArrowUp, 1 = Stop square
 
     public double MorphProgress => _morph;
@@ -895,7 +973,7 @@ internal sealed class StarterPromptsSendEngine
     public bool IsAnimating(ArcMotionLevel level)
     {
         double target = _isSending ? 1.0 : 0.0;
-        return level == ArcMotionLevel.Full && Math.Abs(_morph - target) > 0.005;
+        return level == ArcMotionLevel.Full && ((Conversation && _isSending) || Math.Abs(_morph - target) > 0.005);
     }
 
     public void SetState(bool isSending, bool isEnabled, bool hovered, ArcMotionLevel level)
@@ -912,6 +990,8 @@ internal sealed class StarterPromptsSendEngine
     public bool Step(double dt, ArcMotionLevel level)
     {
         double target = _isSending ? 1.0 : 0.0;
+        bool rotating = Conversation && _isSending && level == ArcMotionLevel.Full;
+        if (rotating) _angle += (float)(Math.Tau * dt);
         if (Math.Abs(_morph - target) <= 0.005)
         {
             if (_morph != target)
@@ -919,7 +999,7 @@ internal sealed class StarterPromptsSendEngine
                 _morph = target;
                 return true;
             }
-            return false;
+            return rotating;
         }
 
         if (level != ArcMotionLevel.Full)
@@ -939,7 +1019,7 @@ internal sealed class StarterPromptsSendEngine
         if (bounds.Width <= 1f || bounds.Height <= 1f) return;
 
         float size = MathF.Min(bounds.Width, bounds.Height);
-        float radius = size * 0.5f;
+        float radius = Conversation ? 12 : size * 0.5f;
         var pill = new Rect((bounds.Width - size) * 0.5f, (bounds.Height - size) * 0.5f, size, size);
 
         Color bg = !_isEnabled
@@ -949,6 +1029,11 @@ internal sealed class StarterPromptsSendEngine
                 : tokens.Accent;
         Color fg = !_isEnabled ? tokens.TextMuted : tokens.AccentForeground;
 
+        if (Conversation)
+        {
+            bg = ArcSpecialAiParts.ScaleAlpha(tokens.Foreground, !_isEnabled ? .52f : _hovered ? .9f : 1);
+            fg = tokens.Background;
+        }
         dc.FillRoundRect(new RoundRect(pill, radius), bg);
 
         float m = (float)StarterPromptsToken.EaseStandard(_morph);
@@ -968,7 +1053,18 @@ internal sealed class StarterPromptsSendEngine
 
         if (m > 0.02f)
         {
-            float sq = 10f * (0.80f + 0.20f * m);
+            if (Conversation)
+            {
+                ArcSpecialAiParts.StrokeCircle(dc, cx, cy, 6, ArcSpecialAiParts.ScaleAlpha(fg, m * .25f), new Stroke(1.6f));
+                for (int i = 0; i < 10; i++)
+                {
+                    float angle = _angle + i * .22f;
+                    dc.DrawLine(new Point(cx + 6 * MathF.Cos(angle), cy + 6 * MathF.Sin(angle)),
+                        new Point(cx + 6 * MathF.Cos(angle + .22f), cy + 6 * MathF.Sin(angle + .22f)),
+                        ArcSpecialAiParts.ScaleAlpha(fg, m), new Stroke(1.6f));
+                }
+            }
+            float sq = (Conversation ? 5f : 10f) * (0.80f + 0.20f * m);
             dc.FillRoundRect(
                 new RoundRect(new Rect(cx - sq * 0.5f, cy - sq * 0.5f, sq, sq), 2.5f),
                 ArcSpecialAiParts.WithAlpha(fg, m));

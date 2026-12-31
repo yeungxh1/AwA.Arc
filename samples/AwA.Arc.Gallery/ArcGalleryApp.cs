@@ -12,6 +12,8 @@ namespace AwA.Arc.Gallery;
 /// </summary>
 public sealed class ArcGalleryApp : Application
 {
+    private GalleryShell? _shell;
+
     public ArcGalleryApp(string? initialPage = null, bool dark = false)
     {
         InitialPage = initialPage;
@@ -36,7 +38,9 @@ public sealed class ArcGalleryApp : Application
         GalleryTailwind.Register();
     }
 
-    protected override Node CreateMainView() => new GalleryShell
+    public void RestorePage(string? page) => _shell?.RestorePage(page);
+
+    protected override Node CreateMainView() => _shell = new GalleryShell
     {
         InitialPage = InitialPage,
         InitialDark = Dark,

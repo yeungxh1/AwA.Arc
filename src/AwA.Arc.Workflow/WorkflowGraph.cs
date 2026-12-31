@@ -1069,6 +1069,13 @@ public sealed class WorkflowGraph
 
     private static WorkflowGraph FromSnapshot(WorkflowGraphSnapshot snapshot, Func<string, SvgDocument?>? iconRegistry)
     {
+        if (snapshot.Nodes is null || snapshot.Edges is null ||
+            snapshot.Nodes.Exists(static n => n is null || n.Ports?.Exists(static p => p is null) == true) ||
+            snapshot.Edges.Exists(static e => e is null))
+        {
+            throw new JsonException("Workflow node and edge lists and their elements must not be null.");
+        }
+
         var graph = new WorkflowGraph
         {
             AllowCycles = snapshot.AllowCycles,

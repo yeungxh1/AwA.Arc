@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AwA.Arc;
 using AwA.Arc.Special.Ai;
 using AwAUI;
@@ -56,6 +57,94 @@ public sealed partial class ModelCardFidelityTests
         });
         Assert.NotNull(mounted);
         return new MountedPair(host, mounted!);
+    }
+
+    [Theory]
+    [InlineData(599)]
+    [InlineData(360)]
+    public void OverviewSupportsDirectRivalComparisonAndSwitchBack(int width)
+    {
+        using var host = new SpecialTestHost(width: width, height: 940);
+        var overview = ModelCardPresets.CreateOverview();
+        ModelCard? mounted = null;
+        overview.OnReady = value => mounted = value;
+        host.Mount(overview);
+        host.AdvanceClock(750);
+        Assert.NotNull(mounted);
+        Assert.Equal(100_000_000, mounted.MonthlyTokens);
+        Assert.Equal(4, mounted.ShownRivals.Count);
+        Assert.NotNull(host.FindBySlot("arc-model-card-emblem"));
+        var scores = host.FindAllBySlot("arc-model-card-score");
+        Assert.Equal(15, scores.Count);
+        host.Click(scores[3]);
+        Assert.Equal(ModelCardView.Compare, mounted.View);
+        Assert.Equal("Grok 4.7", mounted.CurrentRival?.Name);
+        Assert.Equal(512_000, mounted.CurrentRival?.ContextWindow);
+        Assert.NotNull(host.FindBySlot("arc-model-card-comparison"));
+        var compare = Assert.Single(host.FindAll(e => e.GetAttribute("aria-label") == "Compare"));
+        host.Click(compare);
+        Assert.Null(host.FindBySlot("arc-model-card-comparison"));
+        Assert.Equal(15, host.FindAllBySlot("arc-model-card-score").Count);
+    }
+
+    [Fact]
+    public void OverviewVisitsEachRivalOnceAndArrowsFollowTheRail()
+    {
+        using var host = new SpecialTestHost(width: 599, height: 940);
+        host.Mount(ModelCardPresets.CreateOverview());
+        host.AdvanceClock(750);
+        var scores = host.FindAllBySlot("arc-model-card-score");
+        Assert.Equal(4, scores.Count(score => score.IsTabStop));
+        Assert.Contains("GPQA", scores[0].GetAttribute("aria-label"));
+        host.KeyDown(scores[0], "ArrowLeft");
+        Assert.True(scores[1].IsFocused);
+        host.KeyDown(scores[1], "ArrowRight");
+        Assert.True(scores[0].IsFocused);
+        host.KeyDown(scores[0], "ArrowRight");
+        Assert.True(scores[3].IsFocused);
+        host.KeyDown(scores[3], "Escape");
+        Assert.Null(host.FindBySlot("arc-model-card-comparison"));
+        host.KeyDown(scores[3], "Enter");
+        host.AdvanceClock(250);
+        Assert.NotNull(host.FindBySlot("arc-model-card-comparison"));
+        Assert.True(Assert.Single(host.FindAll(e => e.GetAttribute("aria-label") == "Compare")).IsFocused);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData(304, 4, 80, 44)]
+    [InlineData(309, 4, 80, 44)]
+    [InlineData(310, 5, 80, 44)]
+    [InlineData(372, 5, 80, 44)]
+    [InlineData(505, 5, 80, 44)]
+    [InlineData(506, 5, 112, 44)]
+    [InlineData(554, 5, 112, 44)]
+    [InlineData(555, 5, 112, 32)]
+    [InlineData(773, 5, 112, 32)]
+    public void OverviewKeepsTheSameRivalsAcrossRowsAndResizesControls(int width, int count, int emblem, int target)
+    {
+        using var host = new SpecialTestHost(width: width, height: 1000);
+        var card = ModelCardPresets.CreateOverview();
+        host.Mount(card);
+        host.AdvanceClock(750);
+        var root = host.FindBySlot("arc-model-card")!;
+        Assert.Equal(Math.Min(640, width), root.GetBoundingClientRect().Width);
+        Assert.Equal(emblem, host.FindBySlot("arc-model-card-emblem")!.GetBoundingClientRect().Height);
+        Assert.Equal(target, host.FindBySlot("arc-model-card-copy-id")!.GetBoundingClientRect().Height);
+
+        var scores = host.FindAllBySlot("arc-model-card-score");
+        Assert.Equal(count * 3, scores.Count);
+        foreach (var score in scores)
+        {
+            if (count == 4) Assert.DoesNotContain("Grok", score.GetAttribute("aria-label"));
+            var rect = score.GetBoundingClientRect();
+            Assert.InRange(rect.Left, 0, root.GetBoundingClientRect().Right - rect.Width);
+        }
+        host.MoveTo(scores[0]);
+        host.AdvanceClock(200);
+        host.Click(scores[0]);
+        Assert.NotNull(host.FindBySlot("arc-model-card-comparison"));
+        Assert.Contains("GPT-6.1", host.FindBySlot("arc-model-card-comparison")!.GetAttribute("aria-label"));
     }
 
     // ---- 1. Pure Formatting & Compare Verdict Parity ----

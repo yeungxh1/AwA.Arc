@@ -148,6 +148,7 @@ var timeline = new AgentTimeline
 | 属性 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `AutoPlay` | `bool` | `true` | 在 `Full` 动效下挂载后是否从零自动回放；`Reduced`/`Off` 直接以完成态打开。 |
+| `FitPlot` | `bool` | `false` | 启用结账转化示例的自适应时间轴。小屏下标签列宽 112 px，绘图区最小宽度为 180 px。 |
 | `ContainerWidthOverride` | `double?` | `null` | 可选逻辑像素宽度覆盖值，用于预览宽屏与窄屏（`< 520 px`）布局。 |
 | `IsLive` | `bool` | `false` | 开启实时流式模式，开放跨度持续增长、坐标轴分步扩展并隐藏回放控件。 |
 | `IsPaused` | `bool` | `false` | 设为 `true` 时彻底冻结动画循环并停止计时器。 |

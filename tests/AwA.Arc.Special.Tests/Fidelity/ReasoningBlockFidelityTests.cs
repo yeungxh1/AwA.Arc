@@ -172,6 +172,111 @@ public sealed partial class ReasoningBlockFidelityTests
     }
 
     [Fact]
+    public void LiveTour_Rotates_Four_Step_Examples_Without_Rebuilding_And_Respects_Manual_Expansion()
+    {
+        using var host = new SpecialTestHost(width: 304, height: 650);
+        ArcThemeManager.Apply(ArcThemeState.Default);
+        var block = ReasoningBlockSimulation.CreateLiveTour();
+        host.Mount(block);
+        var sim = Assert.IsType<ReasoningBlockSimulation>(block.ActiveSimulation);
+        int builds = block.BuildCount;
+        Assert.Equal("0s", block.DisplayedTime);
+        block.Toggle();
+        Assert.False(block.IsExpanded);
+        sim.Advance(TimeSpan.FromMilliseconds(950));
+        Assert.Equal(1, block.StepsEngine.StepCount);
+        Assert.Equal("0s", block.DisplayedTime);
+        sim.Advance(TimeSpan.FromMilliseconds(950));
+        Assert.Equal("1s", block.DisplayedTime);
+        Assert.Equal(2, block.StepsEngine.StepCount);
+
+        foreach (string heading in new[] { "Reading the webhook handler", "Checking calendars", "Splitting churn by plan" })
+        {
+            sim.Advance(TimeSpan.FromSeconds(4));
+            Assert.Equal(4, block.StepsEngine.StepCount);
+            Assert.Equal(heading, block.StepsEngine.GetStepHeading(0));
+            Assert.Equal("for 3s", block.DisplayedTime);
+            Assert.False(block.IsExpanded);
+            host.AdvanceClock(1060);
+            Assert.True(block.IsExpanded);
+            host.AdvanceClock(5010);
+            Assert.False(block.IsExpanded);
+            host.AdvanceClock(510);
+            Assert.Equal(ReasoningStatus.Thinking, block.DisplayedStatus);
+        }
+
+        sim.Advance(TimeSpan.FromMilliseconds(1100));
+        block.Toggle();
+        sim.Advance(TimeSpan.FromSeconds(4));
+        host.AdvanceClock(1100);
+        host.AdvanceClock(5100);
+        host.AdvanceClock(510);
+        Assert.True(block.IsExpanded);
+        Assert.Equal(ReasoningStatus.Done, block.DisplayedStatus);
+        Assert.Equal(ReasoningBlockSimulation.WebhookSummary, sim.Text);
+        Assert.Equal(builds, block.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void LiveTour_Stops_In_Place_And_Disposes_The_Next_Cue_On_Unmount()
+    {
+        using var host = new SpecialTestHost(width: 304, height: 640);
+        ArcThemeManager.Apply(ArcThemeState.Default);
+        var block = ReasoningBlockSimulation.CreateLiveTour();
+        host.Mount(block);
+        var sim = Assert.IsType<ReasoningBlockSimulation>(block.ActiveSimulation);
+        sim.Advance(TimeSpan.FromMilliseconds(1100));
+        block.Stop();
+        Assert.Equal("Stopped thinking", block.DisplayedLabel);
+        Assert.Equal("Stopped before finishing", block.FooterStatusEngine.Text);
+        Assert.Equal(1, block.StepsEngine.StepCount);
+        host.AdvanceClock(2810);
+        Assert.True(sim.IsPlaying);
+        block.Stop();
+        host.Mount(new Div());
+        host.AdvanceClock(2810);
+        Assert.False(sim.IsPlaying);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData(ArcMotionLevel.Off)]
+    [InlineData(ArcMotionLevel.Reduced)]
+    public void LiveTour_Skips_Automatic_Panel_And_Replay_When_Motion_Is_Limited(ArcMotionLevel level)
+    {
+        using var host = new SpecialTestHost(width: 304, height: 640);
+        var block = ReasoningBlockSimulation.CreateLiveTour();
+        block.MotionLevelOverride = level;
+        host.Mount(block);
+        block.ActiveSimulation!.Advance(TimeSpan.FromSeconds(4));
+        host.AdvanceClock(1100);
+        Assert.False(block.IsExpanded);
+        host.AdvanceClock(5100);
+        host.AdvanceClock(510);
+        Assert.False(block.IsClockRunning);
+        Assert.Equal(ReasoningStatus.Done, block.DisplayedStatus);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Interrupted_Example_Preserves_Steps_And_Reports_The_Connection_Error()
+    {
+        using var host = new SpecialTestHost(width: 304, height: 640);
+        int retries = 0;
+        var block = ReasoningBlockSimulation.CreateWebhookExample(ReasoningStatus.Error, () => retries++);
+        host.Mount(block);
+        Assert.False(block.IsExpanded);
+        block.Toggle();
+        Assert.Equal("Connection lost. Try again.", block.FooterStatusEngine.Text);
+        Assert.Equal("true", host.FindBySlot("arc-reasoning-block-footer")!.GetAttribute("data-visible"));
+        Assert.Equal(2, block.StepsEngine.StepCount);
+        block.Retry();
+        Assert.Equal(1, retries);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
     public void App_Data_Wins_Over_Simulation_And_Simulation_Starts_Over_When_Cleared()
     {
         var sim = ReasoningBlockSimulation.CreateDefault();

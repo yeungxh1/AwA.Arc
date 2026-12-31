@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Multimodal`
 - Gallery: https://awaui.com/arc/ai/image-reveal
 - Canonical markdown: https://awaui.com/arc/components/image-reveal.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -45,10 +45,17 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 new ImageReveal
 {
-    Simulation = ImageRevealSimulation.CreateDefault(),
-    AspectRatio = 1.25f,
-    ShowsProgress = true,
-    ShowsSheen = true,
+    Simulation = new ImageRevealSimulation
+    {
+        Pictures = ImageRevealArtwork.DefaultPictures, // Or provide your photos.
+        DecodingDuration = TimeSpan.FromMilliseconds(600),
+    },
+    Size = ControlSize.Small,
+    AspectRatio = 1,
+    Duration = TimeSpan.FromSeconds(3),
+    QueueDuration = TimeSpan.FromMilliseconds(650),
+    ShowDuration = true,
+    IsLooping = false,
 };
 ````
 
@@ -74,6 +81,7 @@ new ImageReveal
 | `RingColor` | `Color?` | `null` | `set` | `configuration` | Progress ring accent color override (defaults to theme Accent). |
 | `RunKey` | `object?` | `null` | `set` | `configuration` | Simulation and generator: changing this value blurs the current image back out and starts a fresh run. |
 | `Seed` | `int` | `1` | `set` | `configuration` | Seeds the film grain offsets, soft preview drift, and starting simulation picture (default 1). |
+| `ShowDuration` | `bool` | `false` | `set` | `configuration` | Use a bottom progress chip and show the configured run duration when complete. |
 | `ShowsControls` | `bool` | `false` | `set` | `configuration` | Optional transport strip (Pause/Resume and Replay buttons) below the canvas (default false to match official Arc). |
 | `ShowsProgress` | `bool` | `true` | `set` | `configuration` | Shows the translucent floating progress pill (fades out after resolution). |
 | `ShowsSheen` | `bool` | `true` | `set` | `configuration` | Sweeps a soft light sheen across the canvas upon completion (Full motion only). |
@@ -127,6 +135,7 @@ Every word ImageReveal shows or says, in English by default. Replace the whole o
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
 | `Queued` | `string` | `` | The chip while queued. |
+| `Decoding` | `string` | `` | The chip after the last simulated step, before the full image appears. |
 | `Generating` | `string` | `` | The pill's label while generating (sizes Medium and Large). |
 | `Done` | `string` | `` | The pill's label once the image has resolved, beside the check. |
 | `Failed` | `string` | `` | The message of the error state when ErrorMessage is not set. |
@@ -149,6 +158,7 @@ A simulated image job for an ImageReveal that has no Status, Generator or Source
 
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
+| `DecodingDuration` | `TimeSpan` | `` | Time within the run reserved for decoding after all steps have finished. |
 | `Pictures` | `IReadOnlyList<ImageRevealSimulationPicture>` | `` | The pictures the runs reveal, in turn. |
 | `Index` | `int` | `` | The index in Pictures of the picture the current run reveals. |
 | `Current` | `ImageRevealSimulationPicture?` | `` | Structured data supplied by the consuming application. |
@@ -213,10 +223,17 @@ A pre-baked 6→12→24→48 px blur chain sampled from the image's own colors, 
 ````csharp
 new ImageReveal
 {
-    Simulation = ImageRevealSimulation.CreateDefault(),
-    AspectRatio = 1.25f,
-    ShowsProgress = true,
-    ShowsSheen = true,
+    Simulation = new ImageRevealSimulation
+    {
+        Pictures = ImageRevealArtwork.DefaultPictures, // Or provide your photos.
+        DecodingDuration = TimeSpan.FromMilliseconds(600),
+    },
+    Size = ControlSize.Small,
+    AspectRatio = 1,
+    Duration = TimeSpan.FromSeconds(3),
+    QueueDuration = TimeSpan.FromMilliseconds(650),
+    ShowDuration = true,
+    IsLooping = false,
 };
 ````
 
@@ -239,13 +256,17 @@ new ImageReveal
 Drive ImageReveal directly via Status and Progress. Queued sweeps a broad diagonal shimmer; Generating tracks coarse updates with a 200 ms exponential follow; Error blurs sharp layers back out, dims to 40%, and surfaces a keyboard-focusable Retry action.
 
 ````csharp
-new ImageReveal
+Node BuildExample()
 {
-    Source = ImageRevealArtwork.DesertDunes,
-    Status = ImageRevealStatus.Error,
-    ErrorMessage = "Model timed out while decoding latents.",
-    OnRetry = () => RestartJob(),
-};
+    var reveal = new ImageReveal
+    {
+        Source = ImageRevealArtwork.DesertDunes,
+        Status = ImageRevealStatus.Error,
+        ErrorMessage = "Model timed out while decoding latents.",
+    };
+    reveal.OnRetry = () => reveal.Status = ImageRevealStatus.Generating;
+    return reveal;
+}
 ````
 
 ### Motion levels (Full, Reduced, Off)
@@ -253,8 +274,15 @@ new ImageReveal
 Full sweeps the feathered band, grain, shimmer, and completion sheen. Reduced replaces the travelling band with a calm Near→Sharp crossfade and drops shimmer/sheen. Off jumps transitions immediately with zero active idle timers.
 
 ````csharp
-new ImageReveal { MotionLevelOverride = ArcMotionLevel.Reduced, Simulation = ImageRevealSimulation.CreateDefault() };
-new ImageReveal { MotionLevelOverride = ArcMotionLevel.Off, Source = bmp, Status = ImageRevealStatus.Generating, Progress = 0.65f };
+new Div
+{
+    Class = "flex w-full min-w-0 flex-col gap-4",
+    Children =
+    [
+        new ImageReveal { MotionLevelOverride = ArcMotionLevel.Reduced, Simulation = ImageRevealSimulation.CreateDefault() },
+        new ImageReveal { MotionLevelOverride = ArcMotionLevel.Off, Source = ImageRevealArtwork.DesertDunes, Status = ImageRevealStatus.Generating, Progress = 0.65f },
+    ],
+};
 ````
 
 ## Related
@@ -271,4 +299,4 @@ new ImageReveal { MotionLevelOverride = ArcMotionLevel.Off, Source = bmp, Status
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

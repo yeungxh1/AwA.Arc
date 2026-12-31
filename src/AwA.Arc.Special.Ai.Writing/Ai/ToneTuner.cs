@@ -208,10 +208,32 @@ public sealed partial class ToneTuner : Component
     {
     }
 
+    private bool _mailPreview;
+    private int _wordCount;
+    private readonly Ref<Element> _mailHeader = new();
+    private readonly Ref<Element> _mailFooter = new();
+    private readonly Ref<Element> _mailActions = new();
+    private readonly Ref<Element> _mailStatus = new();
+
+    /// <summary>Interactive support email with a five-step tour and two three-position sliders.</summary>
+    public static ToneTuner CreateBillingExample() => new()
+    {
+        _mailPreview = true,
+        Simulation = ToneTunerSimulation.CreateBillingReply(),
+        Labels = new ToneTunerLabels
+        {
+            FormalityLevels = ["Casual", "Neutral", "Formal"],
+            DetailLevels = ["Concise", "Balanced", "Detailed"],
+            Settings = static (value, labels) =>
+                $"{value.Voice.ToString().ToLowerInvariant()} voice, {labels.FormalityLevels[value.F].ToLowerInvariant()}, {labels.DetailLevels[value.D].ToLowerInvariant()}",
+        },
+    };
+
     protected override bool PropsEqual(Component other)
     {
         if (other is not ToneTuner o) return false;
-        return string.Equals(_text, o._text, StringComparison.Ordinal)
+        return _mailPreview == o._mailPreview
+            && string.Equals(_text, o._text, StringComparison.Ordinal)
             && _textExplicitlySet == o._textExplicitlySet
             && string.Equals(_originalText, o._originalText, StringComparison.Ordinal)
             && _originalTextExplicitlySet == o._originalTextExplicitlySet
@@ -248,6 +270,7 @@ public sealed partial class ToneTuner : Component
     protected override void AdoptProps(Component other)
     {
         var o = (ToneTuner)other;
+        _mailPreview = o._mailPreview;
         if (o._textExplicitlySet || _textExplicitlySet) Text = o._text;
         if (o._originalTextExplicitlySet || _originalTextExplicitlySet) OriginalText = o._originalText;
         if (o._recipientNameExplicitlySet || _recipientNameExplicitlySet) RecipientName = o._recipientName;
@@ -645,6 +668,7 @@ public sealed partial class ToneTuner : Component
         StopTour();
         if (!HasDraft) return;
         string text = _displayedText;
+        if (Root?.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(text);
         _copyEngine.Trigger(EffectiveMotion);
         MarkSurfaceDirty(_copySurfaceRef);
         OnCopy?.Invoke(text);
@@ -720,6 +744,9 @@ public sealed partial class ToneTuner : Component
         _buildCount++;
         _ = Labels is null ? ToneTunerLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
         var presets = EffectivePresets;
+        _messageEngine.Mail = _copyEngine.Mail = _switchEngine.Mail = _statusEngine.Mail = _countEngine.Mail = _mailPreview;
+        _formalityEngine.Stops = _mailPreview ? EffectiveLabels.FormalityLevels : null;
+        _detailEngine.Stops = _mailPreview ? EffectiveLabels.DetailLevels : null;
         _chipRefs.Clear();
         _chipIconRefs.Clear();
 
@@ -733,13 +760,21 @@ public sealed partial class ToneTuner : Component
             Class = "flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-subtle text-xs font-semibold text-accent-strong select-none",
             Children = [new UIText(initials)],
         };
+        if (_mailPreview)
+        {
+            avatar = new Div
+            {
+                Class = "size-9 shrink-0",
+                Children = [AiAvatar.Blue.Surface()],
+            };
+        }
         avatar.Attributes["data-slot"] = "arc-tone-tuner-avatar";
 
         var countSurface = new DrawingSurface(_paintCount)
         {
             Ref = _countSurfaceRef,
             Role = Role.Image,
-            Class = "block h-6 w-[132px]",
+            Class = _mailPreview ? "block h-6 w-[166px]" : "block h-6 w-[132px]",
         };
         var countWrap = new Div
         {
@@ -751,7 +786,8 @@ public sealed partial class ToneTuner : Component
 
         var header = new Div
         {
-            Class = "flex items-center justify-between gap-2.5",
+            Ref = _mailHeader,
+            Class = _mailPreview ? "flex h-[70px] items-center justify-between gap-2.5 border-b border-border-subtle px-5" : "flex items-center justify-between gap-2.5",
             Children =
             [
                 new Div
@@ -765,7 +801,7 @@ public sealed partial class ToneTuner : Component
                             Class = "flex flex-col min-w-0",
                             Children =
                             [
-                                new UIText(recipient) { Class = "truncate text-[14px] leading-[20px] font-medium text-foreground" },
+                                new UIText(recipient) { Class = _mailPreview ? "truncate text-[13px] leading-[18px] font-medium text-foreground" : "truncate text-[14px] leading-[20px] font-medium text-foreground" },
                                 new UIText(subject) { Class = "truncate text-[13px] leading-[18px] text-muted" },
                             ],
                         },
@@ -780,7 +816,7 @@ public sealed partial class ToneTuner : Component
         var presetRow = new Div
         {
             Ref = _presetsRowRef,
-            Class = "flex flex-wrap items-center gap-2",
+            Class = _mailPreview ? "flex items-center gap-2 pt-4 px-5" : "flex flex-wrap items-center gap-2",
         };
         presetRow.Attributes["data-slot"] = "arc-tone-tuner-presets";
         presetRow.Attributes["role"] = "group";
@@ -811,6 +847,7 @@ public sealed partial class ToneTuner : Component
                 OnClick = _ => OnChipClicked(capturedPreset),
                 Children = [iconWrap, new UIText(label) { Class = "truncate" }],
             };
+            if (_mailPreview) chip.OnFocus = _ => StopTour();
             chip.Attributes["type"] = "button";
             chip.Attributes["data-slot"] = "arc-tone-tuner-chip";
             chip.Attributes["aria-pressed"] = "false";
@@ -837,7 +874,7 @@ public sealed partial class ToneTuner : Component
         var slidersRow = new Div
         {
             Ref = _slidersRowRef,
-            Class = "flex flex-row gap-6",
+            Class = _mailPreview ? "mt-4 mb-3 flex flex-row gap-5 px-5" : "flex flex-row gap-6",
             Children = [formalitySlider, detailSlider],
         };
         slidersRow.Attributes["data-slot"] = "arc-tone-tuner-sliders";
@@ -846,13 +883,24 @@ public sealed partial class ToneTuner : Component
         var messageSurface = new DrawingSurface(_paintMessage)
         {
             Ref = _messageSurfaceRef,
+            Measure = ctx =>
+            {
+                // Measure using the layout pass's actual text engine and content box.
+                // A provisional width must not lock in an explicit height before paint.
+                float width = ctx.AvailableWidth;
+                if (float.IsFinite(width) && width > 1f)
+                    _messageEngine.Measure(width, ctx.TextEngine, ArcThemeManager.PeekTokens(), EffectiveMotion);
+                else width = 0;
+                return new Size(width, (float)Math.Max(ToneTunerToken.MessageLineHeight, _messageEngine.DisplayedHeight));
+            },
             Role = Role.Image,
             Class = "block w-full",
         };
         var messageBox = new Div
         {
             Ref = _messageBoxRef,
-            Class = "w-full overflow-hidden rounded-[14px] bg-surface-muted px-4 py-3.5",
+            Class = _mailPreview ? "w-full overflow-hidden px-5 pb-5" : "w-full overflow-hidden rounded-[14px] bg-surface-muted px-4 py-3.5",
+            Style = _mailPreview ? "padding-top:18px" : null,
             Children = [messageSurface],
         };
         messageBox.Attributes["data-slot"] = "arc-tone-tuner-preview";
@@ -862,7 +910,7 @@ public sealed partial class ToneTuner : Component
         {
             Ref = _statusSurfaceRef,
             Role = Role.Image,
-            Class = "block h-7 w-full min-w-0",
+            Class = _mailPreview ? "block h-7 flex-1 min-w-0" : "block h-7 w-full min-w-0",
         };
 
         var retryBtn = new UIButton
@@ -874,10 +922,11 @@ public sealed partial class ToneTuner : Component
         };
         retryBtn.Attributes["type"] = "button";
         retryBtn.Attributes["data-slot"] = "arc-tone-tuner-retry";
-        retryBtn.Attributes["style"] = "display:none";
+        retryBtn.Style = "display:none";
 
         var statusGroup = new Div
         {
+            Ref = _mailStatus,
             Class = "flex items-center gap-2 min-w-0 flex-1",
             Children = [statusSurface, retryBtn],
         };
@@ -888,7 +937,7 @@ public sealed partial class ToneTuner : Component
         {
             Ref = _changesSurfaceRef,
             Role = Role.Image,
-            Class = "block h-7 w-[92px]",
+            Class = _mailPreview ? "block h-7 w-[108px]" : "block h-7 w-[92px]",
         };
         var changesBtn = new UIButton
         {
@@ -897,6 +946,7 @@ public sealed partial class ToneTuner : Component
             OnClick = _ => ToggleChanges(),
             Children = [changesSurface],
         };
+        if (_mailPreview) changesBtn.OnFocus = _ => StopTour();
         changesBtn.Attributes["type"] = "button";
         changesBtn.Attributes["role"] = "switch";
         changesBtn.Attributes["aria-checked"] = _showChanges ? "true" : "false";
@@ -922,24 +972,29 @@ public sealed partial class ToneTuner : Component
         var copyBtn = new UIButton
         {
             Ref = _copyBtnRef,
-            Class = "inline-flex h-8 shrink-0 items-center justify-center rounded-pill border border-border bg-surface px-2.5 cursor-pointer select-none",
+            Class = _mailPreview
+                ? "inline-flex h-8 shrink-0 items-center justify-center rounded-[12px] border border-border bg-surface px-2.5 cursor-pointer select-none"
+                : "inline-flex h-8 shrink-0 items-center justify-center rounded-pill border border-border bg-surface px-2.5 cursor-pointer select-none",
             OnClick = _ => Copy(),
             Children = [copySurface],
         };
+        if (_mailPreview) copyBtn.OnFocus = _ => StopTour();
         copyBtn.Attributes["type"] = "button";
         copyBtn.Attributes["aria-label"] = EffectiveLabels.Copy;
         copyBtn.Attributes["data-slot"] = "arc-tone-tuner-copy";
 
         var footer = new Div
         {
-            Class = "flex items-center justify-between gap-3 min-h-8",
+            Ref = _mailFooter,
+            Class = _mailPreview ? "flex items-center justify-between gap-3 px-5 py-3" : "flex items-center justify-between gap-3 min-h-8",
             Children =
             [
                 statusGroup,
                 new Div
                 {
-                    Class = "flex items-center gap-2 shrink-0",
-                    Children = [changesBtn, resetBtn, copyBtn],
+                    Ref = _mailActions,
+                    Class = _mailPreview ? "flex h-10 shrink-0 items-center justify-between gap-3" : "flex items-center gap-2 shrink-0",
+                    Children = _mailPreview ? [changesBtn, copyBtn] : [changesBtn, resetBtn, copyBtn],
                 },
             ],
         };
@@ -956,15 +1011,38 @@ public sealed partial class ToneTuner : Component
         {
             Ref = _rootRef,
             OnPointerDown = _ => StopTour(),
-            Children = [header, presetRow, slidersRow, messageBox, footer, announcer],
+            Children = _mailPreview
+                ? [header, messageBox, presetRow, slidersRow, footer, announcer]
+                : [header, presetRow, slidersRow, messageBox, footer, announcer],
         };
 
-        return ArcSpecialAiParts.Style(
+        var card = ArcSpecialAiParts.Style(
             root,
             "arc-tone-tuner",
-            "flex w-full max-w-[640px] flex-col gap-4 rounded-[20px] border border-border bg-surface px-5 pt-[18px] pb-4 text-foreground shadow-resting",
+            _mailPreview ? "relative flex w-full max-w-[640px] flex-col text-foreground"
+                : "flex w-full max-w-[640px] flex-col gap-4 rounded-[20px] border border-border bg-surface px-5 pt-[18px] pb-4 text-foreground shadow-resting",
             Class,
             Rest);
+        if (!_mailPreview) return card;
+
+        // The mail card stops growing at 640px. Measure its host to distinguish a
+        // full-size framed example from the flush layout in the narrower gallery.
+        return new Div
+        {
+            Class = "relative flex w-full justify-center",
+            Children =
+            [
+                new DrawingSurface
+                {
+                    Class = "pointer-events-none absolute top-0 left-0 h-px w-full",
+                    OnContentBoxChanged = (box, _) =>
+                    {
+                        if (box.Width > 1) ApplyBreakpoints(_containerWidthOverride ?? box.Width);
+                    },
+                },
+                card,
+            ],
+        };
     }
 
     private UIButton BuildSliderNode(
@@ -979,7 +1057,7 @@ public sealed partial class ToneTuner : Component
         {
             Ref = surfaceRef,
             Role = Role.Image,
-            Class = "block w-full h-[46px]",
+            Class = _mailPreview ? "block w-full h-[74px]" : "block w-full h-[46px]",
         };
 
         var wrap = new UIButton
@@ -1010,10 +1088,11 @@ public sealed partial class ToneTuner : Component
             OnKeyDown = e => OnSliderKeyDown(e, isFormality),
             Children = [surface],
         };
+        if (_mailPreview) wrap.OnFocus = _ => StopTour();
         wrap.Attributes["type"] = "button";
         wrap.Attributes["data-slot"] = slot;
         wrap.Attributes["role"] = "slider";
-        wrap.Attributes["tabindex"] = "0";
+        wrap.TabIndex = 0;
         wrap.Attributes["aria-label"] = label;
         wrap.Attributes["aria-valuemin"] = "0";
         wrap.Attributes["aria-valuemax"] = "2";
@@ -1357,7 +1436,8 @@ public sealed partial class ToneTuner : Component
 
     private void ShowText(string text, bool animate)
     {
-        var (ranges, words) = ToneTunerText.Inserted(Original, text);
+        var (ranges, words) = _mailPreview ? ToneTunerText.MailChanges(Original, text) : ToneTunerText.Inserted(Original, text);
+        if (_mailPreview) _wordCount = ToneTunerText.MailWords(text, null).Count;
         _changedWords = words;
         _displayedText = text;
         _messageEngine.Show(text, ranges, animate, EffectiveMotion);
@@ -1415,6 +1495,19 @@ public sealed partial class ToneTuner : Component
     private void AdvanceTour()
     {
         var presets = EffectivePresets;
+        if (_mailPreview)
+        {
+            var settings = (_tourStep++ % 5) switch
+            {
+                0 => new ToneSettings(0, 1, ToneVoice.Friendly),
+                1 => new ToneSettings(1, 0, ToneVoice.Confident),
+                2 => new ToneSettings(1, 2, ToneVoice.Empathetic),
+                3 => new ToneSettings(2, 2, ToneVoice.Empathetic),
+                _ => ToneSettings.Default,
+            };
+            ApplyValueChange(settings, fromUser: false);
+            return;
+        }
         int index = _tourStep % (presets.Count + 1);
         _tourStep++;
         if (index < presets.Count)
@@ -1477,6 +1570,7 @@ public sealed partial class ToneTuner : Component
         {
             return;
         }
+        if (ShouldTour && AiVisibleTimer.WaitIfHidden(_rootRef, _stepFrameAction, out _frameTimer)) return;
         StepAll(s_frameInterval.TotalSeconds);
     }
 
@@ -1518,7 +1612,7 @@ public sealed partial class ToneTuner : Component
         if (ShouldTour)
         {
             _tourClock += dt;
-            double due = _tourStep == 0
+            double due = _mailPreview ? 1.4 + 2.6 * _tourStep : _tourStep == 0
                 ? ToneTunerToken.TourFirstStepSeconds
                 : ToneTunerToken.TourFirstStepSeconds + ToneTunerToken.TourIntervalSeconds * _tourStep;
             if (_tourClock >= due)
@@ -1591,10 +1685,15 @@ public sealed partial class ToneTuner : Component
             el.SetAttributeOverride("aria-pressed", active ? "true" : "false");
             el.SetAttributeOverride("data-active", active ? "true" : "false");
             el.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(active ? tokens.AccentSubtle : tokens.Surface));
-            el.SetStyleOverride("border-color", ArcSpecialAiParts.CssColor(active ? tokens.Accent : tokens.Border));
+            el.SetStyleOverride("border-color", ArcSpecialAiParts.CssColor(active ? (_mailPreview ? tokens.BorderStrong : tokens.Accent) : tokens.Border));
             el.SetStyleOverride("color", ArcSpecialAiParts.CssColor(active ? tokens.AccentStrong : tokens.TextSecondary));
             el.SetStyleOverride("opacity", enabled ? "1" : "0.45");
             el.SetStyleOverride("pointer-events", enabled ? "auto" : "none");
+            if (_mailPreview)
+            {
+                el.SetStyleOverride("font-size", _compact ? "12px" : "13px");
+                el.SetStyleOverride("padding", _stacked ? "0 6px" : "0 12px");
+            }
             el.SetStyleOverride("flex", _stacked ? "1 1 0%" : "0 0 auto");
 
             if (i < _chipIconRefs.Count && _chipIconRefs[i].Current is { } iconEl)
@@ -1641,7 +1740,7 @@ public sealed partial class ToneTuner : Component
         }
 
         // Copy button
-        _copyEngine.Configure(EffectiveLabels.Copy, EffectiveLabels.Copied, _compact);
+        _copyEngine.Configure(EffectiveLabels.Copy, EffectiveLabels.Copied, !_mailPreview && _compact);
         if (_copyBtnRef.Current is { } copyEl)
         {
             copyEl.SetStyleOverride("opacity", enabled ? "1" : "0.45");
@@ -1649,7 +1748,7 @@ public sealed partial class ToneTuner : Component
         }
         if (_copySurfaceRef.Current is { } copySurf)
         {
-            copySurf.SetStyleOverride("width", _compact ? "24px" : "72px");
+            copySurf.SetStyleOverride("width", _compact && !_mailPreview ? "24px" : "72px");
         }
 
         MarkSurfaceDirty(_formalitySurfaceRef);
@@ -1661,7 +1760,7 @@ public sealed partial class ToneTuner : Component
     private void UpdateStatusImperative()
     {
         string settingsSuffix = _status == ToneTunerStatus.Rewritten && !_stacked
-            ? "· " + EffectiveLabels.Settings(_value, EffectiveLabels)
+            ? (_mailPreview ? "" : "· ") + EffectiveLabels.Settings(_value, EffectiveLabels)
             : string.Empty;
         _statusEngine.Update(_status, StatusLabel, settingsSuffix, EffectiveMotion);
         MarkSurfaceDirty(_statusSurfaceRef);
@@ -1680,6 +1779,14 @@ public sealed partial class ToneTuner : Component
 
     private void UpdateCountImperative()
     {
+        if (_mailPreview)
+        {
+            _countEngine.SetText($"{_wordCount} words");
+            _countEngine.Changed = _compact ? null : $"{_changedWords} changed";
+            _countSurfaceRef.Current?.SetStyleOverride("width", _compact ? "65px" : "166px");
+            MarkSurfaceDirty(_countSurfaceRef);
+            return;
+        }
         bool show = _changedWords > 0 && _showChanges && !_compact && _status != ToneTunerStatus.Original;
         _countEngine.SetText(show ? EffectiveLabels.ChangedWords(_changedWords) : string.Empty);
         if (_countWrapRef.Current is { } wrap)
@@ -1700,15 +1807,15 @@ public sealed partial class ToneTuner : Component
         else
         {
             double cardWidth = ResolveCardWidth();
-            msgWidth = MathF.Max(120f, (float)cardWidth - ToneTunerToken.CardPaddingX * 2f - ToneTunerToken.MessagePaddingX * 2f);
+            msgWidth = MathF.Max(120f, (float)cardWidth - (_mailPreview ? (_compact ? 24f : 40f) : ToneTunerToken.CardPaddingX * 2f + ToneTunerToken.MessagePaddingX * 2f));
         }
-        _messageEngine.Measure(msgWidth, _messageEngine.LastTextEngine, ArcThemeManager.Tokens, EffectiveMotion);
+        _messageEngine.Measure(msgWidth, _messageEngine.LastTextEngine ?? Root?.TextEngine, ArcThemeManager.Tokens, EffectiveMotion);
 
         double h = Math.Max(ToneTunerToken.MessageLineHeight, _messageEngine.DisplayedHeight);
         if (double.IsNaN(_lastAppliedMsgHeight) || Math.Abs(h - _lastAppliedMsgHeight) > 0.2)
         {
             _lastAppliedMsgHeight = h;
-            _messageSurfaceRef.Current?.SetStyleOverride("height", FormattableString.Invariant($"{h:0.##}px"));
+            (_messageSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
         }
     }
 
@@ -1736,7 +1843,31 @@ public sealed partial class ToneTuner : Component
         if (_slidersRowRef.Current is { } slidersEl)
         {
             slidersEl.SetStyleOverride("flex-direction", _stacked ? "column" : "row");
-            slidersEl.SetStyleOverride("gap", _stacked ? "12px" : "24px");
+            slidersEl.SetStyleOverride("gap", _mailPreview ? (_stacked ? "8px" : "20px") : (_stacked ? "12px" : "24px"));
+        }
+        if (_mailPreview)
+        {
+            bool framed = width >= 744;
+            string inset = _compact ? "12px" : "20px";
+            string rule = framed ? "1px solid var(--arc-border-subtle)" : "none";
+            _rootRef.Current?.SetAttributeOverride("data-framed", framed ? "true" : "false");
+            _rootRef.Current?.SetStyleOverride("border", rule);
+            _rootRef.Current?.SetStyleOverride("border-radius", framed ? "20px" : "0");
+            _mailHeader.Current?.SetStyleOverride("padding", $"0 {inset}");
+            _messageBoxRef.Current?.SetStyleOverride("padding", $"18px {inset} 20px");
+            _presetsRowRef.Current?.SetStyleOverride("padding", $"16px {inset} 0");
+            _presetsRowRef.Current?.SetStyleOverride("border-top", rule);
+            _slidersRowRef.Current?.SetStyleOverride("padding", $"0 {inset}");
+            _mailFooter.Current?.SetStyleOverride("padding", $"12px {inset}");
+            _mailFooter.Current?.SetStyleOverride("border-top", rule);
+            _formalityWrapRef.Current?.SetStyleOverride("flex", _stacked ? "none" : "1 1 0%");
+            _detailWrapRef.Current?.SetStyleOverride("flex", _stacked ? "none" : "1 1 0%");
+            _mailFooter.Current?.SetStyleOverride("flex-direction", _stacked ? "column" : "row");
+            _mailFooter.Current?.SetStyleOverride("gap", _stacked ? "8px" : "12px");
+            _mailActions.Current?.SetStyleOverride("width", _stacked ? "100%" : "auto");
+            _mailStatus.Current?.SetStyleOverride("flex", _stacked ? "none" : "1 1 0%");
+            _mailStatus.Current?.SetStyleOverride("width", _stacked ? "100%" : "auto");
+            _presetsRowRef.Current?.SetStyleOverride("gap", _compact ? "4px" : "8px");
         }
         SyncAllImperative(snapSliders: false);
     }
@@ -1763,13 +1894,6 @@ public sealed partial class ToneTuner : Component
         var motion = EffectiveMotion;
         var bounds = new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height);
         _messageEngine.Paint(ctx.DrawingContext, bounds, tokens, ctx.TextEngine, motion);
-
-        double h = Math.Max(ToneTunerToken.MessageLineHeight, _messageEngine.DisplayedHeight);
-        if (double.IsNaN(_lastAppliedMsgHeight) || Math.Abs(h - _lastAppliedMsgHeight) > 0.4)
-        {
-            _lastAppliedMsgHeight = h;
-            _messageSurfaceRef.Current?.SetStyleOverride("height", FormattableString.Invariant($"{h:0.##}px"));
-        }
     }
 
     private void PaintFormality(DrawingSurfacePaintContext ctx)

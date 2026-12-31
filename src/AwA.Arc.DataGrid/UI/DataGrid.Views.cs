@@ -138,7 +138,7 @@ public sealed partial class DataGrid
         {
             DataGridColumn col = cols[c];
             object? val = store.GetValue(row.Id, col.Key);
-            string formatted = DataGridValueFormat.Format(val, col, EffectiveCulture);
+            string formatted = DataGridValueFormat.Format(val, col, row, EffectiveCulture);
             DataGridConditionalCellResult cond = condEngine.EvaluateCell(col, row, val);
 
             Node valNode = col.ColumnType switch

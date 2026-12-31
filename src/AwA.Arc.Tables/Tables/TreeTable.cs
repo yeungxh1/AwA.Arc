@@ -494,9 +494,27 @@ public sealed partial class TreeTable : Component
             expandedVersion,
             columns,
             _loadedChildren,
-            loadVersion);
+            loadVersion,
+            _editVersion.Value,
+            ResolveCellValue);
 
         var lines = _projection.Lines;
+        UseEffect(() =>
+        {
+            if (LoadChildrenAsync is not null)
+            {
+                foreach (var line in lines)
+                {
+                    var row = line.Row;
+                    if (line.Expanded && row.HasChildren && row.Children is not { Count: > 0 }
+                        && !_loadedChildren.ContainsKey(row.Id) && GetLoadState(row.Id) == TreeNodeLoadState.Idle)
+                    {
+                        _ = BeginLoadChildrenAsync(row, preserveExistingChildren: false);
+                    }
+                }
+            }
+            return null;
+        }, _projection.ProjectionCount, LoadChildrenAsync);
         _lastSelectedSet = selectedSet;
 
         // 2. Tri-state mixed computation & active branch
@@ -624,7 +642,6 @@ public sealed partial class TreeTable : Component
                 var editingCell = _editingCell.Value;
                 string editDraft = _editDraft.Value;
                 string? editError = _editError.Value;
-                _ = _editVersion.Value;
 
                 var rowNode = TreeTableRowRenderer.BuildRow(
                     line: line,
@@ -889,19 +906,6 @@ public sealed partial class TreeTable : Component
                 {
                     _accordion.BeginCollapse(id, collapsing, pal.RowHeight, slideToX: -3.0);
                 }
-            }
-        }
-
-        if (expanded && LoadChildrenAsync is not null)
-        {
-            var row = FindRowAnywhere(id);
-            if (row is not null
-                && row.HasChildren
-                && row.Children is not { Count: > 0 }
-                && !_loadedChildren.ContainsKey(id)
-                && GetLoadState(id) == TreeNodeLoadState.Idle)
-            {
-                _ = BeginLoadChildrenAsync(row, preserveExistingChildren: false);
             }
         }
 

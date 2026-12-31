@@ -228,6 +228,62 @@ public sealed partial class AiWorkflowFidelityTests
         }
     }
 
+    [Theory]
+    [InlineData(304, true, 61)]
+    [InlineData(372, false, 61)]
+    [InlineData(599, false, 49)]
+    public void SupportTriage_Stacks_Details_And_Reserves_Footer_Actions_Independently(
+        int width, bool stacked, int footerHeight)
+    {
+        var (host, flow, clock) = MountFlow(width: width + 32, height: 1100,
+            setup: w => w.Simulation = AiWorkflowSimulation.CreateSupportTriage());
+        using var _ = host;
+        flow.StartRun();
+        clock.Advance(TimeSpan.FromMilliseconds(4530));
+        Assert.True(flow.IsRunning);
+        clock.Advance(TimeSpan.FromMilliseconds(10));
+        host.Frame();
+        Assert.False(flow.IsRunning);
+        Assert.Equal(stacked, flow.IsNarrow);
+        Assert.Equal(footerHeight, host.FindBySlot("arc-ai-workflow-footer")!.GetBoundingClientRect().Height);
+        Assert.Equal(footerHeight == 61 ? "Passed in 3.1s" : "Passed in 3.1s, simulated, nothing was sent", flow.SummaryEngine.Text);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void SupportTriageRetainsEarlierOutputsAcrossRetryAndReportsWorkTime()
+    {
+        var (host, flow, clock) = MountFlow(width: 392,
+            setup: w => w.Simulation = AiWorkflowSimulation.CreateSupportTriage(failFirstIssue: true));
+        using var mounted = host;
+        Assert.Equal("6 steps, test runs are simulated", flow.SummaryEngine.Text);
+        Assert.Equal("Add to Urgent", host.FindBySlot("arc-ai-workflow-add")!.GetAttribute("aria-label"));
+        int EditingStops() => host.Root.FocusManager.GetTabOrder().Count(e =>
+            e.GetAttribute("data-slot") is "arc-ai-workflow-add" or "arc-ai-workflow-remove");
+        int editingStops = EditingStops();
+        Assert.True(editingStops > 1);
+        flow.StartRun();
+        host.Frame();
+        Assert.Equal(0, EditingStops());
+        clock.Advance(TimeSpan.FromSeconds(5));
+        host.Frame();
+        Assert.Equal(editingStops, EditingStops());
+        Assert.Equal(AiWorkflowStepStatus.Failed, flow.GetStepStatus("issue"));
+        Assert.Equal(AiWorkflowStepStatus.Skipped, flow.GetStepStatus("page"));
+        var email = Assert.IsType<AiWorkflowEmailOutput>(flow.GetStepOutput("trigger"));
+        Assert.Equal("Maya Chen", email.From);
+        flow.Retry();
+        clock.Advance(TimeSpan.FromSeconds(1));
+        host.Frame();
+        Assert.Same(email, flow.GetStepOutput("trigger"));
+        Assert.Equal("Run again", flow.RunButtonEngine.Label);
+        Assert.Equal("Passed in 3.1s", flow.SummaryEngine.Text);
+        flow.SelectPath("other");
+        host.Frame();
+        Assert.Equal("Add to Everything else", host.FindBySlot("arc-ai-workflow-add")!.GetAttribute("aria-label"));
+        Assert.Empty(host.Diagnostics);
+    }
+
     // ---- 3. Full Simulated Run, Branch Routing, Failure & Retry, Stop, Real Async RunStep ----
 
     [Fact]
@@ -405,7 +461,9 @@ public sealed partial class AiWorkflowFidelityTests
         Assert.Equal(2, tabs.Count);
         Assert.Equal("urgent", wf.SelectedPathId);
 
+        Assert.Same(tabs[0], Assert.Single(tabs, el => el.IsTabStop));
         host.KeyDown(tabs[0], "ArrowRight");
+        Assert.Same(tabs[1], Assert.Single(tabs, el => el.IsTabStop));
         Assert.Equal("other", wf.SelectedPathId);
         Assert.Equal("urgent", wf.PathSwapEngine.LeavingPathId);
 

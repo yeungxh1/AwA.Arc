@@ -578,7 +578,8 @@ public sealed partial class FormDesigner : Component
         {
             var handle = new Div
             {
-                Class = "absolute bottom-2 right-0 top-2 w-2 cursor-ew-resize rounded-r bg-accent",
+                Class = "absolute right-0 top-2 w-2 cursor-ew-resize rounded-r bg-accent",
+                Style = FormattableString.Invariant($"height: {height - 16}px;"),
                 OnPointerDown = e =>
                 {
                     e.StopPropagation();

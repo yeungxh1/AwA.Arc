@@ -109,6 +109,108 @@ public sealed class ImageRevealFidelityTests
     }
 
     // ==================================================================
+    [Fact]
+    public void CompactBatch_ReportsStepsThenDecodingAndAThreeSecondDuration()
+    {
+        using var photo = CreateTestBitmap(Color.White, Color.Black);
+        var (host, reveal) = MountReveal(ArcMotionLevel.Full, c =>
+        {
+            c.Size = ControlSize.Small;
+            c.ShowDuration = true;
+            c.IsLooping = false;
+            c.Duration = TimeSpan.FromSeconds(3);
+            c.QueueDuration = TimeSpan.FromMilliseconds(650);
+            c.Simulation = new ImageRevealSimulation
+            {
+                Pictures = [new() { Image = photo, AltText = "Coastline" }],
+                DecodingDuration = TimeSpan.FromMilliseconds(600),
+            };
+        });
+        using (host)
+        {
+            Assert.Equal("Queued", reveal.PillText);
+            host.AdvanceClock(1830);
+            Assert.Equal("15 / 30", reveal.CountText);
+            var pill = host.FindBySlot("arc-image-reveal-pill")!;
+            Assert.Equal("Step 15 of 30", pill.GetAttribute("aria-valuetext"));
+            host.AdvanceClock(1450);
+            Assert.Equal("Decoding", reveal.PillText);
+            Assert.Equal("Decoding", reveal.CanvasName);
+            Assert.Null(pill.GetAttribute("aria-valuetext"));
+            Assert.Null(reveal.CountText);
+            host.AdvanceClock(600);
+            Assert.Equal("3.0s", reveal.PillText);
+            host.AdvanceClock(2600);
+            Assert.Equal(ImageRevealStatus.Done, reveal.ActualStatus);
+            Assert.Equal(1, reveal.BuildCount);
+            Assert.False(reveal.IsLoopActive);
+        }
+    }
+
+    [Theory]
+    [InlineData(ArcMotionLevel.Full)]
+    [InlineData(ArcMotionLevel.Reduced)]
+    public void CompactBatch_DecodesInRasterOrderOrCrossfadesTheWholeImage(ArcMotionLevel motion)
+    {
+        // Single-pixel stripes vanish in the soft prediction and return in the decoded image.
+        using var photo = CreateTestBitmap(Color.White, Color.White, 192, 192);
+        for (int y = 0; y < photo.Height; y++)
+        {
+            var row = photo.GetRow(y);
+            for (int x = 0; x < photo.Width; x += 2) row.Slice(x * 4, 3).Clear();
+        }
+        photo.Invalidate();
+        var (host, reveal) = MountReveal(motion, c =>
+        {
+            c.AspectRatio = 1;
+            c.ShowsProgress = false;
+            c.IsLooping = false;
+            c.Duration = TimeSpan.FromSeconds(3);
+            c.QueueDuration = TimeSpan.Zero;
+            c.Simulation = new ImageRevealSimulation
+            {
+                Pictures = [new() { Image = photo, AltText = "Stripes" }],
+                DecodingDuration = TimeSpan.FromMilliseconds(600),
+            };
+        }, hostWidth: 192, hostHeight: 192);
+        using (host)
+        {
+            host.AdvanceClock(2720);
+            Assert.True(reveal.Engine.Decoding);
+            Assert.InRange(reveal.Engine.DecodeProgress, 0.44, 0.56);
+            using var mid = host.RenderBitmap(Color.White);
+            static int Contrast(Bitmap image, int y)
+            {
+                var row = image.GetRow(y);
+                return Math.Abs(row[80 * 4] - row[81 * 4]);
+            }
+            int top = Contrast(mid, 20), bottom = Contrast(mid, 172);
+            if (motion == ArcMotionLevel.Full)
+                Assert.True(top > bottom + 100, $"Top {top}, bottom {bottom}");
+            else
+                Assert.InRange(Math.Abs(top - bottom), 0, 1);
+            host.AdvanceClock(360);
+            Assert.Equal(1, reveal.Engine.Reveal);
+            using var done = host.RenderBitmap(Color.White);
+            Assert.True(Contrast(done, 172) > 200);
+            Assert.Equal(1, reveal.BuildCount);
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
+    [Fact]
+    public void ErrorPreviewIsMutedAndCachedWithoutModifyingTheRetryImage()
+    {
+        var red = Color.FromRgb(255, 0, 0);
+        using var photo = CreateTestBitmap(red, red);
+        using var chain = ImageRevealChain.Build(photo, 1, 64)!;
+        var error = chain.ErrorPreview;
+        Assert.Same(error, chain.ErrorPreview);
+        Assert.InRange(error.GetRow(0)[0] - error.GetRow(0)[1], 0, 26);
+        Assert.Equal(255, chain.Near.GetRow(0)[0]);
+        Assert.Equal(0, chain.Near.GetRow(0)[1]);
+    }
+
     // 1. Engine 1:1 Math & Timing Fidelity
     // ==================================================================
 

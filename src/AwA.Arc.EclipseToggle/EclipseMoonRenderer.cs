@@ -23,7 +23,7 @@ internal readonly record struct EclipseMoonLightState(
 /// Extreme-performance pure-managed real-time 3D normal-mapped procedural Moon renderer.
 /// Replicates true no-slip physical sphere rolling along the recessed track (<c>travel / R_moon ≈ 2.42 rad ≈ 139°</c>)
 /// with slight axial obliquity, parallel-built spherical lunar maria + crisp rimmed 3D craters, and precomputed
-/// packed inside-disc LUTs (128px compact / 224px hero) running at ~0.10 ms/frame with 0 B GC.
+/// packed inside-disc LUTs (128px compact / 224px hero) with zero steady-state allocations.
 /// </summary>
 internal sealed class EclipseMoonRenderer : IDisposable
 {
@@ -43,10 +43,15 @@ internal sealed class EclipseMoonRenderer : IDisposable
 
     private readonly struct DiscPixel
     {
-        public readonly ushort PixelIndex;
+        public readonly ushort Column;
+        public readonly ushort Row;
         public readonly float Nx;
         public readonly float Ny;
         public readonly float Nz;
+        public readonly float AtlasX;
+        public readonly int TopOffset;
+        public readonly int BottomOffset;
+        public readonly float VerticalWeight;
         public readonly float EdgeAlpha;
         public readonly float Tx;
         public readonly float Tz;
@@ -60,7 +65,7 @@ internal sealed class EclipseMoonRenderer : IDisposable
         public readonly float CoronaRimPower;
 
         public DiscPixel(
-            ushort pixelIndex,
+            ushort column, ushort row,
             float nx, float ny, float nz,
             float edgeAlpha,
             float tx, float tz,
@@ -71,8 +76,22 @@ internal sealed class EclipseMoonRenderer : IDisposable
             float backRimPower,
             float coronaRimPower)
         {
-            PixelIndex = pixelIndex;
+            Column = column;
+            Row = row;
             Nx = nx; Ny = ny; Nz = nz;
+
+            // The 9° tilt and latitude are invariant under the animated yaw.
+            const float cosTilt = 0.9877f;
+            const float sinTilt = 0.1564f;
+            float tiltedZ = ny * sinTilt + nz * cosTilt;
+            AtlasX = MathF.Atan2(nx, tiltedZ) * (MapWidth / (MathF.PI * 2f)) + MapWidth * 0.5f;
+            float lat = MathF.Asin(Math.Clamp(ny * cosTilt - nz * sinTilt, -1f, 1f));
+            float atlasY = (lat / MathF.PI + 0.5f) * (MapHeight - 1);
+            int y = (int)atlasY;
+            TopOffset = y * MapWidth;
+            BottomOffset = Math.Min(y + 1, MapHeight - 1) * MapWidth;
+            VerticalWeight = atlasY - y;
+
             EdgeAlpha = edgeAlpha;
             Tx = tx; Tz = tz;
             Bx = bx; By = by; Bz = bz;
@@ -120,7 +139,7 @@ internal sealed class EclipseMoonRenderer : IDisposable
         }
 
         var lut = targetSize == CompactDiscSize ? s_compactDisc.Value : s_heroDisc.Value;
-        ShadeDiscFast(_bitmap, targetSize, s_atlas.Value, lut, state);
+        ShadeDiscFast(_bitmap, s_atlas.Value, lut, state);
         _lastState = state;
         _hasRendered = true;
         return _bitmap;
@@ -150,9 +169,9 @@ internal sealed class EclipseMoonRenderer : IDisposable
         && MathF.Abs(a.CoronaIntensity - b.CoronaIntensity) < 0.002f
         && MathF.Abs(a.DiamondRingIntensity - b.DiamondRingIntensity) < 0.002f;
 
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void ShadeDiscFast(
         Bitmap bitmap,
-        int discSize,
         LunarAtlas atlas,
         DiscPixel[] lut,
         in EclipseMoonLightState state)
@@ -168,11 +187,7 @@ internal sealed class EclipseMoonRenderer : IDisposable
         // TRUE NO-SLIP PHYSICAL SPHERE ROLLING along the recessed track!
         // Negative yaw shifts sampled longitude left -> visible craters on the front hemisphere roll RIGHTWARD as p increases!
         float yaw = -p * FullRollRadians;
-        float cosYaw = MathF.Cos(yaw);
-        float sinYaw = MathF.Sin(yaw);
-        // Subtle 9° axial tilt so rolling craters follow a slightly organic curved planetary arc
-        const float cosTilt = 0.9877f;
-        const float sinTilt = 0.1564f;
+        float atlasOffset = yaw * (MapWidth / (MathF.PI * 2f));
 
         // Physically grounded Sun key light direction:
         // At p=0: Sun sits directly to the right (+X = 0.96) and slightly behind/side (+Z = 0.08),
@@ -230,11 +245,6 @@ internal sealed class EclipseMoonRenderer : IDisposable
         float coronaWrap = SmoothStep(0.92f, 1.0f, p) * (0.28f + 0.22f * Math.Clamp(corona, 0f, 1f)) * (1f - silDip);
 
         const float bumpScale = 1.48f;
-        const float invTwoPiW = MapWidth / (MathF.PI * 2f);
-        const float invPiH = (MapHeight - 1) / MathF.PI;
-        const float halfW = MapWidth * 0.5f;
-        const float halfH = (MapHeight - 1) * 0.5f;
-
         ref float atlasAlbedo = ref MemoryMarshal.GetArrayDataReference(atlas.Albedo);
         ref float atlasAo = ref MemoryMarshal.GetArrayDataReference(atlas.Ao);
         ref float atlasGradLon = ref MemoryMarshal.GetArrayDataReference(atlas.GradLon);
@@ -242,47 +252,29 @@ internal sealed class EclipseMoonRenderer : IDisposable
         ref DiscPixel lutRef = ref MemoryMarshal.GetArrayDataReference(lut);
         int count = lut.Length;
 
-        int lastRowY = -1;
+        int lastRow = -1;
         Span<byte> rowSpan = default;
 
         for (int i = 0; i < count; i++)
         {
             ref readonly var px = ref Unsafe.Add(ref lutRef, i);
-            int pIdx = px.PixelIndex;
-            int py = pIdx / discSize;
-            int colX = pIdx - py * discSize;
-            if (py != lastRowY)
+            if (px.Row != lastRow)
             {
-                rowSpan = bitmap.GetRow(py);
-                lastRowY = py;
+                rowSpan = bitmap.GetRow(px.Row);
+                lastRow = px.Row;
             }
 
-            // Apply slight axial tilt then physical rolling yaw around the planet's spin axis!
-            float ty0 = px.Ny * cosTilt - px.Nz * sinTilt;
-            float tz0 = px.Ny * sinTilt + px.Nz * cosTilt;
-            float rx = px.Nx * cosYaw + tz0 * sinYaw;
-            float rz = -px.Nx * sinYaw + tz0 * cosYaw;
-
-            float lon = FastAtan2(rx, rz);
-            float lat = FastAsin(ty0);
-
-            float fu = lon * invTwoPiW + halfW;
-            float fv = lat * invPiH + halfH;
-
+            // Rotation about the polar axis only shifts longitude; wrap at the atlas seam.
+            float fu = px.AtlasX + atlasOffset;
             int x0 = (int)MathF.Floor(fu);
-            int y0 = (int)MathF.Floor(fv);
             float tx = fu - x0;
-            float ty = fv - y0;
-
+            float ty = px.VerticalWeight;
             int wx0 = x0 & (MapWidth - 1);
-            int wx1 = (wx0 + 1) & (MapWidth - 1);
-            int wy0 = y0 < 0 ? 0 : (y0 >= MapHeight ? MapHeight - 1 : y0);
-            int wy1 = wy0 + 1 < MapHeight ? wy0 + 1 : MapHeight - 1;
-
-            int i00 = (wy0 << 9) + wx0;
-            int i10 = (wy0 << 9) + wx1;
-            int i01 = (wy1 << 9) + wx0;
-            int i11 = (wy1 << 9) + wx1;
+            int wx1 = (x0 + 1) & (MapWidth - 1);
+            int i00 = px.TopOffset + wx0;
+            int i10 = px.TopOffset + wx1;
+            int i01 = px.BottomOffset + wx0;
+            int i11 = px.BottomOffset + wx1;
 
             float omx = 1f - tx;
             float omy = 1f - ty;
@@ -373,7 +365,7 @@ internal sealed class EclipseMoonRenderer : IDisposable
             byte gByte = (byte)(gi < 0 ? 0 : (gi > a ? a : gi));
             byte bByte = (byte)(bi < 0 ? 0 : (bi > a ? a : bi));
 
-            int dstIdx = colX << 2;
+            int dstIdx = px.Column << 2;
             if (isBgra)
             {
                 rowSpan[dstIdx] = bByte;
@@ -444,7 +436,7 @@ internal sealed class EclipseMoonRenderer : IDisposable
                 float coronaRimPower = MathF.Pow(1f - nz, 12.0f) * 0.88f;
 
                 temp[count++] = new DiscPixel(
-                    (ushort)(py * size + px),
+                    (ushort)px, (ushort)py,
                     nx, ny, nz,
                     edgeAlpha,
                     tx, tz,
@@ -460,34 +452,6 @@ internal sealed class EclipseMoonRenderer : IDisposable
         var result = new DiscPixel[count];
         Array.Copy(temp, result, count);
         return result;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float FastAtan2(float y, float x)
-    {
-        float absY = MathF.Abs(y) + 1e-10f;
-        float angle;
-        if (x >= 0f)
-        {
-            float r = (x - absY) / (x + absY);
-            angle = (0.1963f * r * r - 0.9817f) * r + (MathF.PI * 0.25f);
-        }
-        else
-        {
-            float r = (x + absY) / (absY - x);
-            angle = (0.1963f * r * r - 0.9817f) * r + (MathF.PI * 0.75f);
-        }
-        return y < 0f ? -angle : angle;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float FastAsin(float x)
-    {
-        float ax = MathF.Abs(x);
-        if (ax >= 1f) return x < 0f ? -MathF.PI * 0.5f : MathF.PI * 0.5f;
-        float poly = ((0.030891881f * ax - 0.017088126f) * ax - 0.2121144f) * ax + 1.5707288f;
-        float res = (MathF.PI * 0.5f) - MathF.Sqrt(1f - ax) * poly;
-        return x < 0f ? -res : res;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

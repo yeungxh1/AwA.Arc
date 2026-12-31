@@ -33,6 +33,7 @@ internal sealed class ProviderStatusUptimeBarEngine
     private TickState[] _ticks;
     private double _now;
     private bool _hasDays;
+    internal bool Dashboard { get; set; }
     private int _active = -1;
     private int _keyboard;
     private bool _keyboardFocus;
@@ -207,7 +208,7 @@ internal sealed class ProviderStatusUptimeBarEngine
         int clamped = Math.Clamp(index, 0, count - 1);
         float gap = GapForCount(count, w);
         float tickW = TickWidth(w, count, gap);
-        float tickH = _isNarrow ? ProviderStatusTokens.NarrowTickHeight : ProviderStatusTokens.TickHeight;
+        float tickH = _isNarrow ? Dashboard ? 20f : ProviderStatusTokens.NarrowTickHeight : ProviderStatusTokens.TickHeight;
         return new Rect(clamped * (tickW + gap), ProviderStatusTokens.TickLift, tickW, tickH);
     }
 
@@ -365,7 +366,7 @@ internal sealed class ProviderStatusUptimeBarEngine
     public Size Measure(float availableWidth)
     {
         float w = float.IsFinite(availableWidth) && availableWidth > 0f ? availableWidth : 180f;
-        float h = (_isNarrow ? ProviderStatusTokens.NarrowTickHeight : ProviderStatusTokens.TickHeight) + 2f * ProviderStatusTokens.TickLift;
+        float h = (_isNarrow ? Dashboard ? 20f : ProviderStatusTokens.NarrowTickHeight : ProviderStatusTokens.TickHeight) + 2f * ProviderStatusTokens.TickLift;
         return new Size(w, h);
     }
 
@@ -409,6 +410,12 @@ internal sealed class ProviderStatusUptimeBarEngine
                 : new Rect(x, lift, tickW, restH);
 
             Color fill = ColorAt(i, _now, tokens);
+            if (Dashboard)
+            {
+                if (_cells[i].Health == ProviderStatusHealth.Operational)
+                    fill = Oklch.MixOklab(fill, tokens.Surface, .18);
+                if (_active >= 0 && !active) fill = ArcSpecialAiParts.WithAlpha(fill, .46f);
+            }
             if (active && _cells[i].IsEmpty)
             {
                 fill = Oklch.MixOklab(fill, tokens.Foreground, 0.22);

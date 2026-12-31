@@ -30,12 +30,12 @@ public static partial class ConnectorSetupDemo
             new SpecialDemoItem(
                 "ConnectorSetup",
                 "1:1 Arc AI tool connector setup card & ConnectorMark: 60 px rows, retained 2 px progress hairline, inline OAuth Redirecting → Authorizing → Syncing (tabular rolling counter) → Connected flow, spring-expanding scope details, two-step inline disconnect confirmation, and zero-DOM-rebuild search.",
-                static () => new ConnectorSetup()));
+                static () => ConnectorSetup.CreateWorkspace()));
     }
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "ConnectorSetup",
             [
                 new PlaygroundKnob(
@@ -93,7 +93,7 @@ public static partial class ConnectorSetupDemo
                     {
                         Key = key,
                         AssistantName = "Arc",
-                        Connectors = BuildEngineeringApps(),
+                        Connectors = BuildEngineeringApps().Value,
                         ConnectedIds = ["git"],
                         IsSearchable = searchable,
                         IsFooterVisible = footerVisible,
@@ -103,7 +103,7 @@ public static partial class ConnectorSetupDemo
 
                 if (preset == "AllConnected")
                 {
-                    var apps = BuildEngineeringApps();
+                    var apps = BuildEngineeringApps().Value;
                     return new ConnectorSetup
                     {
                         Key = key,
@@ -135,8 +135,6 @@ public static partial class ConnectorSetupDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
                 sb.AppendLine("new ConnectorSetup");
                 sb.AppendLine("{");
                 if (preset == "Empty")
@@ -151,7 +149,7 @@ public static partial class ConnectorSetupDemo
                 else
                 {
                     sb.AppendLine("    AssistantName = \"Arc\",");
-                    sb.AppendLine("    Connectors = engineeringApps,");
+                    sb.AppendLine($"    Connectors = {BuildEngineeringApps().Code},");
                     sb.AppendLine(preset == "AllConnected"
                         ? "    ConnectedIds = [\"git\", \"db\", \"issues\", \"cloud\"],"
                         : "    ConnectedIds = [\"git\"],");
@@ -161,58 +159,16 @@ public static partial class ConnectorSetupDemo
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
                 sb.AppendLine("};");
                 return sb.ToString().TrimEnd();
-            },
-            values =>
-            {
-                string preset = KnobString(values, "Preset", "AtlasDefault");
-                bool searchable = KnobBool(values, "IsSearchable", true);
-                bool footerVisible = KnobBool(values, "IsFooterVisible", true);
-                bool autoPlay = KnobBool(values, "AutoPlay", false);
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
-                sb.AppendLine("new ConnectorSetup");
-                sb.AppendLine("{");
-                if (preset == "Empty")
-                {
-                    sb.AppendLine("    Simulation = null,");
-                }
-                else if (preset == "AtlasDefault")
-                {
-                    sb.AppendLine("    Simulation = ConnectorSetupSimulation.CreateDefault(),");
-                    sb.AppendLine($"    AutoPlay = {(autoPlay ? "true" : "false")},");
-                }
-                else
-                {
-                    sb.AppendLine("    AssistantName = \"Arc\",");
-                    sb.AppendLine("    Connectors = engineeringApps,");
-                    sb.AppendLine(preset == "AllConnected"
-                        ? "    ConnectedIds = [\"git\", \"db\", \"issues\", \"cloud\"],"
-                        : "    ConnectedIds = [\"git\"],");
-                }
-                if (!searchable) sb.AppendLine("    IsSearchable = false,");
-                if (!footerVisible) sb.AppendLine("    IsFooterVisible = false,");
-                if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
-                sb.Append("};");
-                return sb.ToString();
             });
 
         return new ComponentPageSpec(
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Connect, cancel, inspect granted scopes, confirm disconnect, or filter apps — every phase transition and animation runs with 0 per-frame DOM rebuilds.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new ConnectorSetup()],
-                    },
+                    "Search eight workspace apps, preview the access each app needs, or inspect and disconnect an existing integration. The example works offline.",
+                    _ => ConnectorSetup.CreateWorkspace(),
                     """
-                    new ConnectorSetup
-                    {
-                        Simulation = ConnectorSetupSimulation.CreateDefault(),
-                        AutoPlay = false,
-                    };
+                    ConnectorSetup.CreateWorkspace();
                     """,
                     IsHero: true,
                     Playground: playground),
@@ -232,9 +188,16 @@ public static partial class ConnectorSetupDemo
                     "Neutral Lucide glyphs inside quiet 36 px rounded tiles (10 px radius, 1 px hairline border) — plus custom SVG glyphs and uppercase monogram fallback.",
                     _ => BuildMarkGallery(),
                     """
-                    new ConnectorMark { Kind = ConnectorMarkKind.Chat };
-                    new ConnectorMark { Kind = ConnectorMarkKind.Code };
-                    new ConnectorMark { Kind = ConnectorMarkKind.None, Monogram = "Stripe" };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new ConnectorMark { Kind = ConnectorMarkKind.Chat },
+                            new ConnectorMark { Kind = ConnectorMarkKind.Code },
+                            new ConnectorMark { Kind = ConnectorMarkKind.None, Monogram = "Stripe" },
+                        ],
+                    };
                     """),
             ],
             [
@@ -252,8 +215,8 @@ public static partial class ConnectorSetupDemo
             Guidance: "Use ConnectorSetup when letting users authorize external workspace tools for an AI assistant. Write scopes as plain-language capabilities rather than raw OAuth strings, and pair with ConnectorMark in adjacent settings views.");
     }
 
-    private static IReadOnlyList<ConnectorApp> BuildEngineeringApps() =>
-    [
+    private static AiPreview.Example<IReadOnlyList<ConnectorApp>> BuildEngineeringApps() =>
+        AiPreview.Capture<IReadOnlyList<ConnectorApp>>([
         new("git", "Code Host", "Repositories, pull requests and release tags", ConnectorMarkKind.Code, "org/northwind",
             ["Read repositories & diffs", "Open draft pull requests"])
         {
@@ -286,7 +249,7 @@ public static partial class ConnectorSetupDemo
             SyncNoun = "deployments",
             Keywords = ["vercel", "aws", "edge"],
         },
-    ];
+    ]);
 
     private static Node BuildMarkGallery()
     {

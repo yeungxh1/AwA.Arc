@@ -28,6 +28,35 @@ public sealed class AgentCursorSimulation
     /// <summary>A muted line under the title, such as the owner and a target date.</summary>
     public string? Meta { get; set; }
 
+    internal bool LaunchBrief { get; private init; }
+    internal bool ConnectionError { get; private init; }
+
+    /// <summary>Collaborative edit of a metered-billing launch brief. The error scenario fails before any edits.</summary>
+    public static AgentCursorSimulation CreateBillingLaunch(bool connectionError = false) => new()
+    {
+        LaunchBrief = true,
+        ConnectionError = connectionError,
+        Meta = "Emma Collins · Target Nov 18, 2026",
+        Agent = new("Claude", AiMarks.Claude, Color.FromRgb(219, 116, 79)),
+        Collaborator = new("Emma Collins", Color.FromRgb(13, 100, 221)),
+        Blocks =
+        [
+            new("title", AgentCursorBlockKind.Title, "Usage-based billing launch"),
+            new("summary", AgentCursorBlockKind.Paragraph, "Team plans move to metered billing on November 18."),
+            new("goals-heading", AgentCursorBlockKind.Heading, "Goals"),
+            new("goals", AgentCursorBlockKind.Paragraph,
+                "We want to make it easier for customers to see what they owe before the invoice arrives."),
+            new("rollout", AgentCursorBlockKind.Paragraph,
+                "Start with 5% of workpsaces. Expand to all teams on December 2."),
+        ],
+        Edits =
+        [
+            AgentCursorEdit.Rewrite("goals", "Show live usage and send alerts before teams hit their budget.", "Rewriting goals"),
+            AgentCursorEdit.Insert("goals", AgentCursorBlockKind.Heading, "Rollout", "rollout-heading", "Adding heading"),
+            AgentCursorEdit.Fix("rollout", "workpsaces", "workspaces", "Fixing a typo"),
+        ],
+    };
+
     /// <summary>Creates the canonical Arc reference launch brief session (rewrite, insert heading, typo fix).</summary>
     public static AgentCursorSimulation CreateDefault() => new()
     {

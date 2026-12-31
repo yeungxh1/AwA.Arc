@@ -85,6 +85,9 @@ internal sealed class DictationPillEngine
     private float _retryWidth = 112f;
 
     // Pointer hover/press states for individual sub-buttons (0 DOM rebuilds)
+    public bool Composer { get; set; }
+    public float RecordingWidth { get; set; } = DictationTokens.PillWidth;
+    public float RestWidth => Composer ? 44f : DictationTokens.ButtonSize;
     public bool MicHovered { get; set; }
     public bool MicPressed { get; set; }
     public bool CancelHovered { get; set; }
@@ -143,9 +146,9 @@ internal sealed class DictationPillEngine
         bool filled = active || failed;
         double targetWidth = face switch
         {
-            DictationPillFace.Recording => DictationTokens.PillWidth,
+            DictationPillFace.Recording => RecordingWidth,
             DictationPillFace.Retry => _retryWidth,
-            _ => DictationTokens.ButtonSize,
+            _ => RestWidth,
         };
 
         bool snapAll = instant || !_initialized || motionLevel == ArcMotionLevel.Off;
@@ -329,7 +332,7 @@ internal sealed class DictationPillEngine
         var pillRr = new RoundRect(pillRect, pillRadius);
 
         // 1. Pulsing recording halo ring while listening (subtle OKLCH accent aura)
-        if (_isListening && _fillOpacity > 0.2)
+        if (!Composer && _isListening && _fillOpacity > 0.2)
         {
             float pulse = motionLevel == ArcMotionLevel.Full
                 ? (float)_pulsePhase
@@ -390,7 +393,7 @@ internal sealed class DictationPillEngine
         if (_recordingOpacity > 0.005)
         {
             float alpha = (float)_recordingOpacity * overallAlpha;
-            float rx = bounds.X + surfaceW - DictationTokens.PillWidth;
+            float rx = bounds.X + surfaceW - RecordingWidth;
             float pad = DictationTokens.PillPadding;
             float btn = DictationTokens.PillButtonSize;
 
@@ -405,7 +408,7 @@ internal sealed class DictationPillEngine
             DrawGlyph(dc, DictationIcons.XPath, cancelRect.Center, DictationTokens.PillIconSize, ArcSpecialAiParts.WithAlpha(cancelFg, cancelFg.A * alpha));
 
             // Insert / Transcribing accent button (28×28 at right - 4px — exact center of idle Mic!)
-            var insertRect = new Rect(rx + DictationTokens.PillWidth - pad - btn, topY + pad, btn, btn);
+            var insertRect = new Rect(rx + RecordingWidth - pad - btn, topY + pad, btn, btn);
             Color insertBg = (!Disabled && (InsertHovered || InsertPressed)) ? tokens.AccentStrong : tokens.Accent;
             dc.FillRoundRect(new RoundRect(insertRect, btn * 0.5f), ArcSpecialAiParts.WithAlpha(insertBg, insertBg.A * alpha));
 
@@ -434,8 +437,11 @@ internal sealed class DictationPillEngine
             float wfLeft = cancelRect.Right + DictationTokens.WaveformMarginX;
             float wfRight = timerX - DictationTokens.WaveformMarginX;
             float wfW = MathF.Max(0f, wfRight - wfLeft);
-            float wfY = topY + (h - DictationTokens.WaveformHeight) * 0.5f;
-            _waveform.Paint(dc, new Rect(wfLeft, wfY, wfW, DictationTokens.WaveformHeight), tokens.TextSecondary, alpha);
+            float waveHeight = Composer ? 20f : DictationTokens.WaveformHeight;
+            float wfY = topY + (h - waveHeight) * 0.5f;
+            Color waveColor = !Composer ? tokens.TextSecondary : tokens.IsDark && !tokens.IsHighContrast
+                ? Color.FromRgb(89, 164, 255) : tokens.Accent;
+            _waveform.Paint(dc, new Rect(wfLeft, wfY, wfW, waveHeight), waveColor, alpha);
         }
 
         // 5. Retry face (right-anchored pill: MicOff/Alert + "Try again")
@@ -610,6 +616,7 @@ internal sealed class DictationSendEngine
     public bool Hovered { get; set; }
     public bool Pressed { get; set; }
     public bool Disabled { get; set; }
+    public float DisabledOpacity { get; set; } = .45f;
     public bool IsBusy => _isBusy;
 
     public void SyncState(bool isBusy, ArcMotionLevel motionLevel)
@@ -658,7 +665,7 @@ internal sealed class DictationSendEngine
 
     public void Paint(DrawingContext dc, Rect bounds, ArcDesignTokens tokens, ArcMotionLevel motionLevel)
     {
-        float alpha = Disabled && !_isBusy ? 0.45f : 1.0f;
+        float alpha = Disabled && !_isBusy ? DisabledOpacity : 1.0f;
         float size = MathF.Min(bounds.Width, bounds.Height);
         float x = bounds.X + (bounds.Width - size) * 0.5f;
         float y = bounds.Y + (bounds.Height - size) * 0.5f;

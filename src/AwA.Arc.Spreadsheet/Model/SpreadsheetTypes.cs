@@ -525,6 +525,12 @@ public readonly struct SpreadsheetValue : IEquatable<SpreadsheetValue>
         }
     }
 
+    // Invariant globalization has no en-US and its default currency symbol is ¤.
+    // A dollar cell format explicitly requests USD even on those runtimes.
+    private static readonly NumberFormatInfo s_dollarFormat = ArcCulture.EnUs == CultureInfo.InvariantCulture
+        ? new NumberFormatInfo { CurrencySymbol = "$", CurrencyNegativePattern = 1 }
+        : ArcCulture.EnUs.NumberFormat;
+
     private static string FormatNumber(double value, string? format, CultureInfo ci)
     {
         if (string.IsNullOrWhiteSpace(format) || string.Equals(format, "General", StringComparison.OrdinalIgnoreCase))
@@ -540,7 +546,7 @@ public readonly struct SpreadsheetValue : IEquatable<SpreadsheetValue>
         if (trimmed.StartsWith('$') || trimmed.StartsWith("\"$", StringComparison.Ordinal))
         {
             int dec = CountDecimals(trimmed);
-            return value.ToString("C" + dec.ToString(CultureInfo.InvariantCulture), CultureInfo.GetCultureInfo("en-US"));
+            return value.ToString("C" + dec.ToString(CultureInfo.InvariantCulture), s_dollarFormat);
         }
         try
         {
@@ -824,6 +830,7 @@ public enum SpreadsheetChangeReason
     Undo = 12,
     Redo = 13,
     Import = 14,
+    DataValidation = 15,
 }
 
 /// <summary>Workbook mutation notification payload.</summary>

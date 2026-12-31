@@ -190,6 +190,7 @@ internal sealed class EnrichColumnLogoEngine
 /// </summary>
 internal sealed class EnrichColumnStatusGlyphEngine
 {
+    internal bool Accounts { get; set; }
     private sealed class GlyphLayer
     {
         public EnrichColumnCellStatus Status;
@@ -429,10 +430,13 @@ internal sealed class EnrichColumnStatusGlyphEngine
                     icons.Draw(dc, ArcIcons.CircleAlert, new Rect(0f, 0f, 16f, 16f), ArcSpecialAiParts.WithAlpha(tokens.Danger, alpha));
                     break;
                 case EnrichColumnCellStatus.Queued:
-                    icons.Draw(dc, ArcIcons.Clock, new Rect(0f, 0f, 16f, 16f), ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha));
+                    if (Accounts)
+                        DrawIdleDashedRing(dc, ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha));
+                    else
+                        icons.Draw(dc, ArcIcons.Clock, new Rect(0f, 0f, 16f, 16f), ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha));
                     break;
                 default:
-                    DrawIdleDashedRing(dc, ArcSpecialAiParts.WithAlpha(tokens.TextMuted, 0.45f * alpha));
+                    if (!Accounts) DrawIdleDashedRing(dc, ArcSpecialAiParts.WithAlpha(tokens.TextMuted, 0.45f * alpha));
                     break;
             }
 
@@ -516,6 +520,7 @@ internal sealed class EnrichColumnStatusGlyphEngine
 /// </summary>
 internal sealed class EnrichColumnCellEngine
 {
+    internal bool Accounts { get; set; }
     private sealed class Snapshot
     {
         public EnrichColumnCellStatus Status;
@@ -570,7 +575,7 @@ internal sealed class EnrichColumnCellEngine
                 secondary = density == EnrichColumnDensity.Narrow ? null : (cell.Error ?? labels.UnknownError);
                 break;
             default:
-                primary = "—";
+                primary = Accounts ? labels.NotRun : "—";
                 break;
         }
 
@@ -722,7 +727,7 @@ internal sealed class EnrichColumnCellEngine
 
             case EnrichColumnCellStatus.Failed:
             {
-                var danger = ArcSpecialAiParts.WithAlpha(tokens.Danger, alpha);
+                var danger = ArcSpecialAiParts.WithAlpha(Accounts ? tokens.Foreground : tokens.Danger, alpha);
                 var failPara = new ParagraphStyle
                 {
                     TextStyle = new TextStyle
@@ -751,7 +756,7 @@ internal sealed class EnrichColumnCellEngine
                             TextStyle = new TextStyle
                             {
                                 FontFamilies = EnrichColumnTokens.UiFonts,
-                                FontSize = EnrichColumnTokens.CellFontSize,
+                                FontSize = Accounts ? EnrichColumnTokens.MetaFontSize : EnrichColumnTokens.CellFontSize,
                                 LineHeight = new LineHeight(new PixelLineHeight(EnrichColumnTokens.CellLineHeight)),
                                 FontWeight = FontWeight.Normal,
                                 Color = muted,
@@ -981,7 +986,14 @@ internal sealed class EnrichColumnProgressEngine
 /// </summary>
 internal sealed class EnrichColumnCounterEngine
 {
+    internal bool Accounts { get; set; }
     private int _done;
+    internal bool ShowIdle { get; set; }
+
+    private string Progress(EnrichColumnLabels labels, int done) => Accounts
+        ? ShowIdle ? labels.NotRunYet : labels.DoneCount(done, _total)
+        : labels.Progress(done, _total);
+
     private int _prevDone;
     private int _failed;
     private int _total;
@@ -1040,7 +1052,7 @@ internal sealed class EnrichColumnCounterEngine
 
     public Size Measure(TextEngine? engine, EnrichColumnLabels labels)
     {
-        string prog = labels.Progress(_done, _total);
+        string prog = Progress(labels, _done);
         string fail = _failed > 0 ? labels.FailedCount(_failed) : string.Empty;
         if (engine is null)
         {
@@ -1052,20 +1064,34 @@ internal sealed class EnrichColumnCounterEngine
         if (fail.Length > 0)
         {
             var fLayout = engine.CreateLayout(fail, new ParagraphStyle { TextStyle = style, WhiteSpace = WhiteSpace.NoWrap }, 200f);
-            w += fLayout.Width + 10f;
+            w += fLayout.Width + 26f;
         }
         return new Size(MathF.Ceiling(w), 20f);
     }
 
-    public void Paint(DrawingContext dc, TextEngine? engine, Size bounds, EnrichColumnLabels labels, ArcDesignTokens tokens, ArcMotionLevel level)
+    public void Paint(DrawingContext dc, TextEngine? engine, Size bounds, EnrichColumnLabels labels, ArcDesignTokens tokens, ArcMotionLevel level, EnrichColumnIconCache icons)
     {
         if (engine is null || bounds.Width <= 1f) return;
 
-        string progressText = labels.Progress(_done, _total);
+        string progressText = Progress(labels, _done);
         var mutedStyle = MakeStyle(tokens.TextMuted);
         var pLayout = engine.CreateLayout(progressText, new ParagraphStyle { TextStyle = mutedStyle, WhiteSpace = WhiteSpace.NoWrap }, bounds.Width);
 
         float right = bounds.Width;
+        if (_failed > 0)
+        {
+            var failStyle = MakeStyle(tokens.Danger, FontWeight.Medium);
+            var failLayout = engine.CreateLayout(labels.FailedCount(_failed),
+                new ParagraphStyle { TextStyle = failStyle, WhiteSpace = WhiteSpace.NoWrap }, bounds.Width);
+            float x = right - failLayout.Width;
+            failLayout.Paint(dc, new Point(x, (bounds.Height - failLayout.Height) * 0.5f), new Paint(tokens.Danger));
+            right = x - 12f;
+            if (Accounts)
+            {
+                icons.Draw(dc, ArcIcons.CircleAlert, new Rect(x - 16f, (bounds.Height - 12f) * 0.5f, 12f, 12f), tokens.Danger);
+                right -= 16f;
+            }
+        }
         float px = MathF.Max(0f, right - pLayout.Width);
         float py = (bounds.Height - pLayout.Height) * 0.5f;
 
@@ -1076,7 +1102,7 @@ internal sealed class EnrichColumnCounterEngine
             dc.Save();
             dc.ClipRect(new Rect(px - 2f, 0f, pLayout.Width + 4f, bounds.Height));
 
-            string prevText = labels.Progress(_prevDone, _total);
+            string prevText = Progress(labels, _prevDone);
             var outColor = ArcSpecialAiParts.WithAlpha(tokens.TextMuted, (float)(1.0 - t));
             var outLayout = engine.CreateLayout(prevText, new ParagraphStyle { TextStyle = MakeStyle(outColor), WhiteSpace = WhiteSpace.NoWrap }, bounds.Width);
             outLayout.Paint(dc, new Point(MathF.Max(0f, right - outLayout.Width), py - shift * (float)t), new Paint(outColor));
@@ -1091,14 +1117,6 @@ internal sealed class EnrichColumnCounterEngine
             pLayout.Paint(dc, new Point(px, py), new Paint(tokens.TextMuted));
         }
 
-        if (_failed > 0)
-        {
-            string failText = labels.FailedCount(_failed);
-            var failStyle = MakeStyle(tokens.Danger, FontWeight.Medium);
-            var fLayout = engine.CreateLayout(failText, new ParagraphStyle { TextStyle = failStyle, WhiteSpace = WhiteSpace.NoWrap }, bounds.Width);
-            float fx = MathF.Max(0f, px - 10f - fLayout.Width);
-            fLayout.Paint(dc, new Point(fx, (bounds.Height - fLayout.Height) * 0.5f), new Paint(tokens.Danger));
-        }
     }
 
     private static TextStyle MakeStyle(Color color, FontWeight? weight = null) => new()
@@ -1113,16 +1131,17 @@ internal sealed class EnrichColumnCounterEngine
 /// <summary>Retained Run / Stop / Re-run button label &amp; icon renderer (0 DOM rebuilds on state change).</summary>
 internal sealed class EnrichColumnRunButtonEngine
 {
+    internal bool Accounts { get; set; }
     public Size Measure(TextEngine? engine, bool isRunning, bool hasValues, EnrichColumnLabels labels)
     {
-        string text = isRunning ? labels.Stop : hasValues ? labels.Rerun : labels.RunColumn;
+        string text = isRunning ? labels.Stop : hasValues ? (Accounts ? labels.RerunColumn : labels.Rerun) : labels.RunColumn;
         float textW = engine is not null
             ? engine.CreateLayout(text, new ParagraphStyle
             {
                 TextStyle = new TextStyle
                 {
                     FontFamilies = EnrichColumnTokens.UiFonts,
-                    FontSize = EnrichColumnTokens.MetaFontSize,
+                    FontSize = Accounts ? 13f : EnrichColumnTokens.MetaFontSize,
                     FontWeight = FontWeight.Medium,
                     Color = Color.Black,
                 },
@@ -1144,7 +1163,7 @@ internal sealed class EnrichColumnRunButtonEngine
     {
         var fg = isRunning ? tokens.Foreground : tokens.AccentForeground;
         var iconDoc = isRunning ? ArcIcons.Square : hasValues ? ArcIcons.RotateCcw : ArcIcons.Play;
-        string text = isRunning ? labels.Stop : hasValues ? labels.Rerun : labels.RunColumn;
+        string text = isRunning ? labels.Stop : hasValues ? (Accounts ? labels.RerunColumn : labels.Rerun) : labels.RunColumn;
 
         float iconSize = EnrichColumnTokens.IconSize;
         float iy = (bounds.Height - iconSize) * 0.5f;
@@ -1156,7 +1175,7 @@ internal sealed class EnrichColumnRunButtonEngine
             TextStyle = new TextStyle
             {
                 FontFamilies = EnrichColumnTokens.UiFonts,
-                FontSize = EnrichColumnTokens.MetaFontSize,
+                FontSize = Accounts ? 13f : EnrichColumnTokens.MetaFontSize,
                 FontWeight = FontWeight.Medium,
                 Color = fg,
             },
@@ -1169,7 +1188,7 @@ internal sealed class EnrichColumnRunButtonEngine
 /// <summary>Retained column header (name over prompt) renderer so saving edits requires 0 DOM rebuilds.</summary>
 internal sealed class EnrichColumnHeaderTextEngine
 {
-    public void Paint(DrawingContext dc, TextEngine? engine, Size bounds, EnrichColumnDefinition column, ArcDesignTokens tokens)
+    public void Paint(DrawingContext dc, TextEngine? engine, Size bounds, EnrichColumnDefinition column, ArcDesignTokens tokens, bool wrapPrompt)
     {
         if (engine is null || bounds.Width <= 1f) return;
 
@@ -1197,9 +1216,9 @@ internal sealed class EnrichColumnHeaderTextEngine
                 FontWeight = FontWeight.Normal,
                 Color = tokens.TextMuted,
             },
-            WhiteSpace = WhiteSpace.NoWrap,
+            WhiteSpace = wrapPrompt ? WhiteSpace.Normal : WhiteSpace.NoWrap,
             Ellipsis = "…",
-            MaxLines = 1,
+            MaxLines = wrapPrompt ? 2 : 1,
         };
 
         var nameLayout = engine.CreateLayout(column.Name, namePara, bounds.Width);

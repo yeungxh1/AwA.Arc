@@ -94,6 +94,7 @@ public enum SmartFormFillLayout
 internal enum SmartFormFillAutoplayStep
 {
     Paste,
+    PreviewReview,
     Review,
     Undo,
     Clear,
@@ -116,12 +117,12 @@ public sealed record SmartFormFillField(
     /// </summary>
     public static SmartFormFillField[] ContactFields() =>
     [
-        new("name", "Name", SmartFormFillFieldKind.Text, "Full name"),
-        new("title", "Job title", SmartFormFillFieldKind.Text, "Role"),
+        new("name", "Full name", SmartFormFillFieldKind.Text, "Ada Lovelace"),
+        new("title", "Job title", SmartFormFillFieldKind.Text, "Head of partnerships"),
         new("company", "Company", SmartFormFillFieldKind.Company, "Company name", FullSpan: true),
         new("email", "Email", SmartFormFillFieldKind.Email, "name@company.com"),
-        new("phone", "Phone", SmartFormFillFieldKind.Phone, "+1 555 000 0000"),
-        new("address", "Address", SmartFormFillFieldKind.Text, "Street, city", FullSpan: true),
+        new("phone", "Phone", SmartFormFillFieldKind.Phone, "+1 (555) 000-0000"),
+        new("address", "Address", SmartFormFillFieldKind.Text, "Street, city, region, postcode", FullSpan: true),
     ];
 
     /// <summary>Invoice/billing extraction field set for demos and business forms.</summary>
@@ -131,8 +132,8 @@ public sealed record SmartFormFillField(
         new("invoice", "Invoice #", SmartFormFillFieldKind.Text, "INV-0000"),
         new("amount", "Amount due", SmartFormFillFieldKind.Text, "$0.00"),
         new("email", "Billing email", SmartFormFillFieldKind.Email, "billing@vendor.com"),
-        new("phone", "Support phone", SmartFormFillFieldKind.Phone, "+1 555 000 0000"),
-        new("address", "Remit address", SmartFormFillFieldKind.Text, "Street, city", FullSpan: true),
+        new("phone", "Support phone", SmartFormFillFieldKind.Phone, "+1 (555) 000-0000"),
+        new("address", "Remit address", SmartFormFillFieldKind.Text, "Street, city, region, postcode", FullSpan: true),
     ];
 }
 

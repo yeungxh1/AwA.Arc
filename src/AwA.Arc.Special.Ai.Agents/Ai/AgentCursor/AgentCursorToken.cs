@@ -118,6 +118,19 @@ internal static class AgentCursorTokens
     /// <summary>Cursor arrow polygon (Lucide-like pointer, 12 × 18, tip at origin).</summary>
     public static readonly VectorPath ArrowPath = BuildArrowPath();
 
+    public static readonly VectorPath CollaborationArrow = BuildCollaborationArrow();
+
+    private static VectorPath BuildCollaborationArrow()
+    {
+        var path = new PathBuilder();
+        path.MoveTo(0f, 0f);
+        path.LineTo(5f, 16f);
+        path.LineTo(8.5f, 9f);
+        path.LineTo(16f, 7f);
+        path.Close();
+        return path.ToPath();
+    }
+
     internal static readonly string[] UiFonts = ["Geist", "Inter", "SF Pro Display", "Segoe UI", "system-ui", "sans-serif"];
     internal static readonly string[] DisplayFonts = ["Geist", "Inter", "SF Pro Display", "Segoe UI", "system-ui", "sans-serif"];
 

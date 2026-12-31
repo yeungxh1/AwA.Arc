@@ -57,9 +57,9 @@ public sealed partial class InstallSnippet : Component
     private readonly Ref<Element> _pmStripRef = new();
     private readonly Ref<Element> _pmGlideSurfaceRef = new();
 
-    private readonly List<Ref<Element>> _fwTabRefs = [];
+    private readonly List<AiTabStop> _fwTabRefs = [];
     private readonly List<Ref<Element>> _fwMarkRefs = [];
-    private readonly Ref<Element>[] _pmTabRefs = [new(), new(), new(), new()];
+    private readonly AiTabStop[] _pmTabRefs = [new(), new(), new(), new()];
     private readonly Ref<Element>[] _pmLabelRefs = [new(), new(), new(), new()];
 
     private readonly Ref<Element>[] _stepElRefs = [new(), new(), new()];
@@ -509,7 +509,7 @@ public sealed partial class InstallSnippet : Component
     /// <summary>Triggers key generation (sync, async, or simulated) with zero DOM rebuilds.</summary>
     public void TriggerGenerateKey()
     {
-        if (!string.IsNullOrEmpty(_apiKey))
+        if (!string.IsNullOrEmpty(_apiKey) || (_lumen && _keyState == InstallSnippetKeyState.Generating))
         {
             return;
         }
@@ -615,6 +615,12 @@ public sealed partial class InstallSnippet : Component
             _themeSubscribed = true;
         }
 
+        if (Root is { } root)
+        {
+            _layoutRoot = root;
+            _measureTabs = true;
+            root.LayoutCompleted += MeasureTabs;
+        }
         if (_containerWidthOverride is > 0)
         {
             ApplyBreakpoints((float)_containerWidthOverride.Value);
@@ -628,6 +634,11 @@ public sealed partial class InstallSnippet : Component
     {
         StopClock();
         CancelPendingGeneration();
+        if (_layoutRoot is { } root)
+        {
+            root.LayoutCompleted -= MeasureTabs;
+            _layoutRoot = null;
+        }
         if (_themeSubscribed)
         {
             ArcThemeManager.Changed -= _onThemeChanged;
@@ -641,7 +652,7 @@ public sealed partial class InstallSnippet : Component
     private bool WantsFrameLoop()
     {
         if (!IsMounted) return false;
-        if (_simKeyPending) return true;
+        if (_simKeyPending || (_lumen && ResizingButton)) return true;
 
         var motion = EffectiveMotionLevel;
         if (_fwGlide.IsAnimating || _pmGlide.IsAnimating) return true;
@@ -720,13 +731,18 @@ public sealed partial class InstallSnippet : Component
             }
         }
 
+        if (_lumen && ResizingButton) SizeGenerateButton(dt, snap: motion != ArcMotionLevel.Full);
         if (_fwGlide.Step(dt, motion)) InvalidateSurface(_fwGlideSurfaceRef);
         if (_pmGlide.Step(dt, motion)) InvalidateSurface(_pmGlideSurfaceRef);
         if (_keyStatusEngine.Step(dt, motion)) InvalidateSurface(_keyStatusSurfaceRef);
 
         for (int i = 0; i < 3; i++)
         {
-            if (_markers[i].Step(dt, motion)) InvalidateSurface(_stepMarkerSurfaceRefs[i]);
+            if (_markers[i].Step(dt, motion))
+            {
+                if (_lumen) UpdateMarker(i);
+                InvalidateSurface(_stepMarkerSurfaceRefs[i]);
+            }
             if (_descEngines[i].Step(dt, motion)) InvalidateSurface(_stepDescSurfaceRefs[i]);
             if (_fileEngines[i].Step(dt, motion)) InvalidateSurface(_stepFileSurfaceRefs[i]);
             if (_codeEngines[i].Step(dt, motion)) InvalidateSurface(_stepCodeSurfaceRefs[i]);
@@ -746,6 +762,7 @@ public sealed partial class InstallSnippet : Component
     private void SnapAllEngines()
     {
         _fwGlide.Snap();
+        if (_lumen) SizeGenerateButton(0, snap: true);
         _pmGlide.Snap();
         _keyStatusEngine.Snap();
         for (int i = 0; i < 3; i++)
@@ -797,7 +814,9 @@ public sealed partial class InstallSnippet : Component
             {
                 _keyCounter++;
                 string prefix = _simulation?.KeyPrefix ?? InstallSnippetBuiltIns.DefaultKeyPrefix;
-                key = InstallSnippetBuiltIns.CreateDeterministicKey(_keyCounter, prefix);
+                key = _lumen
+                    ? prefix + Random.Shared.GetString("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", 24)
+                    : InstallSnippetBuiltIns.CreateDeterministicKey(_keyCounter, prefix);
             }
         }
         catch (Exception ex)
@@ -862,6 +881,7 @@ public sealed partial class InstallSnippet : Component
         _generatedSimulated = simulated;
         _keyError = null;
         _keyState = InstallSnippetKeyState.Ready;
+        if (_lumen) _done[(int)InstallSnippetStep.Key] = true;
         Announce(simulated ? EffectiveLabels.SimulatedKeyAnnouncement : EffectiveLabels.KeyAnnouncement);
         OnKeyGenerated?.Invoke(key);
         OnKeyGeneratedDetail?.Invoke(key, simulated);
@@ -958,9 +978,13 @@ public sealed partial class InstallSnippet : Component
     private void ApplyBreakpoints(float width)
     {
         if (width <= 0f) return;
-        bool narrow = width < _narrowWidth;
-        bool compact = width < _compactWidth;
-        if (narrow == _narrow && compact == _compact) return;
+        // The Lumen example switches at the content width inside its two 1 px borders.
+        float innerWidth = _lumen ? width - 2 : width;
+        bool narrow = _lumen ? innerWidth <= _narrowWidth : width < _narrowWidth;
+        bool compact = _lumen ? innerWidth <= _compactWidth : width < _compactWidth;
+        bool fullWidthCode = _lumen && innerWidth <= 360;
+        if (narrow == _narrow && compact == _compact && fullWidthCode == _fullWidthCode) return;
+        _fullWidthCode = fullWidthCode;
         _narrow = narrow;
         _compact = compact;
         SyncBreakpointStyles();
@@ -972,7 +996,8 @@ public sealed partial class InstallSnippet : Component
         {
             root.SetAttributeOverride("data-narrow", _narrow ? "true" : "false");
             root.SetAttributeOverride("data-compact", _compact ? "true" : "false");
-            float pad = _narrow ? InstallSnippetToken.CardPaddingNarrow : InstallSnippetToken.CardPadding;
+            float pad = _fullWidthCode ? 8 : _narrow ? InstallSnippetToken.CardPaddingNarrow
+                : _lumen ? 20 : InstallSnippetToken.CardPadding;
             root.SetStyleOverride("padding", FormattableString.Invariant($"{pad:0}px"));
         }
 
@@ -982,6 +1007,18 @@ public sealed partial class InstallSnippet : Component
             ver.SetStyleOverride("display", showVersion ? "inline-flex" : "none");
         }
 
+        if (_lumen)
+        {
+            _stepListRef.Current?.SetStyleOverride("margin-top", _fullWidthCode ? "8px" : _narrow ? "16px" : "20px");
+            for (int i = 0; i < _stepElRefs.Length; i++)
+            {
+                _stepElRefs[i].Current?.SetStyleOverride("column-gap", _narrow ? "10px" : "12px");
+                _stepHeaderRefs[i].Current?.SetStyleOverride("height", _fullWidthCode ? "48px" : "40px");
+                _stepCodePanelRefs[i].Current?.SetStyleOverride("margin-left", _fullWidthCode ? "-30px" : "0px");
+                _markers[i].HideConnector = _fullWidthCode;
+                InvalidateSurface(_stepMarkerSurfaceRefs[i]);
+            }
+        }
         for (int i = 0; i < _fwMarkRefs.Count; i++)
         {
             _fwMarkRefs[i].Current?.SetStyleOverride("display", _compact ? "none" : "inline-flex");
@@ -990,6 +1027,7 @@ public sealed partial class InstallSnippet : Component
         for (int i = 0; i < _pmLabelRefs.Length; i++)
         {
             _pmLabelRefs[i].Current?.SetStyleOverride("display", _narrow ? "none" : "inline");
+            if (_lumen) _pmTabRefs[i].Current?.SetStyleOverride("width", _narrow ? "32px" : ManagerWidth(i));
         }
 
         PlaceGlidingHighlights(animate: false);
@@ -1002,7 +1040,7 @@ public sealed partial class InstallSnippet : Component
         _activeFrameworkId = fw.TabId;
         var labels = EffectiveLabels;
         var motion = EffectiveMotionLevel;
-        var tokens = ArcThemeManager.PeekTokens();
+        var tokens = Palette;
 
         string? rawKey = CurrentKey;
         string? displayKey = rawKey is not null ? (_maskApiKey ? InstallSnippetText.MaskKey(rawKey) : rawKey) : null;
@@ -1027,7 +1065,7 @@ public sealed partial class InstallSnippet : Component
         }
 
         // Framework tabs styling & roving tabindex
-        string fgActive = ArcSpecialAiParts.CssColor(tokens.Foreground);
+        string fgActive = ArcSpecialAiParts.CssColor(_lumen ? tokens.Accent : tokens.Foreground);
         string fgSecondary = ArcSpecialAiParts.CssColor(tokens.TextSecondary);
         for (int i = 0; i < list.Count && i < _fwTabRefs.Count; i++)
         {
@@ -1035,9 +1073,7 @@ public sealed partial class InstallSnippet : Component
             if (_fwTabRefs[i].Current is { } tabEl)
             {
                 tabEl.SetStyleOverride("color", active ? fgActive : fgSecondary);
-                tabEl.SetAttributeOverride("aria-selected", active ? "true" : "false");
-                tabEl.SetAttributeOverride("tabindex", active ? "0" : "-1");
-                tabEl.SetAttributeOverride("data-active", active ? "true" : "false");
+                _fwTabRefs[i].SetTabStop(active);
             }
         }
 
@@ -1052,9 +1088,7 @@ public sealed partial class InstallSnippet : Component
             if (_pmTabRefs[i].Current is { } pmEl)
             {
                 pmEl.SetStyleOverride("color", active ? fgActive : fgSecondary);
-                pmEl.SetAttributeOverride("aria-selected", active ? "true" : "false");
-                pmEl.SetAttributeOverride("tabindex", active ? "0" : "-1");
-                pmEl.SetAttributeOverride("data-active", active ? "true" : "false");
+                _pmTabRefs[i].SetTabStop(active);
             }
         }
 
@@ -1073,7 +1107,15 @@ public sealed partial class InstallSnippet : Component
             }
 
             _markers[i].SetDone(_done[i], motion, animate: true);
-            _descEngines[i].Show(snippet.Description, isCommand: false, motion, animate: animateSwap);
+            string description = snippet.Description;
+            if (_lumen && step == InstallSnippetStep.Key)
+            {
+                if (_keyState == InstallSnippetKeyState.Failed) description = _keyError ?? labels.KeyError;
+                else if (rawKey is not null) description = _generatedSimulated ? labels.CreatedSimulated : labels.Created;
+            }
+            _stepDescSurfaceRefs[i].Current?.SetAttributeOverride("aria-label", description);
+            _descEngines[i].Show(description, isCommand: false, motion, animate: animateSwap || animateKey);
+            if (_lumen) UpdateMarker(i);
             _fileEngines[i].Show(snippet.FileName, snippet.IsCommand, motion, animate: animateSwap);
             _codeEngines[i].SetSnippet(snippet.Code, snippet.Language, _keyPlaceholder, displayKey, minLines, motion, animateSwap: animateSwap || animateKey);
 
@@ -1086,6 +1128,8 @@ public sealed partial class InstallSnippet : Component
 
             // Copy payload always uses the real unmasked key (or placeholder if no key yet)
             _copyValues[i] = InstallSnippetText.Fill(snippet.Code, copyKey);
+            _stepFileSurfaceRefs[i].Current?.SetAttributeOverride("aria-label", snippet.FileName);
+            _stepCodeSurfaceRefs[i].Current?.SetAttributeOverride("aria-label", _codeEngines[i].ShownText);
             if (_stepCopyBtnRefs[i].Current is { } copyBtnEl)
             {
                 copyBtnEl.SetAttributeOverride("aria-label", labels.CopyOf(step));
@@ -1112,8 +1156,9 @@ public sealed partial class InstallSnippet : Component
         bool showIdle = !showBusy && !showFailed && !showReady;
 
         SetInlineDisplay(_generateLabelIdleRef, showIdle);
-        SetInlineDisplay(_generateLabelBusyRef, showBusy && _generatedKey is null);
-        SetInlineDisplay(_generateLabelReadyRef, showReady);
+        SetInlineDisplay(_generateLabelBusyRef, showBusy && (_lumen || _generatedKey is null));
+        SetInlineDisplay(_generateLabelReadyRef, showReady && !(_lumen && showBusy));
+        if (_lumen) SyncQuickStart(fw, showBusy, showReady, showFailed);
         SetInlineDisplay(_generateLabelFailedRef, showFailed);
 
         bool hasAnyKey = rawKey is not null;
@@ -1182,7 +1227,7 @@ public sealed partial class InstallSnippet : Component
         ArcMotionLevel motion,
         bool animate)
     {
-        float pad = isSmall ? InstallSnippetToken.SmallTrackPadding : InstallSnippetToken.TrackPadding;
+        float pad = isSmall ? engine.QuickStart ? 0 : InstallSnippetToken.SmallTrackPadding : InstallSnippetToken.TrackPadding;
         double targetX;
         double targetW;
 
@@ -1254,6 +1299,7 @@ public sealed partial class InstallSnippet : Component
         };
         if (next < 0) return false;
         SelectFramework(list[next].TabId);
+        _fwTabRefs[next].Current?.Focus(new FocusOptions { Origin = FocusOrigin.Keyboard });
         return true;
     }
 
@@ -1269,6 +1315,7 @@ public sealed partial class InstallSnippet : Component
         };
         if (next < 0) return false;
         SelectPackageManager(s_managers[next]);
+        _pmTabRefs[next].Current?.Focus(new FocusOptions { Origin = FocusOrigin.Keyboard });
         return true;
     }
 
@@ -1300,7 +1347,7 @@ public sealed partial class InstallSnippet : Component
         {
             int tabIdx = i;
             var item = list[i];
-            var tabRef = new Ref<Element>();
+            var tabRef = new AiTabStop();
             var markRef = new Ref<Element>();
             _fwTabRefs.Add(tabRef);
             _fwMarkRefs.Add(markRef);
@@ -1313,34 +1360,37 @@ public sealed partial class InstallSnippet : Component
                 {
                     Ref = markRef,
                     Class = "inline-flex items-center justify-center shrink-0",
-                    Children = [ArcSpecialAiParts.Glyph(markDoc, "size-3.5 shrink-0 pointer-events-none")],
+                    Children = [ArcSpecialAiParts.Glyph(markDoc, _lumen ? "size-4 shrink-0 pointer-events-none" : "size-3.5 shrink-0 pointer-events-none")],
                 };
                 tabChildren.Add(markWrap);
             }
             tabChildren.Add(new UIText(item.Name));
 
             bool active = string.Equals(item.TabId, fw.TabId, StringComparison.Ordinal);
-            var tabBtn = new UIButton
+            fwTabNodes.Add(tabRef.Render("fw-" + item.TabId, active, selected =>
             {
-                Key = "fw-" + item.TabId,
-                Ref = tabRef,
-                Class = "relative z-10 inline-flex h-[30px] items-center gap-1.5 rounded-[7px] px-3 text-[13px] font-medium cursor-pointer bg-transparent border-0 transition-colors",
-                OnClick = _ => SelectFramework(item.TabId),
-                OnKeyDown = e =>
+                var tabBtn = new UIButton
                 {
-                    if (HandleFrameworkKey(e.Key, tabIdx))
+                    Class = _lumen
+                        ? "relative z-10 inline-flex min-w-0 flex-1 h-[34px] justify-center items-center gap-2 rounded-[11px] text-[13px] cursor-pointer bg-transparent border-0 transition-colors"
+                        : "relative z-10 inline-flex h-[30px] items-center gap-1.5 rounded-[7px] px-3 text-[13px] font-medium cursor-pointer bg-transparent border-0 transition-colors",
+                    OnClick = _ => SelectFramework(item.TabId),
+                    OnKeyDown = e =>
                     {
-                        e.PreventDefault();
-                        e.StopPropagation();
-                    }
-                },
-                Children = tabChildren,
-            };
-            tabBtn.Attributes["data-slot"] = "arc-install-snippet-framework";
-            tabBtn.Attributes["role"] = "tab";
-            tabBtn.Attributes["aria-selected"] = active ? "true" : "false";
-            tabBtn.Attributes["tabindex"] = active ? "0" : "-1";
-            fwTabNodes.Add(tabBtn);
+                        if (HandleFrameworkKey(e.Key, tabIdx))
+                        {
+                            e.PreventDefault();
+                            e.StopPropagation();
+                        }
+                    },
+                    Children = tabChildren,
+                };
+                tabBtn.Attributes["data-slot"] = "arc-install-snippet-framework";
+                tabBtn.Attributes["role"] = "tab";
+                tabBtn.Attributes["aria-selected"] = selected ? "true" : "false";
+                tabBtn.Attributes["data-active"] = selected ? "true" : "false";
+                return tabBtn;
+            }));
         }
 
         var fwGlideSurface = new DrawingSurface(ctx =>
@@ -1349,7 +1399,7 @@ public sealed partial class InstallSnippet : Component
             {
                 PlaceGlidingHighlights(animate: false);
             }
-            _fwGlide.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+            _fwGlide.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), Palette);
         })
         {
             Ref = _fwGlideSurfaceRef,
@@ -1360,7 +1410,9 @@ public sealed partial class InstallSnippet : Component
         var fwTabTrack = new Div
         {
             Ref = _fwStripRef,
-            Class = "relative inline-flex flex-wrap items-center rounded-[10px] bg-surface-muted p-[3px]",
+            Class = _lumen
+                    ? "relative flex w-full h-10 mt-4 shrink-0 items-center rounded-[14px] bg-surface-muted p-[3px]"
+                    : "relative inline-flex flex-wrap items-center rounded-[10px] bg-surface-muted p-[3px]",
             Children = [fwGlideSurface, .. fwTabNodes],
         };
         fwTabTrack.Attributes["role"] = "tablist";
@@ -1389,28 +1441,34 @@ public sealed partial class InstallSnippet : Component
                 Children = [new UIText(pmName)],
             };
 
-            var pmBtn = new UIButton
+            pmTabNodes.Add(_pmTabRefs[i].Render("pm-" + pmName, active, selected =>
             {
-                Key = "pm-" + pmName,
-                Ref = _pmTabRefs[i],
-                Class = "relative z-10 inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium cursor-pointer bg-transparent border-0",
-                OnClick = _ => SelectPackageManager(manager),
-                OnKeyDown = e =>
+                var pmBtn = new UIButton
                 {
-                    if (HandlePmKey(e.Key, pmIdx))
+                    Style = _lumen ? "width:" + (_narrow ? "32px" : ManagerWidth(pmIdx)) : null,
+                    Class = _lumen
+                        ? "relative z-10 inline-flex h-7 items-center justify-center gap-1.5 rounded-[10px] text-[12px] cursor-pointer bg-transparent border-0"
+                        : "relative z-10 inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium cursor-pointer bg-transparent border-0",
+                    OnClick = _ => SelectPackageManager(manager),
+                    OnKeyDown = e =>
                     {
-                        e.PreventDefault();
-                        e.StopPropagation();
-                    }
-                },
-                Children = [monoBadge, pmLabelSpan],
-            };
-            pmBtn.Attributes["data-slot"] = "arc-install-snippet-pm";
-            pmBtn.Attributes["role"] = "tab";
-            pmBtn.Attributes["aria-label"] = pmName;
-            pmBtn.Attributes["aria-selected"] = active ? "true" : "false";
-            pmBtn.Attributes["tabindex"] = active ? "0" : "-1";
-            pmTabNodes.Add(pmBtn);
+                        if (HandlePmKey(e.Key, pmIdx))
+                        {
+                            e.PreventDefault();
+                            e.StopPropagation();
+                        }
+                    },
+                    Children = [_lumen
+                        ? ArcSpecialAiParts.Glyph(Lumen.Managers[pmIdx], "size-3.5 shrink-0 pointer-events-none")
+                        : monoBadge, pmLabelSpan],
+                };
+                pmBtn.Attributes["data-slot"] = "arc-install-snippet-pm";
+                pmBtn.Attributes["role"] = "tab";
+                pmBtn.Attributes["aria-label"] = pmName;
+                pmBtn.Attributes["aria-selected"] = selected ? "true" : "false";
+                pmBtn.Attributes["data-active"] = selected ? "true" : "false";
+                return pmBtn;
+            }));
         }
 
         var pmGlideSurface = new DrawingSurface(ctx =>
@@ -1419,7 +1477,7 @@ public sealed partial class InstallSnippet : Component
             {
                 PlaceGlidingHighlights(animate: false);
             }
-            _pmGlide.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens());
+            _pmGlide.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), Palette);
         })
         {
             Ref = _pmGlideSurfaceRef,
@@ -1430,7 +1488,9 @@ public sealed partial class InstallSnippet : Component
         var pmTrack = new Div
         {
             Ref = _pmStripRef,
-            Class = "relative inline-flex items-center rounded-[8px] bg-surface-muted p-[2px]",
+            Class = _lumen
+                    ? "relative inline-flex items-center gap-0.5 rounded-[10px]"
+                    : "relative inline-flex items-center rounded-[8px] bg-surface-muted p-[2px]",
             Children = [pmGlideSurface, .. pmTabNodes],
         };
         pmTrack.Attributes["role"] = "tablist";
@@ -1460,13 +1520,20 @@ public sealed partial class InstallSnippet : Component
         var generateBtn = new UIButton
         {
             Ref = _generateBtnRef,
-            Class = "inline-flex h-7 items-center gap-1.5 rounded-pill border border-border-subtle bg-surface-muted px-2.5 text-[12px] font-medium text-foreground hover:bg-surface cursor-pointer",
+            Class = _lumen
+                    ? "inline-flex h-8 w-[109px] shrink-0 items-center justify-center self-center rounded-[13px] border border-transparent bg-accent text-[13px] font-medium text-accent-foreground hover:opacity-90 cursor-pointer transition-colors"
+                    : "inline-flex h-7 items-center gap-1.5 rounded-pill border border-border-subtle bg-surface-muted px-2.5 text-[12px] font-medium text-foreground hover:bg-surface cursor-pointer",
             OnClick = _ => TriggerGenerateKey(),
             Children =
             [
-                ArcSpecialAiParts.Glyph(ArcIcons.Key, "size-3 shrink-0 pointer-events-none"),
+                _lumen ? null : ArcSpecialAiParts.Glyph(ArcIcons.Key, "size-3 shrink-0 pointer-events-none"),
                 new Span { Ref = _generateLabelIdleRef, Children = [new UIText(labels.GenerateKey)] },
-                new Span { Ref = _generateLabelBusyRef, Children = [new UIText(labels.Creating)] },
+                new Span
+                {
+                    Ref = _generateLabelBusyRef,
+                    Children = [_lumen ? ArcSpecialAiParts.Glyph(ArcIcons.LoaderCircle,
+                        EffectiveMotionLevel == ArcMotionLevel.Full ? "size-4 animate-arc-spin" : "size-4") : new UIText(labels.Creating)],
+                },
                 new Span { Ref = _generateLabelReadyRef, Children = [new UIText(labels.NewKey)] },
                 new Span { Ref = _generateLabelFailedRef, Children = [new UIText(labels.TryAgain)] },
             ],
@@ -1481,7 +1548,7 @@ public sealed partial class InstallSnippet : Component
 
         // Step 2 footer: retained key status line
         var keyStatusSurface = new DrawingSurface(ctx =>
-            _keyStatusEngine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), ctx.TextEngine))
+            _keyStatusEngine.Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), Palette, ctx.TextEngine))
         {
             Ref = _keyStatusSurfaceRef,
             Class = "mt-2 block w-full h-[20px]",
@@ -1504,7 +1571,7 @@ public sealed partial class InstallSnippet : Component
             };
 
             var markerSurface = new DrawingSurface(ctx =>
-                _markers[idx].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), ctx.TextEngine))
+                _markers[idx].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), Palette, ctx.TextEngine))
             {
                 Ref = _stepMarkerSurfaceRefs[idx],
                 Class = "w-6 shrink-0 self-stretch",
@@ -1512,7 +1579,7 @@ public sealed partial class InstallSnippet : Component
             markerSurface.Attributes["aria-hidden"] = "true";
 
             var descSurface = new DrawingSurface(ctx =>
-                _descEngines[idx].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), ctx.TextEngine))
+                _descEngines[idx].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), Palette, ctx.TextEngine))
             {
                 Ref = _stepDescSurfaceRefs[idx],
                 Class = "mt-0.5 block w-full h-[20px]",
@@ -1520,7 +1587,7 @@ public sealed partial class InstallSnippet : Component
             descSurface.Attributes["role"] = "img";
 
             var fileSurface = new DrawingSurface(ctx =>
-                _fileEngines[idx].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), ctx.TextEngine))
+                _fileEngines[idx].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), Palette, ctx.TextEngine))
             {
                 Ref = _stepFileSurfaceRefs[idx],
                 Class = "block flex-1 h-[20px] min-w-0",
@@ -1528,7 +1595,7 @@ public sealed partial class InstallSnippet : Component
             fileSurface.Attributes["role"] = "img";
 
             var copySurface = new DrawingSurface(ctx =>
-                _copyEngines[idx].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens()))
+                _copyEngines[idx].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), Palette))
             {
                 Ref = _stepCopySurfaceRefs[idx],
                 Class = "block size-4 pointer-events-none",
@@ -1548,13 +1615,19 @@ public sealed partial class InstallSnippet : Component
             copyBtn.Attributes["aria-label"] = labels.CopyOf(step);
 
             var codeSurface = new DrawingSurface(ctx =>
-                _codeEngines[idx].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens(), ctx.TextEngine))
+                _codeEngines[idx].Paint(ctx.DrawingContext, new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height), Palette, ctx.TextEngine))
             {
                 Ref = _stepCodeSurfaceRefs[idx],
                 Class = "block w-full h-[44px]",
             };
             codeSurface.Attributes["role"] = "img";
             codeSurface.Attributes["data-slot"] = "arc-install-snippet-code";
+
+            if (_lumen)
+            {
+                stepNodes.Add(QuickStartStep(i, markerSurface, descSurface, fileSurface, copyBtn, codeSurface, pmWrapper, generateBtn));
+                continue;
+            }
 
             var titleRowChildren = new NodeList
             {
@@ -1639,6 +1712,7 @@ public sealed partial class InstallSnippet : Component
         };
         announcer.Attributes["role"] = "status";
         announcer.Attributes["aria-live"] = "polite";
+        if (_lumen) return QuickStartCard(fwTabTrack, stepNodes, announcer);
 
         var root = new Div
         {

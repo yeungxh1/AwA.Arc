@@ -29,6 +29,8 @@ public sealed partial class AiFeatureLaunch : Component
     private readonly State<string?> _dismissedReason = new((string?)null);
     private readonly State<string> _announcement = new("");
     private IDisposable? _timer;
+    private Ref<Element>? _demoRoot;
+    private DemoViewport? _viewport;
 
     public string? Class { get; set; }
     [CaptureUnmatchedAttributes] public AttributeDictionary? Rest { get; set; }
@@ -40,6 +42,8 @@ public sealed partial class AiFeatureLaunch : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
+        _viewport = null;
         _timer?.Dispose();
         _timer = null;
     }
@@ -65,6 +69,7 @@ public sealed partial class AiFeatureLaunch : Component
                 {
                     _timer = null;
                     if (!IsMounted || _paused.Peek() || !string.IsNullOrEmpty(_dismissedReason.Peek())) return;
+                    if (_demoRoot is { } view && (_viewport ??= new(view, ScheduleNext)).WaitIfHidden(Root)) return;
                     _frameIndex.Value = (_frameIndex.Peek() + 1) % s_frames.Length;
                     ScheduleNext();
                 });
@@ -256,7 +261,7 @@ public sealed partial class AiFeatureLaunch : Component
             });
         }
 
-        return BlockParts.Shell(
+        var shell = BlockParts.Shell(
             "arc-block-ai-feature-launch",
             Class,
             Rest,
@@ -278,6 +283,8 @@ public sealed partial class AiFeatureLaunch : Component
                 },
                 new BlockAnnouncer { Message = _announcement.Value },
             ]);
+        if (DemoViewport.Enabled) shell.Ref = _demoRoot ??= new();
+        return shell;
     }
 
     private static Div HighlightTile(string title, string desc) => new()

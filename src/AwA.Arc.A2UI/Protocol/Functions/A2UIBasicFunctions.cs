@@ -119,7 +119,7 @@ internal static partial class A2UIBasicFunctions
             return Result(false, "numeric", "Enter a number.");
         }
 
-        var ok = !double.IsNaN(number);
+        var ok = double.IsFinite(number);
         if (A2UIJson.TryGetDouble(Arg(args, "min"), out var min) && number < min)
         {
             ok = false;

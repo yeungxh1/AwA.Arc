@@ -429,6 +429,56 @@ public static class ContextWindowPresets
         ("Review the failing import run", 13_400),
     ];
 
+    /// <summary>The billing session used in the interactive context window example.</summary>
+    public static ContextWindow CreateBilling() => new()
+    {
+        UseExampleTheme = true,
+        Models =
+        [
+            new("claude", "Claude Opus 5.5", 1_000_000, 64_000, AiMarks.Claude),
+            new("kimi", "Kimi K3", 512_000, 32_000, AiMarks.Kimi),
+            new("gpt", "GPT-6 Luna", 400_000, 32_000, AiMarks.OpenAi),
+        ],
+        InitialItems =
+        [
+            new("system", "System prompt", ContextWindowCategory.System, 4_100),
+            new("tools", "Tools", ContextWindowCategory.Tools, 32_000),
+            new("files", "Files and memory", ContextWindowCategory.Files, 100_000),
+            new("investigate", "Investigate the duplicate charges", ContextWindowCategory.Messages, 35_500),
+            new("billing", "Read the billing service", ContextWindowCategory.Messages, 42_800),
+            new("invoices", "Look at invoices", ContextWindowCategory.Messages, 32_000),
+            new("compare", "Compare retry policies", ContextWindowCategory.Messages, 36_000),
+            new("errors", "Trace failed invoice events", ContextWindowCategory.Messages, 38_400),
+            new("tests", "Run billing tests", ContextWindowCategory.Messages, 44_500),
+            new("patch", "Review the webhook handler", ContextWindowCategory.Messages, 49_100),
+            new("summary", "Check the proposed fix", ContextWindowCategory.Messages, 13_000),
+        ],
+        Turns =
+        [
+            new("Retry failed invoices with backoff", 31_100),
+            new("Add tests for the retry schedule", 27_800),
+            new("Explain the failing Sentry event", 36_200),
+            new("Update the migration for retry_count", 24_600),
+            new("Summarize the changes for the PR", 18_900),
+        ],
+        Files =
+        [
+            new("api/openapi.yaml", 64_000),
+            new("docs/billing-runbook.md", 22_000),
+            new("src/billing/retry.ts", 19_000),
+        ],
+        ShowBudgetBar = false,
+        Labels = new ContextWindowLabels
+        {
+            Files = "Files and memory", Messages = "Messages", Reserve = "Reserved for output", NoSummary = "None yet",
+            Send = "Send", Attach = "Attach", Compact = "Compact",
+            Idle = static _ => "",
+            Sent = static (message, tokens) => $"Sent \"{message}\" · +{tokens}",
+            Attached = static (name, tokens) => $"Attached {name} · +{tokens}",
+            Folded = static (folded, summary) => $"Compacted {folded} of messages into a {summary} summary",
+        },
+    };
+
     /// <summary>Three default models: Atlas 1 (1M, 64K reserve), Cirrus M (512K, 32K), Kestrel S (400K, 32K).</summary>
     public static IReadOnlyList<ContextWindowModel> CreateModels() =>
     [

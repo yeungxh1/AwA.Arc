@@ -358,7 +358,7 @@ internal sealed class A2UINodeResolver : IDisposable
             var result = new List<A2UINode>(entries.Count);
             foreach (var (key, childId, dataPath, index) in entries)
             {
-                if (byKey.Remove(key, out var reuse) && reuse.ComponentId == childId && reuse.DataPath == dataPath)
+                if (byKey.Remove(key, out var reuse) && reuse.ComponentId == childId && reuse.DataPath == dataPath && reuse.Index == index)
                 {
                     result.Add(reuse);
                 }

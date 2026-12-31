@@ -24,6 +24,18 @@ public sealed class PiiRedactionSimulation
     /// </summary>
     public string? Reply { get; set; }
 
+    internal bool InlinePreview { get; private init; }
+
+    /// <summary>Shows a support request passing through a local guard and back to the customer.</summary>
+    public static PiiRedactionSimulation CreateDuplicateCharge() => new()
+    {
+        InlinePreview = true,
+        Message = "Hi, this is Sofia Ramirez. I was charged twice for my October 24 order on the card 4539 1488 0343 6467. Could you refund the duplicate $48.00? You can reach me at sofia.ramirez@fastmail.com or +1 415 555 0132.",
+        Names = ["Sofia Ramirez"],
+        ModelName = "Claude Sonnet 5.5",
+        Reply = "Thanks, [NAME_1]. I can see two charges of $48.00 on [CARD_1] from October 24, and the second one is a duplicate. I have started a refund, which usually lands in 3 to 5 business days. A confirmation is on its way to [EMAIL_1], and we will text [PHONE_1] if we need anything else.",
+    };
+
     /// <summary>Default billing refund preset matching AwA.Arc's canonical prompt.</summary>
     public static PiiRedactionSimulation CreateDefault() => new()
     {
@@ -81,13 +93,16 @@ public sealed class PiiRedactionSimulation
     }
 
     /// <summary>The written reply restored for the person, used to reserve reply box height.</summary>
-    internal string RestoredReply()
+    internal string RestoredReply() => RestoredReply(out _);
+
+    internal string RestoredReply(out PiiRedactionResult? redaction)
     {
+        redaction = null;
         if (Reply is not { Length: > 0 } reply || string.IsNullOrEmpty(Message))
         {
             return string.Empty;
         }
-        var redaction = PiiRedactor.Redact(Message, PiiRedactor.Detect(Message, Names ?? []));
+        redaction = PiiRedactor.Redact(Message, PiiRedactor.Detect(Message, Names ?? []));
         return PiiRedactor.Restore(reply, redaction.Entities);
     }
 
@@ -95,6 +110,7 @@ public sealed class PiiRedactionSimulation
     {
         if (ReferenceEquals(a, b)) return true;
         if (a is null || b is null) return false;
+        if (a.InlinePreview != b.InlinePreview) return false;
         if (!string.Equals(a.Message, b.Message, StringComparison.Ordinal)) return false;
         if (!string.Equals(a.ModelName, b.ModelName, StringComparison.Ordinal)) return false;
         if (!string.Equals(a.Reply, b.Reply, StringComparison.Ordinal)) return false;

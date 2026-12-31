@@ -39,6 +39,9 @@ public sealed record GenerationStatsRun
 
     /// <summary>The reason a failed attempt shows; null shows <see cref="GenerationStatsLabels.DefaultError"/>.</summary>
     public string? ErrorText { get; init; }
+
+    // Recorded length of a demonstration. Normal simulations retain their variable rate.
+    internal int DurationMs { get; init; }
 }
 
 /// <summary>
@@ -84,6 +87,9 @@ public sealed class GenerationStatsSimulation
     private double _runTime;
     private double _tokens;
     private long _emitted;
+    internal bool Tour { get; private init; }
+    internal bool ShowDetails => Tour && _phase == Phase.Settled && _phaseTime is >= 0.92 and < 4.0;
+
     private double _carry;
     private bool _retrying;
     private int _nextChunk = 4;
@@ -101,6 +107,40 @@ public sealed class GenerationStatsSimulation
     public static GenerationStatsSimulation CreateDefault() => new()
     {
         Runs = DefaultRuns,
+    };
+
+    /// <summary>Four priced samples with an automatic breakdown and a recoverable overload on the last model.</summary>
+    public static GenerationStatsSimulation CreateTour() => new()
+    {
+        Tour = true,
+        Runs =
+        [
+            new()
+            {
+                Model = new("Claude Sonnet 5.5", "anthropic", "claude-sonnet-5-5") { Mark = AiMarks.Claude },
+                Pricing = new(3, 15, .30), InputTokens = 6214, CachedTokens = 5632, OutputTokens = 284,
+                TimeToFirstToken = TimeSpan.FromMilliseconds(420), PeakTokensPerSecond = 101, DurationMs = 3400,
+            },
+            new()
+            {
+                Model = new("GPT-6.1 Sol", "openai", "gpt-6.1-sol") { Mark = AiMarks.OpenAi },
+                Pricing = new(2.5, 12, .25), InputTokens = 3948, CachedTokens = 2560, OutputTokens = 318, ReasoningTokens = 224,
+                TimeToFirstToken = TimeSpan.FromMilliseconds(690), PeakTokensPerSecond = 116, DurationMs = 3600,
+            },
+            new()
+            {
+                Model = new("Gemini 3.8 Flash", "google", "gemini-3.8-flash") { Mark = AiMarks.Gemini },
+                Pricing = new(.30, 2.50, .03), InputTokens = 8416, CachedTokens = 6144, OutputTokens = 642,
+                TimeToFirstToken = TimeSpan.FromMilliseconds(260), PeakTokensPerSecond = 252, DurationMs = 2960,
+            },
+            new()
+            {
+                Model = new("Mistral Large 4", "mistral", "mistral-large-4") { Mark = AiMarks.Mistral },
+                Pricing = new(2, 6, .20), InputTokens = 4120, OutputTokens = 356,
+                TimeToFirstToken = TimeSpan.FromMilliseconds(380), PeakTokensPerSecond = 128, DurationMs = 3320,
+                FailAtTokens = 131, ErrorText = "Mistral returned 529 overloaded after 131 tokens.",
+            },
+        ],
     };
 
     /// <summary>The default four showcase runs (matching official Arc Generation stats).</summary>
@@ -259,6 +299,7 @@ public sealed class GenerationStatsSimulation
         double generation = run.PeakTokensPerSecond > 0.0
             ? run.OutputTokens / (run.PeakTokensPerSecond * 0.92) * 1000.0
             : 0.0;
+        if (run.DurationMs > 0) generation = run.DurationMs - ttft;
         StartedAt = Now - TimeSpan.FromMilliseconds(ttft + generation);
         Usage = Base(run) with
         {
@@ -277,7 +318,8 @@ public sealed class GenerationStatsSimulation
     private static GenerationUsage Base(GenerationStatsRun run) => new()
     {
         InputTokens = run.InputTokens,
-        CachedTokens = run.CachedTokens > 0 ? run.CachedTokens : null,
+        CachedTokens = run.DurationMs > 0 || run.CachedTokens > 0 ? run.CachedTokens : null,
+        OutputTokens = run.DurationMs > 0 ? 0 : null,
     };
 
     private void Start(int index)
@@ -307,7 +349,7 @@ public sealed class GenerationStatsSimulation
         switch (_phase)
         {
             case Phase.Pausing:
-                if (_phaseTime >= FirstDelaySeconds)
+                if (_phaseTime >= (Tour ? 0.24 : FirstDelaySeconds))
                 {
                     Start(_index);
                 }
@@ -321,7 +363,7 @@ public sealed class GenerationStatsSimulation
                     Status = GenerationStatus.Streaming;
                     Usage = Usage with
                     {
-                        Ttft = TimeSpan.FromMilliseconds(Math.Round(_runTime * 1000.0)),
+                        Ttft = Tour ? run.TimeToFirstToken : TimeSpan.FromMilliseconds(Math.Round(_runTime * 1000.0)),
                         OutputTokens = 0,
                         ReasoningTokens = run.ReasoningTokens > 0 ? run.ReasoningTokens : null,
                     };
@@ -334,15 +376,16 @@ public sealed class GenerationStatsSimulation
                 break;
 
             case Phase.Settled:
-                if (!Hold && _phaseTime >= SettledSeconds && (Loop || _index < _runs.Count - 1))
+                if (!Hold && _phaseTime >= (Tour ? 4.32 : SettledSeconds) && (Loop || _index < _runs.Count - 1))
                 {
                     _retrying = false;
+                    if (Tour && _index == _runs.Count - 1) _failedOnce.Clear();
                     Start((_index + 1) % _runs.Count);
                 }
                 break;
 
             case Phase.Failed:
-                if (!Hold && _phaseTime >= FailedSeconds)
+                if (!Hold && _phaseTime >= (Tour ? 2.4 : FailedSeconds))
                 {
                     Retry();
                 }
@@ -357,20 +400,30 @@ public sealed class GenerationStatsSimulation
         double waver = 1.0 + 0.04 * Math.Sin(_phaseTime * 7.3) + 0.02 * (_random.NextDouble() - 0.5);
         _tokens += run.PeakTokensPerSecond * ramp * waver * TickSeconds;
         long target = run.OutputTokens;
+        if (run.DurationMs > 0)
+        {
+            // Keep the same ramp and small fluctuations, matching the final token and duration.
+            double duration = run.DurationMs / 1000.0 - run.TimeToFirstToken.TotalSeconds;
+            double elapsed = _runTime - run.TimeToFirstToken.TotalSeconds;
+            double progress = Math.Clamp(elapsed / duration, 0, 1);
+            double fraction = progress * (1 - .28 * Math.Exp(-4 * progress));
+            _tokens = elapsed >= duration - 1e-6 ? target
+                : Math.Min(target - 1, target * fraction / (1 - .28 * Math.Exp(-4)) + .45 * Math.Sin(elapsed * 17));
+        }
         long? failAt = run.FailAtTokens is { } f && !_retrying && !_failedOnce.Contains(_index) ? f : null;
-        if (_tokens - _emitted < _nextChunk && _tokens < target)
+        if (_tokens - _emitted < _nextChunk && _tokens < target && !(Tour && failAt is not null && _runTime >= 1.52))
         {
             return;
         }
         long next = Math.Min(target, (long)Math.Floor(_tokens));
-        if (failAt is { } fail && next >= fail)
+        if (failAt is { } fail && (next >= fail || (Tour && _runTime >= 1.52)))
         {
             _failedOnce.Add(_index);
             _emitted = fail;
             Usage = Usage with
             {
                 OutputTokens = fail,
-                Duration = TimeSpan.FromMilliseconds(Math.Round(_runTime * 1000.0)),
+                Duration = TimeSpan.FromMilliseconds(Tour ? 1520 : Math.Round(_runTime * 1000.0)),
             };
             Error = run.ErrorText;
             Status = GenerationStatus.Error;

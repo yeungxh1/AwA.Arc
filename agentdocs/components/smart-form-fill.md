@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Writing`
 - Gallery: https://awaui.com/arc/ai/smart-form-fill
 - Canonical markdown: https://awaui.com/arc/components/smart-form-fill.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -61,7 +61,9 @@ new SmartFormFill
 | `ModelMark` | `SvgDocument?` | `null` | `set` | `configuration` | Model icon shown beside ModelName (defaults to Sparkles). |
 | `ModelName` | `string?` | `"Claude Sonnet 4"` | `set` | `configuration` | Model name shown beside the paste well. |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Overrides theme motion level (Full, Reduced, Off). |
+| `PastePlaceholder` | `string?` | `null` | `set` | `configuration` | Override the paste hint, for example to illustrate a custom schema. |
 | `ReviewThreshold` | `double` | `0.80` | `set` | `configuration` | Confidence threshold below which a field asks for review and blocks Save. |
+| `ShowAdditionalActions` | `bool?` | `null` | `set` | `configuration` | Expose the sample picker, per-field clear buttons and a full reset action. |
 | `Simulation` | `SmartFormFillSimulation?` | `null` | `set` | `configuration` | Built-in simulation preset played when no extractor is wired. |
 | `SubmitLabel` | `string` | `"Save contact"` | `set` | `configuration` | Primary action button label. |
 | `Text` | `string?` | `null` | `set` | `configuration` | Optional initial source text. |
@@ -136,7 +138,11 @@ Every visible word and screen-reader string SmartFormFill displays or announces,
 
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
-| `PasteHeading` | `string` | `` | The heading of the paste well. |
+| `WithFieldsToReview` | `Func<int, string, string, string>` | `` | The heading of the paste well. |
+| `ReadingLines` | `Func<int, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `FillProgress` | `Func<int, int, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `ReadLines` | `Func<int, string>` | `` | Callback supplied by the consuming application; inspect the delegate signature for its payload. |
+| `PasteHeading` | `string` | `` | Text data supplied by the consuming application. |
 | `PastePlaceholder` | `string` | `` | The hint in the empty paste area. |
 | `PastedText` | `string` | `` | The accessible name of the paste area and of the pasted text view. |
 | `ReadBy` | `Func<string, string>` | `` | The model chip beside the paste well: "Read by" and the name (empty without one). |
@@ -151,7 +157,7 @@ Every visible word and screen-reader string SmartFormFill displays or announces,
 | `Checked` | `string` | `` | The badge of a field the user confirmed. |
 | `Edited` | `string` | `` | The badge of a filled field the user changed. |
 | `Confidence` | `Func<double, string>` | `` | The badge of a confident field, from the confidence 0 to 1: "94%". |
-| `CheckField` | `Func<string, string>` | `` | The accessible name of a field's check button: "Mark Phone as checked". |
+| `CheckField` | `Func<string, string>` | `` | The accessible name of a field's check button: "Mark phone as correct". |
 | `ClearField` | `Func<string, string>` | `` | The accessible name of a field's clear button: "Clear Phone". |
 | `ConfidenceDescription` | `Func<double, string>` | `` | The input's description for a confident field: "Filled by AI, 94% confident". |
 | `ReviewDescription` | `Func<double, string, string>` | `` | The input's description for a field that needs review. |
@@ -220,6 +226,7 @@ Simulation preset for SmartFormFill when no external extractor is wired: supplie
 | --- | --- | --- | --- |
 | `Samples` | `IReadOnlyList<SmartFormFillSample>?` | `` | The texts behind Try sample / sample pills, cycled in order. |
 | `ModelName` | `string?` | `` | The model named beside the paste area when ModelName is unset. |
+| `Example` | `string?` | `` | Short plain-text example to display in the empty editor. |
 | `Fields` | `IReadOnlyList<SmartFormFillField>?` | `` | Optional field schema override for this simulation preset. |
 | `Title` | `string?` | `` | Optional card title for this preset. |
 | `Description` | `string?` | `` | Optional card description for this preset. |
@@ -248,25 +255,23 @@ Extracted field value with confidence score, optional review note, and optional 
 
 ## Implementation notes
 
-1:1 fidelity rebuild of official `TKCode.Arc.SmartFormFill` engineered for extreme performance (0 per-frame DOM rebuilds, 0 idle timers when settled/unmounted, NativeAOT-safe): Paste-to-fill AI form card with sample pills, editable paste well, highlighted source view (`DecoratedTextBlock` parity), 2-column responsive form grid (SideBySide &ge;720 px, Stacked &lt;720 px, SingleColumn &lt;440 px), and footer with animated status &amp; Undo / Reset / Submit actions. Staggered 140 ms field population with 900 ms accent arrival tint breath, 6 px confidence/review/checked/edited badges, company monogram logo slot, warning ring + review note + one-click Check confirmation, inline editing, per-field clear, and Undo snapshot restoration. Retained DrawingSurface rendering + imperative `SetValue`/`SetStyleOverride`/`SetAttributeOverride` driven by a unified UIClock frame loop so BuildCount stays strictly constant across 150+ animation frames, with Light/Dark OKLCH palette and Full/Reduced/Off motion compliance.
+Extracts editable form values from a pasted message, with source highlights, confidence review, cancellation and one-step undo. Transient animation state is painted on retained surfaces so typing and playback preserve field focus.
 
 ## Accessibility and interaction
 
-- No component-specific accessibility notes were extracted. Preserve labels, focus behavior, keyboard access, disabled state semantics, and readable contrast.
+- Transient animation state is painted on retained surfaces so typing and playback preserve field focus.
 
 ## Motion
 
-- 1:1 fidelity rebuild of official `TKCode.Arc.SmartFormFill` engineered for extreme performance (0 per-frame DOM rebuilds, 0 idle timers when settled/unmounted, NativeAOT-safe): Paste-to-fill AI form card with sample pills, editable paste well, highlighted source view (`DecoratedTextBlock` parity), 2-column responsive form grid (SideBySide &ge;720 px, Stacked &lt;720 px, SingleColumn &lt;440 px), and footer with animated status &amp; Undo / Reset / Submit actions.
-- Retained DrawingSurface rendering + imperative `SetValue`/`SetStyleOverride`/`SetAttributeOverride` driven by a unified UIClock frame loop so BuildCount stays strictly constant across 150+ animation frames, with Light/Dark OKLCH palette and Full/Reduced/Off motion compliance.
+- Transient animation state is painted on retained surfaces so typing and playback preserve field focus.
 
 ## Responsive and platform behavior
 
-- 1:1 fidelity rebuild of official `TKCode.Arc.SmartFormFill` engineered for extreme performance (0 per-frame DOM rebuilds, 0 idle timers when settled/unmounted, NativeAOT-safe): Paste-to-fill AI form card with sample pills, editable paste well, highlighted source view (`DecoratedTextBlock` parity), 2-column responsive form grid (SideBySide &ge;720 px, Stacked &lt;720 px, SingleColumn &lt;440 px), and footer with animated status &amp; Undo / Reset / Submit actions.
+- No component-specific responsive notes were extracted. Use layout constraints and touch target sizes appropriate to the host platform.
 
 ## Performance
 
-- 1:1 fidelity rebuild of official `TKCode.Arc.SmartFormFill` engineered for extreme performance (0 per-frame DOM rebuilds, 0 idle timers when settled/unmounted, NativeAOT-safe): Paste-to-fill AI form card with sample pills, editable paste well, highlighted source view (`DecoratedTextBlock` parity), 2-column responsive form grid (SideBySide &ge;720 px, Stacked &lt;720 px, SingleColumn &lt;440 px), and footer with animated status &amp; Undo / Reset / Submit actions.
-- Retained DrawingSurface rendering + imperative `SetValue`/`SetStyleOverride`/`SetAttributeOverride` driven by a unified UIClock frame loop so BuildCount stays strictly constant across 150+ animation frames, with Light/Dark OKLCH palette and Full/Reduced/Off motion compliance.
+- No component-specific performance notes were extracted. Avoid unnecessary rebuilds, unbounded item counts, and repeated allocation in update loops.
 
 ## Notes for AI agents
 
@@ -277,7 +282,7 @@ Extracted field value with confidence score, optional review note, and optional 
 
 ### Paste-to-fill AI contact card
 
-Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with strictly 0 per-frame DOM rebuilds: paste an email signature, CRM handoff note, or forwarded intro; AI reads it with a shimmering scanline, populates fields staggered 140 ms apart with 900 ms accent tint breaths, highlights each field's source range on hover/focus, and holds Save until low-confidence fields are checked or edited.
+Paste contact details or try a sample. Hover over a field to see its source, then confirm or edit the highlighted values before saving.
 
 ````csharp
 new SmartFormFill
@@ -295,6 +300,7 @@ Custom field schemas work seamlessly with the same extraction, confidence review
 new SmartFormFill
 {
     Simulation = SmartFormFillSimulation.CreateInvoice(),
+    ShowAdditionalActions = true,
     AutoPlay = false,
 };
 ````
@@ -304,8 +310,15 @@ new SmartFormFill
 Below 720 px content width the paste well stacks above the 2-column form grid; below 440 px every field spans full width and the footer stacks cleanly.
 
 ````csharp
-new SmartFormFill { LayoutOverride = SmartFormFillLayout.Stacked };
-new SmartFormFill { LayoutOverride = SmartFormFillLayout.SingleColumn };
+new Div
+{
+    Class = "flex w-full min-w-0 flex-col gap-4",
+    Children =
+    [
+        new SmartFormFill { LayoutOverride = SmartFormFillLayout.Stacked },
+        new SmartFormFill { LayoutOverride = SmartFormFillLayout.SingleColumn },
+    ],
+};
 ````
 
 ## Related
@@ -322,4 +335,4 @@ new SmartFormFill { LayoutOverride = SmartFormFillLayout.SingleColumn };
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

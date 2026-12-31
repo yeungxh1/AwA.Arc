@@ -32,12 +32,12 @@ public static partial class CubeMascotDemo
             new SpecialDemoItem(
                 "CubeMascot",
                 "Orthographic 3D isometric cube companion with OKLab face shading, quarter-turn thinking, writing lines, done sparkle, and pointer gaze.",
-                static () => new CubeMascotInteractiveHero()));
+                static () => new MascotPreview { Kind = MascotKind.Cube }));
     }
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "CubeMascot",
             [
                 new PlaygroundKnob(
@@ -123,30 +123,25 @@ public static partial class CubeMascotDemo
                 int size = KnobInt(values, "Size", 96);
                 bool showsGround = KnobBool(values, "ShowsGround", true);
                 bool isPaused = KnobBool(values, "IsPaused", false);
-                string statusAttr = statusStr == "SelfPlay" ? "" : $" Status=\"CubeMascotStatus.{statusStr}\"";
-                return $"<CubeMascot{statusAttr} Size=\"{size}\" ShowsGround=\"{(showsGround ? "true" : "false")}\" IsPaused=\"{(isPaused ? "true" : "false")}\" />";
-            },
-            values =>
-            {
-                string statusStr = KnobString(values, "Status", "SelfPlay");
-                int size = KnobInt(values, "Size", 96);
-                bool showsGround = KnobBool(values, "ShowsGround", true);
-                bool isPaused = KnobBool(values, "IsPaused", false);
                 string palette = KnobString(values, "Palette", "Theme");
 
-                string statusLine = statusStr == "SelfPlay" ? "    // Status unset → loops through all 5 states" : $"    Status = CubeMascotStatus.{statusStr},";
-                string colorLine = palette == "Theme" ? "" : $"\n    BodyColor = Color.FromHex(\"{PaletteHex(palette)}\"),\n    FaceColor = Color.White,";
-                return $$"""
-                    using AwA.Arc.Special.Ai;
-
-                    new CubeMascot
-                    {
-                    {{statusLine}}
-                        Size = {{size}}f,
-                        ShowsGround = {{(showsGround ? "true" : "false")}},
-                        IsPaused = {{(isPaused ? "true" : "false")}},{{colorLine}}
-                    };
-                    """;
+                bool pointer = KnobBool(values, "EnablePointerInteraction", true);
+                string motion = KnobString(values, "Motion", "Full");
+                var lines = new List<string>();
+                if (statusStr != "SelfPlay") lines.Add($"    Status = CubeMascotStatus.{statusStr},");
+                lines.Add($"    Size = {size}f,");
+                lines.Add($"    ShowsGround = {(showsGround ? "true" : "false")},");
+                lines.Add($"    IsPaused = {(isPaused ? "true" : "false")},");
+                if (!pointer) lines.Add("    EnablePointerInteraction = false,");
+                if (ParsePaletteColor(palette) is { } color)
+                {
+                    string code = $"Color.FromRgb({(int)Math.Round(color.R * 255)}, {(int)Math.Round(color.G * 255)}, {(int)Math.Round(color.B * 255)})";
+                    lines.Add($"    BodyColor = {code},");
+                    lines.Add("    FaceColor = Color.White,");
+                    lines.Add($"    SparkleColor = {code},");
+                }
+                if (motion != "Full") lines.Add($"    MotionLevelOverride = ArcMotionLevel.{motion},");
+                return "new CubeMascot\n{\n" + string.Join("\n", lines) + "\n};";
             });
 
         return new ComponentPageSpec(
@@ -154,18 +149,9 @@ public static partial class CubeMascotDemo
                 new ComponentDemoSection(
                     "Interactive states & 420ms pose blending",
                     "Switch between Idle, Thinking, Writing, Done, Error, and Self-play to see continuous 420ms cubic-eased pose blends, quarter-turn thinking with arriving faces, writing ground lines, done dip + sparkle, and damped error shake. Hover to guide its gaze or click for a playful tap impulse.",
-                    _ => new CubeMascotInteractiveHero(),
+                    _ => new MascotPreview { Kind = MascotKind.Cube },
                     """
-                    using AwA.Arc.Special.Ai;
-
-                    // Leave Status unset for the self-playing showcase loop, or bind to assistant state:
-                    new CubeMascot
-                    {
-                        Status = CubeMascotStatus.Thinking,
-                        Size = 112f,
-                        AssistantName = "Atlas",
-                        Announce = true,
-                    };
+                    new CubeMascot { Size = 160, AssistantName = "Atlas" };
                     """,
                     IsHero: true,
                     Playground: playground),
@@ -185,11 +171,18 @@ public static partial class CubeMascotDemo
                         ],
                     },
                     """
-                    new CubeMascot { Status = CubeMascotStatus.Idle };
-                    new CubeMascot { Status = CubeMascotStatus.Thinking };
-                    new CubeMascot { Status = CubeMascotStatus.Writing };
-                    new CubeMascot { Status = CubeMascotStatus.Done };
-                    new CubeMascot { Status = CubeMascotStatus.Error };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new CubeMascot { Status = CubeMascotStatus.Idle },
+                            new CubeMascot { Status = CubeMascotStatus.Thinking },
+                            new CubeMascot { Status = CubeMascotStatus.Writing },
+                            new CubeMascot { Status = CubeMascotStatus.Done },
+                            new CubeMascot { Status = CubeMascotStatus.Error },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Size scale & compact drawing (< 56px)",
@@ -208,11 +201,18 @@ public static partial class CubeMascotDemo
                         ],
                     },
                     """
-                    // Inline compact mascot (< 56px)
-                    new CubeMascot { Size = 24f, Status = CubeMascotStatus.Thinking };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            // Inline compact mascot (< 56px)
+                            new CubeMascot { Size = 24f, Status = CubeMascotStatus.Thinking },
 
-                    // Standard 96px mascot with ground shadow and writing lines
-                    new CubeMascot { Size = 96f, Status = CubeMascotStatus.Writing };
+                            // Standard 96px mascot with ground shadow and writing lines
+                            new CubeMascot { Size = 96f, Status = CubeMascotStatus.Writing },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "OKLab custom palettes & reduced motion",
@@ -229,19 +229,26 @@ public static partial class CubeMascotDemo
                         ],
                     },
                     """
-                    new CubeMascot
+                    new Div
                     {
-                        Status = CubeMascotStatus.Done,
-                        BodyColor = Color.FromRgba(0x10, 0xB9, 0x81, 0xFF),
-                        FaceColor = Color.White,
-                        SparkleColor = Color.FromRgba(0x10, 0xB9, 0x81, 0xFF),
-                    };
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new CubeMascot
+                            {
+                                Status = CubeMascotStatus.Done,
+                                BodyColor = Color.FromRgba(0x10, 0xB9, 0x81, 0xFF),
+                                FaceColor = Color.White,
+                                SparkleColor = Color.FromRgba(0x10, 0xB9, 0x81, 0xFF),
+                            },
 
-                    // Reduced motion: still pose with 3 resting writing lines, zero clock loop
-                    new CubeMascot
-                    {
-                        Status = CubeMascotStatus.Writing,
-                        MotionLevelOverride = ArcMotionLevel.Reduced,
+                            // Reduced motion: still pose with 3 resting writing lines, zero clock loop
+                            new CubeMascot
+                            {
+                                Status = CubeMascotStatus.Writing,
+                                MotionLevelOverride = ArcMotionLevel.Reduced,
+                            },
+                        ],
                     };
                     """),
             ],
@@ -322,15 +329,6 @@ public static partial class CubeMascotDemo
         _ => null,
     };
 
-    private static string PaletteHex(string name) => name switch
-    {
-        "Cobalt" => "#4F6BFF",
-        "Emerald" => "#10B981",
-        "Coral" => "#F97316",
-        "Violet" => "#8B5CF6",
-        _ => "#4F6BFF",
-    };
-
     private static ArcMotionLevel ParseMotion(string name) => name switch
     {
         "Reduced" => ArcMotionLevel.Reduced,
@@ -346,75 +344,4 @@ public static partial class CubeMascotDemo
 
     private static bool KnobBool(IReadOnlyDictionary<string, object> values, string name, bool fallback)
         => values.TryGetValue(name, out var v) && v is bool b ? b : fallback;
-
-    /// <summary>Interactive hero card allowing smooth 420ms status switching, self-play observation, and tap impulses.</summary>
-    private sealed partial class CubeMascotInteractiveHero : Component
-    {
-        private readonly State<CubeMascotStatus?> _requested = new((CubeMascotStatus?)null);
-        private readonly State<CubeMascotStatus> _observed = new(CubeMascotStatus.Idle);
-        private readonly State<bool> _paused = new(false);
-
-        protected override Node Build()
-        {
-            var requested = _requested.Value;
-            var shown = requested ?? _observed.Value;
-            bool paused = _paused.Value;
-
-            return new Div
-            {
-                Class = "flex flex-col items-center gap-4 py-2",
-                Children =
-                [
-                    new CubeMascot
-                    {
-                        Status = requested,
-                        Size = 116f,
-                        IsPaused = paused,
-                        AssistantName = "Atlas",
-                        Announce = true,
-                        OnStatusChanged = next => _observed.Value = next,
-                    },
-                    new Div
-                    {
-                        Class = "flex flex-wrap items-center justify-center gap-1.5",
-                        Children =
-                        [
-                            StatusPill("Self-play", null, requested is null),
-                            StatusPill("Idle", CubeMascotStatus.Idle, requested == CubeMascotStatus.Idle),
-                            StatusPill("Thinking", CubeMascotStatus.Thinking, requested == CubeMascotStatus.Thinking),
-                            StatusPill("Writing", CubeMascotStatus.Writing, requested == CubeMascotStatus.Writing),
-                            StatusPill("Done", CubeMascotStatus.Done, requested == CubeMascotStatus.Done),
-                            StatusPill("Error", CubeMascotStatus.Error, requested == CubeMascotStatus.Error),
-                            new ArcButton
-                            {
-                                Size = ControlSize.Small,
-                                Variant = paused ? ButtonVariant.Primary : ButtonVariant.Ghost,
-                                OnClick = _ => _paused.Value = !_paused.Peek(),
-                                Children = [new UIText(paused ? "Resume" : "Pause")],
-                            },
-                        ],
-                    },
-                    new UIText($"Active state: {shown} · Hover to steer gaze · Click cube for impulse")
-                    {
-                        Class = "text-xs text-muted",
-                    },
-                ],
-            };
-        }
-
-        private Node StatusPill(string label, CubeMascotStatus? target, bool selected) => new ArcButton
-        {
-            Size = ControlSize.Small,
-            Variant = selected ? ButtonVariant.Primary : ButtonVariant.Secondary,
-            OnClick = _ =>
-            {
-                _requested.Value = target;
-                if (target.HasValue)
-                {
-                    _observed.Value = target.Value;
-                }
-            },
-            Children = [new UIText(label)],
-        };
-    }
 }

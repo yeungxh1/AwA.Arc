@@ -23,6 +23,8 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal sealed class AiTranslateParagraphEngine
 {
+    public bool CompactMessage { get; set; }
+    private float LinePixels => CompactMessage ? 19 : AiTranslateToken.TextLineHeight;
     private const int AlphaSteps = 32;
 
     private readonly struct FadingChunk(int start, int length, double born)
@@ -262,14 +264,14 @@ internal sealed class AiTranslateParagraphEngine
         if (textEngine is not null)
         {
             EnsureLayout(textEngine, tokens.Foreground, safeW, level);
-            natural = Math.Max(AiTranslateToken.TextLineHeight, _layout?.Height ?? AiTranslateToken.TextLineHeight);
+            natural = Math.Max(LinePixels, _layout?.Height ?? LinePixels);
         }
         else
         {
             // Deterministic fallback estimate before first Paint provides TextEngine
             int approxCharsPerLine = Math.Max(16, (int)(safeW / 7.8f));
             int lines = Math.Max(1, (_composite.Length + approxCharsPerLine - 1) / approxCharsPerLine);
-            natural = lines * AiTranslateToken.TextLineHeight;
+            natural = lines * LinePixels;
         }
 
         bool passiveResize = !float.IsNaN(_lastMeasureWidth) && MathF.Abs(safeW - _lastMeasureWidth) > 0.5f;
@@ -418,9 +420,9 @@ internal sealed class AiTranslateParagraphEngine
         return _alphaStyles[step] ??= new TextStyle
         {
             FontFamilies = AiTranslateToken.UiFonts,
-            FontSize = AiTranslateToken.TextFontSize,
+            FontSize = CompactMessage ? 13 : AiTranslateToken.TextFontSize,
             FontWeight = FontWeight.Normal,
-            LineHeight = new LineHeight(new PixelLineHeight(AiTranslateToken.TextLineHeight)),
+            LineHeight = new LineHeight(new PixelLineHeight(LinePixels)),
             Color = ArcSpecialAiParts.WithAlpha(_cachedColor, step / (float)AlphaSteps),
         };
     }

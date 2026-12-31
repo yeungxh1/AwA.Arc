@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Multimodal`
 - Gallery: https://awaui.com/arc/ai/dictation-button
 - Canonical markdown: https://awaui.com/arc/components/dictation-button.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -45,11 +45,11 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 new DictationButton
 {
-    Model = new DictationModel("Atlas 3 Pro"),
-    Placeholder = "Message Atlas...",
+    Model = new DictationModel("Claude Sonnet 5.5"),
+    Placeholder = "Message Claude",
+    Simulation = SimulatedDictationRecognizer.CreateComposer(),
+    MinRows = 2,
     AutoPlay = true,
-    OnCommitted = text => Console.WriteLine($"Committed: {text}"),
-    OnSend = message => Console.WriteLine($"Sent: {message}"),
 };
 ````
 
@@ -57,6 +57,7 @@ new DictationButton
 
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
+| `AccentPreset` | `ArcAccentPreset?` | `null` | `set` | `configuration` | Optional local accent for the retained waveform and buttons. |
 | `AutoPlay` | `bool` | `false` | `set` | `configuration` | Automatically starts a scripted dictation demo pass on mount (loops until first user interaction when LoopAutoPlay is true). |
 | `ContainerWidthOverride` | `double?` | `null` | `set` | `configuration` | Optional explicit card width override (px) for deterministic responsive breakpoint verification. |
 | `Disabled` | `bool` | `false` | `set` | `configuration` | Disables the field, mic, and send controls. |
@@ -65,6 +66,7 @@ new DictationButton
 | `LoopAutoPlay` | `bool` | `true` | `set` | `configuration` | When AutoPlay is true, loops listen → insert → send until pointer, key, or focus touches the card (default true). |
 | `MaxDuration` | `double` | `120` | `set` | `configuration` | Alias for MaxDurationSeconds matching official `TKCode.Arc.DictationButton.MaxDuration`. |
 | `MaxDurationSeconds` | `double` | `120` | `set` | `configuration` | Maximum recording duration in seconds before auto-finalizing (0 or less disables the limit). |
+| `MinRows` | `int` | `1` | `set` | `configuration` | Minimum visible lines of editable or live speech, from one to six. |
 | `Model` | `DictationModel?` | `null` | `set` | `configuration` | Rich model label (name + optional 24×24 SVG mark) at the start of the toolbar; overrides ModelName. |
 | `ModelName` | `string?` | `"Whisper v3"` | `set` | `configuration` | Recognizer/assistant model name shown in the toolbar when Model is not explicitly set. Set both Model and ModelName to null/empty to hide the toolbar model label. |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Optional per-instance motion level override (defaults to active MotionLevel). |
@@ -161,6 +163,7 @@ Every word DictationButton and DictationControl show or announce, in English by 
 | `Dictate` | `string` | `` | Accessible name and tooltip of the mic. |
 | `Cancel` | `string` | `` | Accessible name and tooltip of the pill's cancel button. |
 | `Insert` | `string` | `` | Accessible name and tooltip of the pill's insert button. |
+| `SpeakNow` | `string` | `` | Shown before the first words arrive in the composer. |
 | `Transcribing` | `string` | `` | Accessible name and tooltip of the insert button while the last words settle. |
 | `TryAgain` | `string` | `` | The button that retries after a denied or failed start. |
 | `Send` | `string` | `` | Accessible name and tooltip of the send button. |
@@ -178,7 +181,8 @@ Every word DictationButton and DictationControl show or announce, in English by 
 | `TranscribingAnnouncement` | `string` | `` | Announced while the last words settle. |
 | `InsertedAnnouncement` | `Func<int, string>` | `` | Announced after an insert, from the word count. |
 | `CancelledAnnouncement` | `string` | `` | Announced when the dictation is cancelled. |
-| `SentAnnouncement` | `string` | `` | Announced when a message has been sent. |
+| `SimulatedSent` | `string` | `` | Announced when a message has been sent. |
+| `SentAnnouncement` | `string` | `` | The announcement after sending a message. |
 | `ErrorAnnouncement` | `Func<DictationErrorCode, string>` | `` | Announced for an error, with how to fix it. |
 
 #### `DictationCommittedEventArgs` (class)
@@ -289,6 +293,21 @@ A recognizer that never touches the microphone: it speaks Scripts as scripted sp
 
 These public enums, records, and data objects appear in the component API. Use their exact member names when constructing data; do not substitute anonymous or loosely typed shapes.
 
+### `ArcAccentPreset` (enum)
+
+The eight accent presets shipped by Arc.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Neutral` | `` | `0` |  |
+| `Violet` | `` | `1` |  |
+| `Blue` | `` | `2` |  |
+| `Green` | `` | `3` |  |
+| `Amber` | `` | `4` |  |
+| `Orange` | `` | `5` |  |
+| `Coral` | `` | `6` |  |
+| `Rose` | `` | `7` |  |
+
 ### `ArcMotionLevel` (enum)
 
 Global animation level for Arc components.
@@ -308,6 +327,7 @@ Every word DictationButton and DictationControl show or announce, in English by 
 | `Dictate` | `string` | `` | Accessible name and tooltip of the mic. |
 | `Cancel` | `string` | `` | Accessible name and tooltip of the pill's cancel button. |
 | `Insert` | `string` | `` | Accessible name and tooltip of the pill's insert button. |
+| `SpeakNow` | `string` | `` | Shown before the first words arrive in the composer. |
 | `Transcribing` | `string` | `` | Accessible name and tooltip of the insert button while the last words settle. |
 | `TryAgain` | `string` | `` | The button that retries after a denied or failed start. |
 | `Send` | `string` | `` | Accessible name and tooltip of the send button. |
@@ -325,7 +345,8 @@ Every word DictationButton and DictationControl show or announce, in English by 
 | `TranscribingAnnouncement` | `string` | `` | Announced while the last words settle. |
 | `InsertedAnnouncement` | `Func<int, string>` | `` | Announced after an insert, from the word count. |
 | `CancelledAnnouncement` | `string` | `` | Announced when the dictation is cancelled. |
-| `SentAnnouncement` | `string` | `` | Announced when a message has been sent. |
+| `SimulatedSent` | `string` | `` | Announced when a message has been sent. |
+| `SentAnnouncement` | `string` | `` | The announcement after sending a message. |
 | `ErrorAnnouncement` | `Func<DictationErrorCode, string>` | `` | Announced for an error, with how to fix it. |
 
 ### `DictationCommittedEventArgs` (class)
@@ -485,16 +506,16 @@ Use DictationButton as a drop-in AI chat composer with voice dictation, or embed
 
 ### Interactive voice composer with live word streaming
 
-Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: press the 36 px mic to spring it leftward into a 216 px recording pill (240 ms critically damped spring), watch 60 ms traveling waveform bars and tabular timer tick without rebuilding the DOM, see interim guesses fade in muted and selectively refade when corrected, then press Enter to insert or Esc to cancel.
+Watch a simulated mic transcribe, correct, and insert words. Press Enter to insert, Escape to cancel, or try blocked microphone access. No audio is recorded.
 
 ````csharp
 new DictationButton
 {
-    Model = new DictationModel("Atlas 3 Pro"),
-    Placeholder = "Message Atlas...",
+    Model = new DictationModel("Claude Sonnet 5.5"),
+    Placeholder = "Message Claude",
+    Simulation = SimulatedDictationRecognizer.CreateComposer(),
+    MinRows = 2,
     AutoPlay = true,
-    OnCommitted = text => Console.WriteLine($"Committed: {text}"),
-    OnSend = message => Console.WriteLine($"Sent: {message}"),
 };
 ````
 
@@ -550,4 +571,4 @@ new DictationButton
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

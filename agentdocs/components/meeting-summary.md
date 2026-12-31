@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Writing`
 - Gallery: https://awaui.com/arc/ai/meeting-summary
 - Canonical markdown: https://awaui.com/arc/components/meeting-summary.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -45,8 +45,11 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 new MeetingSummary
 {
-    AutoPlay = false,
-    StreamIn = true,
+    Simulation = MeetingSummarySimulation.CreateAnnualReview(),
+    AutoPlay = true,
+    ModelName = "Claude Sonnet 5.5",
+    Compact = true,
+    PreserveCheckedItems = true,
 };
 ````
 
@@ -55,11 +58,13 @@ new MeetingSummary
 | Property | Type | Default | Access | Kind | Description |
 | --- | --- | --- | --- | --- | --- |
 | `AutoPlay` | `bool` | `false` | `set` | `configuration` | Automatically plays the summarizing pass and word-chunk stream when mounted. |
+| `Compact` | `bool` | `false` | `set` | `configuration` | Use a compact meeting header, inline task metadata and unboxed task rows. |
 | `ErrorText` | `string?` | `null` | `set` | `configuration` | Error message when status is Error. |
 | `Labels` | `MeetingSummaryLabels` | `MeetingSummaryLabels` | `set` | `configuration` | Label and localization strings consumed by the component. |
 | `Meeting` | `MeetingSummaryData?` | `null` | `set` | `configuration` | Structured meeting notes; defaults to sample notes unless Simulation is explicitly set to null. |
 | `ModelName` | `string` | `"Claude Sonnet 4"` | `set` | `configuration` | Model name credited in the footer. |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `null` | `set` | `configuration` | Optional motion level override (defaults to current Current motion level). |
+| `PreserveCheckedItems` | `bool` | `false` | `set` | `configuration` | Keep the checked state of matching action items across regeneration. |
 | `SendTargetName` | `string` | `"Linear"` | `set` | `configuration` | Issue tracker target label shown on the primary Send button when SendTargets is null. |
 | `Simulation` | `MeetingSummarySimulation?` | `null` | `set` | `configuration` | Simulation played when Meeting and Summarizer are null. Explicitly set to null to show the Empty (no-transcript) state. |
 | `Status` | `MeetingSummaryStatus?` | `null` | `set` | `configuration` | Explicit status override (Summarizing / Ready / Error). Leave null for self-driven AutoPlay & Regenerate. |
@@ -117,6 +122,7 @@ Meeting participant displayed as an avatar chip / stack member.
 | `Id` | `string` | `` | Stable identifier ("issues", "docs", "linear"). |
 | `Name` | `string` | `` | Display name ("Issues", "Docs", "Linear"). |
 | `Role` | `string?` | `` | Text data supplied by the consuming application. |
+| `AvatarIndex` | `int?` | `` | Optional colour index for a local gradient avatar in samples. |
 | `AvatarUrl` | `string?` | `` | Optional avatar image URL; initials are drawn when null. |
 
 ### `MeetingSummaryData` (record)
@@ -227,6 +233,8 @@ Scripted call simulation played when Meeting and Summarizer are null. Plays the 
 
 | Member | Type | Value | Description |
 | --- | --- | --- | --- |
+| `DemonstrateTasks` | `bool` | `` | Whether auto-play should demonstrate checking and sending after the notes finish. |
+| `SummarizingDuration` | `TimeSpan` | `` | Delay before the simulated notes begin to stream. |
 | `Meeting` | `MeetingSummaryData?` | `` | The notes of the simulated call. |
 | `ModelName` | `string?` | `` | The model name credited in the footer when ModelName is not overridden. |
 | `ReferenceFormats` | `IReadOnlyDictionary<string, string>?` | `` | Reference format string per Id (e.g. `"ARC-{0}"` or `"ISS-{0}"`). A target without one shows "Sent". |
@@ -272,13 +280,16 @@ Processing status of MeetingSummary.
 
 ### Interactive Playground
 
-Check off action items to watch the 16 px stroke-drawn check, 240 ms strikethrough sweep, and rolling tabular counter; click timestamps to inspect transcript quotes; send items to Linear or Docs; copy or regenerate — all with 0 per-frame DOM rebuilds.
+Open a timestamp to inspect a quote, check off a task or simulate sending it to Linear and Notion. Regenerating preserves your completed work.
 
 ````csharp
 new MeetingSummary
 {
-    AutoPlay = false,
-    StreamIn = true,
+    Simulation = MeetingSummarySimulation.CreateAnnualReview(),
+    AutoPlay = true,
+    ModelName = "Claude Sonnet 5.5",
+    Compact = true,
+    PreserveCheckedItems = true,
 };
 ````
 
@@ -299,9 +310,16 @@ new MeetingSummary
 Explicit status views for active synthesis, recoverable failure with Try again, and recordings too short to summarize.
 
 ````csharp
-new MeetingSummary { Status = MeetingSummaryStatus.Summarizing };
-new MeetingSummary { Status = MeetingSummaryStatus.Error, ErrorText = "Transcript service timed out." };
-new MeetingSummary { Simulation = null };
+new Div
+{
+    Class = "flex w-full min-w-0 flex-col gap-4",
+    Children =
+    [
+        new MeetingSummary { Status = MeetingSummaryStatus.Summarizing },
+        new MeetingSummary { Status = MeetingSummaryStatus.Error, ErrorText = "Transcript service timed out." },
+        new MeetingSummary { Simulation = null },
+    ],
+};
 ````
 
 ## Related
@@ -318,4 +336,4 @@ new MeetingSummary { Simulation = null };
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

@@ -72,6 +72,8 @@ internal sealed class AgentTimelinePlotEngine
     private double _tickLabelStep = double.NaN;
 
     private double _plotWidth = 530.0;
+    private double _tickSpacing = AgentTimelineMath.MinTickSpacing;
+    private bool _drawArrowheads = true;
     private double _trackLeft = AgentTimelineLayout.TrackLeftPadding;
     private double _trackRight = AgentTimelineLayout.TrackRightPadding;
     private double _axis = 1.0;
@@ -194,14 +196,19 @@ internal sealed class AgentTimelinePlotEngine
         }
     }
 
-    public bool SetGeometry(double plotWidth, bool narrow)
+    internal double TickStep => AgentTimelineMath.TickStep(_axis, _plotWidth, _tickSpacing);
+
+    public bool SetGeometry(double plotWidth, AgentTimelineColumns columns, bool drawArrowheads = true)
     {
-        double trackRight = AgentTimelineLayout.TrackRight(narrow);
-        if (Math.Abs(plotWidth - _plotWidth) < 0.01 && Math.Abs(trackRight - _trackRight) < 0.01)
+        double trackRight = columns.TrackRight;
+        if (Math.Abs(plotWidth - _plotWidth) < 0.01 && Math.Abs(trackRight - _trackRight) < 0.01
+            && _tickSpacing == columns.TickSpacing && _drawArrowheads == drawArrowheads)
         {
             return false;
         }
-        _plotWidth = Math.Max(AgentTimelineLayout.MinPlotWidth, plotWidth);
+        _tickSpacing = columns.TickSpacing;
+        _drawArrowheads = drawArrowheads;
+        _plotWidth = Math.Max(columns.MinimumPlot, plotWidth);
         _trackLeft = AgentTimelineLayout.TrackLeftPadding;
         _trackRight = trackRight;
         _elbowScale = double.NaN;
@@ -528,7 +535,7 @@ internal sealed class AgentTimelinePlotEngine
         dc.Translate(ox, oy);
 
         // 1. Vertical gridlines at nice ticks
-        double step = AgentTimelineMath.TickStep(_axis, _plotWidth);
+        double step = TickStep;
         int ticks = AgentTimelineMath.TickCount(_axis, step);
         for (int k = 0; k < ticks; k++)
         {
@@ -560,7 +567,8 @@ internal sealed class AgentTimelinePlotEngine
         if (playhead > 0.001)
         {
             float px = (float)(_now * scale);
-            var headColor = ArcSpecialAiParts.WithAlpha(palette.Foreground, palette.Foreground.A * (float)playhead);
+            var ink = _model.Rows.Length > 0 ? _model.Rows[0].Agent.Color ?? palette.Foreground : palette.Foreground;
+            var headColor = ArcSpecialAiParts.WithAlpha(ink, ink.A * (float)playhead);
             dc.DrawLine(new Point(px, 0f), new Point(px, fRowsH), headColor, AgentTimelinePalette.Stroke1);
         }
 
@@ -584,7 +592,8 @@ internal sealed class AgentTimelinePlotEngine
             float r = (float)(AgentTimelineLayout.KnobRadius * Math.Max(0.5, _knob.Value(_wall)));
             float outer = r + (float)AgentTimelineLayout.KnobRing;
             ArcSpecialAiParts.DrawCircle(dc, kx, ky, outer, palette.Surface);
-            ArcSpecialAiParts.DrawCircle(dc, kx, ky, r, palette.Foreground);
+            var knob = _model.Rows.Length > 0 ? _model.Rows[0].Agent.Color ?? palette.Foreground : palette.Foreground;
+            ArcSpecialAiParts.DrawCircle(dc, kx, ky, r, knob);
             if (_scrubberFocused)
             {
                 ArcSpecialAiParts.StrokeCircle(dc, kx, ky, r + 3f, palette.Focus, AgentTimelinePalette.FocusStroke);
@@ -638,7 +647,7 @@ internal sealed class AgentTimelinePlotEngine
             dc.StrokePath(elbow, strokeColor, stroke);
 
             // Crisp directional arrowhead at destination tip
-            if (reveal >= 0.85)
+            if (reveal >= 0.85 && _drawArrowheads)
             {
                 float tipAlpha = (float)(alpha * Math.Clamp((reveal - 0.85) / 0.15, 0.0, 1.0));
                 DrawArrowhead(dc, i, state.ArrowX, state.ArrowY, link.IsDispatch, row.Connector, tipAlpha, highlighted);

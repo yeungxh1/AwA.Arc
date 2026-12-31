@@ -107,6 +107,7 @@ public sealed partial class ArmingSwitch : Component
 
     // Timers (driven by Root.Clock so ManualUIClock tests are 100% deterministic)
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _frameScheduledInterval;
     private Action? _onFrameTickDelegate;
     private IDisposable? _autoSafeTimer;
@@ -630,6 +631,8 @@ public sealed partial class ArmingSwitch : Component
         ScheduleFrame(active ? s_activeStep : s_ambientStep);
     }
 
+    private void ResumeAmbient() => Kick(active: false);
+
     private void ScheduleFrame(TimeSpan interval)
     {
         if (!IsMounted || Root?.Clock is not { } clock) return;
@@ -652,6 +655,7 @@ public sealed partial class ArmingSwitch : Component
 
     private void StopFrameTimer()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _frameScheduledInterval = default;
@@ -677,6 +681,10 @@ public sealed partial class ArmingSwitch : Component
         _frameTimer = null;
         _frameScheduledInterval = default;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && dt == s_ambientStep.TotalSeconds && !_motion.IsHolding && _dragPart is null &&
+            (_viewport ??= new(_rootRef, ResumeAmbient)).WaitIfHidden(Root))
+            return;
 
         bool wasChipAnimating = _chip.IsAnimating;
         bool wasHintAnimating = _hint.IsAnimating;

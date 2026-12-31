@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using AwAUI;
 using AwAUI.Graphics;
+using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
 using UIText = AwAUI.UI.Text;
@@ -53,7 +54,7 @@ public sealed partial class LlmCostCalculator : Component
     private readonly Ref<Element> _announcerRef = new();
 
     private readonly List<Ref<Element>> _presetBtnRefs = [];
-    private readonly List<Ref<Element>> _rowBtnRefs = [];
+    private readonly List<AiTabStop> _rowBtnRefs = [];
     private readonly List<Ref<Element>> _rowSurfaceRefs = [];
     private readonly List<LlmModelRowEngine> _rowEngines = [];
 
@@ -112,6 +113,50 @@ public sealed partial class LlmCostCalculator : Component
     private double _announceElapsed;
     private string _lastAnnouncement = string.Empty;
     private readonly List<string> _announcements = [];
+
+    private bool _comparison;
+    private readonly State<string> _workload = new("rag");
+    private readonly State<bool> _cached = new(true);
+
+    private ArcDesignTokens PaintTokens => _comparison
+        ? ArcSpecialAiParts.ExampleTokens
+        : ArcThemeManager.PeekTokens();
+
+    /// <summary>October 2026 sample prices for the eight-model comparison. No live billing data is fetched.</summary>
+    public static LlmCostCalculator CreateMonthlyComparison() => new()
+    {
+        _comparison = true,
+        Description = "Sample prices · October 2026",
+        Usage = new LlmUsage(16_000, 500, 5_000, true),
+        SelectedId = "sonnet",
+        ShowCacheHitRateSlider = false,
+        Models =
+        [
+            new("v4-flash", "DeepSeek V4.1 Flash", "DeepSeek", .20, .80, .020) { Mark = AiMarks.DeepSeek },
+            new("luna", "GPT-6 Luna", "OpenAI", .25, 3, .025) { Mark = AiMarks.OpenAi },
+            new("flash", "Gemini 3.8 Flash", "Google", .30, 2.50, .075) { Mark = AiMarks.Gemini },
+            new("haiku", "Claude Haiku 5.5", "Anthropic", 1, 5, .10) { Mark = AiMarks.Claude },
+            new("argon", "Gemini 4 Argon", "Google", 2, 12, .50) { Mark = AiMarks.Gemini },
+            new("sol", "GPT-6.1 Sol", "OpenAI", 2.50, 20, .25) { Mark = AiMarks.OpenAi },
+            new("sonnet", "Claude Sonnet 5.5", "Anthropic", 3, 15, .30) { Mark = AiMarks.Claude },
+            new("opus", "Claude Opus 5.5", "Anthropic", 5, 25, .50) { Mark = AiMarks.Claude },
+        ],
+        Presets =
+        [
+            new("chat", "Chat", new LlmUsage(2_000, 500, 10_000, false)),
+            new("rag", "RAG", new LlmUsage(16_000, 500, 5_000, true)),
+            new("agent", "Agent", new LlmUsage(64_000, 2_000, 2_500, true)),
+            new("batch", "Batch", new LlmUsage(8_000, 250, 50_000, false)),
+        ],
+        Labels = new LlmCostCalculatorLabels
+        {
+            PerMonth = "",
+            CacheShare = rate => FormattableString.Invariant($"{rate * 100:0}% cache hits"),
+            Selected = (name, _) => name + " per month",
+            Row = (name, provider, rank, _, cost) => $"{name} by {provider}, rank {rank}, {cost} per month",
+            EmptyText = "Add models with input and output prices to rank them.",
+        },
+    };
 
     public LlmCostCalculator()
     {
@@ -458,7 +503,11 @@ public sealed partial class LlmCostCalculator : Component
     /// <summary>Imperatively updates workload usage (same path as user interaction, zero DOM rebuilds).</summary>
     internal void SetUsageImperative(LlmUsage next, bool fromUser = true)
     {
-        if (_usage.Equals(next)) return;
+        if (_usage.Equals(next))
+        {
+            if (_comparison) SyncPresetAndCacheStyles();
+            return;
+        }
         _usage = next;
         _usageInitialized = true;
         if (fromUser)
@@ -530,7 +579,12 @@ public sealed partial class LlmCostCalculator : Component
         {
             return false;
         }
-        SelectModelByIndex(_ranked[target], fromUser: true);
+        int modelIndex = _ranked[target];
+        SelectModelByIndex(modelIndex, fromUser: true);
+        if (modelIndex < _rowBtnRefs.Count)
+        {
+            _rowBtnRefs[modelIndex].Current?.Focus(new FocusOptions { Origin = FocusOrigin.Keyboard });
+        }
         return true;
     }
 
@@ -550,7 +604,7 @@ public sealed partial class LlmCostCalculator : Component
         var row = _rowEngines[_selectedIndex];
         string text = EffectiveLabels.Status(
             row.Model.Name,
-            LlmCostCalculatorMath.Total(_costs[_selectedIndex].Total).Text,
+            (_comparison ? LlmCostCalculatorMath.Monthly(_costs[_selectedIndex].Total) : LlmCostCalculatorMath.Total(_costs[_selectedIndex].Total)).Text,
             row.Rank + 1,
             _rowEngines.Count);
         if (!string.Equals(text, _lastAnnouncement, StringComparison.Ordinal))
@@ -745,9 +799,10 @@ public sealed partial class LlmCostCalculator : Component
     private void ApplyBreakpoints(float width, bool rebuildIfChanged)
     {
         if (width <= 0f) return;
-        bool narrow = width < LlmCostCalculatorTokens.NarrowWidth;
-        bool compact = width < LlmCostCalculatorTokens.CompactWidth;
-        if (_narrow == narrow && _compact == compact) return;
+        bool insetChanged = _comparison && UpdateComparisonSize(width);
+        bool narrow = _comparison ? width <= 650 : width < LlmCostCalculatorTokens.NarrowWidth;
+        bool compact = _comparison ? width <= 570 : width < LlmCostCalculatorTokens.CompactWidth;
+        if (_narrow == narrow && _compact == compact && !insetChanged) return;
         _narrow = narrow;
         _compact = compact;
         for (int i = 0; i < _rowEngines.Count; i++)
@@ -761,9 +816,10 @@ public sealed partial class LlmCostCalculator : Component
         }
     }
 
-    private float CurrentRowHeight => _compact ? LlmCostCalculatorTokens.CompactRowHeight : LlmCostCalculatorTokens.RowHeight;
+    private float CurrentRowHeight => !_compact ? LlmCostCalculatorTokens.RowHeight
+        : _comparison ? 48f : LlmCostCalculatorTokens.CompactRowHeight;
 
-    private int SkeletonRowCount => _rowEngines.Count > 0 ? _rowEngines.Count : LlmCostCalculatorTokens.PlaceholderRows;
+    private int SkeletonRowCount => _rowEngines.Count > 0 ? _rowEngines.Count : _comparison ? 8 : LlmCostCalculatorTokens.PlaceholderRows;
 
     private void SnapAllEngines()
     {
@@ -777,7 +833,7 @@ public sealed partial class LlmCostCalculator : Component
 
     // ------------------------------------------------------------------ Imperative Refresh (ZERO DOM rebuilds!)
 
-    private void RefreshImperative(bool animate, bool scheduleAnnounce)
+    private void RefreshImperative(bool animate, bool scheduleAnnounce, bool syncInputs = true)
     {
         var models = DisplayedModels;
         var labels = EffectiveLabels;
@@ -830,8 +886,7 @@ public sealed partial class LlmCostCalculator : Component
             if (idx < _rowBtnRefs.Count && _rowBtnRefs[idx].Current is { } btnEl)
             {
                 ApplyRowTransform(btnEl, row.ShownY);
-                btnEl.SetAttributeOverride("aria-checked", idx == _selectedIndex ? "true" : "false");
-                btnEl.SetAttributeOverride("tabindex", idx == _selectedIndex ? "0" : "-1");
+                _rowBtnRefs[idx].SetTabStop(isList && idx == _selectedIndex);
                 btnEl.SetAttributeOverride("aria-label", labels.Row(row.Model.Name, row.Model.Provider, rank + 1, _ranked.Length, figure.Text));
             }
         }
@@ -846,11 +901,21 @@ public sealed partial class LlmCostCalculator : Component
         string selectedName = _selectedModel is not null
             ? labels.Selected(_selectedModel.Name, _selectedModel.Provider)
             : string.Empty;
-        string savingsText = _selectedSavings >= 0.5
+        if (_comparison && !isList)
+        {
+            selectedName = state switch
+            {
+                LlmCostCalculatorViewState.Error => "Prices unavailable",
+                LlmCostCalculatorViewState.Empty => "No model selected",
+                _ => labels.Loading,
+            };
+        }
+        string savingsText = !_comparison && _selectedSavings >= 0.5
             ? labels.CacheSavings(LlmCostCalculatorMath.Monthly(_selectedSavings).Text)
             : string.Empty;
         _headerTotal.Update(
-            isList && _selectedModel is not null ? LlmCostCalculatorMath.Total(_selectedCost.Total) : null,
+            _comparison ? (isDisabled ? null : LlmCostCalculatorMath.Monthly(_selectedCost.Total))
+                : isList && _selectedModel is not null ? LlmCostCalculatorMath.Total(_selectedCost.Total) : null,
             labels.PerMonth,
             selectedName,
             savingsText,
@@ -893,18 +958,35 @@ public sealed partial class LlmCostCalculator : Component
             motion);
 
         // Breakdown + price line
+        void UpdateReadout(Ref<Element> target, LlmSliderEngine slider, int value)
+        {
+            if (target.Current is not { } node) return;
+            node.SetAttributeOverride("aria-valuenow", slider.StopIndex.ToString(CultureInfo.InvariantCulture));
+            node.SetAttributeOverride("aria-valuetext", labels.Count(value));
+            node.SetAttributeOverride("aria-disabled", isDisabled ? "true" : "false");
+        }
+        UpdateReadout(_inputSliderSurfaceRef, _inputSlider, _usage.InputTokens);
+        UpdateReadout(_outputSliderSurfaceRef, _outputSlider, _usage.OutputTokens);
+        UpdateReadout(_requestsSliderSurfaceRef, _requestsSlider, _usage.RequestsPerDay);
+
         string priceLine = _selectedModel is not null
             ? labels.PriceLine(
                 LlmCostCalculatorMath.Price(_selectedModel.Input),
                 _selectedModel.CachedInput is { } c ? LlmCostCalculatorMath.Price(c) : null,
                 LlmCostCalculatorMath.Price(_selectedModel.Output))
             : string.Empty;
-        _breakdown.Update(isList && _selectedModel is not null ? _selectedCost : null, priceLine, labels, animate, motion);
+        if (_comparison && _selectedModel is { } model)
+        {
+            static string Rate(double price) => price.ToString(price is > 0 and < .1 ? "$0.000" : "$0.00", CultureInfo.InvariantCulture);
+            string cache = model.CachedInput is { } cached ? Rate(cached) + " cached, " : "";
+            priceLine = $"{model.Name}: {Rate(model.Input)} in, {cache}{Rate(model.Output)} out per 1M tokens.";
+        }
+        _breakdown.Update(_comparison || isList && _selectedModel is not null ? _selectedCost : null, priceLine, labels, animate, motion);
 
         // Skeleton pulse & view-state layer visibility
         _skeleton.SetPulsing(state == LlmCostCalculatorViewState.Loading, motion);
         SyncViewStateLayers(state);
-        SyncPresetAndCacheStyles();
+        if (syncInputs) SyncPresetAndCacheStyles();
         SyncRootAttributes(state);
 
         if (scheduleAnnounce && isList && IsMounted)
@@ -940,7 +1022,7 @@ public sealed partial class LlmCostCalculator : Component
         _rowEngines.Clear();
         for (int i = 0; i < models.Count; i++)
         {
-            var engine = new LlmModelRowEngine(models[i]);
+            var engine = new LlmModelRowEngine(models[i]) { Comparison = _comparison };
             engine.SetCompact(_compact);
             _rowEngines.Add(engine);
         }
@@ -980,7 +1062,7 @@ public sealed partial class LlmCostCalculator : Component
 
         if (_retryBtnRef.Current is { } retryEl)
         {
-            retryEl.SetStyleOverride("display", _allowsRetry ? "inline-flex" : "none");
+            retryEl.SetStyleOverride("display", _allowsRetry && state == LlmCostCalculatorViewState.Error ? "inline-flex" : "none");
         }
     }
 
@@ -994,6 +1076,13 @@ public sealed partial class LlmCostCalculator : Component
 
     private void SyncPresetAndCacheStyles()
     {
+        if (_comparison)
+        {
+            var preset = MatchedPresetId ?? "custom";
+            if (_workload.Peek() != preset) _workload.Value = preset;
+            if (_cached.Peek() != _usage.Cached) _cached.Value = _usage.Cached;
+            return;
+        }
         var tokens = ArcThemeManager.PeekTokens();
         var presets = DisplayedPresets;
         string? matched = MatchedPresetId;
@@ -1098,6 +1187,8 @@ public sealed partial class LlmCostCalculator : Component
     protected override Node Build()
     {
         _buildCount++;
+        _headerTotal.Comparison = _breakdown.Comparison = _comparison;
+        _inputSlider.Comparison = _outputSlider.Comparison = _requestsSlider.Comparison = _comparison;
         _ = _customLabels is null ? LlmCostCalculatorLabels.ResolveCached(ArcLocalization.ResolveManager(this)) : null;
 
         var models = DisplayedModels;
@@ -1105,13 +1196,12 @@ public sealed partial class LlmCostCalculator : Component
         var labels = EffectiveLabels;
         if (IsMounted)
         {
-            RefreshImperative(animate: false, scheduleAnnounce: false);
+            RefreshImperative(animate: false, scheduleAnnounce: false, syncInputs: false);
         }
 
         if (_containerWidthOverride is > 0)
         {
-            _narrow = _containerWidthOverride.Value < LlmCostCalculatorTokens.NarrowWidth;
-            _compact = _containerWidthOverride.Value < LlmCostCalculatorTokens.CompactWidth;
+            ApplyBreakpoints((float)_containerWidthOverride.Value, rebuildIfChanged: false);
         }
 
         EnsureRowEngines(models);
@@ -1270,7 +1360,7 @@ public sealed partial class LlmCostCalculator : Component
             int modelIndex = i;
             var model = models[i];
             var engine = _rowEngines[i];
-            var btnRef = new Ref<Element>();
+            var btnRef = new AiTabStop();
             var surfRef = new Ref<Element>();
             _rowBtnRefs.Add(btnRef);
             _rowSurfaceRefs.Add(surfRef);
@@ -1279,7 +1369,7 @@ public sealed partial class LlmCostCalculator : Component
             if (initialRank < 0) initialRank = i;
             double initY = initialRank * rowHeight;
 
-            var rowSurface = new DrawingSurface(ctx => engine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens()))
+            var rowSurface = new DrawingSurface(ctx => engine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), PaintTokens))
             {
                 Ref = surfRef,
                 Role = Role.Image,
@@ -1287,45 +1377,45 @@ public sealed partial class LlmCostCalculator : Component
                 Measure = ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 640f, CurrentRowHeight),
             };
 
-            var rowBtn = new UIButton
+            rowNodes.Add(btnRef.Render("model-" + model.Id, isList && i == _selectedIndex, active =>
             {
-                Key = "model-" + model.Id,
-                Ref = btnRef,
-                Role = Role.Radio,
-                Class = "block w-full p-0 border-0 bg-transparent text-left cursor-pointer focus-visible:outline-none",
-                Style = FormattableString.Invariant($"position: absolute; left: 0; right: 0; top: 0; height: {rowHeight:0}px; transform: translateY({initY:0.##}px);"),
-                OnClick = _ => SelectModelByIndex(modelIndex, fromUser: true),
-                OnPointerEnter = _ =>
+                var rowBtn = new UIButton
                 {
-                    if (engine.SetHovered(true, EffectiveMotionLevel))
+                    Role = Role.Radio,
+                    Class = "block w-full p-0 border-0 bg-transparent text-left cursor-pointer focus-visible:outline-none",
+                    Style = FormattableString.Invariant($"position: absolute; left: 0; right: 0; top: 0; height: {rowHeight:0}px; transform: translateY({initY:0.##}px);"),
+                    OnClick = _ => SelectModelByIndex(modelIndex, fromUser: true),
+                    OnPointerEnter = _ =>
                     {
-                        InvalidateSurface(surfRef);
-                        UpdateClock();
-                    }
-                },
-                OnPointerLeave = _ =>
-                {
-                    if (engine.SetHovered(false, EffectiveMotionLevel))
+                        if (engine.SetHovered(true, EffectiveMotionLevel))
+                        {
+                            InvalidateSurface(surfRef);
+                            UpdateClock();
+                        }
+                    },
+                    OnPointerLeave = _ =>
                     {
-                        InvalidateSurface(surfRef);
-                        UpdateClock();
-                    }
-                },
-                OnKeyDown = e =>
-                {
-                    if (HandleRowKey(e.Key, modelIndex))
+                        if (engine.SetHovered(false, EffectiveMotionLevel))
+                        {
+                            InvalidateSurface(surfRef);
+                            UpdateClock();
+                        }
+                    },
+                    OnKeyDown = e =>
                     {
-                        e.PreventDefault();
-                        e.StopPropagation();
-                    }
-                },
-                Children = [rowSurface],
-            };
-            rowBtn.Attributes["data-slot"] = "arc-llm-cost-calculator-model";
-            rowBtn.Attributes["data-model-id"] = model.Id;
-            rowBtn.Attributes["aria-checked"] = i == _selectedIndex ? "true" : "false";
-            rowBtn.Attributes["tabindex"] = i == _selectedIndex ? "0" : "-1";
-            rowNodes.Add(rowBtn);
+                        if (HandleRowKey(e.Key, modelIndex))
+                        {
+                            e.PreventDefault();
+                            e.StopPropagation();
+                        }
+                    },
+                    Children = [rowSurface],
+                };
+                rowBtn.Attributes["data-slot"] = "arc-llm-cost-calculator-model";
+                rowBtn.Attributes["data-model-id"] = model.Id;
+                rowBtn.Attributes["aria-checked"] = active ? "true" : "false";
+                return rowBtn;
+            }));
         }
 
         var listContainer = new Div
@@ -1339,7 +1429,7 @@ public sealed partial class LlmCostCalculator : Component
         listContainer.Attributes["aria-label"] = labels.ModelList;
 
         // 5. Loading skeleton surface (exact list geometry)
-        var skeletonSurface = new DrawingSurface(ctx => _skeleton.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), SkeletonRowCount, CurrentRowHeight, _compact, ArcThemeManager.PeekTokens()))
+        var skeletonSurface = new DrawingSurface(ctx => _skeleton.Paint(ctx.DrawingContext, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), SkeletonRowCount, CurrentRowHeight, _compact, PaintTokens))
         {
             Ref = _skeletonSurfaceRef,
             Role = Role.Image,
@@ -1354,7 +1444,7 @@ public sealed partial class LlmCostCalculator : Component
         {
             Ref = _retryBtnRef,
             Class = "mt-1.5 inline-flex h-7 items-center justify-center rounded-control border border-border bg-surface-muted px-3 text-xs font-medium text-foreground hover:bg-surface cursor-pointer",
-            Style = _allowsRetry ? "display: inline-flex;" : "display: none;",
+            Style = _allowsRetry && state == LlmCostCalculatorViewState.Error ? "display: inline-flex;" : "display: none;",
             OnClick = _ => OnRetryRequested?.Invoke(),
             Children = [new UIText(labels.TryAgain)],
         };
@@ -1395,16 +1485,16 @@ public sealed partial class LlmCostCalculator : Component
         };
 
         // 8. Header total DrawingSurface
-        var headerTotalSurface = new DrawingSurface(ctx => _headerTotal.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), _compact, ArcThemeManager.PeekTokens()))
+        var headerTotalSurface = new DrawingSurface(ctx => _headerTotal.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), _compact, PaintTokens))
         {
             Ref = _headerTotalSurfaceRef,
             Role = Role.Image,
-            Class = _compact ? "w-full block mt-2" : "shrink-0 block",
+            Class = _compact ? (_comparison ? "w-full block mt-3" : "w-full block mt-2") : "shrink-0 block",
             Measure = ctx => _headerTotal.Measure(ctx.TextEngine, ctx.AvailableWidth, _compact),
         };
 
         // 9. Footer breakdown DrawingSurface
-        var breakdownSurface = new DrawingSurface(ctx => _breakdown.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), _compact, ArcThemeManager.PeekTokens()))
+        var breakdownSurface = new DrawingSurface(ctx => _breakdown.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), _compact, PaintTokens))
         {
             Ref = _breakdownSurfaceRef,
             Role = Role.Image,
@@ -1421,6 +1511,17 @@ public sealed partial class LlmCostCalculator : Component
             Class = "sr-only",
         };
         announcer.Attributes["aria-live"] = "polite";
+
+        if (_comparison)
+        {
+            return BuildComparison(new Div
+            {
+                Ref = _listAreaRef,
+                Class = "relative -mx-2",
+                Style = FormattableString.Invariant($"height:{listAreaHeight:0}px"),
+                Children = [skeletonSurface, listContainer, errorLayer, emptyLayer],
+            }, sliderItems, headerTotalSurface, breakdownSurface, announcer);
+        }
 
         string sliderGridClass = _narrow
             ? "grid grid-cols-1 gap-3"
@@ -1543,7 +1644,7 @@ public sealed partial class LlmCostCalculator : Component
         Func<int> getStopIndex,
         Action<int> setStopIndex)
     {
-        var surface = new DrawingSurface(ctx => engine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), ArcThemeManager.PeekTokens()))
+        var surface = new DrawingSurface(ctx => engine.Paint(ctx.DrawingContext, ctx.TextEngine, new Size(ctx.ContentBox.Width, ctx.ContentBox.Height), PaintTokens))
         {
             Ref = surfaceRef,
             Role = Role.Slider,
@@ -1586,27 +1687,39 @@ public sealed partial class LlmCostCalculator : Component
             {
                 if (CurrentViewState == LlmCostCalculatorViewState.Loading) return;
                 int cur = getStopIndex();
+                int step = (e.Modifiers & KeyModifiers.Shift) != 0 ? 2 : 1;
                 int? next = e.Key switch
                 {
-                    "ArrowLeft" or "ArrowDown" => Math.Max(0, cur - 1),
-                    "ArrowRight" or "ArrowUp" => Math.Min(stops.Length - 1, cur + 1),
+                    "ArrowLeft" or "ArrowDown" => Math.Max(0, cur - step),
+                    "ArrowRight" or "ArrowUp" => Math.Min(stops.Length - 1, cur + step),
                     "PageDown" => Math.Max(0, cur - 2),
                     "PageUp" => Math.Min(stops.Length - 1, cur + 2),
                     "Home" => 0,
                     "End" => stops.Length - 1,
                     _ => null,
                 };
-                if (next is { } n && n != cur)
+                if (next is { } n)
                 {
-                    setStopIndex(n);
+                    if (n != cur) setStopIndex(n);
                     e.PreventDefault();
                     e.StopPropagation();
                 }
             },
         };
         surface.Attributes["data-slot"] = slotName;
-        surface.Attributes["tabindex"] = "0";
+        surface.TabIndex = 0;
 
+        surface.Attributes["aria-label"] = engine == _inputSlider ? EffectiveLabels.InputTokens
+            : engine == _outputSlider ? EffectiveLabels.OutputTokens
+            : engine == _requestsSlider ? EffectiveLabels.RequestsPerDay : EffectiveLabels.CacheHitRate;
+        surface.Attributes["aria-valuemin"] = "0";
+        surface.Attributes["aria-valuemax"] = (stops.Length - 1).ToString(CultureInfo.InvariantCulture);
+        if (_comparison)
+        {
+            surface.Style = "height:57px";
+            surface.Measure = ctx => new Size(float.IsFinite(ctx.AvailableWidth) ? ctx.AvailableWidth : 320, 57);
+            return new Div { Class = "w-full", Children = [surface] };
+        }
         var decBtn = new UIButton
         {
             Key = key + "-dec",

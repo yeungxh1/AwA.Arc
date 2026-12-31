@@ -36,7 +36,9 @@ public sealed partial class Timeline : Component
     private readonly List<TimelineMarkerSurface> _liveMarkers = new();
     private Action<TimelineMarkerSurface>? _registerLiveDelegate;
     private Action<TimelineMarkerSurface>? _unregisterLiveDelegate;
+    private Ref<Element>? _rootRef;
     private IDisposable? _pulseTimer;
+    private DemoViewport? _viewport;
     private Action? _pulseStep;
     private TimeSpan _pulseOrigin;
 
@@ -360,6 +362,7 @@ public sealed partial class Timeline : Component
         var root = ArcParts.Style(
             new Div
             {
+                Ref = DemoViewport.Enabled ? _rootRef ??= new() : null,
                 Role = Role.Region,
                 Children = rootChildren,
             },
@@ -1004,6 +1007,10 @@ public sealed partial class Timeline : Component
             return;
         }
 
+        if (DemoViewport.Enabled && _rootRef is { } view &&
+            (_viewport ??= new(view, SyncPulseTimer)).WaitIfHidden(Root))
+            return;
+
         double elapsed = Math.Max(0.0, (clock.Now - _pulseOrigin).TotalSeconds);
         double phase = (elapsed / TimelineTokens.LivePulsePeriodSeconds) % 1.0;
 
@@ -1017,6 +1024,7 @@ public sealed partial class Timeline : Component
 
     private void StopPulseTimer()
     {
+        _viewport?.Cancel();
         _pulseTimer?.Dispose();
         _pulseTimer = null;
     }

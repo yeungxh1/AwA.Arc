@@ -78,6 +78,17 @@
     transform: scale(1.25);
   }
 
+  .arc-wf-edge-handle {
+    transition: transform 140ms var(--ease-arc-snappy),
+                background-color 120ms var(--ease-arc-standard),
+                border-color 120ms var(--ease-arc-standard),
+                opacity 120ms var(--ease-arc-standard);
+  }
+
+  .arc-wf-edge-handle:hover {
+    transform: scale(1.2);
+  }
+
   .arc-wf-spin {
     animation: arc-workflow-spin 1.1s linear infinite;
   }
@@ -89,8 +100,10 @@
 
 [data-arc-motion=reduced] .arc-wf-node,
 [data-arc-motion=reduced] .arc-wf-port,
+[data-arc-motion=reduced] .arc-wf-edge-handle,
 [data-arc-motion=off] .arc-wf-node,
-[data-arc-motion=off] .arc-wf-port {
+[data-arc-motion=off] .arc-wf-port,
+[data-arc-motion=off] .arc-wf-edge-handle {
   transition: none !important;
 }
 

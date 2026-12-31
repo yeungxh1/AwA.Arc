@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Multimodal`
 - Gallery: https://awaui.com/arc/ai/image-generation
 - Canonical markdown: https://awaui.com/arc/components/image-generation.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -45,9 +45,19 @@ The following gallery snippet is written for a C# node-producing method. Add the
 ````csharp
 new ImageGeneration
 {
+    Layout = ImageGenerationLayout.Filmstrip,
     AutoGenerate = true,
-    OnGenerated = img => Console.WriteLine($"Ready: {img.Id} ({img.Width}x{img.Height})"),
-    OnDownload = e => Console.WriteLine($"Save {e.FileName}"),
+    Simulation = new ImageGenerationSimulation
+    {
+        Prompt = "Mediterranean summer on 35mm film",
+        Pictures = ImageRevealArtwork.DefaultPictures, // Or provide your photos.
+        Models =
+        [
+            new("gpt", "GPT Image"),
+            new("gemini", "Gemini Image"),
+            new("grok", "Grok Imagine"),
+        ],
+    },
 };
 ````
 
@@ -58,6 +68,7 @@ new ImageGeneration
 | `AutoGenerate` | `bool` | `false` | `set` | `configuration` | Automatically runs an initial batch on mount and picks Image 1 when finished if untouched. |
 | `IsPaused` | `bool` | `false` | `set` | `configuration` | Freezes all animations and simulation ticks cleanly with zero active timers. |
 | `Labels` | `ImageGenerationLabels` | `Default` | `set` | `configuration` | Complete localization table for buttons, tile states, footer status, and live announcements. |
+| `Layout` | `ImageGenerationLayout` | `Grid` | `set` | `configuration` | Choose a four-image Grid or a large Filmstrip preview with four selectable thumbnails. |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `Theme MotionLevel` | `set` | `configuration` | Per-instance Full / Reduced / Off motion compliance. |
 | `Placeholder` | `string` | `"Describe the image you want"` | `set` | `configuration` | Prompt textarea placeholder; defaults to Placeholder. |
 | `Prompt` | `string?` | `null` | `set` | `configuration` | Initial or controlled prompt text. When , starts with the simulation's prompt if any. |
@@ -77,6 +88,7 @@ new ImageGeneration
 | `OnReady` | `Action<ImageGeneration>?` | `null` | `set` | `callback` | Invoked on mount with this component instance. |
 | `OnSelection` | `Action<ImageGenerationSelectionChangedEventArgs>?` | `null` | `set` | `callback` | Invoked on every selection change including clearing selection (`Index == -1`, `Image == null`). |
 | `OnSelectionChanged` | `Action<ImageGenerationImage>?` | `null` | `set` | `callback` | Invoked when the user selects a finished tile (or after an upscale completes on the selected tile). |
+| `SaveAsync` | `Func<ImageGenerationDownloadEventArgs, Task<bool>>?` | `null` | `set` | `callback` | Return true once the image is saved. Cancelled file dialogs skip confirmation. |
 | `Upscaler` | `Func<ImageGenerationImage, ImageGenerationContext, Task<ImageGenerationImage>>?` | `null` | `set` | `callback` | External upscaler invoked when the user clicks Upscale on the selected image. |
 | `Class` | `string?` | `null` | `set` | `shared` | Additional Tailwind/Arc utility classes merged onto the component root. |
 | `Rest` | `AttributeDictionary?` | `null` | `set` | `shared` | Captured unmatched attributes forwarded to the rendered root element. |
@@ -163,6 +175,7 @@ Generated artwork variant displayed in ImageGeneration.
 | `IsUpscaled` | `bool` | `` | Boolean state or feature flag supplied by the consuming application. |
 | `Source` | `Bitmap?` | `` | The rasterized bitmap drawn cropped-to-cover inside the tile (optional for custom metadata-only images). |
 | `Description` | `string?` | `` | Accessible description of what the image depicts; defaults to Prompt. |
+| `Duration` | `TimeSpan?` | `` | Optional elapsed generation time, displayed alongside the seed. |
 | `Width` | `int` | `` | Explicit pixel width a generation returns. When 0 or less, derived from Ratio. |
 | `Height` | `int` | `` | Explicit pixel height a generation returns. When 0 or less, derived from Ratio. |
 | `EffectiveDescription` | `string` | `` | Text data supplied by the consuming application. |
@@ -187,6 +200,8 @@ Every word ImageGeneration shows or announces, in English by default. Replace th
 | `Saved` | `string` | `` | The Download button for a moment after a download. |
 | `Close` | `string` | `` | The button that closes the expanded image. |
 | `Suggestions` | `string` | `` | The line above the suggestions in the empty grid. |
+| `InProgress` | `string` | `` | The current progress label in the large preview. |
+| `Seed` | `string` | `` | Prefix for the identifier of a generation seed. |
 | `Failed` | `string` | `` | A tile that failed. |
 | `Stopped` | `string` | `` | A tile that was stopped. |
 | `Retry` | `string` | `` | The hint under a failed or stopped tile (pressing it tries again). |
@@ -205,6 +220,15 @@ Every word ImageGeneration shows or announces, in English by default. Replace th
 | `FailedStatus` | `Func<int, string>` | `` | The announcement of a tile that failed, from its number. |
 | `UpscaleFailed` | `Func<int, string>` | `` | The announcement of an upscale that failed, from the image's number. |
 | `Downloaded` | `Func<int, string>` | `` | The announcement of a download, from the image's number. |
+
+### `ImageGenerationLayout` (enum)
+
+Presentation of the four variations in an image generation batch.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Grid` | `` | `0` | Four equally sized tiles. |
+| `Filmstrip` | `` | `1` | One large preview with a strip of selectable thumbnails below. |
 
 ### `ImageGenerationModel` (record)
 
@@ -227,6 +251,7 @@ Request passed to Generator for one tile of a batch.
 | `Model` | `ImageGenerationModel` | `` | The selected model. |
 | `Aspect` | `ImageGenerationAspect` | `` | The selected aspect ratio. |
 | `Index` | `int` | `` | The tile index, 0 to 3. |
+| `Batch` | `int` | `` | Zero-based number of the batch. Retrying a tile preserves this value. |
 | `VariationOf` | `ImageGenerationImage?` | `` | The reference image Vary started from, or for Generate. |
 
 ### `ImageGenerationSelectionChangedEventArgs` (record)
@@ -247,7 +272,18 @@ Built-in generator and upscaler played by ImageGeneration when no external Gener
 | `Prompt` | `string?` | `` | The prompt the card starts with while its own Prompt is null. |
 | `Models` | `IReadOnlyList<ImageGenerationModel>?` | `` | The models on offer (the card's own Models take precedence). |
 | `Suggestions` | `IReadOnlyList<string>?` | `` | The suggestions offered in the empty grid (the card's own Suggestions take precedence). |
+| `Pictures` | `IReadOnlyList<ImageRevealSimulationPicture>?` | `` | Optional local stills for a photographic batch, one per variation. No network requests. |
+| `FailIndex` | `int?` | `` | Zero-based tile to fail on the first attempt of each batch. Retries succeed. |
 | `Painter` | `ImageGenerationPainter?` | `` | Paints the pictures; null produces images without a bitmap preview. |
+
+### `ImageRevealSimulationPicture` (class)
+
+One picture of an ImageRevealSimulation: the image a simulated run reveals and its name.
+
+| Member | Type | Value | Description |
+| --- | --- | --- | --- |
+| `Image` | `Bitmap?` | `` | The image the run reveals (any Bitmap; it is cover-cropped to the canvas). Without one the run keeps the calm queued look. |
+| `AltText` | `string?` | `` | The image's name once it is done (the canvas's accessible name); "Generated image" when null. |
 
 ## Implementation notes
 
@@ -280,14 +316,24 @@ Use ImageGeneration for interactive multi-variation diffusion workflows. Wire Ge
 
 ### Interactive 4-tile diffusion studio
 
-Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: 5-level true-average pixel mosaic (4→8→16→32→64 cols → crisp artwork), center-first coarse fade-in, stepped diagonal shimmer, progress ring pill, click to select, Upscale to expand & sweep 2× crispness, Vary to remix, and Download with 6-word PNG slug.
+Generate four variations from a prompt, compare them, upscale a selection, or retry a failed image. The local simulation uses four Mediterranean photographs.
 
 ````csharp
 new ImageGeneration
 {
+    Layout = ImageGenerationLayout.Filmstrip,
     AutoGenerate = true,
-    OnGenerated = img => Console.WriteLine($"Ready: {img.Id} ({img.Width}x{img.Height})"),
-    OnDownload = e => Console.WriteLine($"Save {e.FileName}"),
+    Simulation = new ImageGenerationSimulation
+    {
+        Prompt = "Mediterranean summer on 35mm film",
+        Pictures = ImageRevealArtwork.DefaultPictures, // Or provide your photos.
+        Models =
+        [
+            new("gpt", "GPT Image"),
+            new("gemini", "Gemini Image"),
+            new("grok", "Grok Imagine"),
+        ],
+    },
 };
 ````
 
@@ -349,4 +395,4 @@ new ImageGeneration
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

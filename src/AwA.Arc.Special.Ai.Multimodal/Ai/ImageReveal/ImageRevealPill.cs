@@ -169,9 +169,11 @@ internal sealed class ImageRevealPill
         string? labelText,
         string? countText,
         string? countReserveText,
-        ArcMotionLevel level)
+        ArcMotionLevel level,
+        bool bottom = false,
+        bool persistent = false)
     {
-        float opacity = (float)pose.PillOpacity;
+        float opacity = persistent ? 1f : (float)pose.PillOpacity;
         if (opacity <= 0.002f)
         {
             return;
@@ -199,7 +201,7 @@ internal sealed class ImageRevealPill
 
         float pillW = (float)Math.Min(Math.Max(tok.PillHeight, _widthCurrent), Math.Max(tok.PillHeight, canvasBounds.Width - tok.PillMargin * 2f));
         float pillH = tok.PillHeight;
-        var pillRect = new Rect(canvasBounds.X + tok.PillMargin, canvasBounds.Y + tok.PillMargin, pillW, pillH);
+        var pillRect = new Rect(canvasBounds.X + tok.PillMargin, bottom ? canvasBounds.Bottom - pillH - tok.PillMargin : canvasBounds.Y + tok.PillMargin, pillW, pillH);
         var pillRR = new RoundRect(pillRect, pillH * 0.5f);
 
         bool pushedOpacity = opacity < 0.998f;

@@ -33,6 +33,7 @@ public sealed partial class LogoMarquee : Component
     private bool _hovered;
     private int _buildVersion;
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private Action? _tickAction;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
@@ -190,6 +191,10 @@ public sealed partial class LogoMarquee : Component
             return;
         }
 
+        if (DemoViewport.Enabled && !_hovered &&
+            (_viewport ??= new(_trackRef, EnsureTimer)).WaitIfHidden(Root))
+            return;
+
         double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : (1.0 / 60.0);
         _lastTickTime = clock.Now;
         _hasLastTickTime = true;
@@ -228,6 +233,7 @@ public sealed partial class LogoMarquee : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasLastTickTime = false;

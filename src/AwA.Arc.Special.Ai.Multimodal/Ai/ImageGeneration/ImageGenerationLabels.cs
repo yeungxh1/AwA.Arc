@@ -59,6 +59,8 @@ public sealed class ImageGenerationLabels
             ImageFailed = number => ArcLocalization.Text(localization, "arc.ImageGeneration.ImageFailed", "Image {0} failed, press to retry", number),
             ImageStopped = number => ArcLocalization.Text(localization, "arc.ImageGeneration.ImageStopped", "Image {0} stopped, press to retry", number),
             Empty = ArcLocalization.Text(localization, "arc.ImageGeneration.Empty", d.Empty),
+            InProgress = ArcLocalization.Text(localization, "arc.ImageGeneration.InProgress", d.InProgress),
+            Seed = ArcLocalization.Text(localization, "arc.ImageGeneration.Seed", d.Seed),
             Generating = (count, model) => ArcLocalization.Text(localization, "arc.ImageGeneration.Generating", "Generating {0} images with {1}", count, model),
             Ready = (done, total) => done == total
                 ? ArcLocalization.Text(localization, "arc.ImageGeneration.ReadyAll", "{0} images ready, pick one", done)
@@ -114,6 +116,12 @@ public sealed class ImageGenerationLabels
 
     /// <summary>The line above the suggestions in the empty grid.</summary>
     public string Suggestions { get; init; } = "Try a prompt";
+
+    /// <summary>The current progress label in the large preview.</summary>
+    public string InProgress { get; init; } = "Generating";
+
+    /// <summary>Prefix for the identifier of a generation seed.</summary>
+    public string Seed { get; init; } = "seed";
 
     /// <summary>A tile that failed.</summary>
     public string Failed { get; init; } = "Failed";

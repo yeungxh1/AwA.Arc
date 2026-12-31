@@ -111,10 +111,51 @@ public static partial class GalleryDocs
         return page;
     }
 
+    // Only the current navigation holds a strong reference. The next page
+    // replaces it, and inactive documents remain in the weak cache above.
+    private static string? s_preparedKey;
+    private static Task<GalleryDocPage?>? s_prepared;
+
+    /// <summary>Start the selected document while the browser sets up its renderer or schedules the next frame.</summary>
+    public static void PrepareForNavigation(string? slug)
+    {
+        if (GalleryAssets.NetworkLoader is null) return;
+        var entry = string.IsNullOrEmpty(slug) ? null : GalleryCatalog.FindBySlug(slug);
+        string requested = GalleryDocLanguages.Normalize(CurrentLanguage.Peek());
+        string? key = entry is null ? null : $"{entry.Slug}|{requested}";
+        lock (s_gate)
+        {
+            if (key == s_preparedKey && s_prepared is { IsCompleted: false }) return;
+        }
+        var load = entry is null ? null : LoadPageAsync(entry, requested);
+        lock (s_gate)
+        {
+            s_preparedKey = key;
+            s_prepared = load;
+        }
+    }
+
     /// <summary>Asynchronously loads a doc page (local disk on Desktop, <c>fetch()</c> on NetWasm).</summary>
-    public static async Task<GalleryDocPage?> GetAsync(GalleryEntry entry, string? language = null)
+    public static Task<GalleryDocPage?> GetAsync(GalleryEntry entry, string? language = null)
     {
         string requested = GalleryDocLanguages.Normalize(language ?? CurrentLanguage.Peek());
+        if (GalleryAssets.NetworkLoader is not null)
+        {
+            lock (s_gate)
+            {
+                if (s_prepared is { } task && s_preparedKey == $"{entry.Slug}|{requested}")
+                {
+                    s_prepared = null;
+                    s_preparedKey = null;
+                    return task;
+                }
+            }
+        }
+        return LoadPageAsync(entry, requested);
+    }
+
+    private static async Task<GalleryDocPage?> LoadPageAsync(GalleryEntry entry, string requested)
+    {
         await EnsureLanguageFontAsync(requested);
         string cacheKey = $"{entry.Slug}|{requested}";
         lock (s_gate)
@@ -155,6 +196,8 @@ public static partial class GalleryDocs
         lock (s_gate)
         {
             s_cache.Clear();
+            s_prepared = null;
+            s_preparedKey = null;
         }
     }
 

@@ -38,6 +38,27 @@ public sealed partial class ArcWindow : Component
     /// <summary>Shows the built-in <see cref="TitleBar"/> (default true).</summary>
     public bool ShowTitleBar { get; set; } = true;
 
+    /// <summary>Shows the minimize caption button in the title bar (default true).</summary>
+    public bool CanMinimize { get; set; } = true;
+
+    /// <summary>Shows the maximize/restore caption button in the title bar (default true).</summary>
+    public bool CanMaximize { get; set; } = true;
+
+    /// <summary>Shows the close caption button in the title bar (default true).</summary>
+    public bool CanClose { get; set; } = true;
+
+    /// <summary>
+    /// Forwarded to <see cref="TitleBar.EnableWindowRegion"/> to emit <c>data-window-region="caption"</c>
+    /// on the title bar (default true).
+    /// </summary>
+    public bool EnableWindowRegion { get; set; } = true;
+
+    /// <summary>
+    /// Forwarded to <see cref="TitleBar.EnableCaptionButtonsWindowRegion"/> to emit
+    /// <c>data-window-region</c> on caption buttons (default true).
+    /// </summary>
+    public bool EnableCaptionButtonsWindowRegion { get; set; } = true;
+
     /// <summary>Controlled window state.</summary>
     public ArcWindowState? WindowState { get; set; }
 
@@ -87,6 +108,11 @@ public sealed partial class ArcWindow : Component
                 Subtitle = Subtitle,
                 Icon = Icon,
                 CaptionStyle = CaptionStyle,
+                CanMinimize = CanMinimize,
+                CanMaximize = CanMaximize,
+                CanClose = CanClose,
+                EnableWindowRegion = EnableWindowRegion,
+                EnableCaptionButtonsWindowRegion = EnableCaptionButtonsWindowRegion,
                 IsMaximized = isMaximized,
                 CenterContent = TitleBarCenter,
                 Actions = TitleBarActions,

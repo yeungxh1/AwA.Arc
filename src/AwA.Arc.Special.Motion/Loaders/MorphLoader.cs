@@ -30,6 +30,7 @@ public sealed partial class MorphLoader : Component
     private readonly MorphLoaderPoint[] _points = new MorphLoaderPoint[24];
 
     private IDisposable? _loopTimer;
+    private DemoViewport? _viewport;
     private IDisposable? _pulseTimer;
     private TimeSpan _lastLoopClock;
     private TimeSpan _lastPulseClock;
@@ -570,6 +571,7 @@ public sealed partial class MorphLoader : Component
 
     private void StopLoopTimer()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
         _hasLoopClock = false;
@@ -606,6 +608,10 @@ public sealed partial class MorphLoader : Component
         {
             return;
         }
+
+        if (DemoViewport.Enabled && Status == MorphLoaderStatus.Loading &&
+            (_viewport ??= new(_canvasRef, UpdateLoops)).WaitIfHidden(Root))
+            return;
 
         double dt = s_frameInterval.TotalSeconds;
         if (Root?.Clock is { } clock)

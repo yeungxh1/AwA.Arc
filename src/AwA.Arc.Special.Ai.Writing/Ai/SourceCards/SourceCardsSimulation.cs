@@ -140,6 +140,44 @@ public sealed class SourceCardsSimulation
         ErrorText = "The search provider timed out after 8s.",
     };
 
+    /// <summary>A seven-source webhook answer with timed arrivals, two citations and an expandable stack.</summary>
+    public static SourceCardsSimulation CreateWebhook(SourceCardsScenario scenario = SourceCardsScenario.Live) => new()
+    {
+        Scenario = scenario,
+        Sources =
+        [
+            new("Webhook signatures", "https://docs.stripe.com/webhooks/signature", "Stripe Docs",
+                "Use the original request body to verify a Stripe webhook.") { Icon = AiMarks.Stripe, DisplayDomain = "stripe.com" },
+            new("Request: text() method", "https://developer.mozilla.org/en-US/docs/Web/API/Request/text", "MDN",
+                "The text() method reads the request body and returns a string.") { Icon = AiMarks.Mdn, DisplayDomain = "mozilla.org" },
+            new("App Router errors", "https://github.com/vercel/next.js/discussions", "GitHub",
+                "Troubleshooting request bodies in App Router route handlers.") { Icon = AiMarks.GitHub },
+            new("Signature errors", "https://stackoverflow.com/questions/tagged/stripe-payments", "Stack Overflow",
+                "Common causes of webhook signature errors.") { Icon = AiMarks.StackOverflow },
+            new("Webhook handlers", "https://vercel.com/guides", "Vercel",
+                "Receiving webhook events in a function.") { Icon = AiMarks.Vercel },
+            new("HMAC", "https://en.wikipedia.org/wiki/HMAC", "Wikipedia",
+                "A message authentication code is computed over the message bytes.") { Icon = AiMarks.Wikipedia, DisplayDomain = "wikipedia.org" },
+            new("Receiving events", "https://docs.stripe.com/webhooks", "Stripe Docs",
+                "Receive event notifications at the registered endpoint.") { Icon = AiMarks.Stripe, DisplayDomain = "stripe.com" },
+        ],
+        Query = "stripe webhook signature verification next.js route handler",
+        EmptyQuery = "billing-sync service changelog",
+        Answer = "Use `request.text()` to read the body before parsing JSON. [2] Changing a single byte can invalidate the signature. [6]",
+        Duration = TimeSpan.FromMilliseconds(1600),
+        ErrorText = "The search provider timed out after 8s.",
+        _timing = new(scenario == SourceCardsScenario.Error ? .35 : .42, .16, 1.56, 1.86, .04, 3.12, 4.66, 6.72, 10.56,
+            Error: .90, Empty: .84, Batch: 4),
+        SecondCitation = 6,
+    };
+
+    private sealed record Timing(double First, double Interval, double Done, double Answer, double Word,
+        double FirstTour, double SecondTour, double Collapse, double Loop,
+        double Error = ErrorAt, double Empty = EmptyDoneAt, int Batch = 1);
+
+    private Timing _timing = new(FirstArrival, ArrivalStep, DoneAt, AnswerAt, WordStep, FirstTourAt, SecondTourAt, CollapseAt, LoopAt);
+    internal int? SecondCitation { get; private init; }
+
     internal static readonly SourceCardsSource[] DefaultSampleSources =
     [
         new(
@@ -251,7 +289,7 @@ public sealed class SourceCardsSimulation
             case SourceCardsScenario.Error:
                 Beat(0.0, () => Reset(Query, pool.Count));
                 Arrivals(pool, Math.Min(ErrorArrivals, pool.Count));
-                Beat(ErrorAt, () =>
+                Beat(_timing.Error, () =>
                 {
                     Status = SourceCardsStatus.Error;
                     ShownError = ErrorText;
@@ -261,10 +299,10 @@ public sealed class SourceCardsSimulation
 
             case SourceCardsScenario.Empty:
                 Beat(0.0, () => Reset(EmptyQuery ?? Query, null));
-                Beat(EmptyDoneAt, () =>
+                Beat(_timing.Empty, () =>
                 {
                     Status = SourceCardsStatus.Done;
-                    ShownDuration = TimeSpan.FromSeconds(EmptyDoneAt);
+                    ShownDuration = TimeSpan.FromSeconds(_timing.Empty);
                     OnChanged();
                 });
                 break;
@@ -272,29 +310,30 @@ public sealed class SourceCardsSimulation
             default:
                 Beat(0.0, () => Reset(Query, pool.Count));
                 double lastArrival = Arrivals(pool, pool.Count);
-                // More sources than the sample's six arrive past 2.4s: the rest of the story waits for them.
-                double shift = Math.Max(0.0, lastArrival + 0.3 - DoneAt);
-                Beat(DoneAt + shift, () =>
+                // A longer source list delays completion and the citation tour.
+                double shift = Math.Max(0.0, lastArrival + Math.Min(0.3, _timing.Interval) - _timing.Done);
+                Beat(_timing.Done + shift, () =>
                 {
                     Status = SourceCardsStatus.Done;
                     ShownDuration = Duration;
                     OnChanged();
                 });
-                for (int i = 0; i < _answer.Length; i++)
+                int batches = (_answer.Length + _timing.Batch - 1) / _timing.Batch;
+                for (int i = 0; i < batches; i++)
                 {
-                    Beat(AnswerAt + shift + i * WordStep, () =>
+                    Beat(_timing.Answer + shift + i * _timing.Word, () =>
                     {
-                        AnswerShown++;
+                        AnswerShown = Math.Min(_answer.Length, AnswerShown + _timing.Batch);
                         OnChanged();
                     });
                 }
                 // A longer answer pushes the tour back so it starts 0.8s after the last word at the earliest.
-                double lastWord = AnswerAt + shift + Math.Max(0, _answer.Length - 1) * WordStep;
-                shift = Math.Max(shift, lastWord + 0.8 - FirstTourAt);
-                Beat(FirstTourAt + shift, () => Cue(SourceCardsSimulationCue.FirstTour));
-                Beat(SecondTourAt + shift, () => Cue(SourceCardsSimulationCue.SecondTour));
-                Beat(CollapseAt + shift, () => Cue(SourceCardsSimulationCue.Collapse));
-                Beat(LoopAt + shift, () =>
+                double lastWord = _timing.Answer + shift + Math.Max(0, batches - 1) * _timing.Word;
+                shift = Math.Max(shift, lastWord + 0.8 - _timing.FirstTour);
+                Beat(_timing.FirstTour + shift, () => Cue(SourceCardsSimulationCue.FirstTour));
+                Beat(_timing.SecondTour + shift, () => Cue(SourceCardsSimulationCue.SecondTour));
+                Beat(_timing.Collapse + shift, () => Cue(SourceCardsSimulationCue.Collapse));
+                Beat(_timing.Loop + shift, () =>
                 {
                     // The story loops until someone interacts; then it rests on its last state.
                     if (!Interacted)
@@ -316,7 +355,7 @@ public sealed class SourceCardsSimulation
         for (int i = 0; i < count; i++)
         {
             var source = pool[i];
-            last = FirstArrival + i * ArrivalStep;
+            last = _timing.First + i * _timing.Interval;
             Beat(last, () =>
             {
                 _arrived.Add(source);

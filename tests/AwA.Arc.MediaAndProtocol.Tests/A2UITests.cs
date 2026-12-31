@@ -185,4 +185,56 @@ public sealed class A2UITests
         Assert.True(scoreValueRect.Right <= scoreCardRect.Right + 0.5f,
             $"Expected score value right ({scoreValueRect.Right}) <= card right ({scoreCardRect.Right}).");
     }
+
+    [Theory]
+    [InlineData("/newList/10001")]
+    [InlineData("/a/0/10001")]
+    [InlineData("/items/1/a/10001")]
+    public void FailedWrite_DoesNotCreateContainersOrNotify(string path)
+    {
+        using var model = new A2UIDataModel(JsonNode.Parse("""{"items":[],"scalar":3}"""));
+        var before = model.Get("/");
+        int changes = 0;
+        model.Changed += _ => changes++;
+        Assert.Throws<A2UIException>(() => model.Set(path, 1));
+        Assert.Throws<A2UIException>(() => model.Set("/scalar/text", null));
+        Assert.True(JsonNode.DeepEquals(before, model.Get("/")));
+        Assert.Equal(0, model.Version);
+        Assert.Equal(0, changes);
+        model.Set("/items/1/a/0", 1);
+        Assert.Equal(1, changes);
+        Assert.Equal(1, model.Get("/items/1/a/0")!.GetValue<int>());
+    }
+
+    [Fact]
+    public void ObjectTemplate_DeletingFirstKeyRefreshesIndices()
+    {
+        var renderer = new A2UIRenderer(new A2UIRendererOptions { Catalogs = [A2UICatalogs.Basic] });
+        Assert.True(renderer.Process("""{"version":"1.0","createSurface":{"surfaceId":"main","catalogId":"BASIC"}}"""
+            .Replace("BASIC", A2UICatalogs.BasicCatalogId, StringComparison.Ordinal)));
+        Assert.True(renderer.Process("""{"version":"1.0","updateDataModel":{"surfaceId":"main","value":{"items":{"a":"A","b":"B","c":"C"}}}}"""));
+        Assert.True(renderer.Process("""
+            {"version":"1.0","updateComponents":{"surfaceId":"main","components":[
+              {"id":"root","component":"Column","children":{"componentId":"item","path":"/items"}},
+              {"id":"item","component":"Text","text":{"@call":"formatString","args":{"value":"${@index()}"}}}
+            ]}}
+            """));
+        var root = renderer.GetSurface("main")!.Root!;
+        string[] Indices() => root.GetChildren().Select(c => c.GetString("text")!).ToArray();
+        Assert.Equal(["0", "1", "2"], Indices());
+        Assert.True(renderer.Process("""{"version":"1.0","updateDataModel":{"surfaceId":"main","path":"/items/a","value":null}}"""));
+        Assert.Equal(["0", "1"], Indices());
+    }
+
+    [Theory]
+    [InlineData("Infinity", "min", false)]
+    [InlineData("-Infinity", "max", false)]
+    [InlineData("1e400", "min", false)]
+    [InlineData("1e30", "min", true)]
+    public void Numeric_RequiresFiniteInput(string value, string bound, bool valid)
+    {
+        var numeric = A2UICatalogs.Basic.Functions["numeric"].Implementation!;
+        var result = numeric(null!, new Dictionary<string, JsonNode?> { ["value"] = value, [bound] = 0 });
+        Assert.Equal(valid, result!["valid"]!.GetValue<bool>());
+    }
 }

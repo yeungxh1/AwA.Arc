@@ -84,6 +84,7 @@ internal sealed class AgentCursorBlockView
 
     public AgentCursorBlockKind Kind { get; }
     public bool IsMeta { get; }
+    internal bool LaunchBrief { get; init; }
 
     public string Text
     {
@@ -180,28 +181,28 @@ internal sealed class AgentCursorBlockView
         : Kind switch
         {
             AgentCursorBlockKind.Title => AgentCursorTokens.TitleMarginTop,
-            AgentCursorBlockKind.Heading => AgentCursorTokens.HeadingMarginTop,
+            AgentCursorBlockKind.Heading => LaunchBrief ? 24f : AgentCursorTokens.HeadingMarginTop,
             _ => AgentCursorTokens.ParagraphMarginTop,
         };
 
-    public float MarginBottom => IsMeta ? AgentCursorTokens.MetaMarginBottom : 0f;
+    public float MarginBottom => IsMeta && !LaunchBrief ? AgentCursorTokens.MetaMarginBottom : 0f;
 
     public float FontSize => IsMeta
         ? AgentCursorTokens.MetaFontSize
         : Kind switch
         {
-            AgentCursorBlockKind.Title => AgentCursorTokens.TitleFontSize,
-            AgentCursorBlockKind.Heading => AgentCursorTokens.HeadingFontSize,
-            _ => AgentCursorTokens.ParagraphFontSize,
+            AgentCursorBlockKind.Title => LaunchBrief ? 15f : AgentCursorTokens.TitleFontSize,
+            AgentCursorBlockKind.Heading => LaunchBrief ? 13f : AgentCursorTokens.HeadingFontSize,
+            _ => LaunchBrief ? 13f : AgentCursorTokens.ParagraphFontSize,
         };
 
     public float LineHeight => IsMeta
-        ? AgentCursorTokens.MetaLineHeight
+        ? LaunchBrief ? 20f : AgentCursorTokens.MetaLineHeight
         : Kind switch
         {
-            AgentCursorBlockKind.Title => AgentCursorTokens.TitleLineHeight,
-            AgentCursorBlockKind.Heading => AgentCursorTokens.HeadingLineHeight,
-            _ => AgentCursorTokens.ParagraphLineHeight,
+            AgentCursorBlockKind.Title => LaunchBrief ? 17f : AgentCursorTokens.TitleLineHeight,
+            AgentCursorBlockKind.Heading => LaunchBrief ? 14f : AgentCursorTokens.HeadingLineHeight,
+            _ => LaunchBrief ? 19f : AgentCursorTokens.ParagraphLineHeight,
         };
 
     public FontWeight FontWeight => IsMeta
@@ -372,6 +373,7 @@ internal sealed class AgentCursorBlockView
         {
             FontFamilies = Kind == AgentCursorBlockKind.Title ? AgentCursorTokens.DisplayFonts : AgentCursorTokens.UiFonts,
             FontSize = FontSize,
+            LetterSpacing = LaunchBrief && !IsMeta && Kind == AgentCursorBlockKind.Paragraph ? .13f : 0f,
             FontWeight = FontWeight,
             Color = Color.Black,
             LineHeight = new LineHeight(new PixelLineHeight(LineHeight)),
@@ -580,7 +582,7 @@ internal sealed class AgentCursorBlockView
         {
             Color baseColor = IsMeta
                 ? palette.TextMuted
-                : Kind is AgentCursorBlockKind.Title or AgentCursorBlockKind.Heading
+                : LaunchBrief || Kind is AgentCursorBlockKind.Title or AgentCursorBlockKind.Heading
                     ? palette.Foreground
                     : palette.TextSecondary;
 
@@ -805,6 +807,7 @@ internal sealed class AgentCursorDocumentEngine
     public float PadLeft => _compact ? AgentCursorTokens.CompactDocPadLeft : AgentCursorTokens.DocPadLeft;
     public float PadTop => _compact ? AgentCursorTokens.CompactDocPadTop : AgentCursorTokens.DocPadTop;
     public float PadRight => _compact ? AgentCursorTokens.CompactDocPadRight : AgentCursorTokens.DocPadRight;
+    internal bool LaunchBrief { get; set; }
     public float PadBottom => _compact ? AgentCursorTokens.CompactDocPadBottom : AgentCursorTokens.DocPadBottom;
 
     public bool IsAnimating
@@ -857,12 +860,12 @@ internal sealed class AgentCursorDocumentEngine
 
         _metaView = string.IsNullOrEmpty(meta)
             ? null
-            : new AgentCursorBlockView(AgentCursorBlockKind.Paragraph, isMeta: true) { Text = meta };
+            : new AgentCursorBlockView(AgentCursorBlockKind.Paragraph, isMeta: true) { LaunchBrief = LaunchBrief, Text = meta };
 
         for (int i = 0; i < blocks.Count; i++)
         {
             var src = blocks[i];
-            var view = new AgentCursorBlockView(src.Kind) { Text = src.Text, IsExpanded = true };
+            var view = new AgentCursorBlockView(src.Kind) { LaunchBrief = LaunchBrief, Text = src.Text, IsExpanded = true };
             _blocks.Add(new AgentCursorLiveBlock
             {
                 Id = src.Id,
@@ -880,6 +883,7 @@ internal sealed class AgentCursorDocumentEngine
         int clamped = Math.Clamp(index, 0, _blocks.Count);
         var view = new AgentCursorBlockView(source.Kind)
         {
+            LaunchBrief = LaunchBrief,
             Text = source.Text,
             IsExpanded = false,
         };
@@ -1028,11 +1032,14 @@ internal sealed class AgentCursorDocumentEngine
 
     public Size Measure(TextEngine engine, float availableWidth)
     {
+        // Load may run before a text engine exists. Start at the actual paragraph
+        // heights and reserve the springs for edits made after the first layout.
+        bool firstLayout = _lastTextEngine is null;
         _lastTextEngine = engine;
         float width = float.IsFinite(availableWidth) && availableWidth > 40f
             ? availableWidth
             : AgentCursorTokens.CardMaxWidth;
-        RecomputeLayout(engine, width, snapHeights: false);
+        RecomputeLayout(engine, width, snapHeights: firstLayout);
         return new Size(width, _lastMeasuredHeight);
     }
 
@@ -1101,7 +1108,10 @@ internal sealed class AgentCursorDocumentEngine
             var view = _blocks[i].View;
             float h = view.CurrentHeight;
             float marginScale = view.NaturalHeight > 0.5f ? Math.Clamp(h / view.NaturalHeight, 0f, 1f) : (view.IsExpanded ? 1f : 0f);
-            y += view.MarginTop * marginScale;
+            float margin = view.MarginTop;
+            if (LaunchBrief && view.Kind == AgentCursorBlockKind.Paragraph)
+                margin = i > 0 && _blocks[i - 1].Kind == AgentCursorBlockKind.Heading ? 4f : i == metaAt ? 16f : 12f;
+            y += margin * marginScale;
             view.Top = y;
             y += h;
         }

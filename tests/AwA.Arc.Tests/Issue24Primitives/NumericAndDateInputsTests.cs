@@ -272,4 +272,54 @@ public sealed class NumericAndDateInputsTests
         host.Click(fyTab);
         Assert.Equal(9, host.FindAllBySlot("arc-date-period-cell").Count);
     }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(1)]
+    public void RangePreset_ClampsBothEndpoints(int offset)
+    {
+        using var host = new ArcTestHost();
+        var limit = DateOnly.FromDateTime(DateTime.Today).AddDays(offset);
+        DateRange? applied = null;
+        host.Mount(new DateRangePicker
+        {
+            MinDate = offset > 0 ? limit : null,
+            MaxDate = offset < 0 ? limit : null,
+            SelectedRangeChanged = r => applied = r,
+        });
+        host.Click(host.FindBySlot("arc-date-range-picker-trigger")!);
+        host.Click(host.FindBySlot("arc-date-range-preset")!);
+        host.Click(host.FindBySlot("arc-date-range-apply")!);
+        Assert.Equal(new DateRange(limit, limit), applied);
+    }
+
+    [Fact]
+    public void PeriodPicker_RejectsOutOfYearPresetAndKeyboardSelection()
+    {
+        using var host = new ArcTestHost();
+        DatePeriod? selected = null;
+        host.Mount(new DatePeriodPicker { MaxYear = DateTime.Today.Year - 1, SelectedPeriodChanged = p => selected = p });
+        host.Click(host.FindBySlot("arc-date-period-picker-trigger")!);
+        host.Click(host.FindBySlot("arc-date-period-preset")!);
+        Assert.Null(selected);
+        host.KeyDown(host.FindBySlot("arc-date-period-grid")!, "Enter");
+        Assert.Null(selected);
+    }
+
+    [Theory]
+    [InlineData("arc-phone-input-control")]
+    [InlineData("arc-money-input-control")]
+    [InlineData("arc-number-input")]
+    public void FieldLabel_PrefersEditorOverAuxiliaryButton(string slot)
+    {
+        using var host = new ArcTestHost();
+        host.Mount(slot switch
+        {
+            "arc-phone-input-control" => new PhoneInput { Label = "Phone" },
+            "arc-money-input-control" => new MoneyInput { Label = "Amount" },
+            _ => new Field { Label = "Quantity", Children = [new NumberField { DefaultValue = 5 }] },
+        });
+        host.Click(host.FindBySlot("arc-field-label")!);
+        Assert.Equal(slot, host.Focused?.GetAttribute("data-slot"));
+    }
 }

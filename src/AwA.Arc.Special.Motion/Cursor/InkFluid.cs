@@ -98,6 +98,7 @@ public sealed partial class InkFluid : Component
     private int _stillBuilds;
 
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private IDisposable? _resizeTimer;
     private TimeSpan _lastTickClock;
     private bool _hasLastTickClock;
@@ -484,6 +485,7 @@ public sealed partial class InkFluid : Component
 
     private void StopFrameTimer()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasLastTickClock = false;
@@ -503,6 +505,9 @@ public sealed partial class InkFluid : Component
             ComposeStill(invalidateSurface: true);
             return;
         }
+
+        if (DemoViewport.Enabled && (_viewport ??= new(_rootRef, EnsureFrameTimer)).WaitIfHidden(Root))
+            return;
 
         var clock = Root?.Clock;
         double frameDt = s_frameInterval.TotalSeconds;

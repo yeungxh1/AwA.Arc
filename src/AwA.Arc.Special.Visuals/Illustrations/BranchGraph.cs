@@ -116,6 +116,7 @@ public sealed partial class BranchGraph : Component
     private double _dwellRemaining;
     private bool _userInteracted;
     private IDisposable? _loopTimer;
+    private DemoViewport? _viewport;
     private double _lastTickMs = double.NaN;
 
     // Public properties (backwards-compatible + full official Arc surface)
@@ -507,6 +508,7 @@ public sealed partial class BranchGraph : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
         _lastTickMs = double.NaN;
@@ -516,6 +518,9 @@ public sealed partial class BranchGraph : Component
     {
         _loopTimer = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && (_viewport ??= new(_stageRef, EnsureLoop)).WaitIfHidden(Root))
+            return;
 
         double nowMs = Root?.Clock?.Now.TotalMilliseconds ?? (_lastTickMs + 16.0);
         double dt = double.IsNaN(_lastTickMs) ? 0.016 : Math.Clamp((nowMs - _lastTickMs) / 1000.0, 0.001, 0.08);

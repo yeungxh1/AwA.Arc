@@ -60,6 +60,40 @@ public sealed class AgentHandoffSimulation : IDisposable
             Script = AgentHandoffScript.CreateDefault(),
         };
 
+    internal bool OrderSupport { get; private init; }
+    private bool _manualTransfer;
+    private bool _refundRequested;
+
+    /// <summary>A desk return with a split refund, or a live request to speak to Jordan before the refund is requested.</summary>
+    public static AgentHandoffSimulation CreateOrderSupport(AgentHandoffScenario scenario = AgentHandoffScenario.Handoff)
+        => new()
+        {
+            Scenario = scenario,
+            OrderSupport = true,
+            Script = new AgentHandoffScript
+            {
+                CustomerOpening = "My desk arrived with a cracked leg. Order NW-48213.",
+                AssistantAnswer = "Sorry, Priya. Would you like a new leg or a return?",
+                CustomerRequest = "The top is scratched too. Can you refund my gift card and Visa?",
+                AssistantHandoff = "I’ll bring in a specialist to split the refund.",
+                Summary = OrderSummary(true),
+                Agent = new AgentHandoffAgent("Jordan Reyes", "Support specialist", "14:05"),
+                AgentGreeting = "Hi Priya, I’m Jordan. I refunded $150 to your gift card and $499 to your Visa.",
+                AgentResolution = "Your courier will collect the desk Thursday between 9 and noon.",
+                ResolutionNotice = "Refund issued. Simulated, no money moved.",
+                CustomerThanks = "That's perfect, thank you!",
+                AssistantCancelled = "No problem, I'm still here. Ask for a person whenever you're ready and I'll pass this along.",
+                AssistantReply = "I've added that to the order. I can bring in a specialist if you need help with the refund.",
+                AgentReply = "Thanks, Priya. I've added that to your return request.",
+            },
+        };
+
+    private static AgentHandoffSummary OrderSummary(bool refund) => new(
+        refund ? "Cracked leg and scratched top on a Halden desk." : "Cracked leg on a Halden desk.",
+        new AgentHandoffSummaryField("Order", "NW-48213 · delivered Oct 27"),
+        new AgentHandoffSummaryField("Paid", "$649 · $150 gift card, $499 Visa 4417"),
+        new AgentHandoffSummaryField("Asks for", refund ? "Full refund" : "Not decided yet"));
+
     /// <summary>Raised when stage, messages, typing, summary, agent, or notice changes.</summary>
     public event EventHandler? Changed;
 
@@ -150,6 +184,11 @@ public sealed class AgentHandoffSimulation : IDisposable
         }
         FinishStream();
         SetTyping(AgentHandoffTyping.None, raise: false);
+        if (OrderSupport)
+        {
+            _manualTransfer = true;
+            message ??= "Can I talk to a person?";
+        }
         Add(_messages, AgentHandoffSender.Customer, message);
         RaiseChanged();
         Play(BuildCues(), IndexOf(HandoffCue));
@@ -283,6 +322,8 @@ public sealed class AgentHandoffSimulation : IDisposable
     private void Reset()
     {
         _stream = null;
+        _manualTransfer = false;
+        _refundRequested = false;
         _messages.Clear();
         _agentMessages.Clear();
         _stage = AgentHandoffStage.Assistant;
@@ -318,6 +359,7 @@ public sealed class AgentHandoffSimulation : IDisposable
     private List<Cue> BuildCues()
     {
         var lines = Lines;
+        if (OrderSupport) return BuildOrderCues(lines);
         var cues = new List<Cue>(20)
         {
             new(0.6, () => AddAndNotify(_messages, AgentHandoffSender.Customer, lines.CustomerOpening)),
@@ -365,6 +407,59 @@ public sealed class AgentHandoffSimulation : IDisposable
                 Start();
             }
         }));
+        return cues;
+    }
+
+    private List<Cue> BuildOrderCues(AgentHandoffScript lines)
+    {
+        // Keep waits on the same clock as the streaming bubbles. A reader can skip directly to either cue.
+        var cues = new List<Cue>(20)
+        {
+            new(.3, () => AddAndNotify(_messages, AgentHandoffSender.Customer, lines.CustomerOpening)),
+            new(.4, () => SetTyping(AgentHandoffTyping.Assistant)),
+            new(.8, () => StreamAssistant(_messages, lines.AssistantAnswer)),
+            new(1.55, () =>
+            {
+                _refundRequested = true;
+                AddAndNotify(_messages, AgentHandoffSender.Customer, lines.CustomerRequest);
+            }),
+            new(.4, () => SetTyping(AgentHandoffTyping.Assistant), HandoffCue),
+            new(.85, () => StreamAssistant(_messages, _manualTransfer
+                ? "Of course. I'm passing along everything we covered, so you won't have to repeat yourself."
+                : lines.AssistantHandoff)),
+            new(.95, () =>
+            {
+                _summary = _refundRequested ? lines.Summary : OrderSummary(false);
+                SetStage(AgentHandoffStage.Transferring);
+            }),
+        };
+        if (_scenario == AgentHandoffScenario.Unavailable)
+        {
+            cues.Add(new(3.6, () => SetStage(AgentHandoffStage.Unavailable)));
+            cues.Add(new(0, Halt));
+        }
+        cues.Add(new(2.6, () =>
+        {
+            _agent = lines.Agent;
+            SetStage(AgentHandoffStage.Connected);
+        }, ConnectCue));
+        cues.Add(new(.45, () => SetTyping(AgentHandoffTyping.Agent)));
+        cues.Add(new(1.05, () =>
+        {
+            if (!_refundRequested)
+            {
+                SayAgent("Hi Priya, I'm Jordan. I read the summary, so no need to repeat anything. Would you like a replacement leg, or a full refund?");
+                Halt();
+                return;
+            }
+            _notice = lines.ResolutionNotice;
+            SayAgent(lines.AgentGreeting);
+        }));
+        cues.Add(new(.55, () => SetTyping(AgentHandoffTyping.Agent)));
+        cues.Add(new(1.25, () => SayAgent(lines.AgentResolution)));
+        cues.Add(new(1.4, () => AddAndNotify(_agentMessages, AgentHandoffSender.Customer, lines.CustomerThanks)));
+        cues.Add(new(.75, () => SetStage(AgentHandoffStage.Resolved)));
+        cues.Add(new(4.3, () => { if (!IsReduced && !_manualTransfer) Start(); }));
         return cues;
     }
 

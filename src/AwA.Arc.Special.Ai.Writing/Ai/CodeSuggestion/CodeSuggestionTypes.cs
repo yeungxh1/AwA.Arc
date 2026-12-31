@@ -134,6 +134,56 @@ public sealed record CodeSuggestionResolvedEvent(
 /// </summary>
 public sealed class CodeSuggestionSimulation
 {
+    /// <summary>Use a compact inline review with line numbers for the proposed file.</summary>
+    public bool InlineReview { get; init; }
+
+    /// <summary>Begin in the error state and let Retry play the suggestion.</summary>
+    public bool FailFirstRun { get; init; }
+
+    /// <summary>Optional scripted first review, in file order. The next pass accepts all changes.</summary>
+    public IReadOnlyList<CodeSuggestionDecision>? Review { get; init; }
+
+    /// <summary>Three independent changes to an invoice client, with simulated review decisions.</summary>
+    public static CodeSuggestionSimulation CreateBackoff(bool noChanges = false, bool failFirstRun = false) => new()
+    {
+        InlineReview = true,
+        FailFirstRun = failFirstRun,
+        FileName = "fetch-invoice.ts",
+        FilePath = "src/billing",
+        Instruction = noChanges ? "Use the shared fetch client" : "Add retry with backoff",
+        ModelName = "Claude Sonnet 5.5",
+        ModelMark = AiMarks.Claude,
+        Code =
+            """
+            import type { Invoice } from "./types";
+
+            export async function fetchInvoice(id: string): Promise<Invoice> {
+              const res = await fetch(`/api/invoices/${id}`);
+              if (!res.ok) throw new Error(`Invoice ${id} failed: ${res.status}`);
+              return res.json();
+            }
+            """,
+        Hunks = noChanges ? [] :
+        [
+            new CodeSuggestionHunk("limits", 1, 0,
+                "import { sleep } from \"./sleep\";", "",
+                "const MAX_ATTEMPTS = 4;", "const BASE_DELAY_MS = 250;")
+                { Summary = "Add retry limits" },
+            new CodeSuggestionHunk("retry", 3, 1,
+                "  let res = await fetch(`/api/invoices/${id}`);",
+                "  for (let attempt = 1; attempt < MAX_ATTEMPTS; attempt++) {",
+                "    if (res.status !== 429 && res.status < 500) break;",
+                "    await sleep(BASE_DELAY_MS * 2 ** (attempt - 1));",
+                "    res = await fetch(`/api/invoices/${id}`);",
+                "  }") { Summary = "Retry 429 and 5xx with backoff" },
+            new CodeSuggestionHunk("message", 4, 1,
+                "  if (!res.ok) {",
+                "    throw new Error(`Invoice ${id} failed after retries: ${res.status}`);",
+                "  }") { Summary = "Mention retries in the error" },
+        ],
+        Review = [CodeSuggestionDecision.Accepted, CodeSuggestionDecision.Accepted, CodeSuggestionDecision.Rejected],
+    };
+
     /// <summary>Built-in TypeScript invoice retry simulation (mirrors official TKCode.Arc demo).</summary>
     public static CodeSuggestionSimulation FetchInvoice { get; } = new()
     {

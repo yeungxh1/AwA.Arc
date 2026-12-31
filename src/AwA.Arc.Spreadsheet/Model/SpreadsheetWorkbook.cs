@@ -16,6 +16,8 @@ public sealed class SpreadsheetWorkbook
     private readonly SpreadsheetHistory _history;
     private int _activeSheetIndex;
     private long _sheetIdSeq;
+    private long _validationIdSeq;
+    private int _validationOrderSeq;
     private int _version;
 
     public IReadOnlyList<SpreadsheetSheet> Sheets => _sheets;
@@ -45,7 +47,16 @@ public sealed class SpreadsheetWorkbook
     /// <summary>Exact cells evaluated during the most recent recalculation pass (diagnostics &amp; tests).</summary>
     public IReadOnlyList<SpreadsheetSheetCellRef> LastRecalculatedCells { get; private set; } = Array.Empty<SpreadsheetSheetCellRef>();
 
+    /// <summary>Most recent data validation evaluation outcome for a write attempt.</summary>
+    public SpreadsheetDataValidationResult LastValidationResult { get; private set; } = SpreadsheetDataValidationResult.Valid;
+
+    /// <summary>Diagnostics emitted during the most recent OOXML (.xlsx) import.</summary>
+    public IReadOnlyList<SpreadsheetXlsxDiagnostic> LastImportDiagnostics { get; internal set; } = Array.Empty<SpreadsheetXlsxDiagnostic>();
+
     public event Action<SpreadsheetChangeEvent>? Changed;
+
+    /// <summary>Raised whenever a write attempt violates one or more data validation rules.</summary>
+    public event Action<SpreadsheetDataValidationResult>? ValidationFailed;
 
     public SpreadsheetWorkbook(string initialSheetName = "Sheet1", int maxHistory = 200)
     {
@@ -181,6 +192,7 @@ public sealed class SpreadsheetWorkbook
                     pair.Value.RawInput = SpreadsheetFormulaParser.RenameSheetInFormula(pair.Value.RawInput, oldName, trimmed);
                 }
             }
+            RewriteValidationFormulasForRename(cur, oldName, trimmed);
         }
 
         RebuildGraphAndRecalculateAll();
@@ -212,6 +224,7 @@ public sealed class SpreadsheetWorkbook
                     pair.Value.RawInput = SpreadsheetFormulaParser.InvalidateDeletedSheetInFormula(pair.Value.RawInput, deletedName);
                 }
             }
+            InvalidateValidationFormulasForDelete(cur, deletedName);
         }
 
         RebuildGraphAndRecalculateAll();
@@ -242,16 +255,226 @@ public sealed class SpreadsheetWorkbook
         return true;
     }
 
+    // ---- Data validation rules ----
+
+    public SpreadsheetDataValidationEntry AddDataValidation(
+        SpreadsheetSheet sheet,
+        SpreadsheetRange range,
+        SpreadsheetDataValidation rule,
+        bool recordHistory = true,
+        string? ruleId = null)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        ArgumentNullException.ThrowIfNull(rule);
+        SpreadsheetRange norm = range.Normalize();
+        if (!norm.Start.IsValid || !norm.End.IsValid)
+        {
+            throw new ArgumentOutOfRangeException(nameof(range), $"Invalid validation range: {range}");
+        }
+
+        string id = !string.IsNullOrWhiteSpace(ruleId) && sheet.GetDataValidationById(ruleId.Trim()) is null
+            ? ruleId.Trim()
+            : NextValidationId(sheet);
+        int order = Interlocked.Increment(ref _validationOrderSeq);
+        var entry = new SpreadsheetDataValidationEntry(id, norm, rule, order);
+
+        if (recordHistory)
+        {
+            _history.Record(new SpreadsheetDataValidationCommand(
+                $"Add validation on {norm.ToA1()}",
+                sheet.Id,
+                Array.Empty<SpreadsheetDataValidationEntry>(),
+                [entry]));
+        }
+        ApplyDataValidationChange(sheet.Id, Array.Empty<SpreadsheetDataValidationEntry>(), [entry], SpreadsheetChangeReason.DataValidation);
+        return entry;
+    }
+
+    public SpreadsheetDataValidationEntry AddDataValidation(
+        SpreadsheetSheet sheet,
+        SpreadsheetAddress address,
+        SpreadsheetDataValidation rule,
+        bool recordHistory = true,
+        string? ruleId = null)
+        => AddDataValidation(sheet, new SpreadsheetRange(address, address), rule, recordHistory, ruleId);
+
+    public bool RemoveDataValidation(
+        SpreadsheetSheet sheet,
+        string ruleId,
+        bool recordHistory = true)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        if (string.IsNullOrWhiteSpace(ruleId)) return false;
+        SpreadsheetDataValidationEntry? existing = sheet.GetDataValidationById(ruleId);
+        if (existing is null) return false;
+
+        if (recordHistory)
+        {
+            _history.Record(new SpreadsheetDataValidationCommand(
+                $"Remove validation {ruleId}",
+                sheet.Id,
+                [existing],
+                Array.Empty<SpreadsheetDataValidationEntry>()));
+        }
+        ApplyDataValidationChange(sheet.Id, [existing], Array.Empty<SpreadsheetDataValidationEntry>(), SpreadsheetChangeReason.DataValidation);
+        return true;
+    }
+
+    public int ClearDataValidations(
+        SpreadsheetSheet sheet,
+        SpreadsheetRange? range = null,
+        bool recordHistory = true)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        List<SpreadsheetDataValidationEntry> toRemove = range.HasValue
+            ? sheet.GetIntersectingDataValidations(range.Value)
+            : new List<SpreadsheetDataValidationEntry>(sheet.DataValidations);
+        if (toRemove.Count == 0) return 0;
+
+        if (recordHistory)
+        {
+            _history.Record(new SpreadsheetDataValidationCommand(
+                "Clear data validations",
+                sheet.Id,
+                toRemove,
+                Array.Empty<SpreadsheetDataValidationEntry>()));
+        }
+        ApplyDataValidationChange(sheet.Id, toRemove, Array.Empty<SpreadsheetDataValidationEntry>(), SpreadsheetChangeReason.DataValidation);
+        return toRemove.Count;
+    }
+
+    public IReadOnlyList<SpreadsheetDataValidationEntry> GetDataValidations(SpreadsheetSheet sheet, SpreadsheetAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        return sheet.GetDataValidations(address);
+    }
+
+    public IReadOnlyList<SpreadsheetDataValidationEntry> GetDataValidations(SpreadsheetSheet sheet)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        return sheet.DataValidations;
+    }
+
+    public SpreadsheetDataValidationPrompt? GetDataValidationPrompt(SpreadsheetSheet sheet, SpreadsheetAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        return sheet.GetDataValidationPrompt(address);
+    }
+
+    public IReadOnlyList<string> ResolveDataValidationListOptions(SpreadsheetSheet sheet, SpreadsheetDataValidation rule)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        ArgumentNullException.ThrowIfNull(rule);
+        return SpreadsheetDataValidationEvaluator.ResolveListOptions(this, sheet, rule);
+    }
+
+    public SpreadsheetDataValidationResult ValidateCellInput(SpreadsheetSheet sheet, SpreadsheetAddress address, string? rawInput)
+    {
+        ArgumentNullException.ThrowIfNull(sheet);
+        if (!address.IsValid) return SpreadsheetDataValidationResult.Valid;
+        return SpreadsheetDataValidationEvaluator.ValidateSingle(this, sheet, address, rawInput);
+    }
+
+    public SpreadsheetDataValidationResult ValidateBatch(IReadOnlyList<SpreadsheetCellDelta> deltas)
+    {
+        ArgumentNullException.ThrowIfNull(deltas);
+        return SpreadsheetDataValidationEvaluator.ValidateBatch(this, deltas);
+    }
+
+    internal string NextValidationId(SpreadsheetSheet sheet)
+    {
+        while (true)
+        {
+            string id = "dv-" + Interlocked.Increment(ref _validationIdSeq).ToString(CultureInfo.InvariantCulture);
+            if (sheet.GetDataValidationById(id) is null) return id;
+        }
+    }
+
+    internal int NextValidationOrder()
+        => Interlocked.Increment(ref _validationOrderSeq);
+
+    internal void SyncValidationSequences(string? id, int order)
+    {
+        if (order > _validationOrderSeq)
+        {
+            _validationOrderSeq = order;
+        }
+        if (id is not null && id.StartsWith("dv-", StringComparison.Ordinal) &&
+            long.TryParse(id.AsSpan(3), NumberStyles.Integer, CultureInfo.InvariantCulture, out long seq) &&
+            seq > _validationIdSeq)
+        {
+            _validationIdSeq = seq;
+        }
+    }
+
+    private void RecordValidationOutcome(SpreadsheetDataValidationResult result)
+    {
+        LastValidationResult = result;
+        if (!result.IsValid)
+        {
+            ValidationFailed?.Invoke(result);
+        }
+    }
+
+    private static void RewriteValidationFormulasForRename(SpreadsheetSheet sheet, string oldName, string newName)
+    {
+        for (int i = 0; i < sheet.DataValidations.Count; i++)
+        {
+            SpreadsheetDataValidationEntry entry = sheet.DataValidations[i];
+            string? f1 = RewriteValidationFormula(entry.Rule.Formula1, oldName, newName, deleted: false);
+            string? f2 = RewriteValidationFormula(entry.Rule.Formula2, oldName, newName, deleted: false);
+            if (!string.Equals(f1, entry.Rule.Formula1, StringComparison.Ordinal) ||
+                !string.Equals(f2, entry.Rule.Formula2, StringComparison.Ordinal))
+            {
+                SpreadsheetDataValidation updatedRule = entry.Rule with { Formula1 = f1, Formula2 = f2 };
+                sheet.ReplaceDataValidationInternal(i, new SpreadsheetDataValidationEntry(entry.Id, entry.Range, updatedRule, entry.Order));
+            }
+        }
+    }
+
+    private static void InvalidateValidationFormulasForDelete(SpreadsheetSheet sheet, string deletedName)
+    {
+        for (int i = 0; i < sheet.DataValidations.Count; i++)
+        {
+            SpreadsheetDataValidationEntry entry = sheet.DataValidations[i];
+            string? f1 = RewriteValidationFormula(entry.Rule.Formula1, deletedName, string.Empty, deleted: true);
+            string? f2 = RewriteValidationFormula(entry.Rule.Formula2, deletedName, string.Empty, deleted: true);
+            if (!string.Equals(f1, entry.Rule.Formula1, StringComparison.Ordinal) ||
+                !string.Equals(f2, entry.Rule.Formula2, StringComparison.Ordinal))
+            {
+                SpreadsheetDataValidation updatedRule = entry.Rule with { Formula1 = f1, Formula2 = f2 };
+                sheet.ReplaceDataValidationInternal(i, new SpreadsheetDataValidationEntry(entry.Id, entry.Range, updatedRule, entry.Order));
+            }
+        }
+    }
+
+    private static string? RewriteValidationFormula(string? formula, string oldName, string newName, bool deleted)
+    {
+        if (string.IsNullOrWhiteSpace(formula)) return formula;
+        string trimmed = formula.Trim();
+        if (trimmed.Length >= 2 && trimmed[0] == '"' && trimmed[^1] == '"') return formula;
+        bool hadLeadingEquals = trimmed[0] == '=';
+        string withEquals = hadLeadingEquals ? trimmed : "=" + trimmed;
+        string rewritten = deleted
+            ? SpreadsheetFormulaParser.InvalidateDeletedSheetInFormula(withEquals, oldName)
+            : SpreadsheetFormulaParser.RenameSheetInFormula(withEquals, oldName, newName);
+        if (string.Equals(rewritten, withEquals, StringComparison.Ordinal)) return formula;
+        return hadLeadingEquals ? rewritten : rewritten[1..];
+    }
+
     // ---- Cell edits & queries ----
 
-    public bool SetCellInput(
+    public bool TrySetCellInput(
         SpreadsheetSheet sheet,
         SpreadsheetAddress address,
         string? rawInput,
+        out SpreadsheetDataValidationResult validation,
         bool recordHistory = true,
-        bool respectReadOnly = true)
+        bool respectReadOnly = true,
+        bool validate = true)
     {
         ArgumentNullException.ThrowIfNull(sheet);
+        validation = SpreadsheetDataValidationResult.Valid;
         if (!address.IsValid) return false;
         SpreadsheetAddress anchor = sheet.ResolveAnchor(address.Row, address.Column);
         if (respectReadOnly && sheet.IsCellReadOnly(anchor.Row, anchor.Column)) return false;
@@ -261,7 +484,18 @@ public sealed class SpreadsheetWorkbook
         string nextRaw = rawInput ?? string.Empty;
         if (string.Equals(before.RawInput ?? string.Empty, nextRaw, StringComparison.Ordinal))
         {
+            LastValidationResult = SpreadsheetDataValidationResult.Valid;
             return false;
+        }
+
+        if (validate)
+        {
+            validation = SpreadsheetDataValidationEvaluator.ValidateSingle(this, sheet, anchor, nextRaw);
+            RecordValidationOutcome(validation);
+            if (validation.IsBlocked)
+            {
+                return false;
+            }
         }
 
         var after = new SpreadsheetCellSnapshot(nextRaw, before.Style, before.ReadOnly);
@@ -273,6 +507,14 @@ public sealed class SpreadsheetWorkbook
         ApplyCellDeltas(deltas, undo: false, SpreadsheetChangeReason.Edit);
         return true;
     }
+
+    public bool SetCellInput(
+        SpreadsheetSheet sheet,
+        SpreadsheetAddress address,
+        string? rawInput,
+        bool recordHistory = true,
+        bool respectReadOnly = true)
+        => TrySetCellInput(sheet, address, rawInput, out _, recordHistory, respectReadOnly, validate: true);
 
     public bool SetCellInput(string a1OrQualified, string? rawInput, bool recordHistory = true)
     {
@@ -299,7 +541,8 @@ public sealed class SpreadsheetWorkbook
         SpreadsheetSheet sheet,
         SpreadsheetRange range,
         bool recordHistory = true,
-        SpreadsheetChangeReason reason = SpreadsheetChangeReason.Clear)
+        SpreadsheetChangeReason reason = SpreadsheetChangeReason.Clear,
+        bool validate = true)
     {
         ArgumentNullException.ThrowIfNull(sheet);
         if (sheet.ReadOnly) return 0;
@@ -316,6 +559,12 @@ public sealed class SpreadsheetWorkbook
         }
 
         if (deltas.Count == 0) return 0;
+        if (validate)
+        {
+            SpreadsheetDataValidationResult validation = SpreadsheetDataValidationEvaluator.ValidateBatch(this, deltas);
+            RecordValidationOutcome(validation);
+            if (validation.IsBlocked) return 0;
+        }
         if (recordHistory)
         {
             _history.Record(new SpreadsheetCellBatchCommand(reason == SpreadsheetChangeReason.Cut ? "Cut" : "Clear", deltas, reason));
@@ -536,6 +785,10 @@ public sealed class SpreadsheetWorkbook
         }
 
         if (deltas.Count == 0) return 0;
+        SpreadsheetDataValidationResult validation = SpreadsheetDataValidationEvaluator.ValidateBatch(this, deltas);
+        RecordValidationOutcome(validation);
+        if (validation.IsBlocked) return 0;
+
         if (recordHistory)
         {
             _history.Record(new SpreadsheetCellBatchCommand("Fill cells", deltas, SpreadsheetChangeReason.Fill));
@@ -678,6 +931,10 @@ public sealed class SpreadsheetWorkbook
 
         if (deltas.Count > 0)
         {
+            SpreadsheetDataValidationResult validation = SpreadsheetDataValidationEvaluator.ValidateBatch(this, deltas);
+            RecordValidationOutcome(validation);
+            if (validation.IsBlocked) return null;
+
             if (recordHistory)
             {
                 _history.Record(new SpreadsheetCellBatchCommand(payload.IsCut ? "Move cells" : "Paste", deltas, SpreadsheetChangeReason.Paste));
@@ -723,6 +980,10 @@ public sealed class SpreadsheetWorkbook
 
         if (deltas.Count > 0)
         {
+            SpreadsheetDataValidationResult validation = SpreadsheetDataValidationEvaluator.ValidateBatch(this, deltas);
+            RecordValidationOutcome(validation);
+            if (validation.IsBlocked) return null;
+
             if (recordHistory)
             {
                 _history.Record(new SpreadsheetCellBatchCommand("Paste", deltas, SpreadsheetChangeReason.Paste));
@@ -901,6 +1162,26 @@ public sealed class SpreadsheetWorkbook
         SpreadsheetSheet? sheet = GetSheetById(sheetId);
         if (sheet is null) return;
         sheet.SetFreezePanes(frozenRows, frozenCols);
+        RaiseChanged(reason, sheetId);
+    }
+
+    internal void ApplyDataValidationChange(
+        string sheetId,
+        IReadOnlyList<SpreadsheetDataValidationEntry> toRemove,
+        IReadOnlyList<SpreadsheetDataValidationEntry> toAdd,
+        SpreadsheetChangeReason reason)
+    {
+        SpreadsheetSheet? sheet = GetSheetById(sheetId);
+        if (sheet is null) return;
+        for (int i = 0; i < toRemove.Count; i++)
+        {
+            sheet.RemoveDataValidationInternal(toRemove[i].Id, out _);
+        }
+        for (int i = 0; i < toAdd.Count; i++)
+        {
+            sheet.AddDataValidationInternal(toAdd[i]);
+            SyncValidationSequences(toAdd[i].Id, toAdd[i].Order);
+        }
         RaiseChanged(reason, sheetId);
     }
 

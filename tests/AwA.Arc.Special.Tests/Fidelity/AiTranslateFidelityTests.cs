@@ -71,6 +71,36 @@ public sealed partial class AiTranslateFidelityTests
         return new MountedPair(host, mounted!);
     }
 
+    [Fact]
+    public void OfflineMessage_OriginalAndTranslationAreCached_AfterFailure()
+    {
+        var simulation = AiTranslateSimulation.CreateOfflineMessage();
+        using var pair = MountTranslate(width: 631, setup: card => card.Simulation = simulation);
+        var (host, card) = pair;
+        Assert.Equal(AiTranslateLanguage.French, card.EffectiveSourceLanguage);
+        Assert.Equal("Oct 27, 09:14", card.Timestamp);
+        host.AdvanceClock(1750);
+        Assert.Equal(AiTranslateLanguage.English, card.ShownLanguage);
+        string english = card.ShownText;
+        simulation.FailNextRequest = true;
+        card.SelectLanguage(AiTranslateLanguage.German);
+        host.AdvanceClock(980);
+        Assert.Equal(AiTranslateState.Failed, card.State);
+        Assert.Equal(english, card.ShownText);
+        host.Click(host.FindAllBySlot("arc-ai-translate-retry")[0]);
+        host.AdvanceClock(1800);
+        Assert.Equal(AiTranslateLanguage.German, card.ShownLanguage);
+        string german = card.ShownText;
+        host.Click(host.FindAllBySlot("arc-ai-translate-toggle")[0]);
+        Assert.Equal(AiTranslateLanguage.French, card.ShownLanguage);
+        Assert.Equal(simulation.Text, card.ShownText);
+        card.ToggleOriginal();
+        Assert.Equal(german, card.ShownText);
+        host.AdvanceClock(7000);
+        Assert.Equal(AiTranslateLanguage.German, card.ShownLanguage);
+        Assert.Empty(host.Diagnostics);
+    }
+
     // ---- 1. Pure Text Helpers (1:1 TKCode.Arc.AiTranslateText) ----
 
     [Fact]
@@ -292,7 +322,10 @@ public sealed partial class AiTranslateFidelityTests
         Assert.Equal(1, card.BuildCount);
         Assert.False(card.IsCopied);
 
+        var clipboard = new AiTestClipboard();
+        host.Root.Input.Clipboard = clipboard;
         host.Click(host.FindBySlot("arc-ai-translate-copy")!);
+        Assert.Equal(copied, clipboard.Text);
         Assert.NotNull(copied);
         Assert.Contains("release window", copied, StringComparison.OrdinalIgnoreCase);
         Assert.True(card.IsCopied);

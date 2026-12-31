@@ -151,7 +151,14 @@ public sealed class ParityTrack2Tests
 
         Assert.NotNull(latest);
         Assert.Equal(2, latest.Count);
+        Assert.Equal("p0", latest.Single(c => c.Id == "priority").Value);
         Assert.Contains("Urgent", host.Root.RootElement.TextContent, StringComparison.Ordinal);
+        host.Click(host.FindBySlot("arc-filter-menu-trigger")!);
+        host.Click(host.FindAllBySlot("arc-filter-menu-field")[1]);
+        options = host.FindAllBySlot("arc-filter-menu-option");
+        Assert.Equal("true", options[0].GetAttribute("data-applied"));
+        Assert.Null(options[1].GetAttribute("data-applied"));
+        host.Click(options[0]);
 
         // Clear all
         var clearAll = host.FindBySlot("arc-filter-toolbar-clear");

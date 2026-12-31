@@ -368,6 +368,15 @@ internal sealed partial class RichTextEditorSurface
 
         if (_owner.ReadOnly) return;
 
+        // Text arrives via the input client. Keep Space and Shift+Space from
+        // also scrolling the surrounding document when the canvas is focused.
+        if (!mod && !alt && e.PhysicalKey == PhysicalKey.Space && _preedit.Length == 0)
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            return;
+        }
+
         // 5. Editing keys
         switch (key)
         {

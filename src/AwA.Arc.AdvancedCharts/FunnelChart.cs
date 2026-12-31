@@ -91,6 +91,7 @@ public sealed partial class FunnelChart : Component
     private ArcDesignTokens? _lastTokens;
 
     private IDisposable? _loopTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
     private TextEngine? _lastTextEngine;
@@ -1334,6 +1335,7 @@ public sealed partial class FunnelChart : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
         _hasLastTickTime = false;
@@ -1346,6 +1348,10 @@ public sealed partial class FunnelChart : Component
         {
             return;
         }
+
+        if (DemoViewport.Enabled && EffectiveFlowActive &&
+            (_viewport ??= new(_rootRef, EnsureLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasLastTickTime ? (clock.Now - _lastTickTime).TotalSeconds : 1.0 / 60.0;
         _lastTickTime = clock.Now;

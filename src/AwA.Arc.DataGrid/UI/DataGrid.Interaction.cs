@@ -10,6 +10,11 @@ public sealed partial class DataGrid
 {
     private readonly Ref<Element> _inlineInput = new();
 
+    private bool IsActiveEditLookupPicker(DataGridStore store)
+        => _editSession.IsEditing
+           && _editSession.ColumnKey is { } key
+           && store.GetColumn(key)?.LookupEditor is not null;
+
     private void BeginCellEdit(
         DataGridStore store,
         DataGridView view,
@@ -20,12 +25,19 @@ public sealed partial class DataGrid
     {
         if (_editSession.IsEditing && (_editSession.DisplayRowIndex != rowIdx || _editSession.VisibleColumnIndex != colIdx))
         {
-            if (!_editSession.Commit(store, EffectiveCulture).IsValid)
+            if (IsActiveEditLookupPicker(store))
             {
-                BumpRevision();
-                return;
+                _editSession.Cancel();
             }
-            RefreshValidationStateIfNeeded(store);
+            else
+            {
+                if (!_editSession.Commit(store, EffectiveCulture).IsValid)
+                {
+                    BumpRevision();
+                    return;
+                }
+                RefreshValidationStateIfNeeded(store);
+            }
         }
 
         _selection.SelectCell(rowIdx, colIdx);
@@ -54,8 +66,49 @@ public sealed partial class DataGrid
     {
         if (!_editSession.IsEditing) return;
         _editSession.Cancel();
-        _viewportRef.Current?.Focus();
+        RestoreGridViewportFocus(force: false);
         BumpRevision();
+    }
+
+    private void RestoreGridViewportFocus(bool force)
+    {
+        if (force || ShouldRestoreViewportFocus())
+        {
+            _viewportRef.Current?.Focus();
+        }
+        Root?.RequestAfterLayout(() =>
+        {
+            if (!_editSession.IsEditing &&
+                _viewportRef.Current is { IsAttached: true } vp &&
+                (force || ShouldRestoreViewportFocus()))
+            {
+                vp.Focus();
+            }
+        });
+    }
+
+    private bool ShouldRestoreViewportFocus()
+    {
+        Element? focused = Root?.FocusManager.FocusedElement;
+        if (focused is null || !focused.IsAttached)
+        {
+            return true;
+        }
+        if (ReferenceEquals(focused, _viewportRef.Current))
+        {
+            return true;
+        }
+        // If focus is currently on an attached element inside an editor slot that is unmounting or closing,
+        // or on the lookup trigger/search/modal, restore focus to the grid viewport.
+        for (Element? cur = focused; cur is not null; cur = cur.Parent as Element)
+        {
+            string? slot = cur.GetAttribute("data-slot");
+            if (slot is "arc-datagrid-cell" or "arc-datagrid-lookup-editor" or "arc-lookup-trigger" or "arc-lookup-content" or "arc-lookup-modal")
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void HandleCellPointerDown(PointerEvent e, DataGridStore store, DataGridView view, int rowIdx, int colIdx)
@@ -65,20 +118,28 @@ public sealed partial class DataGrid
         // Let the mounted editor handle caret placement without restarting its draft.
         if (_editSession.IsEditing && _editSession.DisplayRowIndex == rowIdx && _editSession.VisibleColumnIndex == colIdx) return;
 
-        // Commit any open edit in another cell first (block switching when invalid)
+        // Commit any open edit in another cell first (block switching when invalid).
+        // Lookup picker editors only commit on explicit selection/Confirm; outside clicks cancel without mutating.
         if (_editSession.IsEditing)
         {
-            if (!_editSession.Commit(store, EffectiveCulture).IsValid)
+            if (IsActiveEditLookupPicker(store))
             {
-                e.PreventDefault();
-                BumpRevision();
-                Root?.RequestAfterLayout(() =>
-                {
-                    if (_editSession.IsEditing && _inlineInput.Current is { IsAttached: true } el) el.Focus();
-                });
-                return;
+                _editSession.Cancel();
             }
-            RefreshValidationStateIfNeeded(store);
+            else
+            {
+                if (!_editSession.Commit(store, EffectiveCulture).IsValid)
+                {
+                    e.PreventDefault();
+                    BumpRevision();
+                    Root?.RequestAfterLayout(() =>
+                    {
+                        if (_editSession.IsEditing && _inlineInput.Current is { IsAttached: true } el) el.Focus();
+                    });
+                    return;
+                }
+                RefreshValidationStateIfNeeded(store);
+            }
         }
 
         var addr = new DataGridCellAddress(rowIdx, colIdx);
@@ -167,6 +228,10 @@ public sealed partial class DataGrid
         {
             _headerDragExceeded = true;
             _draggingHeaderColKey.Value = _pendingHeaderDragCol;
+        }
+        if (_headerDragExceeded)
+        {
+            _dropTargetHeaderColKey.Value = col.Key == _pendingHeaderDragCol ? null : col.Key;
         }
     }
 
@@ -303,19 +368,35 @@ public sealed partial class DataGrid
         BumpRevision();
     }
 
-    private void BeginColumnResize(PointerEvent e, string colKey, double startWidth)
+    private readonly List<(Element Cell, double Offset)> _resizePinnedNeighbors = new();
+    private string _resizeEdge = "left";
+
+    private void BeginColumnResize(PointerEvent e, int index, double startWidth,
+        IReadOnlyList<DataGridColumn> columns, double[] stickyLeft, double[] stickyRight)
     {
         if (e.Button != PointerButtons.Left) return;
         e.StopPropagation();
         e.PreventDefault();
         ClearColumnResizeOverrides();
+        string colKey = columns[index].Key;
         _resizingColKey = colKey;
         _resizeStartX = e.Position.X;
         _resizeStartW = startWidth;
         _resizePendingW = startWidth;
         _hasPendingResize = false;
         _resizePointerId = e.PointerId;
-        CollectColumnElements(_rootRef.Current, colKey, _resizingColElements);
+        // Only pins farther from the same viewport edge depend on this width.
+        var offsets = stickyLeft[index] >= 0 ? stickyLeft : stickyRight;
+        _resizeEdge = offsets == stickyLeft ? "left" : "right";
+        Dictionary<string, double>? neighbors = null;
+        if (offsets[index] >= 0)
+        {
+            for (int i = 0; i < columns.Count; i++)
+            {
+                if (offsets[i] > offsets[index]) (neighbors ??= new(StringComparer.Ordinal))[columns[i].Key] = offsets[i];
+            }
+        }
+        CollectColumnElements(_rootRef.Current, colKey, neighbors);
         if (e.CurrentTarget is { } handleEl)
         {
             handleEl.SetPointerCapture(e.PointerId);
@@ -340,6 +421,10 @@ public sealed partial class DataGrid
             {
                 cell.SetStyleOverrides([new("flex", flexVal), new("width", widthVal)]);
             }
+        }
+        foreach (var (cell, offset) in _resizePinnedNeighbors)
+        {
+            if (cell.IsAttached) cell.SetStyleOverride(_resizeEdge, FormattableString.Invariant($"{offset + nextW - _resizeStartW:0}px"));
         }
     }
 
@@ -379,20 +464,23 @@ public sealed partial class DataGrid
             cell.SetStyleOverride("width", null);
         }
         _resizingColElements.Clear();
+        foreach (var (cell, _) in _resizePinnedNeighbors) cell.SetStyleOverride(_resizeEdge, null);
+        _resizePinnedNeighbors.Clear();
     }
 
-    private static void CollectColumnElements(Element? root, string colKey, List<Element> results)
+    private void CollectColumnElements(Element? root, string colKey, Dictionary<string, double>? neighbors)
     {
-        results.Clear();
         if (root is null) return;
         var stack = new Stack<Element>();
         stack.Push(root);
         while (stack.Count > 0)
         {
             var cur = stack.Pop();
-            if (string.Equals(cur.GetAttribute("data-col-key"), colKey, StringComparison.Ordinal))
+            string? key = cur.GetAttribute("data-col-key");
+            if (key == colKey) _resizingColElements.Add(cur);
+            else if (key is not null && neighbors is not null && neighbors.TryGetValue(key, out double offset))
             {
-                results.Add(cur);
+                _resizePinnedNeighbors.Add((cur, offset));
             }
             for (int i = cur.Children.Count - 1; i >= 0; i--)
             {
@@ -639,7 +727,7 @@ public sealed partial class DataGrid
             _selection.Navigate(navKey, view.DisplayRows.Count, view.VisibleColumns.Count);
         }
 
-        _viewportRef.Current?.Focus();
+        RestoreGridViewportFocus(force: true);
         OnSelectionChanged?.Invoke(_selection);
         BumpRevision();
     }

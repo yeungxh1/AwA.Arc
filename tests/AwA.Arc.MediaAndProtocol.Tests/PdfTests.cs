@@ -280,4 +280,73 @@ public sealed class PdfTests
         Assert.True(added.Bounds.Width > 20f && added.Bounds.Height > 20f,
             $"Expected non-degenerate box inside CSS-transformed ancestor, got {added.Bounds}.");
     }
+
+    private sealed class RecordingDocument : PdfDocument
+    {
+        private readonly SimulatedPdfDocument _inner = new(1);
+        public List<PdfPageRenderRequest> Requests { get; } = [];
+        public override int PageCount => 1;
+        public override PdfDocumentInfo Info => _inner.Info;
+        public override Size GetPageSize(int index) => _inner.GetPageSize(index);
+        public override string? GetPageLabel(int index) => _inner.GetPageLabel(index);
+        public override Task<IReadOnlyList<PdfOutlineItem>> GetOutlineAsync(CancellationToken token) => _inner.GetOutlineAsync(token);
+        public override Task<PdfPageText> GetPageTextAsync(int index, CancellationToken token) => _inner.GetPageTextAsync(index, token);
+        public override Task<IReadOnlyList<PdfLink>> GetLinksAsync(int index, CancellationToken token) => _inner.GetLinksAsync(index, token);
+        public override ValueTask<PdfPageImage?> RenderAsync(PdfPageRenderRequest request, CancellationToken token)
+        {
+            if (!request.IsThumbnail) Requests.Add(request);
+            return _inner.RenderAsync(request, token);
+        }
+        public override void Dispose() => _inner.Dispose();
+    }
+
+    [Fact]
+    public void SinglePage_RotationRefitsAndInvalidatesEvenAtSamePixelSize()
+    {
+        using var doc = new RecordingDocument();
+        using var host = new MediaProtocolHost(960, 700);
+        var viewer = new PdfViewer { Document = doc, ShowSidebar = false, Width = 860, Height = 600 };
+        host.Mount(viewer);
+        var first = Assert.Single(doc.Requests);
+        Assert.True(first.PixelWidth < first.PixelHeight);
+        viewer.RotateClockwise();
+        host.Frame();
+        var rotated = doc.Requests[^1];
+        Assert.Equal(90, rotated.RotationDegrees);
+        Assert.True(rotated.PixelWidth > rotated.PixelHeight);
+        viewer.RotateClockwise();
+        viewer.RotateClockwise();
+        host.Frame();
+        Assert.Equal(rotated with { RotationDegrees = 270 }, doc.Requests[^1]);
+    }
+
+    [Fact]
+    public async Task RotatedPage_AlignsRenderedTitleAndManualBoxWithRawCoordinates()
+    {
+        using var doc = new SimulatedPdfDocument(1, new Size(400, 600));
+        using var image = await doc.RenderAsync(new(0, 600, 400, 90), CancellationToken.None);
+        Assert.NotNull(image);
+        // The simulated title starts at (72,72); its interior (100,80) rotates to (520,100).
+        Assert.Equal(140, image.Bitmap.GetRow(100)[520 * 4]);
+        using var host = new MediaProtocolHost(800, 600);
+        var viewer = new PdfViewer
+        {
+            Document = doc, Width = 632, Height = 432, ShowSidebar = false, ShowToolbar = false,
+            AllowManualBoxAnnotation = true,
+        };
+        host.Mount(viewer);
+        viewer.RotateClockwise();
+        viewer.SetInteractionMode(PdfInteractionMode.DrawBox);
+        host.Frame();
+        var rect = host.FindBySlot("arc-pdf-canvas")!.GetBoundingClientRect();
+        var end = new Point(rect.Left + 16 + 520, rect.Top + 16 + 150);
+        host.PointerDown(new Point(rect.Left + 16 + 480, rect.Top + 16 + 100));
+        host.PointerMove(end);
+        host.PointerUp(end);
+        var bounds = Assert.Single(viewer.ManualBoxAnnotations).Bounds;
+        Assert.Equal(100, bounds.Left, 1);
+        Assert.Equal(80, bounds.Top, 1);
+        Assert.Equal(50, bounds.Width, 1);
+        Assert.Equal(40, bounds.Height, 1);
+    }
 }

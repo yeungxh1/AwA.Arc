@@ -19,8 +19,7 @@ public sealed partial class Spreadsheet
             {
                 CancelEdit();
                 SpreadsheetSheet created = wb.AddSheet();
-                _scrollTop.Value = 0f;
-                _scrollLeft.Value = 0f;
+                _viewportRef.Current?.ScrollController.JumpTo(0, 0);
                 _selection.SelectCell(created, 0, 0);
                 _statusMessage.Value = $"Added {created.Name}";
             },
@@ -112,9 +111,10 @@ public sealed partial class Spreadsheet
                         return;
                     }
                     CancelEdit();
+                    _listDropdownOpen.Value = false;
+                    _validationAlert.Value = null;
                     wb.ActiveSheetIndex = idx;
-                    _scrollTop.Value = 0f;
-                    _scrollLeft.Value = 0f;
+                    _viewportRef.Current?.ScrollController.JumpTo(0, 0);
                     _selection.Clamp(wb.ActiveSheet);
                     OnSelectionChanged?.Invoke(_selection);
                 },

@@ -113,6 +113,7 @@ public sealed partial class CubeMascot : Component
     private Action? _tickDelegate;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClockNow;
     private bool _hasClockNow;
     private bool _readyFired;
@@ -589,6 +590,7 @@ public sealed partial class CubeMascot : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClockNow = false;
@@ -619,9 +621,19 @@ public sealed partial class CubeMascot : Component
             _hasClockNow = false;
             return;
         }
+        if (!DemoViewport.Enabled && _rootRef is not null && AiVisibleTimer.WaitIfHidden(_rootRef, _tickDelegate ??= OnFrame, out _timer))
+        {
+            _hasClockNow = false;
+            return;
+        }
+
+        if (DemoViewport.Enabled && _rootRef is { } view &&
+            (_viewport ??= new(view, EnsureLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasClockNow ? (clock.Now - _lastClockNow).TotalSeconds : 1.0 / 60.0;
         _lastClockNow = clock.Now;
+        _hasClockNow = true;
         if (dt <= 0.0)
         {
             dt = 1.0 / 60.0;

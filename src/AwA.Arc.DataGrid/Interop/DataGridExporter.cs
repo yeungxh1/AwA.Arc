@@ -167,7 +167,7 @@ public static class DataGridExporter
             {
                 object? val = store.GetValue(row.Id, cols[c].Key);
                 string cell = culture is not null
-                    ? DataGridValueFormat.Format(val, cols[c], culture)
+                    ? DataGridValueFormat.Format(val, cols[c], row, culture)
                     : DataGridClipboardText.RawValue(val);
                 line.Add(cell);
             }

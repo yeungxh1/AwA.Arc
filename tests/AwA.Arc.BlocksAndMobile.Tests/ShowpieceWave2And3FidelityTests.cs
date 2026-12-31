@@ -11,6 +11,15 @@ namespace AwA.Arc.BlocksAndMobile.Tests;
 [Collection("BlocksAndMobile")]
 public sealed class ShowpieceWave2And3FidelityTests
 {
+    [Fact]
+    public void ShowpieceNumbers_WorkWithOrWithoutNamedCultures()
+    {
+        Assert.Equal("12,345", ShowpieceFormat.Grouped(12345));
+        Assert.Equal("+12.5%", ShowpieceFormat.Percent(0.125, 1, signed: true));
+        Assert.Equal("$2.50M", ShowpieceFormat.CompactCurrency(2500000));
+        Assert.Equal("—", ShowpieceFormat.Grouped(double.NaN));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData(1)]

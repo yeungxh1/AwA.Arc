@@ -15,13 +15,13 @@ internal readonly record struct DictationTokens(
 {
     // Card & field geometry (DictationButtonToken)
     public const float CardPadding = 10f;
-    public const float FieldFontSize = 16f;
-    public const float FieldLineHeight = 24f;
+    public const float FieldFontSize = 13f;
+    public const float FieldLineHeight = 22f;
     public const float FieldPadX = 8f;
-    public const float FieldPadY = 6f;
+    public const float FieldPadY = 7f;
     public const int FieldMaxLines = 6;
     public const float FieldMinHeight = FieldLineHeight + FieldPadY * 2f; // 36px
-    public const float FieldMaxHeight = FieldMaxLines * FieldLineHeight + FieldPadY * 2f; // 156px
+    public const float FieldMaxHeight = FieldMaxLines * FieldLineHeight + FieldPadY * 2f; // 146px
 
     // Toolbar & labels
     public const float ToolbarHeight = 36f;

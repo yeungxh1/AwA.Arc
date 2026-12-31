@@ -106,6 +106,7 @@ public sealed partial class PrizeWheel : Component
     private readonly double[] _sampleAngles = new double[24];
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasLastClock;
 
@@ -408,6 +409,7 @@ public sealed partial class PrizeWheel : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasLastClock = false;
@@ -456,6 +458,10 @@ public sealed partial class PrizeWheel : Component
             {
                 return;
             }
+            if (DemoViewport.Enabled && _phase == Phase.Idle && !_model.IsCoasting &&
+                (_viewport ??= new(_rootRef, EnsureTimerIfNeeded)).WaitIfHidden(Root))
+                return;
+
             double dt = _hasLastClock ? (clk.Now - _lastClock).TotalSeconds : FrameDtSec;
             _lastClock = clk.Now;
             _hasLastClock = true;

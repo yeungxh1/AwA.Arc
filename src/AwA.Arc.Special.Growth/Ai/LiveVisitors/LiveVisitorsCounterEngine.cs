@@ -34,6 +34,8 @@ internal sealed class LiveVisitorsHeaderEngine
     private readonly Dictionary<string, TextLayout> _wordLayouts = new(8, StringComparer.Ordinal);
     private float _reservedTextWidth = 84f;
 
+    internal bool Analytics { get; set; }
+
     public bool IsPulsing => _isPulsing;
 
     public string CurrentWord => _currentWord;
@@ -117,7 +119,7 @@ internal sealed class LiveVisitorsHeaderEngine
     {
         EnsureReservedWidth(textEngine, labels);
         float w = LiveVisitorsTokens.StatusDotSize + LiveVisitorsTokens.StatusGap + _reservedTextWidth + 4f;
-        return new Size(w, LiveVisitorsTokens.HeaderHeight);
+        return new Size(w, Analytics ? 20f : LiveVisitorsTokens.HeaderHeight);
     }
 
     public void Paint(
@@ -135,6 +137,13 @@ internal sealed class LiveVisitorsHeaderEngine
 
         Color dotColor = LiveVisitorsTokens.ResolveStatusColor(tokens, connection, isPaused, isEmpty);
         float cy = size.Height * 0.5f;
+        if (Analytics)
+        {
+            if (_previousWord is { Length: > 0 } previous && _fadeProgress < .625)
+                PaintBadge(dc, textEngine, cy, previous, labels, tokens, (float)(1 - _fadeProgress / .625));
+            PaintBadge(dc, textEngine, cy, _currentWord, labels, tokens, (float)LiveVisitorsTokens.StandardEase(_fadeProgress));
+            return;
+        }
         float dotR = LiveVisitorsTokens.StatusDotSize * 0.5f;
         float dotCx = dotR;
 
@@ -170,6 +179,19 @@ internal sealed class LiveVisitorsHeaderEngine
             float currY = cy - currLayout.Height * 0.5f;
             currLayout.Paint(dc, new Point(textX, currY), new Paint(ArcSpecialAiParts.WithAlpha(tokens.TextSecondary, tokens.TextSecondary.A * tFade)));
         }
+    }
+
+    private void PaintBadge(DrawingContext dc, TextEngine engine, float cy, string word,
+        LiveVisitorsLabels labels, ArcDesignTokens tokens, float opacity)
+    {
+        if (opacity <= .001f || word.Length == 0) return;
+        var layout = GetWordLayout(engine, word);
+        var color = word == labels.Live ? tokens.Success : word == labels.Offline ? tokens.Danger :
+            word == labels.Reconnecting ? tokens.Warning : tokens.TextSecondary;
+        var rect = new RoundRect(new Rect(.5f, cy - 10.5f, layout.Width + 17f, 21), 10.5f);
+        dc.FillRoundRect(rect, ArcSpecialAiParts.WithAlpha(color, opacity * (tokens.IsDark ? .12f : .07f)));
+        dc.StrokeRoundRect(rect, ArcSpecialAiParts.WithAlpha(color, opacity * .14f), new Stroke(1f));
+        layout.Paint(dc, new Point(9, cy - layout.Height / 2f), new Paint(ArcSpecialAiParts.WithAlpha(color, opacity)));
     }
 
     private void EnsureReservedWidth(TextEngine engine, LiveVisitorsLabels labels)
@@ -279,6 +301,8 @@ internal sealed class LiveVisitorsCountEngine
     private bool _hasValue;
     private bool _isPlaceholder;
     private string _peopleText = "people on the site now";
+
+    internal bool Analytics { get; set; }
 
     public int Value => _value;
 
@@ -482,35 +506,8 @@ internal sealed class LiveVisitorsCountEngine
             dc.Save();
             dc.ClipRect(new Rect(0f, 0f, size.Width, size.Height));
 
-            float x = 0f;
-            double pitch = LiveVisitorsTokens.CountFontSize; // 1.0em pitch (matches RollingDigits default GlyphPitch = 1.0)
-            for (int i = 0; i < _columns.Count; i++)
-            {
-                var col = _columns[i];
-                float presence = (float)Math.Clamp(col.Presence, 0.0, 1.0);
-                if (presence <= 0.005f)
-                {
-                    continue;
-                }
-
-                if (col.IsDigit)
-                {
-                    float colW = _digitCellWidth * presence;
-                    DrawDigitWheel(dc, x, colW, centerY, col.Position, pitch, tokens.Foreground, presence);
-                    x += colW;
-                }
-                else if (_commaLayout is { } comma)
-                {
-                    float colW = _commaWidth * presence;
-                    float lx = x + (colW - comma.Width) * 0.5f;
-                    float ly = centerY - comma.Height * 0.5f;
-                    comma.Paint(dc, new Point(lx, ly), new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * presence)));
-                    x += colW;
-                }
-            }
-
+            rightX = DrawColumns(dc, 0f, centerY, tokens.Foreground);
             dc.Restore();
-            rightX = x;
         }
 
         // Trailing people label ("people on the site now") with 8 px gap and ellipsis
@@ -522,6 +519,50 @@ internal sealed class LiveVisitorsCountEngine
             float ly = centerY - peopleLayout.Height * 0.5f + 2f;
             peopleLayout.Paint(dc, new Point(labelX, ly), new Paint(tokens.TextSecondary));
         }
+    }
+
+    internal bool PageCount { get; init; }
+
+    internal void PaintPageCount(DrawingContext dc, TextEngine engine, float right, float center, Color color)
+    {
+        EnsureGlyphs(engine);
+        float x = right;
+        foreach (var col in _columns)
+            x -= (col.IsDigit ? _digitCellWidth : _commaWidth) * (float)Math.Clamp(col.Presence, 0, 1);
+        dc.Save();
+        dc.ClipRect(new Rect(x - 1, center - 10, right - x + 2, 20));
+        DrawColumns(dc, x, center, color);
+        dc.Restore();
+    }
+
+    private float DrawColumns(DrawingContext dc, float x, float centerY, Color color)
+    {
+        double pitch = PageCount ? 20 : Analytics ? 25 : LiveVisitorsTokens.CountFontSize;
+        for (int i = 0; i < _columns.Count; i++)
+        {
+            var col = _columns[i];
+            float presence = (float)Math.Clamp(col.Presence, 0.0, 1.0);
+            if (presence <= 0.005f)
+            {
+                continue;
+            }
+
+            if (col.IsDigit)
+            {
+                float colW = _digitCellWidth * presence;
+                DrawDigitWheel(dc, x, colW, centerY, col.Position, pitch, color, presence);
+                x += colW;
+            }
+            else if (_commaLayout is { } comma)
+            {
+                float colW = _commaWidth * presence;
+                float lx = x + (colW - comma.Width) * 0.5f;
+                float ly = centerY - comma.Height * 0.5f;
+                comma.Paint(dc, new Point(lx, ly), new Paint(ArcSpecialAiParts.WithAlpha(color, color.A * presence)));
+                x += colW;
+            }
+        }
+        return x;
     }
 
     private void DrawDigitWheel(
@@ -737,9 +778,9 @@ internal sealed class LiveVisitorsCountEngine
         var style = new TextStyle
         {
             FontFamilies = s_displayFonts,
-            FontSize = LiveVisitorsTokens.CountFontSize,
-            FontWeight = FontWeight.Medium,
-            LetterSpacing = LiveVisitorsTokens.CountLetterSpacing,
+            FontSize = PageCount ? 13 : Analytics ? 20 : LiveVisitorsTokens.CountFontSize,
+            FontWeight = PageCount ? FontWeight.Normal : FontWeight.Medium,
+            LetterSpacing = Analytics ? 0 : LiveVisitorsTokens.CountLetterSpacing,
             Color = Color.Black,
             Features = s_tabularFeatures,
         };
@@ -755,9 +796,9 @@ internal sealed class LiveVisitorsCountEngine
             if (layout.Height > maxH) maxH = layout.Height;
         }
         _commaLayout = engine.CreateLayout(",", para, float.PositiveInfinity);
-        _digitCellWidth = MathF.Max(14f, MathF.Ceiling(maxW));
+        _digitCellWidth = PageCount ? 8.25f : Analytics ? 12.75f : MathF.Max(14f, MathF.Ceiling(maxW));
         _commaWidth = MathF.Max(6f, MathF.Ceiling(_commaLayout.Width));
-        _digitLineHeight = MathF.Max(28f, maxH);
+        _digitLineHeight = Analytics ? 25 : MathF.Max(28f, maxH);
     }
 
     private TextLayout EnsurePeopleLayout(TextEngine engine, string text, float maxWidth)
@@ -773,7 +814,7 @@ internal sealed class LiveVisitorsCountEngine
         var style = new TextStyle
         {
             FontFamilies = s_displayFonts,
-            FontSize = 14f,
+            FontSize = Analytics ? 13 : 14,
             FontWeight = FontWeight.Normal,
             Color = Color.Black,
         };

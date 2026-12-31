@@ -34,7 +34,7 @@ public static partial class GhostMascotDemo
             new SpecialDemoItem(
                 "GhostMascot",
                 "Floating ghost assistant with two-wave Hermite hem, critically damped gazing eyes, pointer follow, tap bounce, and 400ms velocity-preserving pose blends.",
-                static () => new GhostMascotHeroDemo()));
+                static () => new MascotPreview { Kind = MascotKind.Ghost }));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -171,20 +171,15 @@ public static partial class GhostMascotDemo
                 new ComponentDemoSection(
                     "Interactive Ghost Mascot",
                     "Hover over the mascot so its critically damped eyes follow your cursor, tap to bounce, or switch statuses to watch every pose value blend over 400ms on a velocity-preserving cubic Hermite with zero per-frame DOM rebuilds.",
-                    _ => new GhostMascotHeroDemo(),
+                    _ => new MascotPreview { Kind = MascotKind.Ghost },
                     """
-                    new GhostMascot
-                    {
-                        Size = 120f,
-                        Tone = GhostMascotTone.Accent,
-                        AssistantName = "Atlas",
-                    };
+                    new GhostMascot { Size = 152, AssistantName = "Atlas", ShowStatusLabel = false };
                     """,
                     IsHero: true,
                     AwauiCode: """
                     @using AwA.Arc.Special.Ai
 
-                    <GhostMascot Size="120" Tone="GhostMascotTone.Accent" AssistantName="Atlas" />
+                    <GhostMascot Size="152" AssistantName="Atlas" ShowStatusLabel="false" />
                     """,
                     Playground: playground),
 
@@ -206,9 +201,16 @@ public static partial class GhostMascotDemo
                         ],
                     },
                     """
-                    new GhostMascot { Status = GhostMascotStatus.Thinking, Size = 88f };
-                    new GhostMascot { Status = GhostMascotStatus.Writing, Size = 88f };
-                    new GhostMascot { Status = GhostMascotStatus.Done, Size = 88f };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new GhostMascot { Status = GhostMascotStatus.Thinking, Size = 88f },
+                            new GhostMascot { Status = GhostMascotStatus.Writing, Size = 88f },
+                            new GhostMascot { Status = GhostMascotStatus.Done, Size = 88f },
+                        ],
+                    };
                     """),
 
                 new ComponentDemoSection(
@@ -234,8 +236,15 @@ public static partial class GhostMascotDemo
                         ],
                     },
                     """
-                    new GhostMascot { Tone = GhostMascotTone.Sheet, Status = GhostMascotStatus.Thinking };
-                    new GhostMascot { SheetColor = Color.FromRgb(0x63, 0x66, 0xF1), MarkColor = Color.FromRgb(0xF5, 0x9E, 0x0B) };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new GhostMascot { Tone = GhostMascotTone.Sheet, Status = GhostMascotStatus.Thinking },
+                            new GhostMascot { SheetColor = Color.FromRgb(0x63, 0x66, 0xF1), MarkColor = Color.FromRgb(0xF5, 0x9E, 0x0B) },
+                        ],
+                    };
                     """),
 
                 new ComponentDemoSection(
@@ -255,8 +264,15 @@ public static partial class GhostMascotDemo
                         ],
                     },
                     """
-                    new GhostMascot { Size = 24f, Status = GhostMascotStatus.Thinking, ShowStatusLabel = false };
-                    new GhostMascot { Size = 96f, Status = GhostMascotStatus.Thinking };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new GhostMascot { Size = 24f, Status = GhostMascotStatus.Thinking, ShowStatusLabel = false },
+                            new GhostMascot { Size = 96f, Status = GhostMascotStatus.Thinking },
+                        ],
+                    };
                     """),
 
                 new ComponentDemoSection(
@@ -353,92 +369,4 @@ public static partial class GhostMascotDemo
 
     private static bool KnobBool(IReadOnlyDictionary<string, object> values, string name, bool fallback)
         => values.TryGetValue(name, out var v) && v is bool b ? b : fallback;
-}
-
-internal sealed partial class GhostMascotHeroDemo : Component
-{
-    private static readonly (string Label, GhostMascotStatus? Status)[] s_choices =
-    [
-        ("Auto", null),
-        ("Idle", GhostMascotStatus.Idle),
-        ("Listening", GhostMascotStatus.Listening),
-        ("Thinking", GhostMascotStatus.Thinking),
-        ("Writing", GhostMascotStatus.Writing),
-        ("Done", GhostMascotStatus.Done),
-        ("Error", GhostMascotStatus.Error),
-        ("Sleeping", GhostMascotStatus.Sleeping),
-    ];
-
-    private readonly State<int> _choiceIndex = new(0);
-    private readonly State<bool> _paused = new(false);
-    private GhostMascot? _mascot;
-
-    protected override Node Build()
-    {
-        int selected = _choiceIndex.Value;
-        bool paused = _paused.Value;
-        var chosenStatus = s_choices[selected].Status;
-
-        var pills = new NodeList(s_choices.Length);
-        for (int i = 0; i < s_choices.Length; i++)
-        {
-            int idx = i;
-            bool active = idx == selected;
-            var btn = new UIButton
-            {
-                Class = TailwindMerge.Cn(
-                    "inline-flex items-center justify-center rounded-pill px-3 py-1 text-xs font-medium transition-colors cursor-pointer select-none outline-none focus-visible:ring-2 focus-visible:ring-focus-ring",
-                    active
-                        ? "bg-foreground text-background shadow-resting"
-                        : "bg-surface text-secondary border border-border hover:bg-surface-muted hover:text-foreground"),
-                OnClick = _ => _choiceIndex.Value = idx,
-                Children = [new UIText(s_choices[i].Label)],
-            };
-            btn.Attributes["type"] = "button";
-            pills.Add(btn);
-        }
-
-        return new Div
-        {
-            Class = "flex w-full flex-col items-center gap-5 py-3",
-            Children =
-            [
-                new GhostMascot
-                {
-                    Size = 128f,
-                    Status = chosenStatus,
-                    IsPaused = paused,
-                    AssistantName = "Atlas",
-                    Announce = true,
-                    OnReady = m => _mascot = m,
-                },
-                new Div
-                {
-                    Class = "flex flex-wrap items-center justify-center gap-1.5",
-                    Children = pills,
-                },
-                new Div
-                {
-                    Class = "flex items-center gap-2",
-                    Children =
-                    [
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Secondary,
-                            Size = ControlSize.Small,
-                            OnClick = _ => _mascot?.Bounce(),
-                            Children = [new UIText("Bounce")],
-                        },
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Secondary,
-                            Size = ControlSize.Small,
-                            OnClick = _ => _paused.Value = !_paused.Peek(),
-                            Children = [new UIText(paused ? "Resume" : "Pause")],
-                        },
-                    ],
-                },
-            ],
-        };
-    }
 }

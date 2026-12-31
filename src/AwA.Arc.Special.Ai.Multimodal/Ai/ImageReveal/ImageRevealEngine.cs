@@ -157,12 +157,25 @@ internal sealed class ImageRevealEngine
         }
     }
 
+    internal double DecodeSeconds { get; set; }
+    internal bool Sampling => IsAuto && DecodeSeconds > 0 && Status == ImageRevealStatus.Generating;
+    internal double SampleSeconds => Math.Max(0, Duration - DecodeSeconds);
+    internal double SamplingTime => _clock;
+    internal bool Decoding => Sampling && _clock >= SampleSeconds;
+    internal double DecodeProgress => Decoding
+        ? Math.Clamp((_clock - SampleSeconds) / Math.Max(0.001, Duration - SampleSeconds), 0, 1) : 0;
+
     /// <summary>The step the pill shows out of <paramref name="steps"/>.</summary>
     public int StepOf(int steps)
     {
         if (steps <= 0)
         {
             return 0;
+        }
+        if (Sampling)
+        {
+            double progress = SampleSeconds > 0 ? Math.Min(1, _clock / SampleSeconds) : 1;
+            return Math.Clamp((int)Math.Round(progress * steps), 0, steps);
         }
         return Math.Clamp((int)Math.Floor(PillValue * steps + 1e-6), 0, steps);
     }
@@ -305,6 +318,8 @@ internal sealed class ImageRevealEngine
                 Follow(dt);
                 if (IsAuto && t >= 1)
                 {
+                    // Decoding has already revealed the last tile. Do not start a second band sweep.
+                    if (Sampling && HasImage) Reveal = Target = PillValue = 1;
                     SetStatus(ImageRevealStatus.Done);
                 }
                 break;

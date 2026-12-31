@@ -85,6 +85,7 @@ internal sealed class CodeSuggestionRow
     public int ProposedLine { get; set; } = -1;
     public CodeSuggestionHunkVisual? Hunk { get; set; }
     public string? Number { get; set; }
+    public float WrappedHeight { get; set; } = CodeSuggestionToken.RowHeight;
 
     public ToolCallSpringScalar OpenSpring;
     public ScalarTween OpenTween;
@@ -249,7 +250,7 @@ internal sealed class CodeSuggestionViewEngine
 {
     private static readonly FontFeature[] s_tabular = [new FontFeature("tnum", 1)];
 
-    private readonly record struct LayoutCacheKey(string Text, string Language, int FontTenths, uint PaletteStamp);
+    private readonly record struct LayoutCacheKey(string Text, string Language, int FontTenths, uint PaletteStamp, bool Removed);
 
     private readonly List<CodeSuggestionRow> _rows = new(64);
     private readonly List<CodeSuggestionHunkVisual> _hunks = new(8);
@@ -269,12 +270,16 @@ internal sealed class CodeSuggestionViewEngine
     private CodeSuggestionDiffViewMode _viewMode = CodeSuggestionDiffViewMode.Unified;
     private float _scrollX;
     private float _contentWidth;
+    private float _textWidth = float.PositiveInfinity;
+    private const float InlineGutter = 58f;
+    private float PaddingY => InlineReview ? 6f : CodeSuggestionToken.CodePaddingY;
     private float _totalHeight = CodeSuggestionToken.RowHeight + CodeSuggestionToken.CodePaddingY * 2f;
 
     public List<CodeSuggestionRow> Rows => _rows;
     public List<CodeSuggestionHunkVisual> Hunks => _hunks;
     public int PaintCount { get; private set; }
     public int CachedLayoutCount => _lineLayouts.Count;
+    public bool InlineReview { get; set; }
     public float ContentWidth => _contentWidth;
     public float TotalHeight => _totalHeight;
 
@@ -342,10 +347,36 @@ internal sealed class CodeSuggestionViewEngine
         return changed;
     }
 
+    // Syntax spans are measured once per source/width change. The same heights drive
+    // the animated row clips and the interactive bars between hunks.
+    public void MeasureInlineRows(TextEngine engine, ArcDesignTokens tokens, float width)
+    {
+        bool wrap = InlineReview && _viewMode == CodeSuggestionDiffViewMode.Unified && width <= 600f;
+        float textWidth = wrap ? MathF.Max(16f, width - InlineGutter - 8f) : float.PositiveInfinity;
+        if (_textWidth != textWidth)
+        {
+            _lineLayouts.Clear();
+            _textWidth = textWidth;
+            _scrollX = 0;
+        }
+        if (!wrap) return;
+
+        EnsureGlyphCache(engine, tokens);
+        uint palette = ComputePaletteStamp(tokens);
+        foreach (var row in _rows)
+        {
+            var layout = GetLineLayout(engine, row.Text, CodeSuggestionToken.CodeFontSizeNarrow, tokens, palette, row.Kind == CodeSuggestionRowKind.Removed);
+            row.WrappedHeight = MathF.Max(CodeSuggestionToken.RowHeight, layout.Height);
+        }
+    }
+
+    private float RowHeight(CodeSuggestionRow row) =>
+        float.IsFinite(_textWidth) ? row.WrappedHeight : CodeSuggestionToken.RowHeight;
+
     /// <summary>Recomputes total height and exact <c>BarY</c>/<c>BarVisibleHeight</c> for every hunk review bar.</summary>
     public void RecomputeGeometry()
     {
-        float y = CodeSuggestionToken.CodePaddingY;
+        float y = PaddingY;
         int h = 0;
 
         if (_viewMode == CodeSuggestionDiffViewMode.Split)
@@ -397,18 +428,18 @@ internal sealed class CodeSuggestionViewEngine
                 }
                 if (i < _rows.Count)
                 {
-                    y += CodeSuggestionToken.RowHeight * Math.Clamp((float)_rows[i].OpenValue, 0f, 1f);
+                    y += RowHeight(_rows[i]) * Math.Clamp((float)_rows[i].OpenValue, 0f, 1f);
                 }
             }
         }
 
-        _totalHeight = MathF.Max(CodeSuggestionToken.RowHeight + CodeSuggestionToken.CodePaddingY * 2f, y + CodeSuggestionToken.CodePaddingY);
+        _totalHeight = MathF.Max(CodeSuggestionToken.RowHeight + PaddingY * 2f, y + PaddingY);
     }
 
-    private static float PlaceBar(CodeSuggestionHunkVisual hunk, float y)
+    private float PlaceBar(CodeSuggestionHunkVisual hunk, float y)
     {
         float open = Math.Clamp((float)hunk.BarOpen.Value, 0f, 1f);
-        float shown = CodeSuggestionToken.BarHeight * open;
+        float shown = (InlineReview ? 40f : CodeSuggestionToken.BarHeight) * open;
         hunk.BarY = y;
         hunk.BarVisibleHeight = shown;
         return y + shown;
@@ -422,10 +453,10 @@ internal sealed class CodeSuggestionViewEngine
         RecomputeGeometry();
         EnsureGlyphCache(engine, tokens);
 
-        float fontSize = _narrow ? CodeSuggestionToken.CodeFontSizeNarrow : CodeSuggestionToken.CodeFontSize;
+        float fontSize = _narrow || InlineReview ? CodeSuggestionToken.CodeFontSizeNarrow : CodeSuggestionToken.CodeFontSize;
         float gutterW = _narrow ? CodeSuggestionToken.GutterWidthNarrow : CodeSuggestionToken.GutterWidth;
-        float signW = CodeSuggestionToken.SignWidth;
-        float inset = CodeSuggestionToken.CodeInset;
+        float signW = InlineReview && !_narrow ? 18f : CodeSuggestionToken.SignWidth;
+        float inset = InlineReview ? InlineGutter - gutterW - signW : CodeSuggestionToken.CodeInset;
         uint paletteStamp = ComputePaletteStamp(tokens);
 
         dc.Save();
@@ -459,11 +490,10 @@ internal sealed class CodeSuggestionViewEngine
         float inset,
         uint paletteStamp)
     {
-        float rowH = CodeSuggestionToken.RowHeight;
         float gutterTotal = gutterW + signW;
         float codeX = gutterTotal + inset - _scrollX;
         float maxTextW = 0f;
-        float y = CodeSuggestionToken.CodePaddingY;
+        float y = PaddingY;
         int h = 0;
 
         for (int i = 0; i < _rows.Count; i++)
@@ -474,11 +504,12 @@ internal sealed class CodeSuggestionViewEngine
             }
 
             var row = _rows[i];
+            float rowH = RowHeight(row);
             float open = Math.Clamp((float)row.OpenValue, 0f, 1f);
             float height = rowH * open;
             if (height < 0.05f) continue;
 
-            var layout = GetLineLayout(engine, row.Text, fontSize, tokens, paletteStamp);
+            var layout = GetLineLayout(engine, row.Text, fontSize, tokens, paletteStamp, InlineReview && row.Kind == CodeSuggestionRowKind.Removed);
             if (row.Text.Length > 0)
             {
                 maxTextW = MathF.Max(maxTextW, layout.Width);
@@ -491,7 +522,7 @@ internal sealed class CodeSuggestionViewEngine
             y += height;
         }
 
-        _contentWidth = gutterTotal + inset + maxTextW + CodeSuggestionToken.CodeEndPadding;
+        _contentWidth = float.IsFinite(_textWidth) ? width : gutterTotal + inset + maxTextW + CodeSuggestionToken.CodeEndPadding;
     }
 
     private void DrawUnifiedRow(
@@ -536,10 +567,16 @@ internal sealed class CodeSuggestionViewEngine
         }
 
         // Pinned gutter: opaque background covers scrolled code, then re-applies row tint, line number, and sign
-        var gutterRect = new Rect(0f, y, gutterTotal, rowH);
+        var gutterRect = new Rect(0f, y, InlineReview ? InlineGutter : gutterTotal, rowH);
         dc.FillRect(gutterRect, tokens.Background);
         if (tintColor is { } gtc && tint * fade > 0.004f)
         {
+            if (InlineReview && !tokens.IsHighContrast)
+            {
+                gtc = removed
+                    ? tokens.IsDark ? Color.FromRgb(44, 28, 28) : Color.FromRgb(254, 222, 220)
+                    : tokens.IsDark ? Color.FromRgb(28, 41, 32) : Color.FromRgb(216, 234, 220);
+            }
             dc.FillRect(gutterRect, ArcSpecialAiParts.WithAlpha(gtc, gtc.A * tint * fade));
         }
 
@@ -548,8 +585,8 @@ internal sealed class CodeSuggestionViewEngine
             var numLayout = GetNumberLayout(number, tokens);
             if (numLayout is not null)
             {
-                float nx = gutterW - numLayout.Width - 4f;
-                numLayout.Paint(dc, new Point(nx, y + (rowH - numLayout.Height) * 0.5f));
+                float nx = gutterW - numLayout.Width - (InlineReview ? _narrow ? 8f : 10f : 4f);
+                numLayout.Paint(dc, new Point(nx, y + (CodeSuggestionToken.RowHeight - numLayout.Height) * 0.5f));
             }
         }
 
@@ -557,7 +594,7 @@ internal sealed class CodeSuggestionViewEngine
         if (sign is not null && tint * fade > 0.004f)
         {
             float sx = gutterW + (signW - sign.Width) * 0.5f;
-            float sy = y + (rowH - sign.Height) * 0.5f;
+            float sy = y + (CodeSuggestionToken.RowHeight - sign.Height) * 0.5f;
             if (tint * fade < 0.995f)
             {
                 dc.PushLayer(new LayerOptions(tint * fade));
@@ -592,7 +629,7 @@ internal sealed class CodeSuggestionViewEngine
         // Vertical divider line between left (original) and right (proposed) panes
         dc.FillRect(new Rect(halfW, 0f, 1f, _totalHeight), tokens.BorderSubtle);
 
-        float y = CodeSuggestionToken.CodePaddingY;
+        float y = PaddingY;
         int h = 0;
         int i = 0;
 
@@ -723,7 +760,7 @@ internal sealed class CodeSuggestionViewEngine
 
     private void EnsureGlyphCache(TextEngine engine, ArcDesignTokens tokens)
     {
-        float fontSize = _narrow ? CodeSuggestionToken.CodeFontSizeNarrow : CodeSuggestionToken.CodeFontSize;
+        float fontSize = _narrow || InlineReview ? CodeSuggestionToken.CodeFontSizeNarrow : CodeSuggestionToken.CodeFontSize;
         int fontTenths = (int)MathF.Round(fontSize * 10f);
         uint stamp = ComputeGlyphStamp(tokens);
 
@@ -747,7 +784,7 @@ internal sealed class CodeSuggestionViewEngine
         if (_engine is null) return null;
         if (!_numberLayouts.TryGetValue(number, out var layout))
         {
-            float fontSize = _narrow ? CodeSuggestionToken.CodeFontSizeNarrow : CodeSuggestionToken.CodeFontSize;
+            float fontSize = _narrow || InlineReview ? CodeSuggestionToken.CodeFontSizeNarrow : CodeSuggestionToken.CodeFontSize;
             float smallSize = MathF.Max(10f, fontSize - 1f);
             layout = CreateSmallLayout(_engine, number, smallSize, tokens.TextMuted);
             _numberLayouts[number] = layout;
@@ -772,10 +809,10 @@ internal sealed class CodeSuggestionViewEngine
             float.PositiveInfinity);
     }
 
-    private TextLayout GetLineLayout(TextEngine engine, string text, float fontSize, ArcDesignTokens tokens, uint paletteStamp)
+    private TextLayout GetLineLayout(TextEngine engine, string text, float fontSize, ArcDesignTokens tokens, uint paletteStamp, bool removed = false)
     {
         int fontTenths = (int)MathF.Round(fontSize * 10f);
-        var key = new LayoutCacheKey(text, _language, fontTenths, paletteStamp);
+        var key = new LayoutCacheKey(text, _language, fontTenths, paletteStamp, removed);
         _usedLayouts.Add(key);
 
         if (_lineLayouts.TryGetValue(key, out var cached))
@@ -783,37 +820,38 @@ internal sealed class CodeSuggestionViewEngine
             return cached;
         }
 
-        var layout = BuildLineLayout(engine, text, fontSize, tokens);
+        var layout = BuildLineLayout(engine, text, fontSize, tokens, removed);
         _lineLayouts[key] = layout;
         return layout;
     }
 
-    private TextLayout BuildLineLayout(TextEngine engine, string text, float fontSize, ArcDesignTokens tokens)
+    private TextLayout BuildLineLayout(TextEngine engine, string text, float fontSize, ArcDesignTokens tokens, bool removed)
     {
         var baseStyle = new TextStyle
         {
             FontFamilies = CodeSuggestionToken.MonoFonts,
             FontSize = fontSize,
             FontWeight = FontWeight.Normal,
-            Color = tokens.Foreground,
+            Color = removed ? tokens.TextSecondary : tokens.Foreground,
             LineHeight = new LineHeight(new PixelLineHeight(CodeSuggestionToken.RowHeight)),
         };
         var para = new ParagraphStyle
         {
             TextStyle = baseStyle,
-            MaxLines = 1,
-            WhiteSpace = WhiteSpace.NoWrap,
+            WhiteSpace = float.IsFinite(_textWidth) ? WhiteSpace.PreWrap : WhiteSpace.NoWrap,
+            OverflowWrap = OverflowWrap.BreakWord,
         };
 
         if (text.Length == 0)
         {
-            return engine.CreateLayout(" ", para, float.PositiveInfinity);
+            return engine.CreateLayout(" ", para, _textWidth);
         }
 
-        var spans = CodeSuggestionHighlighter.TokenizeLine(text.AsSpan(), _language);
+        if (removed) return engine.CreateLayout(text, para, _textWidth);
+        var spans = CodeSuggestionHighlighter.TokenizeLine(text.AsSpan(), _language, InlineReview);
         if (spans.Length == 0)
         {
-            return engine.CreateLayout(text, para, float.PositiveInfinity);
+            return engine.CreateLayout(text, para, _textWidth);
         }
 
         var pb = engine.CreateParagraphBuilder(para);
@@ -837,7 +875,7 @@ internal sealed class CodeSuggestionViewEngine
                         FontFamilies = CodeSuggestionToken.MonoFonts,
                         FontSize = fontSize,
                         FontWeight = FontWeight.Normal,
-                        Color = CodeSuggestionHighlighter.ColorFor(sp.Kind, tokens),
+                        Color = CodeSuggestionHighlighter.ColorFor(sp.Kind, tokens, InlineReview),
                         LineHeight = new LineHeight(new PixelLineHeight(CodeSuggestionToken.RowHeight)),
                     };
                     kindStyles[k] = spanStyle;
@@ -854,7 +892,7 @@ internal sealed class CodeSuggestionViewEngine
         }
 
         var layout = pb.Build();
-        layout.Layout(float.PositiveInfinity);
+        layout.Layout(_textWidth);
         return layout;
     }
 

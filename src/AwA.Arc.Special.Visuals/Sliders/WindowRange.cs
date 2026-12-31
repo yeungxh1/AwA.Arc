@@ -111,6 +111,7 @@ public sealed partial class WindowRange : Component
 
     // Animation loop state
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasLastClock;
     private Action? _frameCallback;
@@ -751,7 +752,11 @@ public sealed partial class WindowRange : Component
 
     private bool HasActiveAnimation()
     {
-        if (IsLive && CanAnimate) return true;
+        return (IsLive && CanAnimate) || IsChanging();
+    }
+
+    private bool IsChanging()
+    {
         return _shownStart.IsRunning
             || _shownEnd.IsRunning
             || _panPress.IsRunning
@@ -783,6 +788,7 @@ public sealed partial class WindowRange : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasLastClock = false;
@@ -795,6 +801,10 @@ public sealed partial class WindowRange : Component
         {
             return;
         }
+
+        if (DemoViewport.Enabled && _mode == WindowRangeMode.Idle && !IsChanging() &&
+            (_viewport ??= new(_rootRef, EnsureAnimationLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = _hasLastClock ? (clock.Now - _lastClock).TotalSeconds : FrameDtSec;
         _lastClock = clock.Now;

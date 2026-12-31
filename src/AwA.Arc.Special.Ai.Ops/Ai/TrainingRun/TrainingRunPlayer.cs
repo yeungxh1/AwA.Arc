@@ -11,7 +11,7 @@ namespace AwA.Arc.Special.Ai;
 /// checkpoints every 400, evals, a loss spike warning at step 1310, and a done event. The OOM scenario fails once at step 940;
 /// Retry rolls back to step 800. Zero timers, zero UI dependencies, pure deterministic step hash.
 /// </summary>
-internal sealed class TrainingRunPlayer
+internal sealed partial class TrainingRunPlayer
 {
     public const int TotalSteps = 2400;
     public const int Epochs = 3;
@@ -86,8 +86,8 @@ internal sealed class TrainingRunPlayer
         _started = false;
         Step = 0;
         Status = TrainingRunStatus.Queued;
-        LearningRate = null;
-        Elapsed = null;
+        LearningRate = Data.SupportTriage ? 0 : null;
+        Elapsed = Data.SupportTriage ? TimeSpan.Zero : null;
         Eta = TimeSpan.FromSeconds(QueuedEtaSeconds);
         Activity = "Waiting for " + _hardware + " · 2nd in queue";
         ErrorText = null;
@@ -120,6 +120,7 @@ internal sealed class TrainingRunPlayer
         {
             return false;
         }
+        if (Data.SupportTriage) return AdvanceTriage(seconds);
         _phaseTime += seconds;
         if (Status == TrainingRunStatus.Queued)
         {
@@ -248,7 +249,7 @@ internal sealed class TrainingRunPlayer
             return;
         }
         Status = TrainingRunStatus.Paused;
-        AddEvent(TrainingRunEventKind.Info, "Paused", Step);
+        if (!Data.SupportTriage) AddEvent(TrainingRunEventKind.Info, "Paused", Step);
     }
 
     public void Resume()
@@ -258,7 +259,7 @@ internal sealed class TrainingRunPlayer
             return;
         }
         Status = TrainingRunStatus.Running;
-        AddEvent(TrainingRunEventKind.Start, "Resumed", Step);
+        if (!Data.SupportTriage) AddEvent(TrainingRunEventKind.Start, "Resumed", Step);
     }
 
     public void Cancel()
@@ -270,7 +271,9 @@ internal sealed class TrainingRunPlayer
         Status = TrainingRunStatus.Cancelled;
         Eta = null;
         Activity = null;
-        AddEvent(TrainingRunEventKind.Info, "Cancelled", _started ? Step : null);
+        if (Data.SupportTriage)
+            AddEvent(TrainingRunEventKind.Info, "Cancelled · last checkpoint kept", Step);
+        else AddEvent(TrainingRunEventKind.Info, "Cancelled", _started ? Step : null);
     }
 
     /// <summary>After a failure: back to the last checkpoint (the samples after it are dropped) and on from there.</summary>
@@ -289,6 +292,12 @@ internal sealed class TrainingRunPlayer
         _stepPosition = _lastCheckpoint;
         ErrorText = null;
         Status = TrainingRunStatus.Running;
+        if (Data.SupportTriage)
+        {
+            UpdateTriageClock();
+            AddEvent(TrainingRunEventKind.Start, "Resumed from checkpoint · epoch 1", _lastCheckpoint);
+            return;
+        }
         UpdateClock();
         AddEvent(TrainingRunEventKind.Start, string.Create(s_invariant, $"Resumed from checkpoint at step {_lastCheckpoint:N0}"), _lastCheckpoint);
     }

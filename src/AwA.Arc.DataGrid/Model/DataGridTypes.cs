@@ -106,6 +106,16 @@ public enum DataGridChangeReason
     Replace = 7,
     Undo = 8,
     Redo = 9,
+    Reject = 10,
+}
+
+/// <summary>Row-level change-tracking state relative to the store's baseline dataset.</summary>
+public enum DataGridRowState
+{
+    Unchanged = 0,
+    Modified = 1,
+    Added = 2,
+    Deleted = 3,
 }
 
 /// <summary>Keyboard navigation command for <see cref="DataGridSelection"/>.</summary>

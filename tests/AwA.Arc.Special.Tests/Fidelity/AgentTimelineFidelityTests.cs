@@ -71,7 +71,58 @@ public sealed partial class AgentTimelineFidelityTests
         }
     }
 
+    [Theory]
+    [InlineData(304, 112, 180, 10)]
+    [InlineData(372, 112, 238, 10)]
+    [InlineData(429, 112, 295, 10)]
+    [InlineData(430, 112, 296, 5)]
+    [InlineData(442, 112, 308, 5)]
+    [InlineData(443, 132, 300, 5)]
+    [InlineData(522, 132, 360, 5)]
+    [InlineData(523, 176, 320, 5)]
+    [InlineData(599, 176, 389, 5)]
+    [InlineData(744, 176, 534, 5)]
+    public void CheckoutTimelineFitsLegendAndTicksWhilePaused(int width, int labels, int plot, int ticks)
+    {
+        var (host, timeline, _) = MountTimeline(tl =>
+        {
+            tl.Run = AgentTimelineRun.CreateCheckoutRun();
+            tl.Speeds = [1, 2];
+            tl.FitPlot = true;
+        }, width: width + 32);
+        using (host)
+        {
+            host.AdvanceClock(650);
+            Assert.Equal(labels, timeline.LabelColumnWidth);
+            Assert.Equal(plot, timeline.PlotWidth);
+            Assert.Equal(ticks, timeline.PlotEngine.TickStep);
+            var card = host.FindBySlot("arc-agent-timeline")!.GetBoundingClientRect();
+            var legend = host.FindBySlot("arc-agent-timeline-legend")!.GetBoundingClientRect();
+            Assert.True(legend.Right <= card.Right);
+            if (width == 304) Assert.True(legend.Height > 32);
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
     // ---- 1. Pure model, math, layout & formatting 1:1 parity ----
+
+    [Fact]
+    public void Checkout_Run_Contains_Parallel_Tracks_Failure_And_Retry()
+    {
+        var run = AgentTimelineRun.CreateCheckoutRun();
+        var model = AgentTimelineModel.Build(run.Agents, run.Spans, run.Handoffs, run.Duration);
+        var result = model.Summary(model.Duration, model.Duration);
+        Assert.Equal(26.4, result.Duration, 9);
+        Assert.Equal(5, result.AgentCount);
+        Assert.Equal(30, model.Spans.Length);
+        Assert.Equal(8, model.Handoffs.Length);
+        Assert.Equal("1.5", AgentTimelineMath.Speedup(result.Speedup));
+        Assert.Equal("$0.16", AgentTimelineMath.Cost(result.Cost));
+        var failed = Assert.Single(run.Spans, s => s.Status == AgentTimelineSpanStatus.Failed);
+        var retry = Assert.Single(run.Spans, s => s.IsRetry);
+        Assert.Equal(failed.AgentId, retry.AgentId);
+        Assert.True(retry.Start > failed.End);
+    }
 
     [Fact]
     public void Sample_Normalizes_Into_Rows_In_Agent_Order()
@@ -308,6 +359,25 @@ public sealed partial class AgentTimelineFidelityTests
         AdvanceFrames(host, 60);
         Assert.True(tl.IsPlaying);
         Assert.True(tl.Now > 0.5);
+    }
+
+    [Fact]
+    public void SpeedControlHasOneStopAndArrowsWrapPlaybackSpeed()
+    {
+        var (host, timeline, _) = MountTimeline(tl => tl.Speeds = [1, 2]);
+        using (host)
+        {
+            var buttons = host.FindBySlot("arc-agent-timeline-speed")!.Children;
+            Assert.Same(buttons[0], Assert.Single(buttons, b => b.IsTabStop));
+            host.KeyDown(buttons[0], "ArrowLeft");
+            Assert.Equal(2d, timeline.Speed);
+            Assert.True(buttons[1].IsFocused);
+            Assert.Same(buttons[1], Assert.Single(buttons, b => b.IsTabStop));
+            host.KeyDown(buttons[1], "ArrowDown");
+            Assert.True(buttons[0].IsFocused);
+            Assert.Equal(1d, timeline.Speed);
+            Assert.Empty(host.Diagnostics);
+        }
     }
 
     [Fact]

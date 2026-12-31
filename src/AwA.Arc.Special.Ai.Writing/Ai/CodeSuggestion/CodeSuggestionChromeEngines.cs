@@ -13,6 +13,7 @@ internal enum CodeSuggestionStatusIconKind : byte
 {
     Spinner,
     Dot,
+    Review,
     Check,
     Cross,
     Alert,
@@ -32,6 +33,7 @@ internal readonly record struct CodeSuggestionStatusState(
 /// </summary>
 internal sealed class CodeSuggestionStatusEngine
 {
+    public bool InlineReview { get; set; }
     private CodeSuggestionStatusState _current;
     private CodeSuggestionStatusState? _leaving;
     private bool _hasCurrent;
@@ -154,7 +156,7 @@ internal sealed class CodeSuggestionStatusEngine
         float alpha,
         bool useCache)
     {
-        const float iconSize = CodeSuggestionToken.StatusGlyphSize;
+        float iconSize = InlineReview ? 16f : CodeSuggestionToken.StatusGlyphSize;
         float iconY = (h - iconSize) * 0.5f;
 
         switch (state.Icon)
@@ -176,6 +178,15 @@ internal sealed class CodeSuggestionStatusEngine
             {
                 float dotR = CodeSuggestionToken.StatusDotSize * 0.5f;
                 ArcSpecialAiParts.DrawCircle(dc, iconSize * 0.5f, h * 0.5f, dotR, ArcSpecialAiParts.WithAlpha(tokens.Accent, alpha));
+                break;
+            }
+            case CodeSuggestionStatusIconKind.Review:
+            {
+                var dl = icons.Get(ArcIcons.Eye, iconSize, ArcSpecialAiParts.WithAlpha(tokens.Accent, alpha));
+                dc.Save();
+                dc.Translate(0f, iconY);
+                dc.DrawDisplayList(dl);
+                dc.Restore();
                 break;
             }
             case CodeSuggestionStatusIconKind.Check:
@@ -242,7 +253,7 @@ internal sealed class CodeSuggestionStatusEngine
         {
             FontFamilies = CodeSuggestionToken.UiFonts,
             FontSize = CodeSuggestionToken.StatusFontSize,
-            FontWeight = FontWeight.Medium,
+            FontWeight = InlineReview ? FontWeight.Normal : FontWeight.Medium,
             Color = color,
         };
         var para = new ParagraphStyle
@@ -396,6 +407,8 @@ internal sealed class CodeSuggestionCountsEngine
     private int _cachedAdded = -1;
     private int _cachedRemoved = -1;
 
+    public bool InlineReview { get; set; }
+    private float Gap => InlineReview ? 8f : 14f;
     public int Added => _added;
     public int Removed => _removed;
 
@@ -410,7 +423,7 @@ internal sealed class CodeSuggestionCountsEngine
     public Size Measure(TextEngine engine, ArcDesignTokens tokens)
     {
         EnsureLayouts(engine, tokens);
-        float w = (_addLayout?.Width ?? 0f) + 6f + (_remLayout?.Width ?? 0f);
+        float w = (_addLayout?.Width ?? 0f) + Gap + (_remLayout?.Width ?? 0f);
         return new Size(MathF.Max(28f, MathF.Ceiling(w)), 18f);
     }
 
@@ -420,13 +433,13 @@ internal sealed class CodeSuggestionCountsEngine
         EnsureLayouts(engine, tokens);
         if (_addLayout is null || _remLayout is null) return;
 
-        float totalW = _addLayout.Width + 6f + _remLayout.Width;
+        float totalW = _addLayout.Width + Gap + _remLayout.Width;
         float x = contentBox.X + MathF.Max(0f, contentBox.Width - totalW);
         float addY = contentBox.Y + (contentBox.Height - _addLayout.Height) * 0.5f;
         float remY = contentBox.Y + (contentBox.Height - _remLayout.Height) * 0.5f;
 
         _addLayout.Paint(dc, new Point(x, addY));
-        _remLayout.Paint(dc, new Point(x + _addLayout.Width + 6f, remY));
+        _remLayout.Paint(dc, new Point(x + _addLayout.Width + Gap, remY));
     }
 
     private void EnsureLayouts(TextEngine engine, ArcDesignTokens tokens)
@@ -450,13 +463,13 @@ internal sealed class CodeSuggestionCountsEngine
             _removed > 0 ? tokens.Danger : tokens.TextMuted);
     }
 
-    private static TextLayout Build(TextEngine engine, string text, Color color)
+    private TextLayout Build(TextEngine engine, string text, Color color)
     {
         var style = new TextStyle
         {
             FontFamilies = CodeSuggestionToken.MonoFonts,
             FontSize = CodeSuggestionToken.CountFontSize,
-            FontWeight = FontWeight.Medium,
+            FontWeight = InlineReview ? FontWeight.Normal : FontWeight.Medium,
             Color = color,
             Features = s_tabular,
         };

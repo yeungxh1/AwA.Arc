@@ -31,12 +31,23 @@ public static partial class AgentCursorDemo
             new SpecialDemoItem(
                 "AgentCursor",
                 "1:1 Arc autonomous AI cursor gliding across a live editable document: quadratic Bezier arc flights, luminance-adaptive pill badges, line-by-line drag-selection sweep, 3–6 word chunk streaming with 140 ms glyph fades, wavy typo flag, blinking caret, Pause/Take-over/Replay controls, and floating Accept/Undo review bar.",
-                static () => new AgentCursor()));
+                static () => BillingLaunch()));
     }
+
+    private static AiPreview.Scenarios BillingLaunch() => new()
+    {
+        Names = ["Success", "Connection error"],
+        Below = true,
+        Example = index => new AgentCursor
+        {
+            Simulation = AgentCursorSimulation.CreateBillingLaunch(connectionError: index == 1),
+            ShowPlaybackControls = false,
+        },
+    };
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "AgentCursor",
             [
                 new PlaygroundKnob(
@@ -102,8 +113,8 @@ public static partial class AgentCursorDemo
                         card.Simulation = AgentCursorSimulation.CreateDefault();
                         break;
                     case "CustomDoc":
-                        card.Blocks = BuildCustomBlocks();
-                        card.Edits = BuildCustomEdits();
+                        card.Blocks = BuildCustomBlocks().Value;
+                        card.Edits = BuildCustomEdits().Value;
                         card.Meta = "Jon Park · Target release v2.4";
                         card.Agent = new AgentCursorAgent("Gemini 3.5 Pro", ArcIcons.Sparkles, new Color(0x3B / 255f, 0x82 / 255f, 0xF6 / 255f, 1f));
                         card.Collaborator = new AgentCursorCollaborator("Jon Park");
@@ -131,37 +142,19 @@ public static partial class AgentCursorDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
-                sb.AppendLine("<AgentCursor");
-                if (scenario == "ManualAsk") sb.AppendLine("    AutoPlay=\"false\"");
-                else if (scenario == "Empty") sb.AppendLine("    Simulation=\"@null\"");
-                else if (scenario == "CustomDoc") sb.AppendLine("    Blocks=\"@blocks\" Edits=\"@edits\"");
-                if (!showCollab) sb.AppendLine("    IsCollaboratorVisible=\"false\"");
-                if (!showControls) sb.AppendLine("    ShowPlaybackControls=\"false\"");
-                if (speed != "1") sb.AppendLine($"    Speed=\"{speed}\"");
-                if (motion != "Full") sb.AppendLine($"    MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
-                sb.Append("/>");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string scenario = KnobString(values, "Scenario", "Simulation");
-                bool showCollab = KnobBool(values, "Collaborator", true);
-                bool showControls = KnobBool(values, "PlaybackControls", true);
-                string speed = KnobString(values, "Speed", "1");
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
                 sb.AppendLine("new AgentCursor");
                 sb.AppendLine("{");
                 if (scenario == "ManualAsk") sb.AppendLine("    AutoPlay = false,");
                 else if (scenario == "Empty") sb.AppendLine("    Simulation = null,");
                 else if (scenario == "CustomDoc")
                 {
-                    sb.AppendLine("    Blocks = blocks,");
-                    sb.AppendLine("    Edits = edits,");
+                    sb.AppendLine($"    Blocks = {BuildCustomBlocks().Code},");
+                    sb.AppendLine($"    Edits = {BuildCustomEdits().Code},");
+                    sb.AppendLine("    Meta = \"Jon Park · Target release v2.4\",");
+                    sb.AppendLine("    Agent = new AgentCursorAgent(\"Gemini 3.5 Pro\", ArcIcons.Sparkles, Color.FromRgb(0x3B, 0x82, 0xF6)),");
+                    sb.AppendLine("    Collaborator = new AgentCursorCollaborator(\"Jon Park\"),");
                 }
+                if (scenario is "Simulation" or "ManualAsk") sb.AppendLine("    Simulation = AgentCursorSimulation.CreateDefault(),");
                 if (!showCollab) sb.AppendLine("    IsCollaboratorVisible = false,");
                 if (!showControls) sb.AppendLine("    ShowPlaybackControls = false,");
                 if (speed != "1") sb.AppendLine($"    Speed = {speed},");
@@ -174,17 +167,13 @@ public static partial class AgentCursorDemo
             [
                 new ComponentDemoSection(
                     "Autonomous collaborative AI cursor",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: watch the agent cursor emerge from its avatar, scan the document, drag-select a paragraph and stream a rewrite in 3–6 word chunks, grow a new Rollout heading, flag and fix a typo with a wavy underline, and present the floating review bar while a teammate reads along. Click anywhere in the document to Take over and edit live.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new AgentCursor()],
-                    },
+                    "Watch Claude rewrite the goals, add a heading and fix a typo. Stop mid-edit, review the changes or try a dropped connection.",
+                    _ => BillingLaunch(),
                     """
                     new AgentCursor
                     {
-                        OnAccepted = blocks => SaveDocument(blocks),
-                        OnUndone = () => Console.WriteLine("Reverted"),
+                        Simulation = AgentCursorSimulation.CreateBillingLaunch(),
+                        ShowPlaybackControls = false,
                     };
                     """,
                     IsHero: true,
@@ -193,14 +182,15 @@ public static partial class AgentCursorDemo
                     "Interactive Take-over, Pause & Async Run host",
                     "Wire your own async Run delegate and inspect live phase transitions, Pause/Resume, direct Take-over editing, and Accept/Undo callbacks in real time.",
                     _ => new InteractiveAgentCursorHostDemo(),
-                    """
+                    $$"""
                     new AgentCursor
                     {
-                        Blocks = blocks,
-                        Run = async ct => await FetchAgentEditsAsync(ct),
-                        OnPhaseChanged = phase => UpdateStatus(phase),
-                        OnAccepted = updated => Persist(updated),
-                        OnDocumentEdited = edited => SyncManualEdit(edited),
+                        AutoPlay = false,
+                        Blocks = {{BuildCustomBlocks().Code}},
+                        Run = _ => Task.FromResult<System.Collections.Generic.IReadOnlyList<AgentCursorEdit>>({{BuildCustomEdits().Code}}),
+                        OnPhaseChanged = phase => Console.WriteLine(phase),
+                        OnAccepted = blocks => Console.WriteLine($"Accepted {blocks.Count} blocks."),
+                        OnDocumentEdited = blocks => Console.WriteLine($"Manual edit ({blocks.Count} blocks)."),
                     };
                     """),
                 new ComponentDemoSection(
@@ -287,11 +277,11 @@ public static partial class AgentCursorDemo
                     new AgentCursor
                     {
                         AutoPlay = false,
-                        Blocks = BuildCustomBlocks(),
+                        Blocks = BuildCustomBlocks().Value,
                         Meta = "Jon Park · Target release v2.4",
                         Agent = new AgentCursorAgent("Gemini 3.5 Pro", ArcIcons.Sparkles, new Color(0x3B / 255f, 0x82 / 255f, 0xF6 / 255f, 1f)),
                         Collaborator = new AgentCursorCollaborator("Jon Park"),
-                        Run = _ => Task.FromResult<IReadOnlyList<AgentCursorEdit>>(BuildCustomEdits()),
+                        Run = _ => Task.FromResult<IReadOnlyList<AgentCursorEdit>>(BuildCustomEdits().Value),
                         OnReady = c => _card = c,
                         OnPhaseChanged = p => _log.Value = "Phase -> " + p,
                         OnAccepted = blocks => _log.Value = FormattableString.Invariant($"Accepted {blocks.Count} blocks."),
@@ -303,18 +293,18 @@ public static partial class AgentCursorDemo
         }
     }
 
-    private static IReadOnlyList<AgentCursorBlock> BuildCustomBlocks() =>
-    [
+    private static AiPreview.Example<IReadOnlyList<AgentCursorBlock>> BuildCustomBlocks() =>
+        AiPreview.Capture<IReadOnlyList<AgentCursorBlock>>([
         new("title", AgentCursorBlockKind.Title, "Release brief: Real-time sync"),
         new("summary-h", AgentCursorBlockKind.Heading, "Overview"),
         new("summary", AgentCursorBlockKind.Paragraph,
             "Real-time sync keeps workspace edits consistent across browser tabs and desktop clients. In this milestone we are replacing polling with a compact binary delta stream."),
         new("notes", AgentCursorBlockKind.Paragraph,
             "Canary tenants switch on Monday morning and full rollout follows after telemetry confirms recieve latency stays under 40ms."),
-    ];
+    ]);
 
-    private static IReadOnlyList<AgentCursorEdit> BuildCustomEdits() =>
-    [
+    private static AiPreview.Example<IReadOnlyList<AgentCursorEdit>> BuildCustomEdits() =>
+        AiPreview.Capture<IReadOnlyList<AgentCursorEdit>>([
         AgentCursorEdit.Rewrite(
             "summary",
             "Real-time sync keeps edits consistent across every desktop and browser client using a compact binary delta stream instead of polling.",
@@ -330,7 +320,7 @@ public static partial class AgentCursorDemo
             "recieve",
             "receive",
             "Fixing a typo"),
-    ];
+    ]);
 
     private static string KnobString(IReadOnlyDictionary<string, object> values, string name, string fallback)
         => values.TryGetValue(name, out var v) && v is not null ? v.ToString() ?? fallback : fallback;

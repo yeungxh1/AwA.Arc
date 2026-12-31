@@ -24,6 +24,105 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed partial class GenerationStatsFidelityTests
 {
+    [Fact]
+    public void Example_ShowsFourPricedResponsesAndRecoversAtTheRecordedToken()
+    {
+        var simulation = GenerationStatsSimulation.CreateTour();
+        string[] names = ["Claude Sonnet 5.5", "GPT-6.1 Sol", "Gemini 3.8 Flash", "Mistral Large 4"];
+        int[] totals = [6498, 4490, 9058, 4476];
+        int[] times = [3400, 3600, 2960, 3320];
+        string[] prices = ["$0.0077", "$0.0106", "$0.0025", "$0.0104"];
+        int failed = 0;
+        for (int turn = 0; turn < 8; turn++)
+        {
+            int index = turn % 4;
+            for (int i = 0; i < 360; i++)
+            {
+                simulation.Advance(.04);
+                if (simulation.Status == GenerationStatus.Error)
+                {
+                    Assert.Equal(3, index);
+                    Assert.Equal(131L, simulation.Usage.OutputTokens);
+                    failed++;
+                    simulation.Retry();
+                }
+                if (simulation.Index == index && simulation.Status == GenerationStatus.Done) break;
+            }
+            Assert.Equal(names[index], simulation.Run.Model!.Name);
+            Assert.Equal(times[index], simulation.Usage.Duration!.Value.TotalMilliseconds);
+            Assert.Equal(totals[index], GenerationStatsFormat.TotalTokens(simulation.Usage));
+            Assert.Equal(prices[index], GenerationStatsFormat.CostText(
+                GenerationStatsFormat.TotalCost(simulation.Usage, simulation.Run.Pricing)!.Value, "$"));
+            Assert.False(simulation.ShowDetails);
+            simulation.Advance(1);
+            Assert.True(simulation.ShowDetails);
+        }
+        Assert.Equal(2, failed);
+    }
+
+    [Fact]
+    public void Tour_ReflowsMetricsAndHeaderAtTheContentBoxBoundaries()
+    {
+        using var host = new SpecialTestHost(width: 640, height: 700);
+        var stats = GenerationStats.CreateExample();
+        stats.MotionLevelOverride = ArcMotionLevel.Off;
+        host.Mount(stats);
+
+        foreach (int width in new[] { 640, 603, 602, 599, 443, 442, 353, 352, 304, 353, 443, 603 })
+        {
+            host.Layout(width, 700);
+            var card = host.FindBySlot("arc-generation-stats")!.BoundingRect;
+            var toggle = host.FindBySlot("arc-generation-stats-toggle")!.BoundingRect;
+            var first = host.FindBySlot("arc-generation-stats-cell-ttft")!.BoundingRect;
+            var output = host.FindBySlot("arc-generation-stats-cell-output")!.BoundingRect;
+            Assert.Equal(width <= 602, stats.IsNarrow);
+            Assert.Equal(width <= 442, stats.IsCompact);
+            Assert.Equal(width <= 352 ? 180f : width <= 602 ? 172f : 116f, card.Height);
+            Assert.Equal(width <= 602 ? 56f : 0f, output.Y - first.Y);
+            Assert.Equal(32f, toggle.Height);
+            Assert.Equal(width <= 442, toggle.Width == 32f);
+        }
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Tour_SamplesRecentThroughputButDisplaysTheWholeRunAverage()
+    {
+        using var host = new SpecialTestHost(width: 599, height: 660);
+        var stats = GenerationStats.CreateExample();
+        stats.MotionLevelOverride = ArcMotionLevel.Full;
+        host.Mount(stats);
+        for (int i = 0; i < 100; i++) host.AdvanceClock(40);
+        var samples = stats.SparklineEngine.Samples;
+        Assert.InRange(samples.Count, 16, 19);
+        Assert.Contains(samples.Zip(samples.Skip(1)), pair => pair.Second < pair.First);
+        Assert.Equal("95", stats.SpeedNumber.DisplayText);
+        Assert.Equal(GenerationStatus.Done, stats.DisplayedStatus);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Example_AutoDetailsYieldToManualExpansion()
+    {
+        using var host = new SpecialTestHost(width: 599, height: 660);
+        var stats = GenerationStats.CreateExample();
+        stats.MotionLevelOverride = ArcMotionLevel.Full;
+        host.Mount(stats);
+        host.AdvanceClock(3950);
+        Assert.False(stats.IsExpanded);
+        Assert.Equal(GenerationStatus.Done, stats.DisplayedStatus);
+        host.AdvanceClock(1060);
+        Assert.True(stats.IsExpanded);
+        host.AdvanceClock(3400);
+        Assert.False(stats.IsExpanded);
+        host.Click(host.FindAllBySlot("arc-generation-stats-toggle")[0]);
+        host.AdvanceClock(7200);
+        Assert.True(stats.IsExpanded);
+        Assert.Equal("GPT-6.1 Sol", stats.Read().Model?.Name);
+        Assert.False(stats.IsClockActive);
+        Assert.Empty(host.Diagnostics);
+    }
+
     private static readonly DateTimeOffset T0 = new(2026, 10, 29, 12, 0, 0, TimeSpan.Zero);
     private static readonly GenerationModel Sonnet = new("Atlas 3 Pro", "anthropic", "atlas-3-pro");
     private static readonly GenerationPricing Prices = new(3.0, 15.0, 0.3);

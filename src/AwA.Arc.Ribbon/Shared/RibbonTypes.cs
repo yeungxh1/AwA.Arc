@@ -124,7 +124,20 @@ public sealed class RibbonCommandItem
     public bool IsVisible { get; set; } = true;
 
     /// <summary>Checked state for <see cref="RibbonCommandKind.Toggle"/> commands.</summary>
-    public bool IsChecked { get; set; }
+    public bool IsChecked
+    {
+        get => CheckedState.Value;
+        set => CheckedState.Value = value;
+    }
+
+    // KeyTips, group buttons and quick access share one uncontrolled toggle state.
+    private State<bool> CheckedState => field ??= new(false);
+
+    internal void ChangeChecked(bool next)
+    {
+        if (OnCheckedChange is not null) OnCheckedChange(next);
+        else IsChecked = next;
+    }
 
     /// <summary>Whether this command may be pinned to the <see cref="QuickAccessToolBar"/> (default <c>true</c>).</summary>
     public bool CanPinToQuickAccess { get; set; } = true;

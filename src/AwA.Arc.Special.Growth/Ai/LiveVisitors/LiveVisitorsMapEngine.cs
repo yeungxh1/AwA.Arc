@@ -4,6 +4,7 @@ using AwAUI;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
 using AwAUI.Text;
+using AwAUI.UI;
 
 namespace AwA.Arc.Special.Ai;
 
@@ -53,7 +54,9 @@ internal sealed class LiveVisitorsMapEngine
     private float _lastHeight;
 
     // Conversion city label state + cached TextLayout.
+    internal bool Analytics { get; set; }
     private string? _labelCity;
+    private string? _country;
     private string? _labelId;
     private double _labelGx;
     private double _labelGy;
@@ -142,7 +145,8 @@ internal sealed class LiveVisitorsMapEngine
         IReadOnlyList<LiveVisitorsPing> pings,
         (string Id, string City, double Lat, double Lon)? label,
         ArcMotionLevel motionLevel,
-        bool isMounted)
+        bool isMounted,
+        string? country = null)
     {
         bool instant = !_synced || !isMounted || motionLevel == ArcMotionLevel.Off;
         _wantedScratch.Clear();
@@ -155,7 +159,7 @@ internal sealed class LiveVisitorsMapEngine
                 continue;
             }
 
-            var (gx, gy) = LiveVisitorsLand.Project(ping.Lat, ping.Lon);
+            var (gx, gy) = Project(ping.Lat, ping.Lon);
             if (_byId.TryGetValue(ping.Id, out var known))
             {
                 known.Gx = gx;
@@ -199,8 +203,9 @@ internal sealed class LiveVisitorsMapEngine
         {
             if (_synced && !string.IsNullOrEmpty(l.City))
             {
-                var (lx, ly) = LiveVisitorsLand.Project(l.Lat, l.Lon);
+                var (lx, ly) = Project(l.Lat, l.Lon);
                 _labelCity = l.City;
+                _country = country;
                 _labelId = l.Id;
                 _labelGx = lx;
                 _labelGy = ly;
@@ -221,6 +226,7 @@ internal sealed class LiveVisitorsMapEngine
     {
         _pings.Clear();
         _byId.Clear();
+        _seen.Clear();
         _labelCity = null;
         _labelId = null;
         _labelBorn = double.NegativeInfinity;
@@ -298,7 +304,7 @@ internal sealed class LiveVisitorsMapEngine
         (double Gx, double Gy, string City)? next = null;
         if (lat is { } la && lon is { } lo)
         {
-            var (gx, gy) = LiveVisitorsLand.Project(la, lo);
+            var (gx, gy) = Project(la, lo);
             next = (gx, gy, city ?? string.Empty);
         }
 
@@ -308,6 +314,17 @@ internal sealed class LiveVisitorsMapEngine
         }
         _highlightedLocation = next;
         return true;
+    }
+
+    private (double X, double Y) Project(double latitude, double longitude) => Analytics
+        ? LiveVisitorsLand.ProjectDashboard(latitude, longitude)
+        : LiveVisitorsLand.Project(latitude, longitude);
+
+    internal static Size MeasureAnalytics(DrawingSurfaceMeasureContext context)
+    {
+        float width = float.IsFinite(context.AvailableWidth) && context.AvailableWidth > 0
+            ? context.AvailableWidth : (float)ReferenceWidth;
+        return new Size(width, MathF.Floor(width * .36f + .4f));
     }
 
     public static Size Measure(Size available)
@@ -330,9 +347,11 @@ internal sealed class LiveVisitorsMapEngine
             return;
         }
 
-        float scale = MathF.Min(size.Width / LiveVisitorsLand.Columns, size.Height / LiveVisitorsLand.RowCount);
-        float offsetX = (size.Width - scale * LiveVisitorsLand.Columns) * 0.5f;
-        float offsetY = (size.Height - scale * LiveVisitorsLand.RowCount) * 0.5f;
+        float cols = Analytics ? LiveVisitorsLand.DashboardWidth : LiveVisitorsLand.Columns;
+        float rows = Analytics ? LiveVisitorsLand.DashboardHeight : LiveVisitorsLand.RowCount;
+        float scale = MathF.Min(size.Width / cols, size.Height / rows);
+        float offsetX = (size.Width - scale * cols) * 0.5f;
+        float offsetY = (size.Height - scale * rows) * 0.5f;
         _lastScale = scale;
         _lastOffsetX = offsetX;
         _lastOffsetY = offsetY;
@@ -340,7 +359,9 @@ internal sealed class LiveVisitorsMapEngine
         _lastHeight = size.Height;
 
         // 1. Replay pre-baked static Natural Earth land dot matrix DisplayList (zero loops, zero allocations per frame!)
-        Color landColor = LiveVisitorsTokens.ResolveLandColor(tokens);
+        Color landColor = Analytics
+            ? ArcSpecialAiParts.WithAlpha(tokens.Foreground, .30f)
+            : LiveVisitorsTokens.ResolveLandColor(tokens);
         var landList = EnsureLandDisplayList(size.Width, size.Height, scale, offsetX, offsetY, landColor);
         dc.DrawDisplayList(landList);
 
@@ -371,7 +392,8 @@ internal sealed class LiveVisitorsMapEngine
 
             float cx = offsetX + (float)(ping.Gx * scale);
             float cy = offsetY + (float)(ping.Gy * scale);
-            float dotR = (isEvent ? LiveVisitorsTokens.EventPingDot : LiveVisitorsTokens.PingDot) * sizeScale;
+            float dotR = (Analytics ? (isEvent ? 3.4f : 2.6f)
+                : (isEvent ? LiveVisitorsTokens.EventPingDot : LiveVisitorsTokens.PingDot)) * sizeScale;
             bool isHovered = string.Equals(ping.Id, _hoveredPingId, StringComparison.Ordinal);
             if (isHovered)
             {
@@ -390,7 +412,8 @@ internal sealed class LiveVisitorsMapEngine
                 double t = age / RingDuration;
                 double inv = 1.0 - t;
                 double eased = 1.0 - inv * inv * inv;
-                float reachMax = (isEvent ? LiveVisitorsTokens.EventRingReach : LiveVisitorsTokens.RingReach) * sizeScale;
+                float reachMax = (Analytics ? (isEvent ? 18.7f : 10.4f)
+                    : (isEvent ? LiveVisitorsTokens.EventRingReach : LiveVisitorsTokens.RingReach)) * sizeScale;
                 float reach = dotR + (reachMax - dotR) * (float)eased;
                 double ringOpacity = (isEvent ? 0.85 : 0.55) * (1.0 - t) * opacity;
                 if (ringOpacity > 0.001 && reach > 0.2f)
@@ -426,7 +449,7 @@ internal sealed class LiveVisitorsMapEngine
                 if (labelOpacity > 0.005)
                 {
                     var layout = EnsureLabelLayout(textEngine, city, ref _labelLayout, ref _labelLayoutEngine, ref _labelLayoutText);
-                    DrawCityPill(dc, layout, offsetX + (float)(_labelGx * scale), offsetY + (float)(_labelGy * scale), sizeScale, (float)labelOpacity, size, tokens);
+                    DrawCityPill(dc, layout, offsetX + (float)(_labelGx * scale), offsetY + (float)(_labelGy * scale), sizeScale, (float)labelOpacity, size, tokens, _country);
                     drewConversionLabel = true;
                 }
             }
@@ -460,8 +483,8 @@ internal sealed class LiveVisitorsMapEngine
             return _landDisplayList;
         }
 
-        var cells = LiveVisitorsLand.Cells;
-        float dotR = MathF.Max(0.75f, (float)(LiveVisitorsLand.DotRadius * scale));
+        var cells = Analytics ? LiveVisitorsLand.DashboardCells : LiveVisitorsLand.Cells;
+        float dotR = Analytics ? .19f * scale : MathF.Max(0.75f, (float)(LiveVisitorsLand.DotRadius * scale));
         using var rec = new DrawingContext(cells.Length + 8);
         for (int i = 0; i < cells.Length; i++)
         {
@@ -475,7 +498,7 @@ internal sealed class LiveVisitorsMapEngine
         return _landDisplayList;
     }
 
-    private static TextLayout EnsureLabelLayout(
+    private TextLayout EnsureLabelLayout(
         TextEngine textEngine,
         string city,
         ref TextLayout? cached,
@@ -489,8 +512,8 @@ internal sealed class LiveVisitorsMapEngine
         var style = new TextStyle
         {
             FontFamilies = s_uiFonts,
-            FontSize = LiveVisitorsTokens.MapLabelFontSize,
-            FontWeight = FontWeight.Medium,
+            FontSize = Analytics ? 12 : LiveVisitorsTokens.MapLabelFontSize,
+            FontWeight = Analytics ? FontWeight.Normal : FontWeight.Medium,
             Color = Color.Black,
         };
         var para = new ParagraphStyle { TextStyle = style, MaxLines = 1 };
@@ -500,7 +523,7 @@ internal sealed class LiveVisitorsMapEngine
         return cached;
     }
 
-    private static void DrawCityPill(
+    private void DrawCityPill(
         DrawingContext dc,
         TextLayout text,
         float anchorX,
@@ -508,8 +531,24 @@ internal sealed class LiveVisitorsMapEngine
         float sizeScale,
         float opacity,
         Size bounds,
-        ArcDesignTokens tokens)
+        ArcDesignTokens tokens,
+        string? country = null)
     {
+        if (Analytics)
+        {
+            float width = text.Width + (country is null ? 18 : 40);
+            float left = Math.Clamp(anchorX, bounds.Width * .22f, bounds.Width * .78f) - width / 2f;
+            float top = Math.Max(8, anchorY - 34);
+            var label = new RoundRect(new Rect(left + .5f, top + .5f, width - 1, 23), 8);
+            dc.DrawBoxShadow(label, new BoxShadow(0, 2, 5, -1, ArcSpecialAiParts.WithAlpha(Color.Black, .07f * opacity)));
+            dc.FillRoundRect(label, ArcSpecialAiParts.WithAlpha(tokens.Surface, opacity));
+            dc.StrokeRoundRect(label, ArcSpecialAiParts.WithAlpha(tokens.Border, opacity), new Stroke(1));
+            if (country is not null) LiveVisitorsFlags.Paint(dc, country, new Rect(left + 9, top + 6, 16, 12), opacity);
+            text.Paint(dc, new Point(left + width - 9 - text.Width, top + (24 - text.Height) / 2),
+                new Paint(ArcSpecialAiParts.WithAlpha(tokens.Foreground, opacity)));
+            return;
+        }
+
         const float padX = 6f;
         const float padY = 2f;
         float pillW = text.Width + padX * 2f;

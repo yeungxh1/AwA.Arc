@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text;
 using System.Threading.Tasks;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using StreamMark.AwAUI;
 using StreamMark.AwAUI.Extensions;
@@ -108,6 +109,214 @@ public sealed class StreamMarkTests
         host.Frame();
         Assert.False(live.Selection.IsEmpty);
         Assert.Equal(700, scroller.ScrollController.OffsetY, 1);
+    }
+
+    private static (MarkdownView View, ScrollController Scroll, Point Start, Point Edge) MountScrollableMarkdown(
+        ArcTestHost host, int height = 280, int edgeOffset = -6)
+    {
+        MarkdownView? live = null;
+        host.Mount(new Div
+        {
+            Id = "scroller",
+            Style = $"width:760px;height:{height}px;overflow-y:auto;",
+            Children =
+            [
+                new MarkdownView
+                {
+                    Markdown = string.Join("\n\n", Enumerable.Range(1, 60).Select(i => $"Paragraph {i} with enough words to select.")),
+                    OnReady = v => live = v,
+                },
+            ],
+        });
+
+        var scroller = host.FindById("scroller")!;
+        var rect = scroller.BoundingRect;
+        return (live!, scroller.ScrollController, new Point(rect.Left + 36, rect.Top + 18),
+            new Point(rect.Left + 80, rect.Bottom + edgeOffset));
+    }
+
+    private static void AdvanceFrames(ArcTestHost host, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            host.Clock.Advance(TimeSpan.FromMilliseconds(16));
+            host.Frame();
+        }
+    }
+
+    private static void CancelPointer(ArcTestHost host, Point position) =>
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Cancel, PointerType.Mouse, 1,
+            position, PointerButtons.None, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(64)));
+
+    [Theory]
+    [InlineData(280, -6, false)]
+    [InlineData(280, -6, true)]
+    [InlineData(280, 40, false)] // First move lands outside the viewport.
+    [InlineData(50, -6, false)] // Shorter than two normal edge zones.
+    public void MarkdownView_DragSelectionToScrollerEdge_ScrollsAndExtendsSelection(int height, int edgeOffset, bool cancel)
+    {
+        using var host = new ArcTestHost();
+        var (view, scroll, start, edge) = MountScrollableMarkdown(host, height, edgeOffset);
+        host.PointerDown(start);
+        host.PointerMove(edge);
+        var held = view.SelectionController.GetSelectedText().Length;
+        var offsetBefore = scroll.OffsetY;
+        AdvanceFrames(host, 12);
+        Assert.True(scroll.OffsetY > offsetBefore + 8);
+        Assert.True(view.SelectionController.GetSelectedText().Length > held);
+
+        if (cancel) CancelPointer(host, edge);
+        else host.PointerUp(edge);
+        var stopped = scroll.OffsetY;
+        var selection = view.Selection.Range;
+        AdvanceFrames(host, 8);
+        Assert.Equal(stopped, scroll.OffsetY, 1);
+        Assert.Equal(selection, view.Selection.Range);
+    }
+
+    [Fact]
+    public void MarkdownView_LostCaptureStopsAutoScrollWithoutPointerUp()
+    {
+        using var host = new ArcTestHost();
+        var (view, scroll, start, edge) = MountScrollableMarkdown(host);
+        host.PointerDown(start);
+        host.PointerMove(edge);
+        AdvanceFrames(host, 3);
+        var stopped = scroll.OffsetY;
+        Assert.True(stopped > 0);
+        ((ISelectionHost)view).HostElement!.ReleasePointerCapture(1);
+        AdvanceFrames(host, 8);
+        Assert.Equal(stopped, scroll.OffsetY, 1);
+    }
+
+    [Fact]
+    public void MarkdownView_SecondPointerCannotReplaceSelectionOwner()
+    {
+        using var host = new ArcTestHost();
+        var (view, scroll, start, edge) = MountScrollableMarkdown(host);
+        host.PointerDown(start);
+        host.PointerMove(edge);
+        AdvanceFrames(host, 3);
+        var selection = view.Selection.Range;
+        Assert.NotNull(selection);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Down, PointerType.Touch, 2,
+            start, PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(64)));
+        Assert.Equal(selection, view.Selection.Range);
+        host.PointerUp(edge);
+        host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Up, PointerType.Touch, 2,
+            start, PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(80)));
+        var stopped = scroll.OffsetY;
+        AdvanceFrames(host, 8);
+        Assert.Equal(stopped, scroll.OffsetY, 1);
+    }
+
+    [Fact]
+    public void MarkdownView_AutoScrollAdvancesByFrameNotPointerEventCount()
+    {
+        using var host = new ArcTestHost();
+        var (_, scroll, start, edge) = MountScrollableMarkdown(host);
+        host.PointerDown(start);
+        host.PointerMove(edge);
+        var first = scroll.OffsetY;
+        for (var i = 1; i <= 15; i++)
+        {
+            host.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse, 1,
+                new Point(edge.X + i, edge.Y), PointerButtons.None, PointerButtons.Left, KeyModifiers.None,
+                TimeSpan.FromMilliseconds(48 + i)));
+        }
+        Assert.Equal(first, scroll.OffsetY, 1);
+        AdvanceFrames(host, 1);
+        Assert.InRange(scroll.OffsetY - first, 1, 28);
+        var stopped = scroll.OffsetY;
+        host.PointerMove(new Point(edge.X, 120));
+        AdvanceFrames(host, 3);
+        Assert.Equal(stopped, scroll.OffsetY, 1);
+        host.PointerUp(new Point(edge.X, 120));
+    }
+
+    [Fact]
+    public void MarkdownView_PressCapturePreservesLinkClicksAndDoesNotLeavePendingDrag()
+    {
+        using var host = new ArcTestHost();
+        MarkdownView? view = null;
+        var clicks = 0;
+        host.Mount(new MarkdownView
+        {
+            Markdown = "[Open link](https://example.com) followed by text",
+            OnLinkClicked = _ => clicks++,
+            OnReady = v => view = v,
+        });
+        var segment = Assert.Single(((ISelectionHost)view!).RealizedSegments());
+        var rect = segment.Element!.GetBoundingClientRect();
+        host.ClickAt(new Point(rect.Left + 8, rect.Top + 8));
+        Assert.Equal(1, clicks);
+        host.MoveTo(new Point(rect.Left + 160, rect.Top + 8));
+        Assert.True(view.Selection.IsEmpty);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TranscriptView_DragSelectionToScrollerEdge_ScrollsAndExtendsSelection(bool cancel)
+    {
+        TranscriptView? live = null;
+        var entries = Enumerable.Range(1, 24)
+            .Select(i => (TranscriptEntry)MarkdownEntry.FromText($"Reply {i}\n\nAssistant paragraph {i} with enough words to select across the transcript."))
+            .ToList();
+
+        using var host = new ArcTestHost(width: 800f, height: 600f);
+        host.Mount(new Div
+        {
+            Style = "width:760px;height:320px;",
+            Children =
+            [
+                new TranscriptView
+                {
+                    ItemsSource = entries,
+                    MaxContentWidth = 720,
+                    OnReady = v => live = v,
+                },
+            ],
+        });
+
+        Assert.NotNull(live);
+        var scroller = FindScrollable(host.Root.RootElement);
+        Assert.NotNull(scroller);
+        Assert.True(scroller!.ScrollController.MaxOffset.Y > 0, "transcript should overflow");
+        Assert.True(scroller.ScrollController.OffsetY > 8, "transcript starts pinned to the bottom");
+
+        var rect = scroller.BoundingRect;
+        var start = new Point(rect.Left + 36, rect.Bottom - 36);
+        var edge = new Point(rect.Left + 80, rect.Top + 6);
+
+        host.PointerDown(start);
+        host.PointerMove(edge);
+        var held = live!.SelectionController.GetSelectedText().Length;
+        var offsetBefore = scroller.ScrollController.OffsetY;
+
+        AdvanceFrames(host, 16);
+
+        Assert.True(scroller.ScrollController.OffsetY < offsetBefore - 8,
+            $"transcript offset {scroller.ScrollController.OffsetY} did not move up from {offsetBefore}");
+        Assert.True(live.SelectionController.GetSelectedText().Length > held,
+            $"transcript selection stayed at {held} after edge scrolling");
+        if (cancel) CancelPointer(host, edge);
+        else host.PointerUp(edge);
+        var stopped = scroller.ScrollController.OffsetY;
+        var selection = live.Selection.Range;
+        AdvanceFrames(host, 8);
+        Assert.Equal(stopped, scroller.ScrollController.OffsetY, 1);
+        Assert.Equal(selection, live.Selection.Range);
+    }
+
+    private static Element? FindScrollable(Element root)
+    {
+        if (root.ScrollController.MaxOffset.Y > 0) return root;
+        foreach (var child in root.Children)
+        {
+            if (FindScrollable(child) is { } found) return found;
+        }
+        return null;
     }
 
     [Fact]

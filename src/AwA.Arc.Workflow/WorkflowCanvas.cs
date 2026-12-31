@@ -23,6 +23,8 @@ public sealed partial class WorkflowCanvas : Component
     private const float DragThresholdPx = 3f;
     private const float PortSnapRadiusScreen = 20f;
     private const float EdgeHitToleranceScreen = 8f;
+    private const float EdgeHandleSize = 14f;
+    private const float EdgeHandleHalfSize = EdgeHandleSize * 0.5f;
     private static readonly TimeSpan AnimationFrameInterval = TimeSpan.FromMilliseconds(33);
 
     private readonly Ref<Element> _rootRef = new();
@@ -31,6 +33,7 @@ public sealed partial class WorkflowCanvas : Component
     private readonly Ref<Element> _arrowSurfaceRef = new();
     private readonly Ref<Element> _worldLayerRef = new();
     private readonly Dictionary<string, Ref<Element>> _edgeLabelRefs = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string EdgeId, EdgeEndpoint End), Ref<Element>> _edgeHandleRefs = new();
     private readonly Dictionary<(string EdgeId, int DotIndex), Ref<Element>> _pulseDotRefs = new();
     private readonly Dictionary<string, Element> _dragNodeElements = new(StringComparer.Ordinal);
     private readonly PathBuilder _labelPathBuilder = new();
@@ -47,6 +50,10 @@ public sealed partial class WorkflowCanvas : Component
     private int _buildCount;
 
     internal int BuildCount => _buildCount;
+    internal bool IsReconnecting => _mode == InteractionMode.Reconnecting;
+    internal bool HasActiveInteraction => _mode != InteractionMode.None;
+    internal long ActivePointerId => _activePointerId;
+    internal WorkflowDraftConnection? ActiveDraftConnection => _draftConnection;
 
     private double _zoom = 1.0;
     private double _panX;
@@ -57,12 +64,14 @@ public sealed partial class WorkflowCanvas : Component
     // Interaction state
     private InteractionMode _mode = InteractionMode.None;
     private long _activePointerId = -1;
+    private WorkflowGraph? _interactionGraph;
     private Point _pointerDownScreen;
     private Point _lastPointerScreen;
     private bool _dragMoved;
     private bool _dragTransactionOpen;
     private readonly Dictionary<string, (double X, double Y)> _dragStartPositions = new(StringComparer.Ordinal);
     private WorkflowDraftConnection? _draftConnection;
+    private ReconnectSession? _reconnectSession;
     private Rect? _marqueeScreen;
     private bool _marqueeAdditive;
 
@@ -73,6 +82,7 @@ public sealed partial class WorkflowCanvas : Component
     // Running-edge animation phase [0, 1)
     private float _flowPhase;
     private IDisposable? _animTimer;
+    private DemoViewport? _viewport;
 
     // ------------------------------------------------------------ Props
 
@@ -150,6 +160,9 @@ public sealed partial class WorkflowCanvas : Component
 
     /// <summary>Invoked when a new edge is created interactively by dragging between ports.</summary>
     public Action<WorkflowEdge>? OnEdgeConnected { get; set; }
+
+    /// <summary>Invoked when an existing edge is reconnected interactively by dragging one of its endpoint handles.</summary>
+    public Action<WorkflowEdge>? OnEdgeReconnected { get; set; }
 
     /// <summary>Invoked when node or edge selection changes.</summary>
     public Action<IReadOnlyList<WorkflowNode>, IReadOnlyList<WorkflowEdge>>? OnSelectionChanged { get; set; }
@@ -376,6 +389,10 @@ public sealed partial class WorkflowCanvas : Component
     public void ToggleLock()
     {
         _lockedOverride = !EffectiveLocked;
+        if (EffectiveLocked && IsEditingMode(_mode))
+        {
+            CancelActiveInteraction(triggerSceneBump: false);
+        }
         BumpScene();
     }
 
@@ -384,6 +401,10 @@ public sealed partial class WorkflowCanvas : Component
     {
         if (EffectiveLocked == locked) return;
         _lockedOverride = locked;
+        if (locked && IsEditingMode(_mode))
+        {
+            CancelActiveInteraction(triggerSceneBump: false);
+        }
         BumpScene();
     }
 
@@ -435,8 +456,13 @@ public sealed partial class WorkflowCanvas : Component
     protected override void OnUnmount()
     {
         StopAnimationLoop();
+        if (_mode != InteractionMode.None)
+        {
+            CancelActiveInteraction(triggerSceneBump: false);
+        }
         ClearDragNodeOverrides();
         _edgeLabelRefs.Clear();
+        _edgeHandleRefs.Clear();
         _pulseDotRefs.Clear();
         AttachGraph(null);
     }
@@ -444,6 +470,10 @@ public sealed partial class WorkflowCanvas : Component
     private void AttachGraph(WorkflowGraph? graph)
     {
         if (ReferenceEquals(_observedGraph, graph)) return;
+        if (_mode != InteractionMode.None)
+        {
+            CancelActiveInteraction(triggerSceneBump: false);
+        }
         if (_observedGraph is not null)
         {
             _observedGraph.Changed -= OnGraphChanged;
@@ -496,6 +526,7 @@ public sealed partial class WorkflowCanvas : Component
         }
         _rootRef.Current?.SetAttributeOverride("data-zoom", _zoom.ToString("0.##", CultureInfo.InvariantCulture));
         UpdateEdgeLabelPositionsImperatively();
+        UpdateEdgeHandlePositionsImperatively();
         UpdatePulseDotPositionsImperatively(invalidatePaint: true);
         InvalidateGridLayer();
         InvalidateEdgeLayer();
@@ -547,6 +578,78 @@ public sealed partial class WorkflowCanvas : Component
                 new("top", FormattableString.Invariant($"{mid.Y:0.##}px")),
             ]);
         }
+    }
+
+    private void ClearEdgeLabelOverrides()
+    {
+        foreach (var r in _edgeLabelRefs.Values)
+        {
+            if (r.Current is { IsAttached: true } el)
+            {
+                el.SetStyleOverride("left", null);
+                el.SetStyleOverride("top", null);
+            }
+        }
+    }
+
+    private void UpdateEdgeHandlePositionsImperatively()
+    {
+        if (_edgeHandleRefs.Count == 0 || Graph is not { } graph) return;
+        var layoutDir = LayoutDirection;
+        for (int i = 0; i < graph.Edges.Count; i++)
+        {
+            var edge = graph.Edges[i];
+            if (!edge.IsSelected) continue;
+            if (!graph.TryGetNode(edge.SourceNodeId, out var src) || !graph.TryGetNode(edge.TargetNodeId, out var tgt))
+            {
+                continue;
+            }
+
+            if (_edgeHandleRefs.TryGetValue((edge.Id, EdgeEndpoint.Source), out var srcRef)
+                && srcRef.Current is { IsAttached: true } srcEl)
+            {
+                var pt = WorldToScreen(src.GetPortWorldPosition(edge.SourcePortId, WorkflowPortDirection.Output, layoutDir));
+                srcEl.SetStyleOverrides(
+                [
+                    new("left", FormattableString.Invariant($"{pt.X - EdgeHandleHalfSize:0.##}px")),
+                    new("top", FormattableString.Invariant($"{pt.Y - EdgeHandleHalfSize:0.##}px")),
+                ]);
+            }
+
+            if (_edgeHandleRefs.TryGetValue((edge.Id, EdgeEndpoint.Target), out var tgtRef)
+                && tgtRef.Current is { IsAttached: true } tgtEl)
+            {
+                var pt = WorldToScreen(tgt.GetPortWorldPosition(edge.TargetPortId, WorkflowPortDirection.Input, layoutDir));
+                tgtEl.SetStyleOverrides(
+                [
+                    new("left", FormattableString.Invariant($"{pt.X - EdgeHandleHalfSize:0.##}px")),
+                    new("top", FormattableString.Invariant($"{pt.Y - EdgeHandleHalfSize:0.##}px")),
+                ]);
+            }
+        }
+    }
+
+    private void ClearEdgeHandleOverrides()
+    {
+        foreach (var r in _edgeHandleRefs.Values)
+        {
+            if (r.Current is { IsAttached: true } el)
+            {
+                el.SetStyleOverride("left", null);
+                el.SetStyleOverride("top", null);
+            }
+        }
+    }
+
+    private Ref<Element> GetEdgeHandleRef(string edgeId, EdgeEndpoint end)
+    {
+        var key = (edgeId, end);
+        if (!_edgeHandleRefs.TryGetValue(key, out var r))
+        {
+            r = new Ref<Element>();
+            _edgeHandleRefs[key] = r;
+        }
+        return r;
     }
 
     private void CollectDragNodeElements()
@@ -709,6 +812,9 @@ public sealed partial class WorkflowCanvas : Component
         {
             _animTimer = null;
             if (!IsMounted || !HasAnimatedEdges()) return;
+            if (DemoViewport.Enabled && (_viewport ??= new(_rootRef, UpdateAnimationLoop)).WaitIfHidden(Root))
+                return;
+
             _flowPhase = (_flowPhase + 0.025f) % 1f;
             UpdatePulseDotPositionsImperatively();
             ScheduleNext();
@@ -719,6 +825,7 @@ public sealed partial class WorkflowCanvas : Component
 
     private void StopAnimationLoop()
     {
+        _viewport?.Cancel();
         _animTimer?.Dispose();
         _animTimer = null;
     }
@@ -740,6 +847,14 @@ public sealed partial class WorkflowCanvas : Component
         int rev = _revision.Value;
         var tokens = ArcThemeManager.Tokens;
         bool locked = EffectiveLocked;
+        if (_mode != InteractionMode.None
+            && ((_interactionGraph is not null && !ReferenceEquals(_interactionGraph, graph))
+                || (locked && IsEditingMode(_mode))))
+        {
+            CancelActiveInteraction(triggerSceneBump: false);
+        }
+        ClearEdgeLabelOverrides();
+        ClearEdgeHandleOverrides();
         int graphVer = graph?.Version ?? 0;
 
         double zoom = _zoom;
@@ -750,10 +865,11 @@ public sealed partial class WorkflowCanvas : Component
         var defaultEdgeStyle = EdgeStyle;
         var layoutDir = LayoutDirection;
         var draft = _draftConnection;
+        var reconnect = _reconnectSession;
         var marquee = _marqueeScreen;
 
         int gridPaintVersion = HashCode.Combine(rev, tokens.IsDark, gridStyle, gridSize, zoom, panX, panY);
-        int edgePaintVersion = HashCode.Combine(rev, graphVer, tokens.IsDark, defaultEdgeStyle, layoutDir, draft, marquee);
+        int edgePaintVersion = HashCode.Combine(rev, graphVer, tokens.IsDark, defaultEdgeStyle, layoutDir, draft, marquee, reconnect?.EdgeId);
 
         _paintGridDelegate ??= ctx => DrawGrid(
             ctx.DrawingContext,
@@ -780,7 +896,9 @@ public sealed partial class WorkflowCanvas : Component
             _edgePathBuilder,
             drawWires: true,
             drawArrowsAndOverlays: false,
-            edgeRenderer: EdgeRenderer);
+            edgeRenderer: EdgeRenderer,
+            reconnectingEdgeId: _reconnectSession?.EdgeId,
+            draftStyle: _reconnectSession?.EdgeStyle ?? EdgeStyle);
 
         _paintArrowsDelegate ??= ctx => DrawEdgesAndOverlays(
             ctx.DrawingContext,
@@ -797,7 +915,9 @@ public sealed partial class WorkflowCanvas : Component
             _edgePathBuilder,
             drawWires: false,
             drawArrowsAndOverlays: true,
-            edgeRenderer: EdgeRenderer);
+            edgeRenderer: EdgeRenderer,
+            reconnectingEdgeId: _reconnectSession?.EdgeId,
+            draftStyle: _reconnectSession?.EdgeStyle ?? EdgeStyle);
 
         // Layer 1: Background Grid DrawingSurface (retained, zero-rebuild repaint on pan/zoom)
         var gridLayer = new DrawingSurface(_paintGridDelegate)
@@ -922,11 +1042,14 @@ public sealed partial class WorkflowCanvas : Component
 
                 if (customLabel is not null)
                 {
+                    bool isReconnectingLabel = reconnect is { } rl && string.Equals(rl.EdgeId, edge.Id, StringComparison.Ordinal);
                     var customWrap = new Div
                     {
                         Key = "edge-lbl-" + edge.Id,
                         Ref = GetEdgeLabelRef(edge.Id),
-                        Class = "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2",
+                        Class = WorkflowParts.Cn(
+                            "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2",
+                            isReconnectingLabel ? "opacity-40" : null),
                         Style = string.Format(CultureInfo.InvariantCulture, "left: {0:0.##}px; top: {1:0.##}px;", mid.X, mid.Y),
                         Children = [customLabel],
                     };
@@ -938,6 +1061,7 @@ public sealed partial class WorkflowCanvas : Component
 
                 if (string.IsNullOrWhiteSpace(edge.Label)) continue;
 
+                bool isReconnectingDefaultLabel = reconnect is { } rdl && string.Equals(rdl.EdgeId, edge.Id, StringComparison.Ordinal);
                 var labelDiv = new Div
                 {
                     Key = "edge-lbl-" + edge.Id,
@@ -946,13 +1070,39 @@ public sealed partial class WorkflowCanvas : Component
                         "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-pill border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shadow-resting",
                         edge.IsSelected
                             ? "border-accent bg-accent-subtle text-accent"
-                            : "border-border bg-surface-raised/95 text-secondary"),
+                            : "border-border bg-surface-raised/95 text-secondary",
+                        isReconnectingDefaultLabel ? "opacity-40" : null),
                     Style = string.Format(CultureInfo.InvariantCulture, "left: {0:0.##}px; top: {1:0.##}px;", mid.X, mid.Y),
                     Children = [new UIText(edge.Label)],
                 };
                 labelDiv.Attributes["data-slot"] = "arc-workflow-edge-label";
                 labelDiv.Attributes["data-edge-id"] = edge.Id;
                 labelChildren.Add(labelDiv);
+            }
+        }
+
+        // Layer 5: Interactive draggable endpoint handles for selected edges (screen coordinates, above node cards)
+        var handleChildren = new NodeList();
+        if (!locked && graph is not null)
+        {
+            for (int i = 0; i < graph.Edges.Count; i++)
+            {
+                var edge = graph.Edges[i];
+                if (!edge.IsSelected) continue;
+                if (!graph.TryGetNode(edge.SourceNodeId, out var src) || !graph.TryGetNode(edge.TargetNodeId, out var tgt))
+                {
+                    continue;
+                }
+
+                bool isReconnectingThisEdge = reconnect is { } rc && string.Equals(rc.EdgeId, edge.Id, StringComparison.Ordinal);
+                bool isDraggingSource = isReconnectingThisEdge && reconnect!.Value.DraggedEnd == EdgeEndpoint.Source;
+                bool isDraggingTarget = isReconnectingThisEdge && reconnect!.Value.DraggedEnd == EdgeEndpoint.Target;
+
+                var startScreen = WorldToScreen(src.GetPortWorldPosition(edge.SourcePortId, WorkflowPortDirection.Output, layoutDir));
+                var endScreen = WorldToScreen(tgt.GetPortWorldPosition(edge.TargetPortId, WorkflowPortDirection.Input, layoutDir));
+
+                handleChildren.Add(BuildEdgeEndpointHandle(edge, EdgeEndpoint.Source, startScreen, isDraggingSource, isReconnectingThisEdge));
+                handleChildren.Add(BuildEdgeEndpointHandle(edge, EdgeEndpoint.Target, endScreen, isDraggingTarget, isReconnectingThisEdge));
             }
         }
 
@@ -1004,7 +1154,7 @@ public sealed partial class WorkflowCanvas : Component
             return null;
         });
 
-        var rootChildren = new NodeList(7);
+        var rootChildren = new NodeList(8);
         rootChildren.Add(gridLayer);
         rootChildren.Add(edgeLayer);
         if (pulseDotNodes.Count > 0)
@@ -1016,6 +1166,10 @@ public sealed partial class WorkflowCanvas : Component
         if (labelChildren.Count > 0)
         {
             rootChildren.Add(new Div { Class = "pointer-events-none absolute inset-0 overflow-hidden", Children = labelChildren });
+        }
+        if (handleChildren.Count > 0)
+        {
+            rootChildren.Add(new Div { Class = "pointer-events-none absolute inset-0 overflow-hidden", Children = handleChildren });
         }
         if (Overlay is { Count: > 0 })
         {
@@ -1029,6 +1183,7 @@ public sealed partial class WorkflowCanvas : Component
         {
             InteractionMode.Panning => "cursor-grabbing",
             InteractionMode.Connecting => "cursor-crosshair",
+            InteractionMode.Reconnecting => "cursor-crosshair",
             InteractionMode.Marquee => "cursor-crosshair",
             _ => "cursor-grab",
         };
@@ -1049,6 +1204,7 @@ public sealed partial class WorkflowCanvas : Component
         };
         root.Attributes["data-zoom"] = zoom.ToString("0.##", CultureInfo.InvariantCulture);
         if (locked) root.Attributes["data-locked"] = "true";
+        if (_mode == InteractionMode.Reconnecting) root.Attributes["data-reconnecting"] = "true";
 
         return WorkflowParts.Style(
             root,
@@ -1058,6 +1214,52 @@ public sealed partial class WorkflowCanvas : Component
                 cursorClass),
             Class,
             Rest);
+    }
+
+    private Node BuildEdgeEndpointHandle(
+        WorkflowEdge edge,
+        EdgeEndpoint end,
+        Point screenPos,
+        bool isDraggingThisEnd,
+        bool isReconnectingEdge)
+    {
+        string endName = end == EdgeEndpoint.Source ? "source" : "target";
+        var handle = new Div
+        {
+            Key = $"edge-hdl-{edge.Id}-{endName}",
+            Ref = GetEdgeHandleRef(edge.Id, end),
+            Role = Role.Button,
+            AriaLabel = end == EdgeEndpoint.Source
+                ? $"Reconnect source endpoint of edge {edge.Id}"
+                : $"Reconnect target endpoint of edge {edge.Id}",
+            Style = string.Format(
+                CultureInfo.InvariantCulture,
+                "left: {0:0.##}px; top: {1:0.##}px; width: {2:0.##}px; height: {2:0.##}px;",
+                screenPos.X - EdgeHandleHalfSize,
+                screenPos.Y - EdgeHandleHalfSize,
+                EdgeHandleSize),
+            Class = WorkflowParts.Cn(
+                "arc-wf-edge-handle absolute rounded-pill border-2 shadow-resting",
+                isDraggingThisEnd
+                    ? "pointer-events-none opacity-0"
+                    : isReconnectingEdge
+                        ? "pointer-events-none border-accent/60 bg-accent-subtle opacity-60"
+                        : "pointer-events-auto cursor-grab active:cursor-grabbing border-accent bg-surface ring-2 ring-accent/35 hover:bg-accent"),
+            OnPointerDown = e =>
+            {
+                e.StopPropagation();
+                HandleEdgeHandlePointerDown(edge, end, e);
+            },
+        };
+        handle.Attributes["data-slot"] = "arc-workflow-edge-handle";
+        handle.Attributes["data-edge-id"] = edge.Id;
+        handle.Attributes["data-edge-end"] = endName;
+        handle.Attributes["title"] = "Reconnect edge";
+        if (isDraggingThisEnd)
+        {
+            handle.Attributes["data-dragging"] = "true";
+        }
+        return handle;
     }
 
     // ------------------------------------------------------------ Rendering layers
@@ -1142,7 +1344,9 @@ public sealed partial class WorkflowCanvas : Component
         PathBuilder pb,
         bool drawWires,
         bool drawArrowsAndOverlays,
-        Func<WorkflowEdgeRenderContext, bool>? edgeRenderer = null)
+        Func<WorkflowEdgeRenderContext, bool>? edgeRenderer = null,
+        string? reconnectingEdgeId = null,
+        WorkflowEdgeStyle? draftStyle = null)
     {
         if (bounds.Width <= 0 || bounds.Height <= 0) return;
 
@@ -1164,6 +1368,7 @@ public sealed partial class WorkflowCanvas : Component
             var activeStroke = new Stroke(activeWidth, StrokeCap.Round, StrokeJoin.Round);
             var haloStroke = new Stroke(activeWidth + 5f * scale, StrokeCap.Round, StrokeJoin.Round);
             var skippedStroke = new Stroke(baseWidth, StrokeCap.Round, StrokeJoin.Round, 4f, [5f * scale, 5f * scale]);
+            var reconnectOriginalStroke = new Stroke(baseWidth, StrokeCap.Round, StrokeJoin.Round, 4f, [4f * scale, 4f * scale]);
 
             for (int i = 0; i < graph.Edges.Count; i++)
             {
@@ -1184,7 +1389,13 @@ public sealed partial class WorkflowCanvas : Component
                 var effectiveState = ResolveEdgeState(edge, src, tgt);
                 bool isRunning = effectiveState == WorkflowNodeState.Running || edge.IsAnimated;
                 bool isSkipped = effectiveState == WorkflowNodeState.Skipped;
+                bool isReconnecting = reconnectingEdgeId is not null
+                    && string.Equals(edge.Id, reconnectingEdgeId, StringComparison.Ordinal);
                 Color wireColor = ResolveEdgeColor(edge, effectiveState, tokens);
+                if (isReconnecting)
+                {
+                    wireColor = WorkflowParts.WithAlpha(wireColor, 0.28f);
+                }
 
                 bool handledByCustom = false;
                 if (edgeRenderer is not null)
@@ -1218,7 +1429,11 @@ public sealed partial class WorkflowCanvas : Component
 
                 if (!handledByCustom && drawWires)
                 {
-                    if (edge.IsSelected)
+                    if (isReconnecting)
+                    {
+                        dc.StrokePath(path, wireColor, reconnectOriginalStroke);
+                    }
+                    else if (edge.IsSelected)
                     {
                         dc.StrokePath(path, WorkflowParts.WithAlpha(tokens.Accent, 0.24f), haloStroke);
                         dc.StrokePath(path, tokens.Accent, activeStroke);
@@ -1249,26 +1464,58 @@ public sealed partial class WorkflowCanvas : Component
 
         if (!drawArrowsAndOverlays) return;
 
-        // Live draft connection wire
+        // Live draft connection wire (used for both new connections and edge reconnection)
         if (draft is { } d)
         {
-            var startPt = ToCanvas(d.StartWorld);
-            var endPt = ToCanvas(d.CurrentWorld);
-            var endSide = d.SourceSide switch
+            var fixedPt = ToCanvas(d.StartWorld);
+            var pointerPt = ToCanvas(d.CurrentWorld);
+            var pointerSide = d.SourceSide switch
             {
                 WorkflowPortSide.Left => WorkflowPortSide.Right,
                 WorkflowPortSide.Right => WorkflowPortSide.Left,
                 WorkflowPortSide.Top => WorkflowPortSide.Bottom,
                 _ => WorkflowPortSide.Top,
             };
-            var draftPath = WorkflowEdgeGeometry.BuildPath(pb, startPt, d.SourceSide, endPt, endSide, defaultStyle, scale, out _, out var dir);
+            if (graph is not null
+                && d.HoverTargetNodeId is not null
+                && d.HoverTargetPortId is not null
+                && graph.TryGetNode(d.HoverTargetNodeId, out var hoverNode)
+                && hoverNode.FindPort(d.HoverTargetPortId) is { } hoverPort)
+            {
+                pointerSide = hoverPort.Side;
+            }
+
+            Point wireStart;
+            WorkflowPortSide wireStartSide;
+            Point wireEnd;
+            WorkflowPortSide wireEndSide;
+            Point anchorDotPt;
+
+            if (d.SourceDirection == WorkflowPortDirection.Output)
+            {
+                wireStart = fixedPt;
+                wireStartSide = d.SourceSide;
+                wireEnd = pointerPt;
+                wireEndSide = pointerSide;
+                anchorDotPt = fixedPt;
+            }
+            else
+            {
+                wireStart = pointerPt;
+                wireStartSide = pointerSide;
+                wireEnd = fixedPt;
+                wireEndSide = d.SourceSide;
+                anchorDotPt = pointerPt;
+            }
+
+            var draftPath = WorkflowEdgeGeometry.BuildPath(pb, wireStart, wireStartSide, wireEnd, wireEndSide, draftStyle ?? defaultStyle, scale, out _, out var dir);
             Color draftColor = d.HoverTargetNodeId is not null
                 ? (d.IsTargetValid ? tokens.Success : tokens.Danger)
                 : tokens.Accent;
             var draftStroke = new Stroke(Math.Clamp(2f * scale, 1.5f, 3.5f), StrokeCap.Round, StrokeJoin.Round, 4f, [6f, 4f]);
             dc.StrokePath(draftPath, draftColor, draftStroke);
-            dc.FillCircle(startPt, Math.Clamp(3.5f * scale, 2.5f, 5.5f), draftColor);
-            var arrowPath = WorkflowEdgeGeometry.BuildArrowhead(pb, endPt, dir.Dx, dir.Dy, Math.Clamp(8f * scale, 5f, 13f), Math.Clamp(3.8f * scale, 2.5f, 6f));
+            dc.FillCircle(anchorDotPt, Math.Clamp(3.5f * scale, 2.5f, 5.5f), draftColor);
+            var arrowPath = WorkflowEdgeGeometry.BuildArrowhead(pb, wireEnd, dir.Dx, dir.Dy, Math.Clamp(8f * scale, 5f, 13f), Math.Clamp(3.8f * scale, 2.5f, 6f));
             dc.FillPath(arrowPath, draftColor);
         }
 
@@ -1492,6 +1739,7 @@ public sealed partial class WorkflowCanvas : Component
         _pointerDownScreen = local;
         _lastPointerScreen = local;
         _dragMoved = false;
+        _reconnectSession = null;
         _draftConnection = new WorkflowDraftConnection(
             node.Id,
             port.Id,
@@ -1505,9 +1753,85 @@ public sealed partial class WorkflowCanvas : Component
         InvalidateEdgeLayer();
     }
 
+    private void HandleEdgeHandlePointerDown(WorkflowEdge edge, EdgeEndpoint draggedEnd, PointerEvent e)
+    {
+        _rootRef.Current?.Focus();
+        if (e.Button != PointerButtons.Left || EffectiveLocked || Graph is not { } graph) return;
+        if (!graph.TryGetEdge(edge.Id, out var liveEdge)) return;
+        if (!graph.TryGetNode(liveEdge.SourceNodeId, out var src) || !graph.TryGetNode(liveEdge.TargetNodeId, out var tgt))
+        {
+            return;
+        }
+
+        var layoutDir = LayoutDirection;
+        var (local, _) = GetLocalPoint(e.Position);
+        var curWorld = ScreenToWorld(local);
+
+        string fixedNodeId;
+        string? fixedPortId;
+        WorkflowPortDirection fixedDirection;
+        WorkflowPortSide fixedSide;
+        Point fixedWorld;
+        string originalNodeId;
+        string? originalPortId;
+
+        if (draggedEnd == EdgeEndpoint.Target)
+        {
+            fixedNodeId = liveEdge.SourceNodeId;
+            fixedPortId = liveEdge.SourcePortId;
+            fixedDirection = WorkflowPortDirection.Output;
+            fixedSide = src.GetPortSide(liveEdge.SourcePortId, WorkflowPortDirection.Output, layoutDir);
+            fixedWorld = src.GetPortWorldPosition(liveEdge.SourcePortId, WorkflowPortDirection.Output, layoutDir);
+            originalNodeId = liveEdge.TargetNodeId;
+            originalPortId = liveEdge.TargetPortId;
+        }
+        else
+        {
+            fixedNodeId = liveEdge.TargetNodeId;
+            fixedPortId = liveEdge.TargetPortId;
+            fixedDirection = WorkflowPortDirection.Input;
+            fixedSide = tgt.GetPortSide(liveEdge.TargetPortId, WorkflowPortDirection.Input, layoutDir);
+            fixedWorld = tgt.GetPortWorldPosition(liveEdge.TargetPortId, WorkflowPortDirection.Input, layoutDir);
+            originalNodeId = liveEdge.SourceNodeId;
+            originalPortId = liveEdge.SourcePortId;
+        }
+
+        _pointerDownScreen = local;
+        _lastPointerScreen = local;
+        _dragMoved = false;
+        _reconnectSession = new ReconnectSession(
+            liveEdge.Id,
+            draggedEnd,
+            fixedNodeId,
+            fixedPortId,
+            fixedDirection,
+            fixedSide,
+            originalNodeId,
+            originalPortId,
+            liveEdge.Style);
+        _draftConnection = new WorkflowDraftConnection(
+            fixedNodeId,
+            fixedPortId ?? string.Empty,
+            fixedDirection,
+            fixedSide,
+            fixedWorld,
+            curWorld);
+
+        BeginCapture(InteractionMode.Reconnecting, e.PointerId);
+        SetInteractionCursor("crosshair");
+        InvalidateEdgeLayer();
+        BumpScene();
+    }
+
     private void HandleCanvasPointerMove(PointerEvent e)
     {
         if (_mode == InteractionMode.None || e.PointerId != _activePointerId) return;
+        if ((_interactionGraph is not null && !ReferenceEquals(_interactionGraph, Graph))
+            || (EffectiveLocked && IsEditingMode(_mode)))
+        {
+            CancelActiveInteraction();
+            return;
+        }
 
         var (local, _) = GetLocalPoint(e.Position);
         float totalDx = local.X - _pointerDownScreen.X;
@@ -1570,6 +1894,7 @@ public sealed partial class WorkflowCanvas : Component
                     }
                 }
                 UpdateEdgeLabelPositionsImperatively();
+                UpdateEdgeHandlePositionsImperatively();
                 UpdatePulseDotPositionsImperatively();
                 InvalidateEdgeLayer();
                 SceneChanged?.Invoke();
@@ -1579,7 +1904,56 @@ public sealed partial class WorkflowCanvas : Component
             {
                 if (_draftConnection is not { } draft || Graph is not { } graph) return;
                 var curWorld = ScreenToWorld(local);
-                var (hoverNodeId, hoverPortId, valid) = FindSnapTargetPort(graph, draft, curWorld);
+                var (hoverNodeId, hoverPortId, valid) = FindSnapTargetPort(
+                    graph,
+                    draft.SourceNodeId,
+                    draft.SourcePortId,
+                    draft.SourceDirection,
+                    draft.StartWorld,
+                    curWorld);
+                Point snapPos = curWorld;
+                if (hoverNodeId is not null && hoverPortId is not null && graph.TryGetNode(hoverNodeId, out var hn))
+                {
+                    snapPos = hn.GetPortWorldPosition(hoverPortId);
+                }
+                bool hoverChanged = !string.Equals(draft.HoverTargetNodeId, hoverNodeId, StringComparison.Ordinal)
+                    || !string.Equals(draft.HoverTargetPortId, hoverPortId, StringComparison.Ordinal)
+                    || draft.IsTargetValid != valid;
+                _draftConnection = draft with
+                {
+                    CurrentWorld = snapPos,
+                    HoverTargetNodeId = hoverNodeId,
+                    HoverTargetPortId = hoverPortId,
+                    IsTargetValid = valid,
+                };
+                InvalidateEdgeLayer();
+                if (hoverChanged)
+                {
+                    BumpScene();
+                }
+                break;
+            }
+            case InteractionMode.Reconnecting:
+            {
+                if (_draftConnection is not { } draft || _reconnectSession is not { } session || Graph is not { } graph)
+                {
+                    CancelActiveInteraction();
+                    return;
+                }
+                if (!graph.TryGetEdge(session.EdgeId, out _) || !graph.TryGetNode(session.FixedNodeId, out _))
+                {
+                    CancelActiveInteraction();
+                    return;
+                }
+                var curWorld = ScreenToWorld(local);
+                var (hoverNodeId, hoverPortId, valid) = FindSnapTargetPort(
+                    graph,
+                    session.FixedNodeId,
+                    session.FixedPortId,
+                    session.FixedDirection,
+                    draft.StartWorld,
+                    curWorld,
+                    ignoreEdgeId: session.EdgeId);
                 Point snapPos = curWorld;
                 if (hoverNodeId is not null && hoverPortId is not null && graph.TryGetNode(hoverNodeId, out var hn))
                 {
@@ -1618,9 +1992,18 @@ public sealed partial class WorkflowCanvas : Component
     private void HandleCanvasPointerUp(PointerEvent e)
     {
         if (_mode == InteractionMode.None || e.PointerId != _activePointerId) return;
+        if ((_interactionGraph is not null && !ReferenceEquals(_interactionGraph, Graph))
+            || (EffectiveLocked && IsEditingMode(_mode)))
+        {
+            CancelActiveInteraction();
+            return;
+        }
 
         var mode = _mode;
         bool needsRebuild = false;
+        WorkflowEdge? connectedEdge = null;
+        WorkflowEdge? reconnectedEdge = null;
+
         switch (mode)
         {
             case InteractionMode.Panning:
@@ -1628,6 +2011,8 @@ public sealed partial class WorkflowCanvas : Component
                 {
                     Graph?.ClearSelection();
                 }
+                SetInteractionCursor(null);
+                EndCapture();
                 break;
 
             case InteractionMode.DraggingNodes:
@@ -1639,24 +2024,92 @@ public sealed partial class WorkflowCanvas : Component
                     Graph?.NotifyChanged();
                 }
                 _dragStartPositions.Clear();
+                SetInteractionCursor(null);
+                EndCapture();
                 break;
 
             case InteractionMode.Connecting:
-                if (_draftConnection is { HoverTargetNodeId: { } targetNodeId, HoverTargetPortId: { } targetPortId, IsTargetValid: true } d
-                    && Graph is { } graph)
+            {
+                var draft = _draftConnection;
+                var graph = Graph;
+                needsRebuild = draft is { HoverTargetNodeId: not null };
+                _draftConnection = null;
+                SetInteractionCursor(null);
+                EndCapture();
+
+                if (draft is { HoverTargetNodeId: { } targetNodeId, HoverTargetPortId: { } targetPortId, IsTargetValid: true } d
+                    && graph is not null)
                 {
-                    WorkflowEdge? created = d.SourceDirection == WorkflowPortDirection.Output
+                    connectedEdge = d.SourceDirection == WorkflowPortDirection.Output
                         ? graph.TryConnect(d.SourceNodeId, d.SourcePortId, targetNodeId, targetPortId, out _)
                         : graph.TryConnect(targetNodeId, targetPortId, d.SourceNodeId, d.SourcePortId, out _);
-                    if (created is not null)
-                    {
-                        OnEdgeConnected?.Invoke(created);
-                    }
                 }
-                needsRebuild = _draftConnection is { HoverTargetNodeId: not null };
-                _draftConnection = null;
                 InvalidateEdgeLayer();
                 break;
+            }
+
+            case InteractionMode.Reconnecting:
+            {
+                bool moved = _dragMoved;
+                var session = _reconnectSession;
+                var draft = _draftConnection;
+                var graph = Graph;
+                _draftConnection = null;
+                _reconnectSession = null;
+                _dragMoved = false;
+                needsRebuild = true;
+                SetInteractionCursor(null);
+                EndCapture();
+
+                if (moved
+                    && session is { } s
+                    && draft is { HoverTargetNodeId: { } targetNodeId, HoverTargetPortId: { } targetPortId, IsTargetValid: true }
+                    && graph is not null
+                    && graph.TryGetEdge(s.EdgeId, out _)
+                    && graph.TryGetNode(s.FixedNodeId, out _))
+                {
+                    bool sameAsOriginal = string.Equals(targetNodeId, s.OriginalNodeId, StringComparison.Ordinal)
+                        && string.Equals(targetPortId, s.OriginalPortId, StringComparison.Ordinal);
+
+                    if (!sameAsOriginal)
+                    {
+                        string newSourceNodeId;
+                        string? newSourcePortId;
+                        string newTargetNodeId;
+                        string? newTargetPortId;
+
+                        if (s.DraggedEnd == EdgeEndpoint.Target)
+                        {
+                            newSourceNodeId = s.FixedNodeId;
+                            newSourcePortId = s.FixedPortId;
+                            newTargetNodeId = targetNodeId;
+                            newTargetPortId = targetPortId;
+                        }
+                        else
+                        {
+                            newSourceNodeId = targetNodeId;
+                            newSourcePortId = targetPortId;
+                            newTargetNodeId = s.FixedNodeId;
+                            newTargetPortId = s.FixedPortId;
+                        }
+
+                        if (graph.ReconnectEdge(
+                                s.EdgeId,
+                                newSourceNodeId,
+                                newSourcePortId,
+                                newTargetNodeId,
+                                newTargetPortId,
+                                out _)
+                            && graph.TryGetEdge(s.EdgeId, out var updatedEdge))
+                        {
+                            reconnectedEdge = updatedEdge;
+                            needsRebuild = false; // ReconnectEdge already triggered NotifyChanged -> BumpScene
+                        }
+                    }
+                }
+                InvalidateEdgeLayer();
+                break;
+            }
 
             case InteractionMode.Marquee:
                 if (_marqueeScreen is { IsEmpty: false } m && Graph is { } g)
@@ -1670,15 +2123,23 @@ public sealed partial class WorkflowCanvas : Component
                     Graph?.ClearSelection();
                 }
                 _marqueeScreen = null;
+                SetInteractionCursor(null);
+                EndCapture();
                 InvalidateEdgeLayer();
                 break;
         }
 
-        SetInteractionCursor(null);
-        EndCapture();
         if (needsRebuild)
         {
             BumpScene();
+        }
+        if (connectedEdge is not null)
+        {
+            OnEdgeConnected?.Invoke(connectedEdge);
+        }
+        if (reconnectedEdge is not null)
+        {
+            OnEdgeReconnected?.Invoke(reconnectedEdge);
         }
     }
 
@@ -1688,23 +2149,26 @@ public sealed partial class WorkflowCanvas : Component
         CancelActiveInteraction();
     }
 
-    private void CancelActiveInteraction()
+    private void CancelActiveInteraction(bool triggerSceneBump = true)
     {
         ClearDragNodeOverrides();
         if (_dragTransactionOpen)
         {
-            Graph?.History.Rollback();
+            var dragGraph = _interactionGraph ?? _observedGraph ?? Graph;
+            dragGraph?.History.Rollback();
             _dragTransactionOpen = false;
-            Graph?.NotifyChanged();
+            dragGraph?.NotifyChanged();
         }
         _dragStartPositions.Clear();
-        bool hadHover = _draftConnection is { HoverTargetNodeId: not null };
+        bool needsRebuild = _draftConnection is { HoverTargetNodeId: not null } || _reconnectSession is not null;
         _draftConnection = null;
+        _reconnectSession = null;
         _marqueeScreen = null;
+        _dragMoved = false;
         SetInteractionCursor(null);
         EndCapture();
         InvalidateEdgeLayer();
-        if (hadHover)
+        if (triggerSceneBump && needsRebuild)
         {
             BumpScene();
         }
@@ -1802,10 +2266,14 @@ public sealed partial class WorkflowCanvas : Component
         }
     }
 
+    private static bool IsEditingMode(InteractionMode mode)
+        => mode is InteractionMode.DraggingNodes or InteractionMode.Connecting or InteractionMode.Reconnecting;
+
     private void BeginCapture(InteractionMode mode, long pointerId)
     {
         _mode = mode;
         _activePointerId = pointerId;
+        _interactionGraph = Graph;
         _rootRef.Current?.SetPointerCapture(pointerId);
     }
 
@@ -1817,6 +2285,7 @@ public sealed partial class WorkflowCanvas : Component
         }
         _mode = InteractionMode.None;
         _activePointerId = -1;
+        _interactionGraph = null;
     }
 
     private WorkflowEdge? HitTestEdge(WorkflowGraph graph, Point worldPoint)
@@ -1850,8 +2319,12 @@ public sealed partial class WorkflowCanvas : Component
 
     private (string? NodeId, string? PortId, bool IsValid) FindSnapTargetPort(
         WorkflowGraph graph,
-        WorkflowDraftConnection draft,
-        Point worldPoint)
+        string fixedNodeId,
+        string? fixedPortId,
+        WorkflowPortDirection fixedDirection,
+        Point fixedWorld,
+        Point worldPoint,
+        string? ignoreEdgeId = null)
     {
         float radius = (float)(PortSnapRadiusScreen / Math.Max(0.25, _zoom));
         string? bestNodeId = null;
@@ -1859,22 +2332,31 @@ public sealed partial class WorkflowCanvas : Component
         bool bestValid = false;
         float bestDist = radius;
 
+        float fixedDx = worldPoint.X - fixedWorld.X;
+        float fixedDy = worldPoint.Y - fixedWorld.Y;
+        float distToFixed = MathF.Sqrt(fixedDx * fixedDx + fixedDy * fixedDy);
+
         for (int i = 0; i < graph.Nodes.Count; i++)
         {
             var node = graph.Nodes[i];
-            if (string.Equals(node.Id, draft.SourceNodeId, StringComparison.Ordinal)) continue;
+            bool sameNode = string.Equals(node.Id, fixedNodeId, StringComparison.Ordinal);
             for (int p = 0; p < node.Ports.Count; p++)
             {
                 var port = node.Ports[p];
+                if (sameNode && string.Equals(port.Id, fixedPortId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
                 var pt = node.GetPortWorldPosition(port);
                 float dx = worldPoint.X - pt.X;
                 float dy = worldPoint.Y - pt.Y;
                 float dist = MathF.Sqrt(dx * dx + dy * dy);
                 if (dist > bestDist) continue;
+                if (sameNode && dist >= distToFixed) continue;
 
-                bool valid = draft.SourceDirection == WorkflowPortDirection.Output
-                    ? graph.CanConnect(draft.SourceNodeId, draft.SourcePortId, node.Id, port.Id, out _)
-                    : graph.CanConnect(node.Id, port.Id, draft.SourceNodeId, draft.SourcePortId, out _);
+                bool valid = fixedDirection == WorkflowPortDirection.Output
+                    ? graph.CanConnect(fixedNodeId, fixedPortId, node.Id, port.Id, out _, ignoreEdgeId)
+                    : graph.CanConnect(node.Id, port.Id, fixedNodeId, fixedPortId, out _, ignoreEdgeId);
 
                 bestDist = dist;
                 bestNodeId = node.Id;
@@ -1886,12 +2368,30 @@ public sealed partial class WorkflowCanvas : Component
         return (bestNodeId, bestPortId, bestValid);
     }
 
+    private enum EdgeEndpoint : byte
+    {
+        Source,
+        Target,
+    }
+
+    private readonly record struct ReconnectSession(
+        string EdgeId,
+        EdgeEndpoint DraggedEnd,
+        string FixedNodeId,
+        string? FixedPortId,
+        WorkflowPortDirection FixedDirection,
+        WorkflowPortSide FixedSide,
+        string OriginalNodeId,
+        string? OriginalPortId,
+        WorkflowEdgeStyle? EdgeStyle);
+
     private enum InteractionMode : byte
     {
         None,
         Panning,
         DraggingNodes,
         Connecting,
+        Reconnecting,
         Marquee,
     }
 }

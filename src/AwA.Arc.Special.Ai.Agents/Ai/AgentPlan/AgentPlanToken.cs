@@ -14,45 +14,45 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal static class AgentPlanTokens
 {
-    // Card & responsive breakpoints (exact TKCode.Arc AgentPlanToken values)
+    // Card & responsive breakpoints
     public const float CardMaxWidth = 560f;
     public const double NarrowWidth = 420.0;
-    public const float CardCornerRadius = 26f;
+    public const float CardCornerRadius = 20f;
     public const float RowCornerRadius = 14f;
 
-    // Header padding: 16 20 15 wide (16 16 15 narrow)
-    public const float HeaderPadX = 20f;
-    public const float NarrowHeaderPadX = 16f;
-    public const float HeaderPadTop = 16f;
-    public const float HeaderPadBottom = 15f;
-    public const float HeaderGap = 12f;
+    // Header padding
+    public const float HeaderPadX = 16f;
+    public const float NarrowHeaderPadX = 12f;
+    public const float HeaderPadTop = 12f;
+    public const float HeaderPadBottom = 10f;
+    public const float HeaderGap = 10f;
     public const float HeaderRowHeight = 20f;
-    public const float GoalInsetLeft = 32f;
-    public const float GoalMarginTop = 2f;
+    public const float GoalInsetLeft = 30f;
+    public const float GoalMarginTop = 0f;
     public const float ProgressHeight = 2f;
 
-    // Step list padding: 6 8 wide (6 4 narrow)
-    public const float ListPadX = 8f;
+    // Step list padding
+    public const float ListPadX = 4f;
     public const float NarrowListPadX = 4f;
-    public const float ListPadY = 6f;
+    public const float ListPadY = 4f;
 
-    // Footer padding: 11 20 12 wide (11 16 12 narrow)
-    public const float FooterPadX = 20f;
-    public const float NarrowFooterPadX = 16f;
-    public const float FooterPadTop = 11f;
-    public const float FooterPadBottom = 12f;
+    // Footer padding
+    public const float FooterPadX = 16f;
+    public const float NarrowFooterPadX = 12f;
+    public const float FooterPadTop = 9f;
+    public const float FooterPadBottom = 10f;
 
-    // Row grid: padding 8 12 around [20 | 1fr | 48] with 12 gap
+    // Row grid
     public const float RowPadX = 12f;
-    public const float RowPadY = 8f;
+    public const float RowPadY = 6f;
     public const float LeadWidth = 20f;
-    public const float TrailWidth = 48f;
-    public const float RowGap = 12f;
+    public const float TrailWidth = 44f;
+    public const float RowGap = 10f;
 
     // Typography
-    public const float HeadingFontSize = 14f;
-    public const float HeadingLineHeight = 15.4f;
-    public const float BodyFontSize = 14f;
+    public const float HeadingFontSize = 13f;
+    public const float HeadingLineHeight = 14.3f;
+    public const float BodyFontSize = 13f;
     public const float BodyLineHeight = 20f;
     public const float MetaFontSize = 12f;
     public const float MetaLineHeight = 20f;
@@ -61,10 +61,10 @@ internal static class AgentPlanTokens
     public const float LetterSpacingTight = -0.14f;
 
     // Activity line metrics
-    public const float ActivityLineGapTop = 4f;
+    public const float ActivityLineGapTop = 2f;
     public const float ActivityLineRowHeight = 16f;
     public const float ActivityLineTotalHeight = ActivityLineGapTop + ActivityLineRowHeight;
-    public const float ActivityIconSize = 12f;
+    public const float ActivityIconSize = 14f;
     public const float ActivityIconGap = 6f;
 
     // Glyph metrics (16px centered inside 20px box)
@@ -72,7 +72,7 @@ internal static class AgentPlanTokens
     public const float GlyphBoxSize = 16f;
     public const float GlyphRingRadius = 6.25f;
     public const float GlyphDiscRadius = 7.0f;
-    public const float GlyphStroke = 1.5f;
+    public const float GlyphStroke = 1.25f;
     public const float GlyphCutoutStroke = 1.6f;
 
     // Font stacks
@@ -93,6 +93,9 @@ internal static class AgentPlanTokens
 
     /// <summary>Arc enter easing (<c>cubic-bezier(0, 0, 0.2, 1)</c>).</summary>
     public static double EnterEase(double x) => EvalCubicBezier(x, 0.0, 0.0, 0.2, 1.0);
+
+    // The check travels quickly through the corner, then eases into its tip.
+    public static double CheckEase(double t) => EvalCubicBezier(t, 0.28, 0.76, 0, 1);
 
     /// <summary>Reduced-motion busy pulse opacity (0.45..1.0 sine breath over 1.8 s).</summary>
     public static double BusyPulseOpacity(double phaseSeconds)
@@ -148,7 +151,7 @@ internal static class AgentPlanMotion
     public const double SpinDegreesPerSecond = 450.0;
 
     public const double CheckDelaySec = 0.045;
-    public const double CheckDrawSec = 0.200;
+    public const double CheckDrawSec = 0.220;
 
     public const double WashHoldSec = 0.640;
     public const double WashFadeSec = 1.175;

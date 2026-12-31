@@ -148,6 +148,7 @@ Public properties and callbacks on `AgentTimeline`:
 | Property | Type | Default | Description |
 | --- | --- | --- | --- |
 | `AutoPlay` | `bool` | `true` | Replays from zero on mount under `Full` motion; `Reduced`/`Off` opens finished. |
+| `FitPlot` | `bool` | `false` | Use the checkout example’s responsive axis. On small screens agent names occupy 112 px and the plot can shrink to 180 px. |
 | `ContainerWidthOverride` | `double?` | `null` | Optional width override in logical pixels to preview wide vs narrow (`< 520 px`) layouts. |
 | `IsLive` | `bool` | `false` | Follows an in-progress run with growing open spans, stepped live axis, and hidden playback controls. |
 | `IsPaused` | `bool` | `false` | Freezes the animation loop when `true` and stops timers completely. |

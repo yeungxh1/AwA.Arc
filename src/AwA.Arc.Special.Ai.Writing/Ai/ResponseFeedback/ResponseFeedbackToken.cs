@@ -53,14 +53,15 @@ internal static class ResponseFeedbackToken
 
     // Motion constants (1:1 TKCode.Arc AiHeightBox.PanelSpring, ArcSpring.Snappy, FeedbackPress, FeedbackThanks)
     public const double PressedScale = 0.94;
-    public const double PanelSpringDuration = 0.26;
-    public const double PanelOmega = 2.0 * Math.PI / PanelSpringDuration;
+    public const double PanelSpringDuration = 0.24;
+    public const double PanelOmega = 2.0 * Math.PI / (1.2 * PanelSpringDuration);
     public const double SnappyStiffness = 500.0;
     public const double SnappyDamping = 30.0;
     public const double ThumbFillDuration = 0.160;
     public const double CopyMorphOmega = 2.0 * Math.PI / 0.16;
     public const double CopyHoldSeconds = 1.600;
     public const double TickDrawDuration = 0.280;
+    public const double SwapOutSeconds = 0.100;
     public const double SwapFadeSeconds = 0.160;
     public const double RegenerateSpinDuration = 0.420;
     public const double DefaultThanksDurationMs = 1600.0;

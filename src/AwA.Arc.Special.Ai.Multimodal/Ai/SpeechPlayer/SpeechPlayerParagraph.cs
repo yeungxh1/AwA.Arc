@@ -82,6 +82,7 @@ internal sealed class SpeechPlayerTranscriptEngine
     private float _spaceWidth = 4.5f;
     private float _laidOutWidth = -1f;
     private float _measuredHeight;
+    private float _lineHeight = SpeechPlayerTokens.ReplyLineHeight;
     private bool _layoutDirty = true;
 
     private int _activeWord = -1;
@@ -174,8 +175,9 @@ internal sealed class SpeechPlayerTranscriptEngine
     }
 
     /// <summary>Replaces the parsed document and resets paragraph views and cached word boxes.</summary>
-    public void SetDocument(SpeechPlayerText document)
+    public void SetDocument(SpeechPlayerText document, float lineHeight = SpeechPlayerTokens.ReplyLineHeight)
     {
+        _lineHeight = lineHeight;
         _document = document;
         _paragraphs.Clear();
         for (int i = 0; i < document.Paragraphs.Count; i++)
@@ -594,7 +596,7 @@ internal sealed class SpeechPlayerTranscriptEngine
             return;
         }
 
-        float lineH = SpeechPlayerTokens.ReplyLineHeight;
+        float lineH = _lineHeight;
         float paraGap = SpeechPlayerTokens.ParagraphGap;
         float y = 0f;
         int lineIdx = 0;

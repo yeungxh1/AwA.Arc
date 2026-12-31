@@ -154,6 +154,7 @@ public sealed partial class TypewriterTerminal : Component
     private readonly TypewriterTerminalPainter _painter = new();
 
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private IDisposable? _copyResetTimer;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
@@ -402,6 +403,7 @@ public sealed partial class TypewriterTerminal : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasLastTickTime = false;
@@ -414,6 +416,10 @@ public sealed partial class TypewriterTerminal : Component
         {
             return;
         }
+
+        if (DemoViewport.Enabled && AutoPlay &&
+            (_viewport ??= new(_rootRef, StartLoop)).WaitIfHidden(Root))
+            return;
 
         TimeSpan now = clock.Now;
         double dt = _hasLastTickTime

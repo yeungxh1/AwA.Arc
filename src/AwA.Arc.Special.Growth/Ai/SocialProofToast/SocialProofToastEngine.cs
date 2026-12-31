@@ -386,6 +386,22 @@ internal sealed class SocialProofCardSlot
 /// </summary>
 internal sealed class SocialProofToastEngine
 {
+    internal bool Activity { get; set; }
+    private float CardRadius => Activity ? 14 : SocialProofToastTokens.CardRadius;
+    private float DismissSize => Activity ? 32 : SocialProofToastTokens.DismissSize;
+    private float PadRight => Activity ? 7 : SocialProofToastTokens.CardPadRight;
+    private float BadgeSize => Activity ? 14 : SocialProofToastTokens.BadgeGlyphSize;
+    private float ContentWidth(Size size) => MathF.Max(16f, size.Width - (Activity ? 0 : SocialProofToastTokens.CardInsetX * 2f));
+
+    // Step back from the top edge while stacked. Fan-out cards keep their full height.
+    private float VerticalCenter(SocialProofCardSlot card, Size size, bool top)
+    {
+        float anchor = top ? SocialProofToastTokens.ShadowPadTop
+            : MathF.Max(SocialProofToastTokens.ShadowPadTop, size.Height - SocialProofToastTokens.CardHeight - SocialProofToastTokens.ShadowPadBottom);
+        float scale = Activity && !top ? (float)card.CurrentScale : 1;
+        return anchor + SocialProofToastTokens.CardHeight * .5f * scale + (float)card.OffsetY;
+    }
+
     private const int PoolSize = 2;
 
     private readonly List<SocialProofCardSlot> _live = [];
@@ -447,7 +463,7 @@ internal sealed class SocialProofToastEngine
                 ? (isTopAnchored ? -SocialProofToastTokens.EnterOffset : SocialProofToastTokens.EnterOffset)
                 : 0.0;
             slot.Jump(fromY, 1.0, opacity: 0.0, contentOpacity: 1.0, dismissOpacity: touchMode ? 1.0 : 0.0);
-            slot.FadeTo(1.0, SocialProofToastTokens.EnterFadeSeconds, useEnterEase: true, motion);
+            slot.FadeTo(1.0, Activity ? .128 : SocialProofToastTokens.EnterFadeSeconds, useEnterEase: true, motion);
         }
         else
         {
@@ -643,8 +659,8 @@ internal sealed class SocialProofToastEngine
             return Rect.Empty;
         }
         float scale = (float)cardRect.Height / SocialProofToastTokens.CardHeight;
-        float btnSize = SocialProofToastTokens.DismissSize * scale;
-        float padRight = SocialProofToastTokens.CardPadRight * scale;
+        float btnSize = DismissSize * scale;
+        float padRight = PadRight * scale;
         float x = cardRect.Right - padRight - btnSize;
         float y = cardRect.Y + (cardRect.Height - btnSize) * 0.5f;
         return new Rect(x, y, btnSize, btnSize);
@@ -677,17 +693,14 @@ internal sealed class SocialProofToastEngine
         return false;
     }
 
-    private static Rect ComputeCardRect(SocialProofCardSlot card, Size size, bool isTopAnchored)
+    private Rect ComputeCardRect(SocialProofCardSlot card, Size size, bool isTopAnchored)
     {
-        float anchorTop = isTopAnchored
-            ? SocialProofToastTokens.ShadowPadTop
-            : MathF.Max(SocialProofToastTokens.ShadowPadTop, size.Height - SocialProofToastTokens.CardHeight - SocialProofToastTokens.ShadowPadBottom);
         float scale = (float)card.CurrentScale;
-        float baseW = MathF.Max(16f, size.Width - SocialProofToastTokens.CardInsetX * 2f);
+        float baseW = ContentWidth(size);
         float w = baseW * scale;
         float h = SocialProofToastTokens.CardHeight * scale;
         float x = (size.Width - w) * 0.5f;
-        float centerY = anchorTop + SocialProofToastTokens.CardHeight * 0.5f + (float)card.OffsetY;
+        float centerY = VerticalCenter(card, size, isTopAnchored);
         float y = centerY - h * 0.5f;
         return new Rect(x, y, w, h);
     }
@@ -722,8 +735,8 @@ internal sealed class SocialProofToastEngine
         if (_cachedCardBorderPath is null || MathF.Abs(_cachedCardBorderWidth - w) > 0.01f)
         {
             _cachedCardBorderWidth = w;
-            _cachedCardBorderPath = VectorPath.FromRoundRect(new RoundRect(new Rect(0f, 0f, w, h), SocialProofToastTokens.CardRadius));
-            _cachedFocusBorderPath = VectorPath.FromRoundRect(new RoundRect(new Rect(-3f, -3f, w + 6f, h + 6f), SocialProofToastTokens.CardRadius + 3f));
+            _cachedCardBorderPath = VectorPath.FromRoundRect(new RoundRect(new Rect(0f, 0f, w, h), CardRadius));
+            _cachedFocusBorderPath = VectorPath.FromRoundRect(new RoundRect(new Rect(-3f, -3f, w + 6f, h + 6f), CardRadius + 3f));
         }
         return _cachedCardBorderPath;
     }
@@ -826,19 +839,14 @@ internal sealed class SocialProofToastEngine
             return;
         }
 
-        float anchorTop = isTopAnchored
-            ? SocialProofToastTokens.ShadowPadTop
-            : MathF.Max(SocialProofToastTokens.ShadowPadTop, size.Height - SocialProofToastTokens.CardHeight - SocialProofToastTokens.ShadowPadBottom);
-        float w = MathF.Max(16f, size.Width - SocialProofToastTokens.CardInsetX * 2f);
+        float w = ContentWidth(size);
         float h = SocialProofToastTokens.CardHeight;
         float scale = (float)Math.Clamp(card.CurrentScale, 0.25, 1.25);
-        float offsetY = (float)card.OffsetY;
 
         dc.Save();
         // Transform around horizontal center & card vertical center (1:1 Avalonia RenderTransform Center)
         float cx = size.Width * 0.5f;
-        float cy = anchorTop + h * 0.5f;
-        dc.Translate(cx, cy + offsetY);
+        dc.Translate(cx, VerticalCenter(card, size, isTopAnchored));
         if (MathF.Abs(scale - 1f) > 0.0005f)
         {
             dc.Transform(Matrix3x2.CreateScale(scale, scale));
@@ -846,28 +854,34 @@ internal sealed class SocialProofToastEngine
         dc.Translate(-w * 0.5f, -h * 0.5f);
 
         var cardRect = new Rect(0f, 0f, w, h);
-        var cardRRect = new RoundRect(cardRect, SocialProofToastTokens.CardRadius);
+        var cardRRect = new RoundRect(cardRect, CardRadius);
 
         // Soft raised elevation shadow (Light & Dark parity)
         float shadowBaseAlpha = (tokens.IsDark ? 0.34f : 0.085f) * opacity;
-        if (shadowBaseAlpha > 0.005f)
+        if (Activity)
         {
-            var shadowOuter = new RoundRect(new Rect(-1f, 4f, w + 2f, h + 2f), SocialProofToastTokens.CardRadius + 1f);
+            var shade = new Color(0, 0, 0, shadowBaseAlpha);
+            dc.DrawBoxShadow(cardRRect, new BoxShadow(0, 16, 31, -8, ArcSpecialAiParts.ScaleAlpha(shade, 1.4f)));
+            dc.DrawBoxShadow(cardRRect, new BoxShadow(0, 3, 8, -2, ArcSpecialAiParts.ScaleAlpha(shade, .5f)));
+        }
+        else if (shadowBaseAlpha > 0.005f)
+        {
+            var shadowOuter = new RoundRect(new Rect(-1f, 4f, w + 2f, h + 2f), CardRadius + 1f);
             dc.FillRoundRect(shadowOuter, new Color(0f, 0f, 0f, shadowBaseAlpha * 0.55f));
-            var shadowTight = new RoundRect(new Rect(0f, 2f, w, h), SocialProofToastTokens.CardRadius);
+            var shadowTight = new RoundRect(new Rect(0f, 2f, w, h), CardRadius);
             dc.FillRoundRect(shadowTight, new Color(0f, 0f, 0f, shadowBaseAlpha));
         }
 
         // Card surface & border
         bool hoverHighlight = isSelectable && isHovered && !card.IsExiting;
         Color surfaceColor = hoverHighlight ? tokens.SurfaceRaised : tokens.Surface;
-        Color borderColor = hoverHighlight ? tokens.BorderStrong : tokens.Border;
+        Color borderColor = hoverHighlight ? tokens.BorderStrong : Activity ? tokens.BorderSubtle : tokens.Border;
 
         dc.FillRoundRect(cardRRect, SocialProofToastTokens.WithAlpha(surfaceColor, opacity));
         dc.StrokePath(GetCardBorderPath(w, h), SocialProofToastTokens.WithAlpha(borderColor, opacity), s_stroke1);
 
         // Keyboard focus ring
-        if (isFocused && !card.IsExiting)
+        if (isFocused && !card.IsExiting && !Activity)
         {
             dc.StrokePath(GetFocusBorderPath(w, h), SocialProofToastTokens.WithAlpha(tokens.FocusRing, opacity), s_stroke2);
         }
@@ -891,7 +905,7 @@ internal sealed class SocialProofToastEngine
         float contentAlpha = opacity * (float)Math.Clamp(card.CurrentContentOpacity, 0.0, 1.0);
         if (contentAlpha > 0.01f)
         {
-            PaintCardContent(dc, textEngine, card, w, h, tokens, contentAlpha, isDismissHovered);
+            PaintCardContent(dc, textEngine, card, w, h, tokens, contentAlpha, isDismissHovered, isFocused);
         }
 
         dc.Restore();
@@ -905,7 +919,8 @@ internal sealed class SocialProofToastEngine
         float h,
         ArcDesignTokens tokens,
         float alpha,
-        bool isDismissHovered)
+        bool isDismissHovered,
+        bool isFocused)
     {
         var ev = card.Event;
 
@@ -917,10 +932,14 @@ internal sealed class SocialProofToastEngine
         bool isCompany = ev.Actor == SocialProofActor.Company;
         bool hasLogo = ev.Logo is not null;
         bool isAvatar = !isCompany && !hasLogo;
-        float slotRadius = isCompany ? SocialProofToastTokens.CompanyMonogramRadius : SocialProofToastTokens.SlotSize * 0.5f;
+        float slotRadius = isCompany && !Activity ? SocialProofToastTokens.CompanyMonogramRadius : SocialProofToastTokens.SlotSize * 0.5f;
         var slotRRect = new RoundRect(slotRect, slotRadius);
 
-        if (isAvatar)
+        if (isAvatar && Activity)
+        {
+            GrowthMarks.PaintAvatar(dc, ev.Id, slotRect, alpha);
+        }
+        else if (isAvatar)
         {
             var (fill, fg, edge) = SocialProofToastTokens.AvatarPalette(ev.Name, tokens, ev.AvatarTint);
             dc.FillRoundRect(slotRRect, SocialProofToastTokens.WithAlpha(fill, alpha));
@@ -938,7 +957,7 @@ internal sealed class SocialProofToastEngine
         else
         {
             dc.FillRoundRect(slotRRect, SocialProofToastTokens.WithAlpha(tokens.SurfaceMuted, alpha));
-            dc.StrokePath(isCompany ? s_companySlotPath : s_avatarSlotPath, SocialProofToastTokens.WithAlpha(tokens.BorderSubtle, alpha), s_stroke1);
+            dc.StrokePath(isCompany && !Activity ? s_companySlotPath : s_avatarSlotPath, SocialProofToastTokens.WithAlpha(Activity ? tokens.Border : tokens.BorderSubtle, alpha), s_stroke1);
             if (hasLogo && ev.Logo is not null)
             {
                 float logoOffset = (SocialProofToastTokens.SlotSize - SocialProofToastTokens.LogoSize) * 0.5f;
@@ -947,7 +966,8 @@ internal sealed class SocialProofToastEngine
                     slotY + logoOffset,
                     SocialProofToastTokens.LogoSize,
                     SocialProofToastTokens.LogoSize);
-                _iconCache.Draw(dc, ev.Logo, logoRect, SocialProofToastTokens.WithAlpha(tokens.Foreground, alpha));
+                Color ink = Activity && ev.Id == "raycast" ? Color.FromRgb(255, 99, 99) : tokens.Foreground;
+                _iconCache.Draw(dc, ev.Logo, logoRect, SocialProofToastTokens.WithAlpha(ink, alpha));
             }
             else
             {
@@ -957,7 +977,7 @@ internal sealed class SocialProofToastEngine
                     card,
                     card.MonogramText,
                     slotRect,
-                    SocialProofToastTokens.TitleFontSize,
+                    Activity ? 13 : SocialProofToastTokens.TitleFontSize,
                     FontWeight.Medium,
                     SocialProofToastTokens.WithAlpha(tokens.Foreground, alpha));
             }
@@ -965,27 +985,32 @@ internal sealed class SocialProofToastEngine
 
         // 2. Center text stack
         float textX = slotX + SocialProofToastTokens.SlotSize + SocialProofToastTokens.TextMarginLeft;
-        float dismissReserve = SocialProofToastTokens.DismissSize + SocialProofToastTokens.CardPadRight + SocialProofToastTokens.TextMarginRight;
+        float dismissReserve = DismissSize + PadRight + (Activity ? 6 : SocialProofToastTokens.TextMarginRight);
         float textWidth = MathF.Max(16f, w - textX - dismissReserve);
 
         float totalTextH = SocialProofToastTokens.TitleLineHeight + SocialProofToastTokens.MetaLineHeight;
-        float textTop = (h - totalTextH) * 0.5f;
+        float textTop = (h - totalTextH) * 0.5f - (Activity ? 1 : 0);
 
         // Line 1: Name (Medium, Foreground) + Action (Regular, TextSecondary), truncated cleanly
         PaintTitleLine(dc, textEngine, card, textX, textTop, textWidth, tokens, alpha);
 
         // Line 2: Meta + Time, followed by Verified badge right after (meta truncates first, badge keeps full width!)
-        float metaY = textTop + SocialProofToastTokens.TitleLineHeight;
+        float metaY = textTop + SocialProofToastTokens.TitleLineHeight + (Activity ? 2 : 0);
         PaintMetaRow(dc, textEngine, card, textX, metaY, textWidth, tokens, alpha);
 
         // 3. Dismiss button (24x24 round, vertically centered on right)
         float dismissAlpha = alpha * (float)Math.Clamp(card.CurrentDismissOpacity, 0.0, 1.0);
         if (dismissAlpha > 0.01f)
         {
-            float btnSize = SocialProofToastTokens.DismissSize;
-            float btnX = w - SocialProofToastTokens.CardPadRight - btnSize;
+            float btnSize = DismissSize;
+            float btnX = w - PadRight - btnSize;
             float btnY = (h - btnSize) * 0.5f;
             var btnRect = new Rect(btnX, btnY, btnSize, btnSize);
+            if (Activity && isFocused)
+            {
+                var ring = new RoundRect(new Rect(btnX - 2, btnY - 2, btnSize + 4, btnSize + 4), 14);
+                dc.StrokePath(VectorPath.FromRoundRect(ring), ArcSpecialAiParts.WithAlpha(tokens.Accent, dismissAlpha), s_stroke2);
+            }
             if (isDismissHovered)
             {
                 dc.FillRoundRect(
@@ -999,7 +1024,7 @@ internal sealed class SocialProofToastEngine
         }
     }
 
-    private static void PaintTitleLine(
+    private void PaintTitleLine(
         DrawingContext dc,
         TextEngine engine,
         SocialProofCardSlot card,
@@ -1039,14 +1064,16 @@ internal sealed class SocialProofToastEngine
             var actionStyle = new TextStyle
             {
                 FontFamilies = SocialProofToastTokens.UiFonts,
-                FontSize = SocialProofToastTokens.TitleFontSize,
+                FontSize = Activity ? 13 : SocialProofToastTokens.TitleFontSize,
+                LetterSpacing = Activity ? .18f : 0,
                 FontWeight = FontWeight.Normal,
                 Color = actionColor,
             };
             var nameStyle = new TextStyle
             {
                 FontFamilies = SocialProofToastTokens.UiFonts,
-                FontSize = SocialProofToastTokens.TitleFontSize,
+                FontSize = Activity ? 13 : SocialProofToastTokens.TitleFontSize,
+                LetterSpacing = Activity ? .18f : 0,
                 FontWeight = FontWeight.Medium,
                 Color = nameColor,
             };
@@ -1100,14 +1127,14 @@ internal sealed class SocialProofToastEngine
             return;
         }
 
-        float gap = hasMeta && hasBadge ? SocialProofToastTokens.BadgeSpacing : 0f;
+        float gap = hasMeta && hasBadge ? (Activity ? 12 : SocialProofToastTokens.BadgeSpacing) : 0f;
         float badgeWidth = 0f;
         TextLayout? badgeLayout = null;
         Color badgeTextColor = SocialProofToastTokens.WithAlpha(tokens.TextSecondary, alpha);
 
         if (hasBadge)
         {
-            float badgeMaxTextW = MathF.Max(1f, maxWidth - gap - SocialProofToastTokens.BadgeGlyphSize - SocialProofToastTokens.BadgeGap);
+            float badgeMaxTextW = MathF.Max(1f, maxWidth - gap - BadgeSize - SocialProofToastTokens.BadgeGap);
             badgeLayout = card.BadgeLayout;
             if (badgeLayout is null
                 || !string.Equals(card.CachedBadgeText, card.VerifiedText, StringComparison.Ordinal)
@@ -1117,6 +1144,7 @@ internal sealed class SocialProofToastEngine
                 {
                     FontFamilies = SocialProofToastTokens.UiFonts,
                     FontSize = SocialProofToastTokens.MetaFontSize,
+                    LetterSpacing = Activity ? .22f : 0,
                     FontWeight = FontWeight.Normal,
                     Color = Color.Black,
                 };
@@ -1132,7 +1160,7 @@ internal sealed class SocialProofToastEngine
                 card.CachedBadgeText = card.VerifiedText;
                 card.CachedBadgeMaxW = badgeMaxTextW;
             }
-            badgeWidth = SocialProofToastTokens.BadgeGlyphSize + SocialProofToastTokens.BadgeGap + badgeLayout.Width;
+            badgeWidth = BadgeSize + SocialProofToastTokens.BadgeGap + badgeLayout.Width;
         }
 
         float metaWidth = 0f;
@@ -1151,6 +1179,7 @@ internal sealed class SocialProofToastEngine
                     {
                         FontFamilies = SocialProofToastTokens.UiFonts,
                         FontSize = SocialProofToastTokens.MetaFontSize,
+                        LetterSpacing = Activity ? .22f : 0,
                         FontWeight = FontWeight.Normal,
                         Color = Color.Black,
                     };
@@ -1175,14 +1204,16 @@ internal sealed class SocialProofToastEngine
         if (hasBadge && badgeLayout is not null)
         {
             float badgeX = x + (metaWidth > 0f ? metaWidth + gap : 0f);
-            float glyphY = y + (SocialProofToastTokens.MetaLineHeight - SocialProofToastTokens.BadgeGlyphSize) * 0.5f;
+            float glyphY = y + (SocialProofToastTokens.MetaLineHeight - BadgeSize) * 0.5f;
+            if (Activity && metaWidth > 0)
+                dc.FillCircle(new Point(badgeX - gap * .5f, y + 8), .85f, ArcSpecialAiParts.WithAlpha(tokens.TextMuted, alpha));
             _iconCache.Draw(
                 dc,
-                ArcIcons.CircleCheck,
-                new Rect(badgeX, glyphY, SocialProofToastTokens.BadgeGlyphSize, SocialProofToastTokens.BadgeGlyphSize),
-                SocialProofToastTokens.WithAlpha(tokens.Success, alpha));
+                Activity ? GrowthMarks.Verified : ArcIcons.CircleCheck,
+                new Rect(badgeX, glyphY, BadgeSize, BadgeSize),
+                SocialProofToastTokens.WithAlpha(Activity ? tokens.Accent : tokens.Success, alpha));
 
-            float badgeTextX = badgeX + SocialProofToastTokens.BadgeGlyphSize + SocialProofToastTokens.BadgeGap;
+            float badgeTextX = badgeX + BadgeSize + SocialProofToastTokens.BadgeGap;
             float badgeTextY = y + MathF.Max(0f, (SocialProofToastTokens.MetaLineHeight - badgeLayout.Height) * 0.5f);
             badgeLayout.Paint(dc, new Point(badgeTextX, badgeTextY), new Paint(badgeTextColor));
         }

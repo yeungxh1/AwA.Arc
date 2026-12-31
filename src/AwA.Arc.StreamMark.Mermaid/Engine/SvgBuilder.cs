@@ -141,13 +141,21 @@ internal sealed class SvgBuilder
     public static double MeasureText(string? text, double fontSize)
     {
         if (string.IsNullOrEmpty(text)) return 0;
-        text = MermaidText.Decode(text);
+        return MeasureDecodedText(MermaidText.Decode(text), fontSize);
+    }
+
+    private static double MeasureDecodedText(ReadOnlySpan<char> text, double fontSize)
+    {
         double units = 0;
         foreach (char c in text) units += GlyphUnits(c);
         return units * fontSize;
     }
 
     private static bool IsWide(char c) => c >= 0x2E80 && c <= 0x9FFF || c >= 0xAC00 && c <= 0xD7AF || c >= 0xFF00 && c <= 0xFFEF;
+
+    private static bool IsNoLineStart(char c) => c is '，' or '。' or '、' or '：' or '；' or '！' or '？' or '）' or '】' or '」' or '》' or ')' or ']' or '}' or ',' or '.' or ':' or ';' or '!' or '?';
+
+    private static bool IsNoLineEnd(char c) => c is '（' or '【' or '「' or '《' or '(' or '[' or '{';
 
     private static double GlyphUnits(char c)
     {
@@ -157,32 +165,104 @@ internal sealed class SvgBuilder
         return char.IsUpper(c) ? 0.68 : 0.56;
     }
 
-    /// <summary>Breaks a label into lines no wider than <paramref name="maxWidth"/>: at blanks, between CJK glyphs, or inside an overlong word.</summary>
+    /// <summary>Breaks a label into lines no wider than <paramref name="maxWidth"/>: at blanks, between CJK glyphs, at path/hyphen boundaries, or inside an overlong word.</summary>
     public static string WrapText(string? label, double fontSize, double maxWidth)
     {
-        var result = new StringBuilder();
-        foreach (var raw in SplitLabelLines(label))
+        var rawLines = SplitLabelLines(label);
+        if (rawLines.Length == 0) return string.Empty;
+        var result = new StringBuilder(label!.Length + 8);
+        for (int idx = 0; idx < rawLines.Length; idx++)
         {
-            string line = MermaidText.Decode(raw.Trim());
-            if (result.Length > 0) result.Append('\n');
-            int start = 0, breakAt = -1;
-            double width = 0;
-            for (int i = 0; i < line.Length; i++)
-            {
-                if (i > start && (line[i] == ' ' || IsWide(line[i]) || IsWide(line[i - 1]))) breakAt = i;
-                width += GlyphUnits(line[i]) * fontSize;
-                if (width <= maxWidth || i == start || line[i] == ' ') continue;
-                int end = breakAt > start ? breakAt : char.IsLowSurrogate(line[i]) && i - 1 > start ? i - 1 : i;
-                result.Append(line.AsSpan(start, end - start).TrimEnd()).Append('\n');
-                start = end;
-                while (start < line.Length && line[start] == ' ') start++;
-                width = 0;
-                breakAt = -1;
-                i = start - 1;
-            }
-            result.Append(line.AsSpan(start));
+            if (idx > 0) result.Append('\n');
+            AppendWrappedLine(result, MermaidText.Decode(rawLines[idx].Trim()), fontSize, maxWidth);
         }
         return result.ToString();
+    }
+
+    /// <summary>Resolves tags, entities, explicit line breaks, and optional auto-wrapping into decoded display lines.</summary>
+    public static string[] LayoutLabelLines(string? label, double fontSize, double maxWidth)
+    {
+        var rawLines = SplitLabelLines(label);
+        if (rawLines.Length == 0) return [];
+        bool wrap = maxWidth > 0 && double.IsFinite(maxWidth);
+        List<string> lines = [with(capacity: rawLines.Length)];
+        foreach (var raw in rawLines)
+        {
+            string decoded = MermaidText.Decode(raw.Trim());
+            if (!wrap || decoded.Length == 0 || MeasureDecodedText(decoded, fontSize) <= maxWidth)
+            {
+                lines.Add(decoded);
+                continue;
+            }
+            AppendWrappedLines(lines, decoded, fontSize, maxWidth);
+        }
+        return [.. lines];
+    }
+
+    public static (double Width, double Height) MeasureLines(string[] lines, double fontSize, double lineHeightFactor = 1.35)
+    {
+        if (lines.Length == 0) return (0, fontSize * lineHeightFactor);
+        double maxW = 0;
+        foreach (var line in lines)
+        {
+            double w = MeasureDecodedText(line, fontSize);
+            if (w > maxW) maxW = w;
+        }
+        return (maxW, lines.Length * fontSize * lineHeightFactor);
+    }
+
+    private static void AppendWrappedLine(StringBuilder result, string line, double fontSize, double maxWidth)
+    {
+        if (line.Length == 0 || !(maxWidth > 0 && double.IsFinite(maxWidth)))
+        {
+            result.Append(line);
+            return;
+        }
+        int start = 0, breakAt = -1;
+        double width = 0;
+        for (int i = 0; i < line.Length; i++)
+        {
+            if (CanBreakBefore(line, start, i)) breakAt = i;
+            width += GlyphUnits(line[i]) * fontSize;
+            if (width <= maxWidth || i == start || line[i] == ' ') continue;
+            int end = breakAt > start ? breakAt : char.IsLowSurrogate(line[i]) && i - 1 > start ? i - 1 : i;
+            result.Append(line.AsSpan(start, end - start).TrimEnd()).Append('\n');
+            start = end;
+            while (start < line.Length && line[start] == ' ') start++;
+            width = 0;
+            breakAt = -1;
+            i = start - 1;
+        }
+        result.Append(line.AsSpan(start));
+    }
+
+    private static void AppendWrappedLines(List<string> lines, string line, double fontSize, double maxWidth)
+    {
+        int start = 0, breakAt = -1;
+        double width = 0;
+        for (int i = 0; i < line.Length; i++)
+        {
+            if (CanBreakBefore(line, start, i)) breakAt = i;
+            width += GlyphUnits(line[i]) * fontSize;
+            if (width <= maxWidth || i == start || line[i] == ' ') continue;
+            int end = breakAt > start ? breakAt : char.IsLowSurrogate(line[i]) && i - 1 > start ? i - 1 : i;
+            lines.Add(line.AsSpan(start, end - start).TrimEnd().ToString());
+            start = end;
+            while (start < line.Length && line[start] == ' ') start++;
+            width = 0;
+            breakAt = -1;
+            i = start - 1;
+        }
+        lines.Add(line[start..]);
+    }
+
+    private static bool CanBreakBefore(string line, int start, int i)
+    {
+        if (i <= start) return false;
+        char c = line[i], prev = line[i - 1];
+        if (c == ' ') return true;
+        if (IsNoLineStart(c) || IsNoLineEnd(prev)) return false;
+        return IsWide(c) || IsWide(prev) || prev is '/' or '-' or '_' or ',';
     }
 
     /// <summary>Most labels have no breaks, tags or outer blanks and can be used as they are.</summary>
@@ -354,6 +434,12 @@ internal sealed class SvgBuilder
     public void Text(double x, double y, string text, double? size = null, string? fill = null, string anchor = "middle", string weight = "400", string? fontFamily = null, string? fontStyle = null)
     {
         if (string.IsNullOrEmpty(text)) return;
+        TextDecoded(x, y, MermaidText.Decode(text), size, fill, anchor, weight, fontFamily, fontStyle);
+    }
+
+    private void TextDecoded(double x, double y, string text, double? size = null, string? fill = null, string anchor = "middle", string weight = "400", string? fontFamily = null, string? fontStyle = null)
+    {
+        if (string.IsNullOrEmpty(text)) return;
         EnsureBudget();
         double fs = size ?? FontSize;
         string col = SafeColor(fill, Palette.TextHex);
@@ -362,7 +448,24 @@ internal sealed class SvgBuilder
         if (anchor != "middle") _body.Append($"""text-anchor="{anchor}" """);
         if (fontFamily is not null && fontFamily != FontFamily) _body.Append($"""font-family="{Escape(fontFamily)}" """);
         if (!string.IsNullOrEmpty(fontStyle)) _body.Append($"""font-style="{fontStyle}" """);
-        _body.Append('>').Append(Escape(MermaidText.Decode(text))).Append("</text>");
+        _body.Append('>').Append(Escape(text)).Append("</text>");
+    }
+
+    public void DrawDecodedLines(double cx, double cy, string[] lines, double? size = null, string? fill = null, string anchor = "middle", string weight = "500", double lineHeightFactor = 1.35)
+    {
+        if (lines.Length == 0) return;
+        double fs = size ?? FontSize;
+        if (lines.Length == 1)
+        {
+            TextDecoded(cx, cy, lines[0], fs, fill, anchor, weight);
+            return;
+        }
+        double lh = fs * lineHeightFactor;
+        double startY = cy - (lines.Length - 1) * lh * 0.5;
+        for (int i = 0; i < lines.Length; i++)
+        {
+            TextDecoded(cx, startY + i * lh, lines[i], fs, fill, anchor, weight);
+        }
     }
 
     public void MultilineText(double cx, double cy, string? label, double? size = null, string? fill = null, string anchor = "middle", string weight = "500", double lineHeightFactor = 1.35)
@@ -412,7 +515,7 @@ internal sealed class SvgBuilder
     public static (double Width, double Height) MeasureEdgeLabel(string? label, double fontSize)
     {
         var (w, h) = MeasureMultiline(label, fontSize, 1.25);
-        return (w + 12, h + 6);
+        return (w + 14, h + 6);
     }
 
     /// <summary>
@@ -457,8 +560,8 @@ internal sealed class SvgBuilder
         if (string.IsNullOrWhiteSpace(label)) return;
         double fs = fontSize ?? EdgeLabelFontSize;
         var (pw, ph) = MeasureEdgeLabel(label, fs);
-        Rect(cx - pw * 0.5, cy - ph * 0.5, pw, ph, Palette.EdgeLabelHex, null, 0, 4);
-        MultilineText(cx, cy, label, fs, color ?? Palette.TextHex, "middle", "500", 1.25);
+        Rect(cx - pw * 0.5, cy - ph * 0.5, pw, ph, Palette.EdgeLabelHex, Palette.EdgeLabelBorderHex, 1.0, 5);
+        MultilineText(cx, cy, label, fs, color ?? Palette.EdgeLabelTextHex, "middle", "500", 1.25);
     }
 
     public void DrawNodeShape(FlowchartNodeShape shape, double x, double y, double w, double h, string fill, string stroke, double strokeWidth = 1.5, string? dashArray = null)
@@ -546,7 +649,7 @@ internal sealed class SvgBuilder
                 break;
             }
             default:
-                Rect(x, y, w, h, fill, stroke, strokeWidth, 4, dashArray);
+                Rect(x, y, w, h, fill, stroke, strokeWidth, 6, dashArray);
                 break;
         }
     }

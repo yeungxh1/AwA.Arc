@@ -13,6 +13,9 @@ namespace AwA.Arc.Special.Ai;
 /// <summary>Cubic easing &amp; color packing helpers for <see cref="SmartFormFill"/>.</summary>
 internal static class SmartFormFillEasing
 {
+    internal static double ContactEase(double t) => CubicBezierY(Math.Clamp(t, 0, 1), .22, 1, .36, 1);
+    internal static double ColorEase(double t) => CubicBezierY(Math.Clamp(t, 0, 1), 0, 0, .58, 1);
+
     public static double Standard(double t)
     {
         t = Math.Clamp(t, 0.0, 1.0);
@@ -61,43 +64,6 @@ internal static class SmartFormFillEasing
         new(c.R, c.G, c.B, Math.Clamp(c.A * alpha, 0f, 1f));
 }
 
-/// <summary>Zero-allocation steady-state DisplayList cache for 24×24 stroked SVG icons.</summary>
-internal sealed class SmartFormFillIconCache
-{
-    private const int MaxEntries = 192;
-
-    private readonly record struct Key(SvgDocument Doc, uint ColorKey, int SizeTenths);
-    private readonly Dictionary<Key, DisplayList> _cache = new(32);
-
-    public void Draw(DrawingContext dc, SvgDocument doc, Rect target, Color color)
-    {
-        if (color.A <= 0.002f || target.Width <= 0.5f || target.Height <= 0.5f)
-        {
-            return;
-        }
-        uint colorKey = SmartFormFillEasing.PackRgba(color);
-        int sizeTenths = (int)MathF.Round(target.Width * 10f);
-        var key = new Key(doc, colorKey, sizeTenths);
-        if (!_cache.TryGetValue(key, out var list))
-        {
-            if (_cache.Count >= MaxEntries)
-            {
-                _cache.Clear();
-            }
-            list = doc.ToDisplayList(
-                new Rect(0f, 0f, target.Width, target.Height),
-                new SvgRenderOptions { CurrentColor = color, ClipToViewport = false });
-            _cache[key] = list;
-        }
-        dc.Save();
-        dc.Translate(target.X, target.Y);
-        dc.DrawDisplayList(list);
-        dc.Restore();
-    }
-
-    public void Clear() => _cache.Clear();
-}
-
 /// <summary>
 /// Retained 2 px progress hairline across the top of the card:
 /// indeterminate shimmer beam while <see cref="SmartFormFillPhase.Reading"/> or <see cref="SmartFormFillPhase.Saving"/>,
@@ -106,6 +72,7 @@ internal sealed class SmartFormFillIconCache
 /// </summary>
 internal sealed class SmartFormFillProgressEngine
 {
+    internal bool Contact { get; set; }
     private bool _reading;
     private double _target;
     private double _from;
@@ -123,6 +90,12 @@ internal sealed class SmartFormFillProgressEngine
 
     public void SetState(SmartFormFillPhase phase, int filledCount, int totalToFill, ArcMotionLevel motion)
     {
+        if (Contact)
+        {
+            _reading = _easing = false;
+            _current = _target = _opacity = _opacityTarget = 0;
+            return;
+        }
         bool reading = phase == SmartFormFillPhase.Reading;
         bool filling = phase == SmartFormFillPhase.Filling;
         bool saving = phase == SmartFormFillPhase.Saving;
@@ -229,6 +202,7 @@ internal sealed class SmartFormFillProgressEngine
 /// </summary>
 internal sealed class SmartFormFillSourceViewEngine
 {
+    internal bool Contact { get; set; }
     internal sealed class HighlightEntry
     {
         public required string FieldId { get; init; }
@@ -303,7 +277,7 @@ internal sealed class SmartFormFillSourceViewEngine
 
     public void SetReading(bool reading, ArcMotionLevel motion)
     {
-        _reading = reading && motion != ArcMotionLevel.Off;
+        _reading = !Contact && reading && motion != ArcMotionLevel.Off;
         if (!reading)
         {
             _scanPhase = 0.0;
@@ -404,8 +378,8 @@ internal sealed class SmartFormFillSourceViewEngine
             var e = _entries[i];
             if (!e.Animating) continue;
             e.Elapsed += dt;
-            double p = Math.Clamp(e.Elapsed / SmartFormFillTokens.HighlightFadeSeconds, 0.0, 1.0);
-            e.Opacity = e.From + (e.Target - e.From) * SmartFormFillEasing.Standard(p);
+            double p = Math.Clamp(e.Elapsed / (Contact ? .15 : SmartFormFillTokens.HighlightFadeSeconds), 0.0, 1.0);
+            e.Opacity = e.From + (e.Target - e.From) * (Contact ? SmartFormFillEasing.ColorEase(p) : SmartFormFillEasing.Standard(p));
             if (p >= 1.0)
             {
                 e.Opacity = e.Target;
@@ -416,53 +390,90 @@ internal sealed class SmartFormFillSourceViewEngine
         return changed;
     }
 
+    public (float Top, float Bottom)? HighlightRange(string id)
+    {
+        if (_layout is null) return null;
+        foreach (var entry in _entries)
+        {
+            if (entry.FieldId != id || entry.Start + entry.Length > _text.Length) continue;
+            _scratchRects.Clear();
+            _layout.GetSelectionRects(new TextRange(entry.Start, entry.Start + entry.Length), _scratchRects);
+            if (_scratchRects.Count == 0) return null;
+            return (_scratchRects[0].Top + SmartFormFillTokens.SourcePaddingY,
+                _scratchRects[^1].Bottom + SmartFormFillTokens.SourcePaddingY);
+        }
+        return null;
+    }
+
+    public float MeasureHeight(TextEngine engine, float width, ArcDesignTokens tokens)
+    {
+        var layout = SourceLayout(engine, width, tokens);
+        return layout.Height + 2 * SmartFormFillTokens.SourcePaddingY;
+    }
+
+    private TextLayout SourceLayout(TextEngine engine, float width, ArcDesignTokens tokens)
+    {
+        float innerW = MathF.Max(16f, width - 2 * SmartFormFillTokens.SourcePaddingX);
+        uint inkKey = SmartFormFillEasing.PackRgba(tokens.Foreground);
+        if (_layout is not null && string.Equals(_cachedText, _text, StringComparison.Ordinal)
+            && MathF.Abs(_cachedWidth - innerW) < 0.5f && _cachedInkKey == inkKey)
+            return _layout;
+
+        var para = new ParagraphStyle
+        {
+            TextStyle = new TextStyle
+            {
+                FontFamilies = SmartFormFillTokens.UiFonts,
+                FontSize = SmartFormFillTokens.SourceFontSize,
+                LetterSpacing = -.13f,
+                FontWeight = FontWeight.Normal,
+                LineHeight = LineHeight.Pixels(SmartFormFillTokens.SourceLineHeight),
+                Color = tokens.Foreground,
+            },
+            WhiteSpace = WhiteSpace.PreWrap,
+        };
+        _layout = engine.CreateLayout(_text, para, innerW);
+        _cachedText = _text;
+        _cachedWidth = innerW;
+        _cachedInkKey = inkKey;
+        return _layout;
+    }
+
     public void Paint(DrawingContext dc, TextEngine? engine, Size bounds, ArcDesignTokens tokens)
     {
         if (bounds.Width <= 2f || bounds.Height <= 2f) return;
 
         float padX = SmartFormFillTokens.SourcePaddingX;
         float padY = SmartFormFillTokens.SourcePaddingY;
-        float innerW = MathF.Max(16f, bounds.Width - padX * 2f);
 
         if (engine is not null)
         {
-            uint inkKey = SmartFormFillEasing.PackRgba(tokens.Foreground);
-            if (_layout is null
-                || !string.Equals(_cachedText, _text, StringComparison.Ordinal)
-                || MathF.Abs(_cachedWidth - innerW) > 0.5f
-                || _cachedInkKey != inkKey)
-            {
-                var para = new ParagraphStyle
-                {
-                    TextStyle = new TextStyle
-                    {
-                        FontFamilies = SmartFormFillTokens.UiFonts,
-                        FontSize = SmartFormFillTokens.SourceFontSize,
-                        FontWeight = FontWeight.Normal,
-                        LineHeight = LineHeight.Pixels(SmartFormFillTokens.SourceLineHeight),
-                        Color = tokens.Foreground,
-                    },
-                    WhiteSpace = WhiteSpace.PreWrap,
-                };
-                _layout = engine.CreateLayout(_text, para, innerW);
-                _cachedText = _text;
-                _cachedWidth = innerW;
-                _cachedInkKey = inkKey;
-            }
-
+            var layout = SourceLayout(engine, bounds.Width, tokens);
             dc.Save();
             dc.ClipRect(new Rect(0f, 0f, bounds.Width, bounds.Height));
             dc.Translate(padX, padY);
 
-            // 1. Draw per-field highlighted source ranges behind the text
+            layout.Paint(dc, Point.Zero, new Paint(Contact || _entries.Count > 0 ? tokens.TextSecondary : tokens.Foreground));
+            // Repaint only the linked ranges in full contrast over the highlight.
             for (int i = 0; i < _entries.Count; i++)
             {
                 var e = _entries[i];
                 if (e.Opacity <= 0.005 || e.Start + e.Length > _text.Length) continue;
                 _scratchRects.Clear();
-                _layout.GetSelectionRects(new TextRange(e.Start, e.Start + e.Length), _scratchRects);
-                Color baseColor = e.IsReview ? tokens.WarningSubtle : tokens.AccentSubtle;
+                layout.GetSelectionRects(new TextRange(e.Start, e.Start + e.Length), _scratchRects);
+                Color baseColor = e.IsReview ? tokens.WarningSubtle : tokens.Border;
                 Color fill = SmartFormFillEasing.WithAlpha(baseColor, (float)e.Opacity);
+                if (Contact)
+                {
+                    // The contact view uses translucent ink, with a stronger wash for the active source.
+                    var ink = e.IsReview ? tokens.Warning : tokens.IsDark ? tokens.Foreground : Color.FromRgb(53, 53, 53);
+                    float rest = e.IsReview ? .14f : .09f;
+                    float active = e.IsReview ? .30f : .24f;
+                    float phase = (float)(e.Opacity / SmartFormFillTokens.HighlightRestOpacity);
+                    float amount = phase < 1 ? phase * rest : rest + (active - rest) * (float)((e.Opacity
+                        - SmartFormFillTokens.HighlightRestOpacity) / (1 - SmartFormFillTokens.HighlightRestOpacity));
+                    fill = SmartFormFillEasing.WithAlpha(ink, amount);
+                }
                 for (int r = 0; r < _scratchRects.Count; r++)
                 {
                     var rc = _scratchRects[r];
@@ -472,11 +483,13 @@ internal sealed class SmartFormFillSourceViewEngine
                         rc.Width + SmartFormFillTokens.HighlightOutsetX * 2f,
                         rc.Height + SmartFormFillTokens.HighlightOutsetY * 2f);
                     dc.FillRoundRect(new RoundRect(expanded, SmartFormFillTokens.HighlightCornerRadius), fill);
+                    dc.Save();
+                    dc.ClipRect(rc);
+                    layout.Paint(dc, Point.Zero, new Paint(tokens.Foreground));
+                    dc.Restore();
                 }
             }
 
-            // 2. Draw text paragraph
-            _layout.Paint(dc, Point.Zero, new Paint(tokens.Foreground));
             dc.Restore();
         }
 
@@ -508,7 +521,8 @@ internal sealed class SmartFormFillSourceViewEngine
 /// </summary>
 internal sealed class SmartFormFillFieldTintEngine
 {
-    private static readonly Stroke s_ringStroke = new(1.25f, StrokeCap.Round, StrokeJoin.Round);
+    internal bool Contact { get; set; }
+    private static readonly Stroke s_ringStroke = new(1f, StrokeCap.Round, StrokeJoin.Round);
 
     private double _tintOpacity;
     private double _tintElapsed;
@@ -544,7 +558,7 @@ internal sealed class SmartFormFillFieldTintEngine
         }
         _tintActive = true;
         _tintElapsed = 0.0;
-        _tintOpacity = 0.0;
+        _tintOpacity = Contact ? .11 : 0.0;
     }
 
     public void StopArrival()
@@ -575,7 +589,7 @@ internal sealed class SmartFormFillFieldTintEngine
 
     public void SetReading(bool reading, ArcMotionLevel motion)
     {
-        _reading = reading && motion == ArcMotionLevel.Full;
+        _reading = !Contact && reading && motion == ArcMotionLevel.Full;
         if (!reading)
         {
             _shimmerPhase = 0.0;
@@ -591,7 +605,12 @@ internal sealed class SmartFormFillFieldTintEngine
             _tintElapsed += dt;
             double inDur = SmartFormFillTokens.TintInSeconds;
             double outDur = SmartFormFillTokens.TintOutSeconds;
-            if (_tintElapsed < inDur)
+            if (Contact)
+            {
+                _tintOpacity = .11 * (1 - SmartFormFillEasing.ContactEase(_tintElapsed / .36));
+                _tintActive = _tintElapsed < .36;
+            }
+            else if (_tintElapsed < inDur)
             {
                 double p = SmartFormFillEasing.Standard(_tintElapsed / inDur);
                 _tintOpacity = SmartFormFillTokens.TintPeakOpacity * p;
@@ -636,11 +655,19 @@ internal sealed class SmartFormFillFieldTintEngine
         if (bounds.Width <= 2f || bounds.Height <= 2f) return;
 
         var rect = new Rect(0f, 0f, bounds.Width, bounds.Height);
-        float radius = 8f;
+        const float radius = 11.5f;
+        if (_tintActive && _tintElapsed < SmartFormFillTokens.ValueFadeSeconds)
+        {
+            double progress = _tintElapsed / SmartFormFillTokens.ValueFadeSeconds;
+            float alpha = 1f - (float)(Contact ? SmartFormFillEasing.ContactEase(progress) : SmartFormFillEasing.Standard(progress));
+            dc.FillRoundRect(new RoundRect(new Rect(1f, 1f, bounds.Width - 2f, bounds.Height - 2f), radius - 0.5f),
+                SmartFormFillEasing.WithAlpha(tokens.Surface, alpha));
+        }
 
         if (_tintOpacity > 0.002)
         {
-            dc.FillRoundRect(new RoundRect(rect, radius), SmartFormFillEasing.WithAlpha(tokens.Accent, (float)_tintOpacity));
+            dc.FillRoundRect(new RoundRect(rect, radius), SmartFormFillEasing.WithAlpha(
+                Contact ? tokens.Foreground : tokens.Accent, (float)_tintOpacity));
         }
 
         if (_reading)
@@ -656,12 +683,18 @@ internal sealed class SmartFormFillFieldTintEngine
             dc.Restore();
         }
 
+        if (Contact && _tintActive)
+        {
+            float fade = 1f - (float)SmartFormFillEasing.ContactEase(_tintElapsed / .36);
+            var flash = new Rect(.5f, .5f, bounds.Width - 1, bounds.Height - 1);
+            dc.StrokeRoundRect(new RoundRect(flash, radius), SmartFormFillEasing.WithAlpha(tokens.Foreground, fade * .48f), s_ringStroke);
+        }
         if (_ringOpacity > 0.002)
         {
             var inset = new Rect(0.5f, 0.5f, MathF.Max(0f, bounds.Width - 1f), MathF.Max(0f, bounds.Height - 1f));
             dc.StrokeRoundRect(
                 new RoundRect(inset, radius),
-                SmartFormFillEasing.WithAlpha(tokens.Warning, (float)_ringOpacity),
+                SmartFormFillEasing.WithAlpha(tokens.Warning, (float)_ringOpacity * 0.7f),
                 s_ringStroke);
         }
     }
@@ -673,6 +706,10 @@ internal sealed class SmartFormFillFieldTintEngine
 /// </summary>
 internal sealed class SmartFormFillBadgeEngine
 {
+    internal bool Contact { get; set; }
+    private double SwapIn => Contact ? .14 : SmartFormFillTokens.SwapInSeconds;
+    private double SwapOut => Contact ? .08 : SmartFormFillTokens.SwapOutSeconds;
+    private double EaseSwap(double value) => Contact ? SmartFormFillEasing.ContactEase(value) : SmartFormFillEasing.Standard(value);
     private SmartFormFillFieldState _currentState = SmartFormFillFieldState.Manual;
     private string _currentText = string.Empty;
     private SmartFormFillFieldState _prevState = SmartFormFillFieldState.Manual;
@@ -720,7 +757,7 @@ internal sealed class SmartFormFillBadgeEngine
     {
         if (!_swapping) return false;
         _swapElapsed += dt;
-        if (_swapElapsed >= SmartFormFillTokens.SwapInSeconds)
+        if (_swapElapsed >= SwapIn)
         {
             _swapping = false;
             _prevText = string.Empty;
@@ -734,8 +771,8 @@ internal sealed class SmartFormFillBadgeEngine
 
         if (_swapping && !string.IsNullOrEmpty(_prevText))
         {
-            double outP = Math.Clamp(_swapElapsed / SmartFormFillTokens.SwapOutSeconds, 0.0, 1.0);
-            float outAlpha = (float)(1.0 - SmartFormFillEasing.Standard(outP));
+            double outP = Math.Clamp(_swapElapsed / SwapOut, 0.0, 1.0);
+            float outAlpha = (float)(1.0 - EaseSwap(outP));
             if (outAlpha > 0.01f)
             {
                 DrawBadgeLayer(dc, engine, bounds, _prevState, _prevText, outAlpha, 0f, tokens, ref _cachedPrevLayout, ref _cachedPrevStr, ref _cachedPrevInk);
@@ -748,9 +785,9 @@ internal sealed class SmartFormFillBadgeEngine
             float riseY = 0f;
             if (_swapping)
             {
-                double inP = SmartFormFillEasing.Standard(Math.Clamp(_swapElapsed / SmartFormFillTokens.SwapInSeconds, 0.0, 1.0));
+                double inP = EaseSwap(Math.Clamp(_swapElapsed / SwapIn, 0.0, 1.0));
                 inAlpha = (float)inP;
-                riseY = motion == ArcMotionLevel.Full ? SmartFormFillTokens.SwapRisePx * (1f - (float)inP) : 0f;
+                riseY = !Contact && motion == ArcMotionLevel.Full ? SmartFormFillTokens.SwapRisePx * (1f - (float)inP) : 0f;
             }
             DrawBadgeLayer(dc, engine, bounds, _currentState, _currentText, inAlpha, riseY, tokens, ref _cachedCurLayout, ref _cachedCurStr, ref _cachedCurInk);
         }
@@ -771,13 +808,7 @@ internal sealed class SmartFormFillBadgeEngine
     {
         if (alpha <= 0.005f) return;
 
-        Color dotColor = state switch
-        {
-            SmartFormFillFieldState.Review => tokens.Warning,
-            SmartFormFillFieldState.Edited => tokens.TextMuted,
-            _ => tokens.Success,
-        };
-        Color textColor = state == SmartFormFillFieldState.Review ? tokens.Foreground : tokens.TextSecondary;
+        Color textColor = tokens.TextMuted;
         Color drawnTextColor = SmartFormFillEasing.WithAlpha(textColor, alpha);
 
         float textW = 0f;
@@ -793,7 +824,7 @@ internal sealed class SmartFormFillBadgeEngine
                     {
                         FontFamilies = SmartFormFillTokens.UiFonts,
                         FontSize = SmartFormFillTokens.BadgeFontSize,
-                        FontWeight = FontWeight.Medium,
+                        FontWeight = FontWeight.Normal,
                         Color = drawnTextColor,
                     },
                     WhiteSpace = WhiteSpace.NoWrap,
@@ -806,18 +837,11 @@ internal sealed class SmartFormFillBadgeEngine
             textH = layout.Height;
         }
 
-        float dotSize = SmartFormFillTokens.DotSize;
-        float gap = SmartFormFillTokens.BadgeGap;
-        float totalW = dotSize + gap + textW;
-        float startX = MathF.Max(0f, bounds.Width - totalW);
+        float startX = MathF.Max(0f, bounds.Width - textW);
         float cy = bounds.Height * 0.5f + offsetY;
-
-        dc.FillRoundRect(
-            new RoundRect(new Rect(startX, cy - dotSize * 0.5f, dotSize, dotSize), dotSize * 0.5f),
-            SmartFormFillEasing.WithAlpha(dotColor, alpha));
         if (layout is not null)
         {
-            layout.Paint(dc, new Point(startX + dotSize + gap, cy - textH * 0.5f), new Paint(drawnTextColor));
+            layout.Paint(dc, new Point(startX, cy - textH * 0.5f), new Paint(drawnTextColor));
         }
     }
 }
@@ -829,6 +853,11 @@ internal sealed class SmartFormFillBadgeEngine
 /// </summary>
 internal sealed class SmartFormFillLogoEngine
 {
+    private static readonly SvgDocument Stripe = SvgDocument.Parse(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#635BFF" d="M13.4 1v4C10.5 3.6 6.6 3.2 6.6 4.9c0 2 7.1 1.1 7.1 6.1 0 4.7-5.6 6.2-11 4v-4c3.4 1.8 6.7 1.8 6.7.3C9.4 9.4 2.5 10.4 2.5 5 2.5.5 7.9-1.2 13.4 1Z"/></svg>""");
+    private static readonly SvgDocument Linear = SvgDocument.Parse(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="currentColor" d="M2.8 2a8 8 0 0 1 11.2 11.2ZM2 3 13 14l-1.3.9L1.1 4.3ZM.6 5.5l9.9 9.9-2 .5L.1 7.5ZM.1 9l6.9 6.9A8 8 0 0 1 .1 9Z"/></svg>""");
+    private readonly AiGlyphCache _logos = new();
     private static readonly Stroke s_buildingStroke = new(1.35f, StrokeCap.Round, StrokeJoin.Round);
 
     private TextLayout? _cachedLetter;
@@ -857,6 +886,12 @@ internal sealed class SmartFormFillLogoEngine
         if (size <= 2f) return;
         float ox = (bounds.Width - size) * 0.5f;
         float oy = (bounds.Height - size) * 0.5f;
+        var brand = company switch { "Stripe" => Stripe, "Linear" => Linear, _ => null };
+        if (brand is not null)
+        {
+            _logos.Draw(dc, brand, new Rect(ox, oy, size, size), tokens.Foreground);
+            return;
+        }
         string key = KeyOf(company);
 
         if (key.Length == 0)
@@ -928,6 +963,10 @@ internal enum SmartFormFillStatusGlyphKind
 /// </summary>
 internal sealed class SmartFormFillStatusEngine
 {
+    internal bool Contact { get; set; }
+    private double SwapIn => Contact ? .14 : SmartFormFillTokens.SwapInSeconds;
+    private double SwapOut => Contact ? .08 : SmartFormFillTokens.SwapOutSeconds;
+    private double EaseSwap(double value) => Contact ? SmartFormFillEasing.ContactEase(value) : SmartFormFillEasing.Standard(value);
     private static readonly Stroke s_trackStroke = new(1.6f, StrokeCap.Round, StrokeJoin.Round);
     private static readonly Stroke s_arcStroke = new(1.75f, StrokeCap.Round, StrokeJoin.Round);
     private static readonly Stroke s_checkRingStroke = new(1.4f, StrokeCap.Round, StrokeJoin.Round);
@@ -1027,7 +1066,7 @@ internal sealed class SmartFormFillStatusEngine
         if (_swapping)
         {
             _swapElapsed += dt;
-            if (_swapElapsed >= SmartFormFillTokens.SwapInSeconds)
+            if (_swapElapsed >= SwapIn)
             {
                 _swapping = false;
                 _prevText = string.Empty;
@@ -1064,12 +1103,19 @@ internal sealed class SmartFormFillStatusEngine
         TextEngine? engine,
         Size bounds,
         ArcDesignTokens tokens,
-        SmartFormFillIconCache icons,
+        AiGlyphCache icons,
         ArcMotionLevel motion)
     {
         if (bounds.Width <= 2f || bounds.Height <= 2f) return;
 
-        float gSize = SmartFormFillTokens.StatusGlyphSize;
+        bool twoLines = bounds.Height >= 36;
+        if (twoLines != _twoLines)
+        {
+            _twoLines = twoLines;
+            _curLayout = _prevLayout = null;
+        }
+        bool showGlyph = _tone != SmartFormFillStatusTone.Muted || _glyphKind == SmartFormFillStatusGlyphKind.Spinner;
+        float gSize = showGlyph ? SmartFormFillTokens.StatusGlyphSize : 0f;
         float cy = bounds.Height * 0.5f;
         Color glyphColor = ResolveTone(tokens, _tone);
 
@@ -1119,13 +1165,15 @@ internal sealed class SmartFormFillStatusEngine
 
         // 2. Text (crossfade + optional shimmer)
         if (engine is null) return;
-        float textX = gSize + 8f;
+        float textX = showGlyph ? gSize + 8f : 0f;
         float availW = MathF.Max(16f, bounds.Width - textX);
+        dc.Save();
+        dc.ClipRect(new Rect(0f, 0f, bounds.Width, bounds.Height));
 
         if (_swapping && !string.IsNullOrEmpty(_prevText))
         {
-            double outP = Math.Clamp(_swapElapsed / SmartFormFillTokens.SwapOutSeconds, 0.0, 1.0);
-            float outAlpha = (float)(1.0 - SmartFormFillEasing.Standard(outP));
+            double outP = Math.Clamp(_swapElapsed / SwapOut, 0.0, 1.0);
+            float outAlpha = (float)(1.0 - EaseSwap(outP));
             if (outAlpha > 0.01f)
             {
                 DrawTextLine(dc, engine, _prevText, textX, cy, availW, SmartFormFillEasing.WithAlpha(tokens.TextSecondary, outAlpha),
@@ -1139,9 +1187,9 @@ internal sealed class SmartFormFillStatusEngine
             float riseY = 0f;
             if (_swapping)
             {
-                double inP = SmartFormFillEasing.Standard(Math.Clamp(_swapElapsed / SmartFormFillTokens.SwapInSeconds, 0.0, 1.0));
+                double inP = EaseSwap(Math.Clamp(_swapElapsed / SwapIn, 0.0, 1.0));
                 inAlpha = (float)inP;
-                riseY = motion == ArcMotionLevel.Full ? SmartFormFillTokens.SwapRisePx * (1f - (float)inP) : 0f;
+                riseY = !Contact && motion == ArcMotionLevel.Full ? SmartFormFillTokens.SwapRisePx * (1f - (float)inP) : 0f;
             }
             Color textColor = _shimmer
                 ? SmartFormFillEasing.WithAlpha(tokens.TextMuted, inAlpha)
@@ -1160,9 +1208,12 @@ internal sealed class SmartFormFillStatusEngine
                 dc.Restore();
             }
         }
+        dc.Restore();
     }
 
-    private static void DrawTextLine(
+    private bool _twoLines;
+
+    private void DrawTextLine(
         DrawingContext dc,
         TextEngine engine,
         string text,
@@ -1187,10 +1238,13 @@ internal sealed class SmartFormFillStatusEngine
                 {
                     FontFamilies = SmartFormFillTokens.UiFonts,
                     FontSize = SmartFormFillTokens.StatusFontSize,
-                    FontWeight = FontWeight.Medium,
+                    FontWeight = FontWeight.Normal,
+                    LineHeight = LineHeight.Pixels(18f),
                     Color = color,
                 },
-                WhiteSpace = WhiteSpace.NoWrap,
+                WhiteSpace = _twoLines ? WhiteSpace.Normal : WhiteSpace.NoWrap,
+                MaxLines = _twoLines ? 2 : 1,
+                Ellipsis = "…",
             };
             layout = engine.CreateLayout(text, para, availW);
             cachedStr = text;
@@ -1220,7 +1274,7 @@ internal sealed class SmartFormFillButtonSurfaceEngine
     private static readonly Stroke s_arcStroke = new(1.65f, StrokeCap.Round, StrokeJoin.Round);
 
     private string _label = string.Empty;
-    private SvgDocument _icon = ArcIcons.Sparkles;
+    private SvgDocument? _icon;
     private bool _spinning;
     private double _spinAngleDeg;
     private TextLayout? _layout;
@@ -1229,7 +1283,7 @@ internal sealed class SmartFormFillButtonSurfaceEngine
 
     public bool IsAnimating => _spinning;
 
-    public void SetState(string label, SvgDocument icon, bool spinning, ArcMotionLevel motion)
+    public void SetState(string label, SvgDocument? icon, bool spinning, ArcMotionLevel motion)
     {
         _label = label ?? string.Empty;
         _icon = icon;
@@ -1249,12 +1303,12 @@ internal sealed class SmartFormFillButtonSurfaceEngine
         TextEngine? engine,
         Size bounds,
         Color foreground,
-        SmartFormFillIconCache icons)
+        AiGlyphCache icons)
     {
         if (bounds.Width <= 2f || bounds.Height <= 2f) return;
 
-        float iconSize = 13f;
-        float gap = 5f;
+        float iconSize = _icon is null && !_spinning ? 0f : 13f;
+        float gap = iconSize == 0f ? 0f : 5f;
         float cy = bounds.Height * 0.5f;
         float textW = 0f;
         float textH = 12f;
@@ -1269,7 +1323,7 @@ internal sealed class SmartFormFillButtonSurfaceEngine
                     TextStyle = new TextStyle
                     {
                         FontFamilies = SmartFormFillTokens.UiFonts,
-                        FontSize = 12f,
+                        FontSize = bounds.Width > 60f ? 13f : 12f,
                         FontWeight = FontWeight.Medium,
                         Color = foreground,
                     },
@@ -1303,7 +1357,7 @@ internal sealed class SmartFormFillButtonSurfaceEngine
                 prev = cur;
             }
         }
-        else
+        else if (_icon is not null)
         {
             icons.Draw(dc, _icon, new Rect(sx, cy - iconSize * 0.5f, iconSize, iconSize), foreground);
         }

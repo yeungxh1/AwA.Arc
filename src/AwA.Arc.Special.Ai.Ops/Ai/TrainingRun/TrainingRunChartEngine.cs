@@ -19,6 +19,11 @@ namespace AwA.Arc.Special.Ai;
 /// </summary>
 internal sealed class TrainingRunChartEngine
 {
+    internal bool Triage { get; set; }
+    private static readonly Stroke s_epochStroke = new(1f, StrokeCap.Butt, StrokeJoin.Miter, dashes: [1f, 4f]);
+    private Color TrainColor(ArcDesignTokens tokens) => Triage ? TrainingRunTokens.TriageBlue(tokens) : tokens.Series1;
+    private Color ValidationColor(ArcDesignTokens tokens) => Triage && !tokens.IsDark ? Color.FromRgb(139, 13, 173) : tokens.Series2;
+
     private static readonly double[] s_gridFractions = [1.0, 0.5, 0.0];
     private static readonly FontFeature[] s_tabularFeatures = [new FontFeature("tnum", 1)];
     private static readonly Stroke s_gridStroke = new(1f);
@@ -186,9 +191,19 @@ internal sealed class TrainingRunChartEngine
             }
         }
 
-        TrainingRunFormat.Smooth(_trainRaw, _trainSmooth);
+        if (Triage)
+        {
+            // The example already provides smoothed readouts. Keep those values for inspection
+            // and use the recent change to draw a lighter, unsmoothed estimate underneath.
+            _trainSmooth.Clear();
+            _trainSmooth.AddRange(_trainRaw);
+            for (int i = 1; i < _trainRaw.Count; i++)
+                _trainRaw[i] += 1.9 * (_trainSmooth[i] - _trainSmooth[i - 1]);
+            _yTop = 2.5;
+        }
+        else TrainingRunFormat.Smooth(_trainRaw, _trainSmooth);
 
-        if (_points.Count == 0)
+        if (!Triage && _points.Count == 0)
         {
             _yTop = null;
         }
@@ -488,11 +503,12 @@ internal sealed class TrainingRunChartEngine
     public Size Measure(float availableWidth)
     {
         float w = float.IsFinite(availableWidth) && availableWidth > 0f ? availableWidth : 520f;
-        return new Size(w, TotalHeight);
+        return new Size(w, Triage ? w <= TrainingRunTokens.TriageStackWidth ? 242f : 218f : TotalHeight);
     }
 
     internal Rect PlotRect(Rect bounds)
     {
+        if (Triage) return new Rect(bounds.X + 32f, bounds.Y + (bounds.Width <= TrainingRunTokens.TriageStackWidth ? 60f : 36f), MathF.Max(1f, bounds.Width - 38f), 142f);
         const float chartTop = TrainingRunTokens.LegendHeight + TrainingRunTokens.LegendChartGap;
         float labelH = MathF.Ceiling(TrainingRunTokens.ChartLabelFontSize * 1.3f);
         float bottom = TrainingRunTokens.ProgressMargin + TrainingRunTokens.ProgressHeight + 6f + labelH;
@@ -528,8 +544,16 @@ internal sealed class TrainingRunChartEngine
         EnsureGeometry(plot);
         double perEpoch = (double)_totalSteps / _epochs;
 
-        // 2a. Alternating epoch bands
-        if (_epochs > 1)
+        // 2a. Epoch boundaries
+        if (Triage)
+        {
+            for (int e = 1; e < _epochs; e++)
+            {
+                float x = X(plot, e * perEpoch);
+                dc.DrawLine(new Point(x, plot.Y), new Point(x, plot.Bottom), tokens.Border, s_epochStroke);
+            }
+        }
+        else if (_epochs > 1)
         {
             Color bandColor = ArcSpecialAiParts.WithAlpha(tokens.SurfaceMuted, tokens.SurfaceMuted.A * TrainingRunTokens.BandOpacity);
             for (int e = 1; e < _epochs; e += 2)
@@ -543,12 +567,12 @@ internal sealed class TrainingRunChartEngine
         // 2b. Three hairline gridlines & fixed Y-axis labels
         for (int i = 0; i < s_gridFractions.Length; i++)
         {
-            float y = MathF.Round(plot.Bottom - (float)s_gridFractions[i] * plot.Height) + 0.5f;
+            float y = MathF.Round(plot.Bottom - (float)s_gridFractions[i] * (Triage ? .8f : 1f) * plot.Height) + 0.5f;
             dc.DrawLine(new Point(plot.X, y), new Point(plot.Right, y), tokens.BorderSubtle, s_gridStroke);
             if (_yTop is { } yTop)
             {
-                string labelStr = TrainingRunFormat.AxisLabel(yTop * s_gridFractions[i]);
-                var layout = GetLayout(text, labelStr, TrainingRunTokens.ChartLabelFontSize, FontWeight.Normal, tabular: true);
+                string labelStr = Triage ? (2 * s_gridFractions[i]).ToString("0.0", CultureInfo.InvariantCulture) : TrainingRunFormat.AxisLabel(yTop * s_gridFractions[i]);
+                var layout = GetLayout(text, labelStr, Triage ? 12f : TrainingRunTokens.ChartLabelFontSize, FontWeight.Normal, tabular: true);
                 layout.Paint(dc, new Point(plot.X - 8f - layout.Width, y - layout.Height * 0.5f), new Paint(tokens.TextMuted));
             }
         }
@@ -567,48 +591,51 @@ internal sealed class TrainingRunChartEngine
         {
             dc.Save();
             dc.ClipRect(new Rect(bounds.X, bounds.Y + chartTop, MathF.Max(0f, headX - bounds.X + 0.5f), TrainingRunTokens.ChartHeight));
-            if (_smoothAreaPath is not null)
+            if (!Triage && _smoothAreaPath is not null)
             {
-                dc.FillPath(_smoothAreaPath, ArcSpecialAiParts.WithAlpha(tokens.Series1, 0.07f));
+                dc.FillPath(_smoothAreaPath, ArcSpecialAiParts.WithAlpha(TrainColor(tokens), 0.07f));
             }
             if (_rawPath is not null)
             {
-                dc.StrokePath(_rawPath, ArcSpecialAiParts.WithAlpha(tokens.Series1, tokens.Series1.A * TrainingRunTokens.RawOpacity), s_rawStroke);
+                dc.StrokePath(_rawPath, ArcSpecialAiParts.WithAlpha(TrainColor(tokens), TrainColor(tokens).A * TrainingRunTokens.RawOpacity), s_rawStroke);
             }
             if (_valPath is not null)
             {
-                dc.StrokePath(_valPath, tokens.Series2, s_valStroke);
+                dc.StrokePath(_valPath, ValidationColor(tokens), s_valStroke);
             }
             if (_smoothPath is not null)
             {
-                dc.StrokePath(_smoothPath, tokens.Series1, s_smoothStroke);
+                dc.StrokePath(_smoothPath, TrainColor(tokens), s_smoothStroke);
             }
             dc.Restore();
 
             // Validation sample dots with Surface ring
             float sampleR = TrainingRunTokens.SampleDotRadius;
-            for (int i = 0; i < _valX.Count && _valX[i] <= _head + 1e-6; i++)
+            for (int i = 0; !Triage && i < _valX.Count && _valX[i] <= _head + 1e-6; i++)
             {
                 float vx = X(plot, _valX[i]);
                 float vy = Y(plot, _valY[i]);
-                ArcSpecialAiParts.DrawCircle(dc, vx, vy, sampleR, tokens.Series2);
+                ArcSpecialAiParts.DrawCircle(dc, vx, vy, sampleR, ValidationColor(tokens));
                 ArcSpecialAiParts.StrokeCircle(dc, vx, vy, sampleR, tokens.Surface, s_dotRingStroke);
             }
 
             // Live pulsing head dot when running and not inspecting
-            if (_live && _trainSmooth.Count > 0 && _inspected is null)
+            if ((Triage || _live) && _trainSmooth.Count > 0 && _inspected is null)
             {
+                if (Triage && _status != TrainingRunStatus.Completed)
+                    dc.DrawLine(new Point(headX, plot.Top), new Point(headX, plot.Bottom),
+                        ArcSpecialAiParts.WithAlpha(TrainColor(tokens), .4f), s_gridStroke);
                 float hy = Y(plot, SmoothAtStep(_head));
                 float r = TrainingRunTokens.HeadDotRadius;
-                if (motionLevel == ArcMotionLevel.Full)
+                if (_live && motionLevel == ArcMotionLevel.Full)
                 {
                     double t = _pulsePhase / TrainingRunTokens.PulsePeriodSeconds;
                     float wave = (float)(1.0 - (1.0 - t) * (1.0 - t));
                     float haloR = r * (1.35f + 1.45f * wave);
                     float haloAlpha = 0.28f * (1f - wave);
-                    ArcSpecialAiParts.DrawCircle(dc, headX, hy, haloR, ArcSpecialAiParts.WithAlpha(tokens.Series1, haloAlpha));
+                    ArcSpecialAiParts.DrawCircle(dc, headX, hy, haloR, ArcSpecialAiParts.WithAlpha(TrainColor(tokens), haloAlpha));
                 }
-                ArcSpecialAiParts.DrawCircle(dc, headX, hy, r, tokens.Series1);
+                ArcSpecialAiParts.DrawCircle(dc, headX, hy, r, Triage && _status == TrainingRunStatus.Failed ? tokens.Danger : TrainColor(tokens));
                 ArcSpecialAiParts.StrokeCircle(dc, headX, hy, r, tokens.Surface, s_dotRingStroke);
             }
         }
@@ -620,9 +647,9 @@ internal sealed class TrainingRunChartEngine
         }
 
         // 3. Segmented Epoch Progress Bar + Epoch Labels
-        float barY = plot.Bottom + TrainingRunTokens.ProgressMargin;
+        float barY = plot.Bottom + (Triage ? 14f : TrainingRunTokens.ProgressMargin);
         float barH = TrainingRunTokens.ProgressHeight;
-        float gap = _epochs > 1 ? TrainingRunTokens.EpochGap : 0f;
+        float gap = _epochs > 1 ? Triage ? 4f : TrainingRunTokens.EpochGap : 0f;
         float segment = MathF.Max(0f, (plot.Width - gap * (_epochs - 1)) / _epochs);
         float radius = barH * 0.5f;
 
@@ -639,22 +666,22 @@ internal sealed class TrainingRunChartEngine
         for (int e = 0; e < _epochs; e++)
         {
             float x0 = plot.X + e * (segment + gap);
-            dc.FillRoundRect(new RoundRect(new Rect(x0, barY, segment, barH), radius), tokens.ControlTrack);
+            dc.FillRoundRect(new RoundRect(new Rect(x0, barY, segment, barH), radius), Triage ? tokens.SurfaceMuted : tokens.ControlTrack);
 
             double fill = Math.Clamp((_progress - e * perEpoch) / perEpoch, 0.0, 1.0);
             if (fill > 0.0)
             {
                 float fillW = MathF.Min(segment, MathF.Max(barH, segment * (float)fill));
-                dc.FillRoundRect(new RoundRect(new Rect(x0, barY, fillW, barH), radius), tokens.Accent);
+                dc.FillRoundRect(new RoundRect(new Rect(x0, barY, fillW, barH), radius), Triage ? _status is TrainingRunStatus.Failed or TrainingRunStatus.Cancelled or TrainingRunStatus.Paused ? tokens.TextMuted : TrainColor(tokens) : tokens.Accent);
             }
 
             string epochStr = _cachedEpochLabels[e];
-            var epochLayout = GetLayout(text, epochStr, TrainingRunTokens.ChartLabelFontSize, FontWeight.Normal, tabular: false, maxW: MathF.Max(1f, segment));
+            var epochLayout = GetLayout(text, epochStr, Triage ? 12f : TrainingRunTokens.ChartLabelFontSize, FontWeight.Normal, tabular: false, maxW: MathF.Max(1f, segment));
             epochLayout.Paint(dc, new Point(x0, barY + barH + 6f), new Paint(tokens.TextMuted));
         }
 
         // Subtle checkpoint ticks along progress bar
-        for (int i = 0; i < _checkpointSteps.Count; i++)
+        for (int i = 0; !Triage && i < _checkpointSteps.Count; i++)
         {
             int ckptStep = _checkpointSteps[i];
             if (ckptStep <= 0 || ckptStep > _totalSteps || ckptStep > _progress + 1.0) continue;
@@ -672,39 +699,43 @@ internal sealed class TrainingRunChartEngine
 
     private void PaintLegend(DrawingContext dc, TextEngine text, Rect bounds, ArcDesignTokens tokens)
     {
-        float cy = bounds.Y + TrainingRunTokens.LegendHeight * 0.5f;
+        float cy = bounds.Y + (Triage ? 10f : TrainingRunTokens.LegendHeight * 0.5f);
         float x = bounds.X;
         float swR = TrainingRunTokens.LegendSwatchSize * 0.5f;
 
         // Train swatch + label + value
-        ArcSpecialAiParts.DrawCircle(dc, x + swR, cy, swR, tokens.Series1);
-        x += TrainingRunTokens.LegendSwatchSize + 6f;
+        if (Triage) dc.FillRoundRect(new RoundRect(new Rect(x, cy - 1f, 12f, 2f), 1f), TrainColor(tokens));
+        else ArcSpecialAiParts.DrawCircle(dc, x + swR, cy, swR, TrainColor(tokens));
+        x += (Triage ? 12f : TrainingRunTokens.LegendSwatchSize) + 6f;
 
         var trainLbl = GetLayout(text, _labels.Train, TrainingRunTokens.LegendFontSize, FontWeight.Normal, tabular: false);
         trainLbl.Paint(dc, new Point(x, cy - trainLbl.Height * 0.5f), new Paint(tokens.TextSecondary));
         x += trainLbl.Width + 6f;
 
-        var trainVal = GetLayout(text, LegendTrainText, TrainingRunTokens.LegendFontSize, FontWeight.Medium, tabular: true);
+        var trainVal = GetLayout(text, LegendTrainText, TrainingRunTokens.LegendFontSize, Triage ? FontWeight.Normal : FontWeight.Medium, tabular: true);
         trainVal.Paint(dc, new Point(x, cy - trainVal.Height * 0.5f), new Paint(tokens.Foreground));
-        x += trainVal.Width + 14f;
+        x += (Triage ? MathF.Max(34f, trainVal.Width) + 12f : trainVal.Width + 14f);
 
         // Validation swatch + label + value
-        ArcSpecialAiParts.DrawCircle(dc, x + swR, cy, swR, tokens.Series2);
-        x += TrainingRunTokens.LegendSwatchSize + 6f;
+        if (Triage) dc.FillRoundRect(new RoundRect(new Rect(x, cy - 1f, 12f, 2f), 1f), ValidationColor(tokens));
+        else ArcSpecialAiParts.DrawCircle(dc, x + swR, cy, swR, ValidationColor(tokens));
+        x += (Triage ? 12f : TrainingRunTokens.LegendSwatchSize) + 6f;
 
         var valLbl = GetLayout(text, LegendValidationLabel, TrainingRunTokens.LegendFontSize, FontWeight.Normal, tabular: false);
         valLbl.Paint(dc, new Point(x, cy - valLbl.Height * 0.5f), new Paint(tokens.TextSecondary));
         x += valLbl.Width + 6f;
 
-        var valVal = GetLayout(text, LegendValidationText, TrainingRunTokens.LegendFontSize, FontWeight.Medium, tabular: true);
+        var valVal = GetLayout(text, LegendValidationText, TrainingRunTokens.LegendFontSize, Triage ? FontWeight.Normal : FontWeight.Medium, tabular: true);
         valVal.Paint(dc, new Point(x, cy - valVal.Height * 0.5f), new Paint(tokens.Foreground));
 
         // Tail readout on the right ("Epoch 2 of 3" or "step 800")
         if (!string.IsNullOrEmpty(LegendTailText))
         {
             var tailLayout = GetLayout(text, LegendTailText, TrainingRunTokens.LegendFontSize, FontWeight.Normal, tabular: true);
-            float tx = bounds.Right - tailLayout.Width;
-            if (tx > x + 8f)
+            bool stack = Triage && bounds.Width <= TrainingRunTokens.TriageStackWidth;
+            float tx = stack ? bounds.X : bounds.Right - tailLayout.Width;
+            if (stack) cy += 24f;
+            if (stack || tx > x + (Triage ? valVal.Width + 6f : 8f))
             {
                 Color tailColor = _inspected.HasValue ? tokens.Foreground : tokens.TextMuted;
                 tailLayout.Paint(dc, new Point(tx, cy - tailLayout.Height * 0.5f), new Paint(tailColor));
@@ -738,7 +769,7 @@ internal sealed class TrainingRunChartEngine
         float lineX = MathF.Round(rawX) + 0.5f;
 
         // Vertical dashed crosshair
-        dc.DrawLine(new Point(lineX, plot.Y), new Point(lineX, plot.Bottom), tokens.Border, s_crosshairStroke);
+        dc.DrawLine(new Point(lineX, plot.Y), new Point(lineX, plot.Bottom), Triage ? tokens.TextMuted : tokens.Border, Triage ? s_gridStroke : s_crosshairStroke);
 
         float r = TrainingRunTokens.HeadDotRadius;
         double? smooth = SmoothedAt(idx);
@@ -749,15 +780,17 @@ internal sealed class TrainingRunChartEngine
         {
             float sy = Y(plot, s);
             anchorY = sy;
-            ArcSpecialAiParts.DrawCircle(dc, rawX, sy, r, tokens.Series1);
+            ArcSpecialAiParts.DrawCircle(dc, rawX, sy, r, TrainColor(tokens));
             ArcSpecialAiParts.StrokeCircle(dc, rawX, sy, r, tokens.Surface, s_dotRingStroke);
         }
-        if (pt.Validation is { } exactVal)
+        if ((Triage ? val : pt.Validation) is { } exactVal)
         {
             float vy = Y(plot, exactVal);
-            ArcSpecialAiParts.DrawCircle(dc, rawX, vy, r, tokens.Series2);
+            ArcSpecialAiParts.DrawCircle(dc, rawX, vy, r, ValidationColor(tokens));
             ArcSpecialAiParts.StrokeCircle(dc, rawX, vy, r, tokens.Surface, s_dotRingStroke);
         }
+
+        if (Triage) return;
 
         // Floating tooltip card positioned smartly to avoid clipping
         string stepTitle = _labels.StepAt(pt.Step);
@@ -797,7 +830,7 @@ internal sealed class TrainingRunChartEngine
         py += 15f;
 
         // Train row
-        ArcSpecialAiParts.DrawCircle(dc, px + 3.5f, py + rowH * 0.5f - 1f, 3f, tokens.Series1);
+        ArcSpecialAiParts.DrawCircle(dc, px + 3.5f, py + rowH * 0.5f - 1f, 3f, TrainColor(tokens));
         trainLbl.Paint(dc, new Point(px + 11f, py), new Paint(tokens.TextSecondary));
         trainVal.Paint(dc, new Point(tipRect.Right - 9f - trainVal.Width, py), new Paint(tokens.Foreground));
 
@@ -805,7 +838,7 @@ internal sealed class TrainingRunChartEngine
         if (valLbl is not null && valVal is not null)
         {
             py += rowH;
-            ArcSpecialAiParts.DrawCircle(dc, px + 3.5f, py + rowH * 0.5f - 1f, 3f, tokens.Series2);
+            ArcSpecialAiParts.DrawCircle(dc, px + 3.5f, py + rowH * 0.5f - 1f, 3f, ValidationColor(tokens));
             valLbl.Paint(dc, new Point(px + 11f, py), new Paint(tokens.TextSecondary));
             valVal.Paint(dc, new Point(tipRect.Right - 9f - valVal.Width, py), new Paint(tokens.Foreground));
         }
@@ -822,11 +855,17 @@ internal sealed class TrainingRunChartEngine
             validation = ValidationAt(index);
         }
 
-        LegendTrainText = train is { } t ? TrainingRunFormat.Loss(t) : _labels.Missing;
+        LegendTrainText = train is { } t ? TrainingRunFormat.Loss(t) : Triage ? "" : _labels.Missing;
         LegendValidationLabel = _isNarrow ? _labels.ValidationShort : _labels.Validation;
-        LegendValidationText = validation is { } v ? TrainingRunFormat.Loss(v) : _labels.Missing;
+        LegendValidationText = validation is { } v ? TrainingRunFormat.Loss(v) : Triage ? "" : _labels.Missing;
 
-        if (_inspected is { } insp && insp < _points.Count)
+        if (Triage)
+        {
+            LegendTailText = _labels.Step + " " + (_inspected is { } at && at < _points.Count
+                ? TrainingRunFormat.Count(_points[at].Step)
+                : TrainingRunFormat.Count(_currentStep) + _labels.StepTotal(_totalSteps));
+        }
+        else if (_inspected is { } insp && insp < _points.Count)
         {
             LegendTailText = _labels.StepAt(_points[insp].Step);
         }

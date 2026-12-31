@@ -37,7 +37,7 @@ public static partial class TeamSwitcherDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "TeamSwitcher",
             [
                 new PlaygroundKnob(
@@ -104,7 +104,7 @@ public static partial class TeamSwitcherDemo
                     return new TeamSwitcher
                     {
                         Key = key,
-                        Workspaces = BuildBrandedWorkspaces(),
+                        Workspaces = BuildBrandedWorkspaces().Value,
                         SimulatedDelay = delay,
                         AllowCreate = allowCreate,
                         AllowJoin = allowJoin,
@@ -131,8 +131,6 @@ public static partial class TeamSwitcherDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
                 sb.AppendLine("new TeamSwitcher");
                 sb.AppendLine("{");
                 if (preset == "Empty")
@@ -141,7 +139,7 @@ public static partial class TeamSwitcherDemo
                 }
                 else if (preset == "BrandedLogos")
                 {
-                    sb.AppendLine("    Workspaces = brandedWorkspaces,");
+                    sb.AppendLine($"    Workspaces = {BuildBrandedWorkspaces().Code},");
                 }
                 else
                 {
@@ -153,79 +151,54 @@ public static partial class TeamSwitcherDemo
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
                 sb.AppendLine("};");
                 return sb.ToString().TrimEnd();
-            },
-            values =>
-            {
-                string preset = KnobString(values, "Preset", "SaasDefault");
-                string delayStr = KnobString(values, "SimulatedDelay", "650ms");
-                bool allowCreate = KnobBool(values, "AllowCreate", true);
-                bool allowJoin = KnobBool(values, "AllowJoin", true);
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
-                sb.AppendLine("new TeamSwitcher");
-                sb.AppendLine("{");
-                if (preset == "Empty")
-                {
-                    sb.AppendLine("    Simulation = null,");
-                }
-                else if (preset == "BrandedLogos")
-                {
-                    sb.AppendLine("    Workspaces = brandedWorkspaces,");
-                }
-                else
-                {
-                    sb.AppendLine("    Simulation = TeamSwitcherSimulation.CreateDefault(),");
-                }
-                if (delayStr != "0ms") sb.AppendLine("    SimulatedDelay = TimeSpan.FromMilliseconds(650),");
-                if (!allowCreate) sb.AppendLine("    AllowCreate = false,");
-                if (!allowJoin) sb.AppendLine("    AllowJoin = false,");
-                if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
-                sb.Append("};");
-                return sb.ToString();
             });
 
         return new ComponentPageSpec(
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Open the menu, filter by name/plan/role, navigate with Arrow keys or ⌘1..9, create a workspace, or join with ADATUM-4821 — every hover glide, crossfade, and shimmer runs with 0 per-frame DOM rebuilds.",
+                    "Search by workspace, plan or role. Switch with the keyboard, create a workspace, or use a sample invite to join one.",
                     _ => new Div
                     {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new TeamSwitcher { SimulatedDelay = TimeSpan.FromMilliseconds(650) }],
+                        Class = "flex h-[540px] w-full items-start justify-center pt-6",
+                        Children = [TeamSwitcher.CreateWorkspaces()],
                     },
-                    """
-                    new TeamSwitcher
-                    {
-                        Simulation = TeamSwitcherSimulation.CreateDefault(),
-                        SimulatedDelay = TimeSpan.FromMilliseconds(650),
-                    };
-                    """,
+                    "TeamSwitcher.CreateWorkspaces();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(
                     "Async Switch & Error Recovery",
                     "Demonstrates custom SwitchHandler latency and error recovery: toggle failure mode to watch the trigger crossfade to the target workspace, fail with a Danger CircleAlert message, and revert cleanly.",
                     _ => new AsyncErrorRecoveryDemo(),
-                    """
-                    new TeamSwitcher
+                    $$"""
+                    Node BuildExample()
                     {
-                        Workspaces = workspaces,
-                        SwitchHandler = async (ws, ct) =>
+                        int attempts = 0;
+                        return new TeamSwitcher
                         {
-                            await Task.Delay(500, ct);
-                            if (simulateError) throw new InvalidOperationException("SSO session expired.");
-                        },
-                    };
+                            Workspaces = {{BuildBrandedWorkspaces().Code}},
+                            SwitchHandler = async (ws, ct) =>
+                            {
+                                await Task.Delay(500, ct);
+                                if (++attempts == 1) throw new InvalidOperationException("SSO session expired.");
+                            },
+                        };
+                    }
                     """),
                 new ComponentDemoSection(
                     "TeamSwitcherTile Brand Marks & Monograms",
                     "Standalone workspace tiles drawn on retained DrawingSurfaces: solid brand colors pick WCAG-contrasting ink automatically, while untinted workspaces hash deterministically onto Accent and Series 1–4.",
                     _ => BuildTileGallery(),
                     """
-                    new TeamSwitcherTile { Workspace = brandedWorkspace, TileSize = 32f };
-                    new TeamSwitcherTile { Workspace = monogramWorkspace, TileSize = 28f };
+                    new Div
+                    {
+                        Class = "flex flex-wrap items-center justify-center gap-4",
+                        Children =
+                        [
+                            new TeamSwitcherTile { Workspace = new("arc", "Arc Cloud", "Enterprise", 340, "Owner") { Logo = ArcIcons.Zap }, TileSize = 32f },
+                            new TeamSwitcherTile { Workspace = new("ocean", "Oceanic Data", "Pro", 28, "Admin"), TileSize = 28f },
+                        ],
+                    };
                     """),
             ],
             [
@@ -241,8 +214,8 @@ public static partial class TeamSwitcherDemo
             ]);
     }
 
-    private static IReadOnlyList<TeamSwitcherWorkspace> BuildBrandedWorkspaces() =>
-    [
+    private static AiPreview.Example<IReadOnlyList<TeamSwitcherWorkspace>> BuildBrandedWorkspaces() =>
+        AiPreview.Capture<IReadOnlyList<TeamSwitcherWorkspace>>([
         new("brand-arc", "Arc Cloud", "Enterprise", 340, "Owner")
         {
             Logo = ArcIcons.Zap,
@@ -259,11 +232,11 @@ public static partial class TeamSwitcherDemo
             TileBackground = Color.FromRgb(0x02, 0x84, 0xC7),
         },
         new("brand-mint", "Veridian AI", "Team", 14, "Owner"),
-    ];
+    ]);
 
     private static Node BuildTileGallery()
     {
-        var items = BuildBrandedWorkspaces();
+        var items = BuildBrandedWorkspaces().Value;
         var cards = new NodeList(items.Count);
         for (int i = 0; i < items.Count; i++)
         {
@@ -324,7 +297,7 @@ public static partial class TeamSwitcherDemo
                     },
                     new TeamSwitcher
                     {
-                        Workspaces = BuildBrandedWorkspaces(),
+                        Workspaces = BuildBrandedWorkspaces().Value,
                         SwitchHandler = async (ws, ct) =>
                         {
                             await Task.Delay(450, ct);

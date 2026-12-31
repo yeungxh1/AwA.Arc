@@ -80,6 +80,7 @@ public sealed partial class ProgressRing : Component
     // UIClock animation loop
     private IDisposable? _loopTimer;
     private IDisposable? _coalescedLoop;
+    private DemoViewport? _viewport;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
     private Action<DrawingSurfacePaintContext>? _drawDelegate;
@@ -549,6 +550,7 @@ public sealed partial class ProgressRing : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
         _coalescedLoop?.Dispose();
@@ -566,6 +568,15 @@ public sealed partial class ProgressRing : Component
         if (!IsMounted)
         {
             StopLoop();
+            return;
+        }
+
+        if (DemoViewport.Enabled && _coalescedLoop is not null &&
+            (_viewport ??= new(_surfaceRef, EnsureLoop)).WaitIfHidden(Root))
+        {
+            _coalescedLoop.Dispose();
+            _coalescedLoop = null;
+            _hasLastTickTime = false;
             return;
         }
 

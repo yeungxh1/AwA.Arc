@@ -203,15 +203,11 @@ internal static class CrmFormatting
 
     public static CultureInfo ResolveCulture(string? locale)
     {
-        if (string.IsNullOrWhiteSpace(locale)) return CultureInfo.GetCultureInfo("en-US");
-        try
-        {
-            return CultureInfo.GetCultureInfo(locale);
-        }
-        catch (CultureNotFoundException)
-        {
-            return CultureInfo.GetCultureInfo("en-US");
-        }
+        // Avoid a failed culture lookup for every amount on invariant runtimes.
+        if (string.IsNullOrWhiteSpace(locale) || string.Equals(locale, "en-US", StringComparison.OrdinalIgnoreCase))
+            return ArcCulture.EnUs;
+        var culture = ArcCulture.Get(locale);
+        return culture == CultureInfo.InvariantCulture ? ArcCulture.EnUs : culture;
     }
 
     public static string FormatMoney(decimal amount, string? currency, string? locale)

@@ -27,6 +27,93 @@ public sealed class AiWorkflowSimulation
     /// <summary>The add-step menu's entries while this flow is shown (the card's own <see cref="AiWorkflow.Catalog"/> wins).</summary>
     public IList<AiWorkflowCatalogItem>? Catalog { get; set; }
 
+    /// <summary>Show app marks, step types and a simulated run summary in the activity log.</summary>
+    public bool ShowActivityLog { get; init; }
+
+    /// <summary>Runs the support email example locally. No messages or issues leave the device.</summary>
+    public static AiWorkflowSimulation CreateSupportTriage(bool failFirstIssue = false, bool empty = false)
+    {
+        var gmail = new AiWorkflowApp("gmail", "Gmail", AiMarks.MailMono);
+        var claude = new AiWorkflowApp("claude", "Claude", AiMarks.Claude);
+        var slack = new AiWorkflowApp("slack", "Slack", AiMarks.Slack);
+        var linear = new AiWorkflowApp("linear", "Linear", AiMarks.Linear);
+        var notion = new AiWorkflowApp("notion", "Notion", AiMarks.Notion);
+        var mail = new AiWorkflowCatalogItem
+        {
+            Title = "New email in Gmail", App = gmail, Kind = AiWorkflowStepKind.Trigger,
+            Detail = "support@northwind.dev", Activity = "Fetching email", Duration = TimeSpan.FromMilliseconds(420),
+            Output = new AiWorkflowEmailOutput
+            {
+                From = "Maya Chen", Address = "maya.chen@ledgerline.io",
+                Subject = "SSO sign-in broken for our whole team since this morning",
+                Preview = "Since the 2.14 update none of our 42 seats can sign in through Okta. We demo to our board on Thursday, can someone look today?",
+            },
+        };
+        var classify = new AiWorkflowCatalogItem
+        {
+            Title = "Classify with Claude", App = claude, Kind = AiWorkflowStepKind.Ai,
+            Detail = "Four labels", Activity = "Reading email", Duration = TimeSpan.FromMilliseconds(1100),
+            Output = new AiWorkflowLabelOutput
+            {
+                Label = "Urgent", Confidence = .96,
+                Reason = "Full team lockout after the 2.14 release, 42 seats affected and a board demo on Thursday. Route to on-call now.",
+            },
+        };
+        var post = new AiWorkflowCatalogItem
+        {
+            Title = "Post to Slack", App = slack,
+            Detail = "#support · @oncall", Activity = "Posting", Duration = TimeSpan.FromMilliseconds(620),
+            Output = new AiWorkflowMessageOutput
+            {
+                Channel = "#support", Author = "Triage bot",
+                Text = "Urgent from Ledgerline: SSO sign-in fails for all 42 seats since 2.14. Maya Chen is waiting on a reply. @oncall",
+            },
+        };
+        var issue = new AiWorkflowCatalogItem
+        {
+            Title = "Create issue", App = linear,
+            Detail = "Linear · Urgent", Activity = "Creating issue", Duration = TimeSpan.FromMilliseconds(700),
+            Error = failFirstIssue ? "Linear rejected the request: the Support team needs a project for Urgent issues." : null,
+            Output = new AiWorkflowRecordOutput
+            {
+                Id = "SUP-482", Title = "SSO sign-in fails for Ledgerline after 2.14", Meta = "Urgent · Assigned to Priya Raman",
+            },
+        };
+        var page = new AiWorkflowCatalogItem
+        {
+            Title = "Add to Notion", App = notion,
+            Detail = "Inbound · Triage", Activity = "Adding the page", Duration = TimeSpan.FromMilliseconds(540),
+            Output = new AiWorkflowRecordOutput { Id = "Inbound", Title = "Ledgerline", Meta = "Triage" },
+        };
+        var route = new AiWorkflowCatalogItem
+        {
+            Title = "Route by label", App = AiWorkflowApp.Branch, Kind = AiWorkflowStepKind.Branch,
+            Detail = "If label is Urgent", Activity = "Checking rule", Duration = TimeSpan.FromMilliseconds(260),
+            Output = new AiWorkflowRouteOutput { PathId = "urgent", Note = "Label is Urgent" },
+            Paths =
+            [
+                new() { Id = "urgent", Label = "Urgent", Steps = [post.ToStep("post"), issue.ToStep("issue")] },
+                new() { Id = "other", Label = "Everything else", Steps = [page.ToStep("page")] },
+            ],
+        };
+        return new AiWorkflowSimulation
+        {
+            ShowActivityLog = true, Title = "Support triage", Description = "On new email",
+            Steps = empty ? [] : [mail.ToStep("trigger") with { Title = "Gmail message" }, classify.ToStep("classify"), route.ToStep("route")],
+            Catalog =
+            [
+                mail,
+                new() { Kind = AiWorkflowStepKind.Trigger, App = new("zendesk", "Zendesk", AiMarks.Zendesk),
+                    Title = "New ticket in Zendesk", Detail = "Group: Tier 1", Output = new AiWorkflowRecordOutput { Id = "SUP-482", Title = "SSO sign-in" } },
+                new() { Kind = AiWorkflowStepKind.Trigger, App = new("stripe", "Stripe", AiMarks.Stripe),
+                    Title = "Failed payment in Stripe", Detail = "Live mode, all products", Output = new AiWorkflowTextOutput { Text = "Payment failed" } },
+                new() { Kind = AiWorkflowStepKind.Trigger, App = new("github", "GitHub", AiMarks.GitHub),
+                    Title = "New issue in GitHub", Detail = "northwind/app", Output = new AiWorkflowRecordOutput { Id = "#482", Title = "SSO sign-in" } },
+                classify, post, issue, page, route,
+            ],
+        };
+    }
+
     /// <summary>Creates the default built-in support triage branching workflow simulation (1:1 TKCode.Arc).</summary>
     public static AiWorkflowSimulation CreateDefault() => new()
     {

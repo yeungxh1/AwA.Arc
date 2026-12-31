@@ -19,6 +19,7 @@ public interface ISelectionHost
     DocumentSnapshot? GetSnapshot(int entry);
     string GetSource(int entry, int start, int length);
     void OnSelectionDrag(Point clientPoint) { }
+    void OnSelectionDragEnd() { }
     Plugins.PluginRegistry? Plugins => null;
     void ScrollToPoint(TextPoint point) { }
     void OnContextMenuRequested(Point clientPoint) { }
@@ -37,7 +38,7 @@ public sealed class SelectionController
 
     private readonly ISelectionHost _host;
     private bool _dragging;
-    private bool _pressPending;
+    private Element? _capture;
     private Point _pressPoint;
     private long _pressPointerId = -1;
     private TimeSpan _lastClickTime;
@@ -50,6 +51,7 @@ public sealed class SelectionController
 
     public void HandlePointerDown(PointerEvent e)
     {
+        if (_capture is not null) return;
         if (e.Button == PointerButtons.Right)
         {
             _host.OnContextMenuRequested(e.Position);
@@ -101,27 +103,48 @@ public sealed class SelectionController
                 }
                 break;
         }
-        _dragging = false;
-        _pressPending = _clickCount == 1;
+        if (_clickCount != 1) return;
         _pressPoint = e.Position;
         _pressPointerId = e.PointerId;
+        // Capture before the first move can leave the viewport. Keep pointer-up on the
+        // original target for links and inline controls until this becomes a drag.
+        if ((e.Target ?? _host.HostElement) is not { } target) return;
+        _capture = target;
+        target.SetPointerCapture(e.PointerId);
+        // Links consume the bubbling pointer-up, but must still end the pending press.
+        if (_host.Root is { } root) root.Input.PreviewPointerUp += HandlePointerUp;
     }
 
     public void HandlePointerMove(PointerEvent e)
     {
-        if (_pressPending && e.PointerId == _pressPointerId)
+        if (_capture is null || e.PointerId != _pressPointerId) return;
+        if (!_dragging)
         {
             if (Math.Abs(e.Position.X - _pressPoint.X) + Math.Abs(e.Position.Y - _pressPoint.Y) < DragThreshold)
             {
                 return;
             }
-            _pressPending = false;
             _dragging = true;
-            _host.HostElement?.SetPointerCapture(e.PointerId);
+            _clickCount = 0;
+            if (_host.HostElement is { } host)
+            {
+                host.SetPointerCapture(e.PointerId);
+                _capture = host;
+            }
         }
-        if (!_dragging || e.PointerId != _pressPointerId) return;
         _host.OnSelectionDrag(e.Position);
-        if (FindPoint(e.Position) is { } hit)
+        ExtendToClientPoint(e.Position);
+    }
+
+    /// <summary>把选区焦点端扩展到客户区坐标处的文本位置。</summary>
+    internal void ExtendToClientPoint(Point clientPoint)
+    {
+        if (_capture is null || !_capture.HasPointerCapture(_pressPointerId))
+        {
+            EndDrag();
+            return;
+        }
+        if (FindPoint(clientPoint) is { } hit)
         {
             Selection.Extend(hit.Point);
         }
@@ -129,11 +152,21 @@ public sealed class SelectionController
 
     public void HandlePointerUp(PointerEvent e)
     {
-        if (e.PointerId != _pressPointerId) return;
-        _pressPending = false;
-        if (!_dragging) return;
-        _dragging = false;
-        _host.HostElement?.ReleasePointerCapture(e.PointerId);
+        if (e.PointerId == _pressPointerId) EndDrag();
+    }
+
+    internal void EndDrag()
+    {
+        if (_capture is not { } capture) return;
+        _capture = null;
+        if (_host.Root is { } root) root.Input.PreviewPointerUp -= HandlePointerUp;
+        if (_dragging)
+        {
+            _dragging = false;
+            _host.OnSelectionDragEnd();
+        }
+        if (capture.HasPointerCapture(_pressPointerId)) capture.ReleasePointerCapture(_pressPointerId);
+        _pressPointerId = -1;
     }
 
     public void HandleKeyDown(KeyEvent e)

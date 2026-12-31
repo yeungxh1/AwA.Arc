@@ -14,6 +14,21 @@ public sealed class PiiRedactionLabels
     /// <summary>The English defaults.</summary>
     public static PiiRedactionLabels Default { get; } = new();
 
+    /// <summary>Short English captions for the duplicate-charge example.</summary>
+    public static PiiRedactionLabels DuplicateCharge { get; } = new()
+    {
+        Original = "Original",
+        ReplyPlaceholder = "Restored reply",
+        Scanning = "Scanning",
+        NotChecked = "Not scanned",
+        Thinking = static _ => "Waiting for Claude",
+        Streaming = static _ => "Receiving the reply",
+        Restoring = "Restoring your details",
+        ScanStopped = "Scan stopped",
+        Stopped = "Stopped. No reply was shown",
+        Tokens = static values => "[" + string.Join("] [", values) + "]",
+    };
+
     /// <summary>Creates labels whose defaults are resolved from the active localization catalogs.</summary>
     public static PiiRedactionLabels FromLocalization(LocalizationManager localization)
     {
@@ -223,6 +238,9 @@ public sealed class PiiRedactionLabels
 
     /// <summary>The status once the reply is restored.</summary>
     public string Done { get; init; } = "Reply restored";
+
+    /// <summary>Optional status when a scan is cancelled before a safe prompt exists.</summary>
+    public string? ScanStopped { get; init; }
 
     /// <summary>The status after Stop.</summary>
     public string Stopped { get; init; } = "Stopped";

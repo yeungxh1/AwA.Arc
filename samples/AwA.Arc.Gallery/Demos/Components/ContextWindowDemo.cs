@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using AwA.Arc.Gallery.Catalog;
@@ -29,12 +30,12 @@ public static partial class ContextWindowDemo
             new SpecialDemoItem(
                 "ContextWindow",
                 "1:1 Arc 200-cell OKLab context-window budget visualizer: proportional meter bar, Append/Insert/Relayout OKLab waves, 720 ms fold sweep, 400 ms rolling tabular counters, hover/click category isolation & floating cell tooltip, auto-compaction, and 0 per-frame DOM rebuilds.",
-                static () => new ContextWindow()));
+                static () => ContextWindowPresets.CreateBilling()));
     }
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "ContextWindow",
             [
                 new PlaygroundKnob(
@@ -100,13 +101,6 @@ public static partial class ContextWindowDemo
                 bool autoCompact = KnobBool(values, "AutoCompact", true);
                 var motion = ParseMotion(KnobString(values, "Motion", "Full"));
 
-                double? widthOverride = widthKey switch
-                {
-                    "Stacked" => 600.0,
-                    "Compact" => 440.0,
-                    _ => null,
-                };
-
                 var models = ContextWindowPresets.CreateModels();
                 ContextWindowModel selected = models[0];
                 for (int i = 0; i < models.Count; i++)
@@ -128,40 +122,25 @@ public static partial class ContextWindowDemo
                     ShowTrimAction = showTrimClear,
                     ShowClearAction = showTrimClear,
                     AutoCompact = autoCompact,
-                    ContainerWidthOverride = widthOverride,
                     MotionLevelOverride = motion,
                 };
 
                 return new Div
                 {
-                    Class = "mx-auto flex w-full justify-center",
+                    Class = widthKey switch
+                    {
+                        "Stacked" => "mx-auto flex w-full min-w-0 max-w-[600px] justify-center",
+                        "Compact" => "mx-auto flex w-full min-w-0 max-w-[440px] justify-center",
+                        _ => "mx-auto flex w-full min-w-0 justify-center",
+                    },
                     Children = [cw],
                 };
             },
             values =>
             {
                 string modelId = KnobString(values, "Model", "atlas-1");
-                string threshold = KnobString(values, "Threshold", "80");
-                bool showBar = KnobBool(values, "ShowBudgetBar", true);
-                bool showTrimClear = KnobBool(values, "ShowTrimClear", false);
-                bool autoCompact = KnobBool(values, "AutoCompact", true);
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
-                sb.Append("<ContextWindow");
-                if (threshold != "80") sb.Append(FormattableString.Invariant($" Threshold=\"0.{threshold}\""));
-                if (!showBar) sb.Append(" ShowBudgetBar=\"false\"");
-                if (showTrimClear) sb.Append(" ShowTrimAction=\"true\" ShowClearAction=\"true\"");
-                if (!autoCompact) sb.Append(" AutoCompact=\"false\"");
-                if (motion != "Full") sb.Append($" MotionLevelOverride=\"ArcMotionLevel.{motion}\"");
-                if (modelId != "atlas-1") sb.Append($" <!-- SelectedModel: {modelId} -->");
-                sb.Append(" />");
-                return sb.ToString();
-            },
-            values =>
-            {
+                int model = ContextWindowPresets.CreateModels().ToList().FindIndex(m => m.Id == modelId);
+                string width = KnobString(values, "Width", "Wide");
                 string threshold = KnobString(values, "Threshold", "80");
                 bool showBar = KnobBool(values, "ShowBudgetBar", true);
                 bool showTrimClear = KnobBool(values, "ShowTrimClear", false);
@@ -171,6 +150,9 @@ public static partial class ContextWindowDemo
                 var sb = new StringBuilder();
                 sb.AppendLine("new ContextWindow");
                 sb.AppendLine("{");
+                sb.AppendLine("    Models = ContextWindowPresets.CreateModels(),");
+                sb.AppendLine($"    SelectedModel = ContextWindowPresets.CreateModels()[{Math.Max(0, model)}],");
+                if (width != "Wide") sb.AppendLine($"    Class = \"max-w-[{(width == "Stacked" ? 600 : 440)}px]\",");
                 if (threshold != "80") sb.AppendLine($"    Threshold = 0.{threshold},");
                 if (!showBar) sb.AppendLine("    ShowBudgetBar = false,");
                 if (showTrimClear)
@@ -189,17 +171,9 @@ public static partial class ContextWindowDemo
                 new ComponentDemoSection(
                     "Interactive 200-cell context window",
                     "Ported 1:1 from TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: hover any grid cell for a floating OKLCH tooltip, click any cell or legend row to isolate a category, switch models to trigger a 1.4 ms/cell relayout wave, or send turns until crossing the 80% threshold to watch automatic compaction fold older messages.",
-                    _ => new Div
-                    {
-                        Class = "mx-auto flex w-full justify-center py-2",
-                        Children = [new ContextWindow()],
-                    },
+                    _ => ContextWindowPresets.CreateBilling(),
                     """
-                    new ContextWindow
-                    {
-                        AutoCompact = true,
-                        Threshold = 0.80,
-                    };
+                    ContextWindowPresets.CreateBilling();
                     """,
                     IsHero: true,
                     Playground: playground),
@@ -262,15 +236,18 @@ public static partial class ContextWindowDemo
                         };
                     },
                     """
-                    var models = ContextWindowPresets.CreateModels();
-                    new ContextWindow
+                    Node BuildExample()
                     {
-                        Models = models,
-                        SelectedModel = models[2], // Kestrel S (400K)
-                        AutoCompact = false,
-                        ShowTrimAction = true,
-                        ShowClearAction = true,
-                    };
+                        var models = ContextWindowPresets.CreateModels();
+                        return new ContextWindow
+                        {
+                            Models = models,
+                            SelectedModel = models[2], // Kestrel S (400K)
+                            AutoCompact = false,
+                            ShowTrimAction = true,
+                            ShowClearAction = true,
+                        };
+                    }
                     """),
 
                 new ComponentDemoSection(
@@ -278,32 +255,39 @@ public static partial class ContextWindowDemo
                     "Breakpoints follow card content width (card width minus 48 px padding): at ≤ 640 px the legend stacks below the grid and cells tighten from 3 px to 2 px gap/radius; at ≤ 420 px the model pill moves below the readout.",
                     _ => new Div
                     {
-                        Class = "flex flex-wrap items-start justify-center gap-6 py-2",
+                        Class = "flex w-full min-w-0 flex-wrap items-start justify-center gap-6 py-2",
                         Children =
                         [
                             new Div
                             {
-                                Class = "flex flex-col gap-2",
+                                Class = "flex w-full min-w-0 max-w-[600px] flex-col gap-2",
                                 Children =
                                 [
                                     new UIText("Stacked legend (600 px card · 552 px content)") { Class = "text-xs font-medium text-muted" },
-                                    new ContextWindow { ContainerWidthOverride = 600.0 },
+                                    new ContextWindow(),
                                 ],
                             },
                             new Div
                             {
-                                Class = "flex flex-col gap-2",
+                                Class = "flex w-full min-w-0 max-w-[440px] flex-col gap-2",
                                 Children =
                                 [
                                     new UIText("Compact header (440 px card · 392 px content)") { Class = "text-xs font-medium text-muted" },
-                                    new ContextWindow { ContainerWidthOverride = 440.0 },
+                                    new ContextWindow(),
                                 ],
                             },
                         ],
                     },
                     """
-                    new ContextWindow { ContainerWidthOverride = 600.0 };
-                    new ContextWindow { ContainerWidthOverride = 440.0 };
+                    new Div
+                    {
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new ContextWindow { Class = "max-w-[600px]" },
+                            new ContextWindow { Class = "max-w-[440px]" },
+                        ],
+                    };
                     """),
 
                 new ComponentDemoSection(

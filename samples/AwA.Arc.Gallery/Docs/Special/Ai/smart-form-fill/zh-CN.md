@@ -76,10 +76,10 @@ var form = new SmartFormFill
 
 ### 结构
 
-1. **头部**：`Title` 主标题与可选单行 `Description` 副标题。
-2. **粘贴区**：带有 `ModelMark` 的 `"Read by <ModelName>"` 徽标、示例胶囊与 `Try sample` 切换按钮、可编辑粘贴框（粘贴或 `Cmd/Ctrl + Enter` 立即发起抽取）、高亮原文视图（点击 `Edit text` 切回编辑），以及 `Fill` / `Stop` 按钮。
-3. **两列响应式表单网格**：按 `Half` 或 `Full` 跨度排列字段（`SmartFormFillFieldKind` 支持 `Text`、`Email`、`Phone`、`Url` 与带前置首字母/标志槽位的 `Company`）。已填充字段展示 6 px 置信度/状态徽标（`94%`、`Review`、`Checked`、`Edited`）、可选核对/清空按钮，以及低于 `ReviewThreshold` 时的内联复核提示。
-4. **页脚**：图标 + 状态文案（读取中、已填/待复核计数、保存/失败状态）、`Undo`、`Reset` 与主操作按钮 `SubmitLabel`（`Save contact`）。
+1. 顶部显示 `Title` 及可选的 `Description`。
+2. 粘贴消息或按 `Cmd/Ctrl + Enter` 即可开始提取。点击 `Try sample` 轮换两条联系人消息。填入字段时，原文会滚动到对应的高亮片段。悬停或聚焦字段可再次查看出处。点击 `Edit text` 可编辑原文。
+3. 空间充足时表单分为两列，窄屏下改为单列。每个字段显示置信度或复核状态。保存前，请点击勾选按钮确认待复核的值，或直接修改它。
+4. 底部显示提取进度和待复核数量。点击 `Undo` 可恢复原有字段并重新编辑原文。启用 `ShowAdditionalActions` 还会显示独立样本按钮、字段清空按钮和 `Reset`。
 
 ### 发票与账单抽取
 
@@ -140,6 +140,8 @@ var form = new SmartFormFill
 | `ModelMark` | `SvgDocument?` | `null` | 显示在 `ModelName` 旁的可选 24 × 24 模型图标（默认为 `Sparkles`）。 |
 | `ModelName` | `string?` | `"Claude Sonnet 4"` | 粘贴区旁署名的模型名称。 |
 | `MotionLevelOverride` | `ArcMotionLevel?` | `null` | 实例级 `Full` / `Reduced` / `Off` 动效策略覆盖。 |
+| `PastePlaceholder` | `string?` | `null` | 替换空白输入框的提示与示例文字。 |
+| `ShowAdditionalActions` | `bool?` | `null` | 显示独立样本按钮、字段清空按钮与重置按钮。未设置时，仅在未指定模拟预设的情况下显示。 |
 | `ReviewThreshold` | `double` | `0.80` | 触发复核标记并阻止保存的置信度阈值（低于该值需人工确认或修改）。 |
 | `Simulation` | `SmartFormFillSimulation?` | `null` | 未配置外部抽取器时播放的内置模拟预设。 |
 | `SubmitLabel` | `string` | `"Save contact"` | 主提交按钮文案。 |
@@ -267,6 +269,7 @@ var form = new SmartFormFill
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `Samples` | `IReadOnlyList<SmartFormFillSample>?` | `—` | 示例胶囊与 `Try sample` 轮换播放的样本列表。 |
+| `Example` | `string?` | `null` | 输入框为空时显示在提示下方的示例文字。 |
 | `ModelName` | `string?` | `—` | 未显式设置 `SmartFormFill.ModelName` 时展示的模拟模型名称。 |
 | `Fields` | `IReadOnlyList<SmartFormFillField>?` | `—` | 该模拟预设可选覆盖的表单字段架构。 |
 | `Title` | `string?` | `—` | 该模拟预设可选覆盖的卡片主标题。 |

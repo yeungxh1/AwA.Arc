@@ -27,6 +27,7 @@ public sealed partial class DotMatrixLoader : Component
     private readonly Action _onPulseTick;
 
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan? _lastTickTime;
     private bool _timerIsPulse;
     private bool _initialized;
@@ -508,6 +509,7 @@ public sealed partial class DotMatrixLoader : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _lastTickTime = null;
@@ -521,6 +523,10 @@ public sealed partial class DotMatrixLoader : Component
         {
             return;
         }
+
+        if (DemoViewport.Enabled && Status == DotMatrixLoaderStatus.Loading &&
+            (_viewport ??= new(_canvasRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = ReadClockDelta(1.0 / 60.0);
         bool keepRunning = StepFullFrame(dt);

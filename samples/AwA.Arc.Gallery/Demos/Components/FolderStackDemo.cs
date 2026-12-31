@@ -96,6 +96,7 @@ public sealed partial class FolderStackShowcase : Component
             Key = "folder-stack-preview",
             Label = "Moodboard",
             StageHeight = 400f,
+            StageBackground = ArcThemeManager.Tokens.Surface,
             MaxVisible = 5,
             OpenOnHover = true,
             Items = s_moodboardFiles,

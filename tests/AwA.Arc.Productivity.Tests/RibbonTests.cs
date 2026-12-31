@@ -225,4 +225,43 @@ public sealed class RibbonTests
         using var minBmp = host.RenderBitmap(Color.White);
         Assert.True(ProductivityHost.CountNonColorPixels(minBmp, Color.White) > 500);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Toggle_KeyTipAndMouseShareCheckedState(bool controlled)
+    {
+        using var host = new ProductivityHost(1100, 320);
+        int clicks = 0;
+        var command = new RibbonCommandItem
+        {
+            Id = "bold", Label = "Bold", KeyTip = "B", Kind = RibbonCommandKind.Toggle,
+            OnClick = () => clicks++,
+        };
+        var changes = new List<bool>();
+        if (controlled) command.OnCheckedChange = value => { changes.Add(value); command.IsChecked = value; };
+        var ribbon = new AwA.Arc.Ribbon.Ribbon
+        {
+            Tabs = [new RibbonTab
+            {
+                Id = "home", Header = "Home", KeyTip = "H",
+                Groups = [new RibbonGroup { Id = "font", Header = "Font", Items = [command] }],
+            }],
+            AvailableWidth = 1040,
+        };
+        host.Mount(ribbon);
+        Element Toggle() => host.FindBySlot("arc-ribbon-toggle-button")!;
+        Assert.Equal("false", Toggle().GetAttribute("aria-pressed"));
+        ribbon.EnterKeyTipMode();
+        host.Frame();
+        Assert.True(ribbon.ProcessKeyTipKey("H"));
+        host.Frame();
+        Assert.True(ribbon.ProcessKeyTipKey("B"));
+        host.Frame();
+        Assert.Equal("true", Toggle().GetAttribute("aria-pressed"));
+        host.Click(Toggle());
+        Assert.Equal("false", Toggle().GetAttribute("aria-pressed"));
+        Assert.Equal(2, clicks);
+        if (controlled) Assert.Equal([true, false], changes);
+    }
 }

@@ -162,6 +162,100 @@ public sealed partial class ProviderStatusFidelityTests
     // ---- 2. Sample Story, Countdown & Failing Step 9 ----
 
     [Fact]
+    public void CloudDashboard_TracksIncidentsAcrossRefreshesAndPreservesLastGoodResultsOnFailure()
+    {
+        var feed = ProviderStatus.CreateCloudDashboard();
+        var simulation = feed.Simulation!;
+        Assert.Equal(TimeSpan.FromMilliseconds(650), simulation.CheckDelay);
+        simulation.CheckDelay = TimeSpan.Zero;
+        var (host, card) = MountCard(hostWidth: 647f, setup: c =>
+        {
+            c.Simulation = simulation;
+            c.ExpandedId = feed.ExpandedId;
+            c.Labels = feed.Labels;
+        });
+        using (host)
+        {
+            Assert.Equal("Refresh in 8s", card.CountdownText);
+            Assert.Equal("99.81%", card.Labels.Percent(ProviderStatusFormat.Average(card.WindowOf("mistral")!)!.Value));
+            Assert.Equal("99.98%", card.Labels.Percent(ProviderStatusFormat.Average(card.WindowOf("xai")!)!.Value));
+            Assert.Equal("GPT-6.1 Sol, GPT-6 Luna", card.HeadEngineOf("openai")!.DetailText);
+            Assert.Equal("1 outage · 1 degraded · 4 operational", card.SummaryKey);
+            Assert.True(card.IncidentEngineOf("openai")!.IsExpanded);
+            for (int i = 1; i <= 12; i++)
+            {
+                var previous = card.EffectiveProviders;
+                _ = card.CheckNow();
+                host.Frame();
+                Assert.Equal(i, simulation.Check);
+                foreach (var header in host.FindAllBySlot("arc-provider-status-row"))
+                {
+                    string id = header.GetAttribute("data-provider-id")!;
+                    Assert.Equal(card.ItemOf(id)!.Incident is not null, header.IsTabStop);
+                }
+                Assert.Equal(i == 6, card.DisplayedError is not null);
+                switch (i)
+                {
+                    case 2:
+                        Assert.Equal("2 degraded · 4 operational", card.SummaryKey);
+                        Assert.Equal(3, card.ItemOf("openai")!.Incident!.Updates.Count);
+                        break;
+                    case 4:
+                        Assert.Equal("All systems operational", card.SummaryKey);
+                        Assert.Equal("google", card.ExpandedId);
+                        break;
+                    case 5:
+                        Assert.Equal("mistral", card.ExpandedId);
+                        Assert.True(card.IncidentEngineOf("mistral")!.IsExpanded);
+                        break;
+                    case 6:
+                        Assert.Same(previous, card.EffectiveProviders);
+                        Assert.Equal("Retry in 8s", card.CountdownText);
+                        break;
+                    case 10:
+                        Assert.Equal("All systems operational", card.SummaryKey);
+                        Assert.Equal(ProviderStatusHealth.Degraded, card.WindowOf("mistral")![^1].Health);
+                        break;
+                    case 11:
+                        Assert.Null(card.ExpandedId);
+                        break;
+                    case 12:
+                        Assert.Equal("openai", card.ExpandedId);
+                        break;
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void CloudDashboard_DayDetailsAndKeyboardSelectionUseTheDisplayedProvider()
+    {
+        var feed = ProviderStatus.CreateCloudDashboard();
+        var (host, card) = MountCard(hostWidth: 400f, setup: c =>
+        {
+            c.Simulation = feed.Simulation;
+            c.ExpandedId = feed.ExpandedId;
+            c.Labels = feed.Labels;
+        });
+        using (host)
+        {
+            var bars = host.FindAllBySlot("arc-provider-status-uptime");
+            bars[1].Focus();
+            host.Frame();
+            Assert.Equal("96.94%", card.TooltipUptimeText);
+            Assert.Equal("Elevated error rates on GPT-6.1 Sol", card.TooltipNoteText);
+            host.KeyDown(bars[1], PhysicalKey.Home);
+            Assert.Equal("Sep 28", card.TooltipDateText);
+            Assert.Equal("No incidents", card.TooltipHealthText);
+            var rows = host.FindAllBySlot("arc-provider-status-row");
+            host.KeyDown(rows[2], PhysicalKey.Enter);
+            host.Frame();
+            Assert.False(card.IncidentEngineOf("openai")!.IsExpanded);
+            Assert.True(card.IncidentEngineOf("google")!.IsExpanded);
+        }
+    }
+
+    [Fact]
     public void OpensOnOfficialSampleStory_AndCountdownAdvancesThroughFailingStep9AndRecovers()
     {
         var (host, card) = MountCard(ArcMotionLevel.Off);

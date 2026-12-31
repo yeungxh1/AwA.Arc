@@ -94,6 +94,7 @@ public sealed partial class SankeyFlow : Component
 
     // UIClock-driven animation loop
     private IDisposable? _loopTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastTickTime;
     private bool _hasLastTickTime;
     private bool _inTick;
@@ -1014,6 +1015,10 @@ public sealed partial class SankeyFlow : Component
             return;
         }
 
+        if (DemoViewport.Enabled && IsDrawingParticles &&
+            (_viewport ??= new(_surfaceRef, EnsureLoop)).WaitIfHidden(Root))
+            return;
+
         double dt = _hasLastTickTime ? (clk.Now - _lastTickTime).TotalSeconds : 1.0 / 60.0;
         _lastTickTime = clk.Now;
         _hasLastTickTime = true;
@@ -1044,6 +1049,7 @@ public sealed partial class SankeyFlow : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
         _hasLastTickTime = false;

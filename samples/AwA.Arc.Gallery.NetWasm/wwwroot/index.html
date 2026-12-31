@@ -12,7 +12,7 @@
       position: fixed; inset: 0; display: flex; flex-direction: column;
       align-items: center; justify-content: center; gap: 12px;
       background: #ffffff; color: #52525b; font-size: 14px; z-index: 10;
-      transition: opacity .18s ease-out;
+      transition: opacity .08s ease-out;
     }
     #loading.dark { background: #09090b; color: #a1a1aa; }
     #loading.hide { opacity: 0; pointer-events: none; }
@@ -36,6 +36,87 @@
       document.documentElement.style.background = '#09090b';
       document.body.style.background = '#09090b';
     }
+    // Start only the requested bundle. Unknown aliases are resolved by main.mjs
+    // using the full catalog. Reader mode never requests a runtime or its fonts.
+    (() => {
+      // (module (func (local exnref v128) (try_table))) — Edge can run the Wasm
+      // interpreter on just one site. Checking the browser version or SIMD alone
+      // misses that case. Validate before the generated module starts its fetches.
+      function supportsGalleryWasm() {
+        try {
+          return WebAssembly.validate(Uint8Array.of(
+            0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0,
+            10, 12, 1, 10, 2, 1, 0x69, 1, 0x7b, 0x1f, 0x40, 0, 0x0b, 0x0b));
+        } catch {
+          return false;
+        }
+      }
+      globalThis.__arcGalleryWasm = supportsGalleryWasm();
+      const params = new URLSearchParams(location.search);
+      if (!globalThis.__arcGalleryWasm || params.get('reader') === '1') return;
+      const parts = location.pathname.toLowerCase().split('/').filter(Boolean);
+      if (parts[0] === 'arc') parts.shift();
+      const bundles = /^(core|ai|blocks|editor|markdown|studio|office)$/;
+      const requested = params.get('bundle')?.toLowerCase();
+      const slug = parts[1] || parts[0] || params.get('page')?.toLowerCase();
+      const meta = document.getElementById('arc-routes');
+      const { routes, startups, localeFont } = meta ? JSON.parse(meta.textContent) : {};
+      const group = slug && routes?.find(([, , items]) => items.includes(slug));
+      const target = parts.length > 1 && bundles.test(parts[0]) ? parts[0]
+        : bundles.test(requested) ? requested
+        : parts.length > 1 || !slug || slug === 'components' ? 'core' : group?.[0];
+      if (!target || !bundles.test(target)) return;
+      if (parts.length <= 1 && !bundles.test(requested) && group) {
+        globalThis.__arcShortLink = { slug, bundle: target };
+      }
+      const dir = new URL('./bundles/' + target + '/', document.baseURI);
+      // Keep a single in-flight response for each consumer. In particular WebKit
+      // can download as=fetch preloads a second time on no-cache deployments.
+      const fonts = document.querySelector('meta[name="arc-gallery-fonts"]');
+      const pending = new Map();
+      function preload(path, base = document.baseURI, version) {
+        const url = new URL(path, base).href;
+        if (pending.has(url)) return;
+        // Key expensive responses by the build's content digest. The SDK
+        // still consumes the original URL and validates its own manifest.
+        const request = version ? url + '?v=' + version : url;
+        const options = version || path === fonts?.content ? { cache: 'force-cache' } : undefined;
+        const promise = fetch(request, options);
+        promise.catch(() => {}); // errors are reported by the consumer
+        pending.set(url, promise);
+      }
+      globalThis.__arcTakeResponse = url => {
+        const key = new URL(url, document.baseURI).href;
+        const promise = pending.get(key);
+        pending.delete(key);
+        if (pending.size === 0) delete globalThis.__arcTakeResponse;
+        return promise;
+      };
+
+      // Staging lists only the requests that the SDK entry will consume.
+      // The regular import still works with a standalone or newer SDK.
+      const app = 'AwA.Arc.Gallery.NetWasm';
+      import(new URL(app + '.mjs', dir).href).catch(() => {});
+      const startup = startups?.[target];
+      if (startup) {
+        for (const file of startup.fetch) {
+          preload(file, dir, file === app + '.wasm' ? startup.wasm : null);
+        }
+        for (const file of startup.modules) {
+          const link = document.createElement('link');
+          link.rel = 'modulepreload';
+          link.href = new URL(file, dir);
+          document.head.append(link);
+        }
+      }
+      if (fonts) preload(fonts.content);
+      let zh = false;
+      try { zh = /^zh/i.test(localStorage.getItem('awa-arc-gallery-language')); } catch {}
+      if (zh) preload('Assets/Fonts/NotoSansSC-Subset.otf', document.baseURI, localeFont);
+      if (group && (group[0] === target || group[1] === 'Guides') && parts.length <= 2) {
+        preload('gallery-docs/' + group[1] + '/' + slug + (zh ? '/zh-CN.md' : '/en-US.md'));
+      }
+    })();
   </script>
   <script type="module" src="main.mjs"></script>
 </body>

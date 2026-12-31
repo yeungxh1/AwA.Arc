@@ -6,6 +6,26 @@ using AwAUI.Svg;
 
 namespace AwA.Arc.Special.Ai;
 
+/// <summary>Shared horizontal measurements for the labels, plot, hit targets, and legend.</summary>
+internal readonly record struct AgentTimelineColumns(
+    bool Narrow, double LabelWidth, double Padding, double TrackRight, double MinimumPlot, double TickSpacing)
+{
+    internal static AgentTimelineColumns Resolve(double width, bool fit)
+    {
+        if (fit)
+        {
+            // These queries use the space between the card's two borders.
+            if (width < 443) return new(true, 112, 8, 8, 180, 56);
+            if (width < 523) return new(true, 132, 16, 16, 300, 56);
+            return new(false, 176, 20, 20, 320, 56);
+        }
+        bool narrow = width < AgentTimelineLayout.NarrowWidth;
+        return new(narrow, AgentTimelineLayout.LabelWidth(narrow),
+            narrow ? AgentTimelineLayout.NarrowLabelLeftPadding : AgentTimelineLayout.LabelLeftPadding,
+            AgentTimelineLayout.TrackRight(narrow), AgentTimelineLayout.MinPlotWidth, AgentTimelineMath.MinTickSpacing);
+    }
+}
+
 /// <summary>
 /// Exact measured geometry, layout helpers, and spring presets of <see cref="AgentTimeline"/>
 /// (1:1 port of official <c>TKCode.Arc.AgentTimelineLayout</c> &amp; <c>AgentTimelineToken</c>).
@@ -32,7 +52,7 @@ internal static class AgentTimelineLayout
     public const double IconSize = 11;
     public const double LabelColumnWidth = 176;
     public const double NarrowLabelColumnWidth = 132;
-    public const double LabelLeftPadding = 24;
+    public const double LabelLeftPadding = 20;
     public const double NarrowLabelLeftPadding = 16;
     public const double TrackLeftPadding = 12;
     public const double TrackRightPadding = 24;

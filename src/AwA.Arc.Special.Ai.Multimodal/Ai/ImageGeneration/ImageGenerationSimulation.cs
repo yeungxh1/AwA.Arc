@@ -64,6 +64,18 @@ public sealed class ImageGenerationSimulation
     /// <summary>The suggestions offered in the empty grid (the card's own <see cref="ImageGeneration.Suggestions"/> take precedence).</summary>
     public IReadOnlyList<string>? Suggestions { get; set; }
 
+    /// <summary>Optional local stills for a photographic batch, one per variation. No network requests.</summary>
+    public IReadOnlyList<ImageRevealSimulationPicture>? Pictures { get; set; }
+
+    /// <summary>Zero-based tile to fail on the first attempt of each batch. Retries succeed.</summary>
+    public int? FailIndex { get; set; }
+
+    private ImageRevealSimulationPicture? Picture(ImageGenerationRequest request) =>
+        Pictures is { Count: > 0 } pictures && request.Index >= 0 ? pictures[request.Index % pictures.Count] : null;
+
+    private static (uint Seed, double Duration) PhotoTiming(ImageGenerationRequest request) =>
+        ((uint)(426122 + (request.Batch * ImageGeneration.BatchSize + request.Index) * 7919), 4.7 + request.Index * .4);
+
     /// <summary>Paints the pictures; null produces images without a bitmap preview.</summary>
     public ImageGenerationPainter? Painter { get; set; }
 
@@ -73,6 +85,21 @@ public sealed class ImageGenerationSimulation
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
         var token = context.CancellationToken;
+        if (Picture(request) is { } photo)
+        {
+            var (photoSeed, seconds) = PhotoTiming(request);
+            long began = Stopwatch.GetTimestamp();
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                double t = Stopwatch.GetElapsedTime(began).TotalSeconds / seconds;
+                if (t >= 1) break;
+                context.ReportProgress(Curve(t, photoSeed), photo.Image);
+                await Task.Delay(40, token).ConfigureAwait(false);
+            }
+            context.ReportProgress(1, photo.Image);
+            return CreateResultImage(request, photoSeed, photo.Image, null);
+        }
         uint seed = Seed(request);
         string prompt = request.Prompt;
         ImageGenerationPainter? painter = Painter;
@@ -153,6 +180,11 @@ public sealed class ImageGenerationSimulation
     /// <summary>Synchronous fast-path helper used by <see cref="ImageGeneration"/>'s deterministic <see cref="AwAUI.UI.UIClock"/> simulation.</summary>
     internal (uint Seed, double Duration, Bitmap? Preview) PrepareSimulatedTile(ImageGenerationRequest request)
     {
+        if (Picture(request) is { } photo)
+        {
+            var (photoSeed, seconds) = PhotoTiming(request);
+            return (photoSeed, seconds - ImageGenerationTileEngine.FinishBeatSeconds, photo.Image);
+        }
         uint seed = Seed(request);
         double duration = DurationFor(seed);
         var (aspectW, aspectH) = request.Aspect.ResolvePixelSize();
@@ -183,11 +215,12 @@ public sealed class ImageGenerationSimulation
             IsUpscaled: false)
         {
             Source = preview,
-            Description = request.Prompt,
+            Description = Picture(request)?.AltText ?? request.Prompt,
+            Duration = Picture(request) is not null ? TimeSpan.FromSeconds(PhotoTiming(request).Duration) : null,
             Width = aspectW,
             Height = aspectH,
         };
-        if (painter is not null)
+        if (painter is not null && Picture(request) is null)
         {
             _samples.AddOrUpdate(image, new SampleInfo(painter, request.Prompt, seed));
         }

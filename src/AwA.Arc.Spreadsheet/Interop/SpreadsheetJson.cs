@@ -73,6 +73,77 @@ public sealed class SpreadsheetMergeSnapshot
     public int ColSpan { get; set; } = 1;
 }
 
+/// <summary>AOT-safe JSON snapshot DTO for a cell or range data validation rule.</summary>
+public sealed class SpreadsheetDataValidationSnapshot
+{
+    public string? Id { get; set; }
+    public int StartRow { get; set; }
+    public int StartColumn { get; set; }
+    public int EndRow { get; set; }
+    public int EndColumn { get; set; }
+    public int Order { get; set; }
+    public SpreadsheetDataValidationType Type { get; set; }
+    public SpreadsheetDataValidationOperator Operator { get; set; } = SpreadsheetDataValidationOperator.Between;
+    public string? Formula1 { get; set; }
+    public string? Formula2 { get; set; }
+    public List<string>? ListOptions { get; set; }
+    public bool AllowBlank { get; set; } = true;
+    public bool ShowDropDown { get; set; } = true;
+    public bool ShowInputMessage { get; set; }
+    public string? InputTitle { get; set; }
+    public string? InputMessage { get; set; }
+    public bool ShowErrorAlert { get; set; } = true;
+    public SpreadsheetDataValidationErrorStyle ErrorStyle { get; set; } = SpreadsheetDataValidationErrorStyle.Stop;
+    public string? ErrorTitle { get; set; }
+    public string? ErrorMessage { get; set; }
+
+    public static SpreadsheetDataValidationSnapshot FromEntry(SpreadsheetDataValidationEntry entry)
+    {
+        SpreadsheetDataValidation rule = entry.Rule;
+        return new SpreadsheetDataValidationSnapshot
+        {
+            Id = entry.Id,
+            StartRow = entry.Range.MinRow,
+            StartColumn = entry.Range.MinColumn,
+            EndRow = entry.Range.MaxRow,
+            EndColumn = entry.Range.MaxColumn,
+            Order = entry.Order,
+            Type = rule.Type,
+            Operator = rule.Operator,
+            Formula1 = rule.Formula1,
+            Formula2 = rule.Formula2,
+            ListOptions = rule.ListOptions is { Count: > 0 } ? new List<string>(rule.ListOptions) : null,
+            AllowBlank = rule.AllowBlank,
+            ShowDropDown = rule.ShowDropDown,
+            ShowInputMessage = rule.ShowInputMessage,
+            InputTitle = rule.InputTitle,
+            InputMessage = rule.InputMessage,
+            ShowErrorAlert = rule.ShowErrorAlert,
+            ErrorStyle = rule.ErrorStyle,
+            ErrorTitle = rule.ErrorTitle,
+            ErrorMessage = rule.ErrorMessage,
+        };
+    }
+
+    public SpreadsheetDataValidation ToRule() => new()
+    {
+        Type = Type,
+        Operator = Operator,
+        Formula1 = Formula1,
+        Formula2 = Formula2,
+        ListOptions = ListOptions is { Count: > 0 } ? ListOptions.ToArray() : null,
+        AllowBlank = AllowBlank,
+        ShowDropDown = ShowDropDown,
+        ShowInputMessage = ShowInputMessage,
+        InputTitle = InputTitle,
+        InputMessage = InputMessage,
+        ShowErrorAlert = ShowErrorAlert,
+        ErrorStyle = ErrorStyle,
+        ErrorTitle = ErrorTitle,
+        ErrorMessage = ErrorMessage,
+    };
+}
+
 /// <summary>AOT-safe JSON snapshot DTO for a worksheet.</summary>
 public sealed class SpreadsheetSheetSnapshot
 {
@@ -87,6 +158,7 @@ public sealed class SpreadsheetSheetSnapshot
     public Dictionary<int, double>? ColumnWidths { get; set; }
     public Dictionary<int, double>? RowHeights { get; set; }
     public List<SpreadsheetMergeSnapshot> Merges { get; set; } = [];
+    public List<SpreadsheetDataValidationSnapshot> DataValidations { get; set; } = [];
     public List<SpreadsheetCellEntrySnapshot> Cells { get; set; } = [];
 }
 
@@ -143,6 +215,10 @@ public static class SpreadsheetJson
                     RowSpan = mr.RowSpan,
                     ColSpan = mr.ColSpan,
                 });
+            }
+            for (int v = 0; v < sheet.DataValidations.Count; v++)
+            {
+                ss.DataValidations.Add(SpreadsheetDataValidationSnapshot.FromEntry(sheet.DataValidations[v]));
             }
             foreach (KeyValuePair<SpreadsheetAddress, SpreadsheetCell> pair in sheet.EnumerateCells())
             {
@@ -201,6 +277,17 @@ public static class SpreadsheetJson
                 SpreadsheetMergeSnapshot ms = ss.Merges[m];
                 sheet.AddMergeInternal(new SpreadsheetMergeRange(ms.StartRow, ms.StartColumn, ms.RowSpan, ms.ColSpan));
             }
+            for (int v = 0; v < ss.DataValidations.Count; v++)
+            {
+                SpreadsheetDataValidationSnapshot dv = ss.DataValidations[v];
+                var range = new SpreadsheetRange(new SpreadsheetAddress(dv.StartRow, dv.StartColumn), new SpreadsheetAddress(dv.EndRow, dv.EndColumn)).Normalize();
+                if (!range.Start.IsValid || !range.End.IsValid) continue;
+                string id = !string.IsNullOrWhiteSpace(dv.Id) ? dv.Id.Trim() : wb.NextValidationId(sheet);
+                int order = dv.Order > 0 ? dv.Order : wb.NextValidationOrder();
+                var entry = new SpreadsheetDataValidationEntry(id, range, dv.ToRule(), order);
+                sheet.AddDataValidationInternal(entry);
+                wb.SyncValidationSequences(entry.Id, entry.Order);
+            }
             for (int i = 0; i < ss.Cells.Count; i++)
             {
                 SpreadsheetCellEntrySnapshot ce = ss.Cells[i];
@@ -244,6 +331,9 @@ public static class SpreadsheetJson
 [JsonSerializable(typeof(SpreadsheetSheetSnapshot))]
 [JsonSerializable(typeof(SpreadsheetCellEntrySnapshot))]
 [JsonSerializable(typeof(SpreadsheetMergeSnapshot))]
+[JsonSerializable(typeof(SpreadsheetDataValidationSnapshot))]
 [JsonSerializable(typeof(SpreadsheetStyleSnapshot))]
+[JsonSerializable(typeof(List<SpreadsheetDataValidationSnapshot>))]
+[JsonSerializable(typeof(List<string>))]
 [JsonSerializable(typeof(Dictionary<int, double>))]
 public sealed partial class SpreadsheetJsonContext : JsonSerializerContext;

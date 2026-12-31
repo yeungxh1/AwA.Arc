@@ -3666,9 +3666,11 @@ internal sealed class CodeEditorSurface : IDisposable
             }
         }
 
+        if (_editor.IsEffectiveReadOnly ||
+            (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt)) != 0) return;
+
         // Unbound Enter inserts a newline (like upstream TextAreaInput)
-        if (!_editor.IsEffectiveReadOnly && chord.KeyCode == AwA.Arc.Editor.KeyCode.Enter
-            && (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt)) == 0)
+        if (chord.KeyCode == AwA.Arc.Editor.KeyCode.Enter)
         {
             _editor.TypeText("keyboard", "\n");
             ResetBlinkTimer();
@@ -3678,13 +3680,17 @@ internal sealed class CodeEditorSurface : IDisposable
         }
 
         // Direct typing fallback for printable keys when not dispatched via IME Commit
-        if (!_editor.IsEffectiveReadOnly
-            && (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Alt)) == 0
-            && !string.IsNullOrEmpty(e.Text)
-            && !char.IsControl(e.Text[0]))
+        if (!string.IsNullOrEmpty(e.Text) && !char.IsControl(e.Text[0]))
         {
             _editor.TypeText("keyboard", e.Text);
             ResetBlinkTimer();
+            e.PreventDefault();
+            e.StopPropagation();
+        }
+        else if (chord.KeyCode == AwA.Arc.Editor.KeyCode.Space)
+        {
+            // The text input client will commit the space. Don't let the parent
+            // scroll by a page on the separate Space / Shift+Space keydown.
             e.PreventDefault();
             e.StopPropagation();
         }

@@ -54,6 +54,30 @@ public sealed class CodeEditorTests
         Assert.Empty(host.Diagnostics);
     }
 
+    [Theory]
+    [InlineData(KeyModifiers.None)]
+    [InlineData(KeyModifiers.Shift)]
+    public void CodeEditor_SpacePreventsPageScrollAndCommitsTextOnce(KeyModifiers modifiers)
+    {
+        CodeEditor? editor = null;
+        using var host = new ArcTestHost(width: 800f, height: 400f);
+        host.Mount(new CodeEditor { Text = "ab", OnReady = e => editor = e });
+        Assert.NotNull(editor);
+        var surface = host.FindBySlot("arc-code-editor");
+        Assert.NotNull(surface);
+        editor.SetPosition(new EditorPosition(1, 2));
+        AwAUI.UI.KeyEvent? key = null;
+        editor.EditorKeyDown += e => key = e;
+
+        host.KeyDown(surface, PhysicalKey.Space, " ", modifiers);
+
+        Assert.NotNull(key);
+        Assert.True(key.DefaultPrevented);
+        Assert.Equal("ab", editor.GetText());
+        host.TypeText(" ");
+        Assert.Equal("a b", editor.GetText());
+    }
+
     [Fact]
     public void CodeEditor_EditingUndoRedoAutoClosingAndImePreeditCommit()
     {

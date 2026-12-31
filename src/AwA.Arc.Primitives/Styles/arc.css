@@ -695,6 +695,11 @@
     background-color: Highlight;
     border-color: Highlight;
   }
+
+  span[data-slot=arc-calendar-holiday-badge],
+  span[data-slot=arc-calendar-holiday-dot] {
+    border: 1px solid currentColor;
+  }
 }
 
 @layer base {
@@ -1162,6 +1167,36 @@
     &[data-side=left] { --arc-drawer-x: -100%; --arc-drawer-y: 0px; }
     &[data-side=top] { --arc-drawer-x: 0px; --arc-drawer-y: -100%; }
     &[data-side=bottom] { --arc-drawer-x: 0px; --arc-drawer-y: 100%; }
+  }
+
+  /* Calendar holiday semantic markers (--arc-* tokens across Light/Dark/High-Contrast) */
+  span[data-slot=arc-calendar-holiday-badge][data-holiday-kind=holiday] {
+    background-color: var(--arc-danger-subtle);
+    color: var(--arc-danger);
+  }
+  span[data-slot=arc-calendar-holiday-badge][data-holiday-kind=rest-day] {
+    background-color: var(--arc-success-subtle);
+    color: var(--arc-success);
+  }
+  span[data-slot=arc-calendar-holiday-badge][data-holiday-kind=workday] {
+    background-color: var(--arc-warning-subtle);
+    color: var(--arc-warning);
+  }
+  span[data-slot=arc-calendar-holiday-dot][data-holiday-kind=holiday] {
+    background-color: var(--arc-danger);
+  }
+  span[data-slot=arc-calendar-holiday-dot][data-holiday-kind=rest-day] {
+    background-color: var(--arc-success);
+  }
+  span[data-slot=arc-calendar-holiday-dot][data-holiday-kind=workday] {
+    background-color: var(--arc-warning);
+  }
+  button[data-slot=arc-calendar-day][data-selected=true] span[data-slot=arc-calendar-holiday-badge] {
+    background-color: color-mix(in oklab, var(--arc-accent-foreground) 18%, transparent);
+    color: var(--arc-accent-foreground);
+  }
+  button[data-slot=arc-calendar-day][data-selected=true] span[data-slot=arc-calendar-holiday-dot] {
+    background-color: var(--arc-accent-foreground);
   }
 }
 

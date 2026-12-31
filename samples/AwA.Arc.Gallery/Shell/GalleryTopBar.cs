@@ -19,6 +19,7 @@ public sealed partial class GalleryTopBar : Component
     public GalleryRoute CurrentRoute { get; set; } = GalleryRoute.Home;
     public Action<GalleryRoute>? OnNavigate { get; set; }
     public Action? OnFocusSearch { get; set; }
+    public Action? OnOpenNavigation { get; set; }
 
     protected override void OnMount()
     {
@@ -49,8 +50,8 @@ public sealed partial class GalleryTopBar : Component
                 new Span
                 {
                     Class = isPixel
-                        ? "rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-foreground border border-border"
-                        : "rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-muted border border-border-subtle",
+                        ? "gallery-brand-tag rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-accent-foreground border border-border"
+                        : "gallery-brand-tag rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-muted border border-border-subtle",
                     Children = [new UIText(isPixel ? "Pixel" : "Gallery")],
                 },
             ],
@@ -120,10 +121,19 @@ public sealed partial class GalleryTopBar : Component
             : "将文档语言切换为简体中文";
         langToggle.Attributes["title"] = langToggle.Attributes["aria-label"]!;
 
+        var actions = new NodeList { searchBtn, langToggle, appearancePopover, darkToggle };
+        if (OnOpenNavigation is not null)
+        {
+            var menu = IconAction(ArcIcons.PanelLeft, "Browse components", _ => OnOpenNavigation.Invoke());
+            menu.Class += " gallery-show-mobile";
+            actions.Add(menu);
+            navRow.Class += " gallery-hide-mobile";
+            searchBtn.Class += " gallery-hide-mobile";
+        }
         var rightCluster = new Div
         {
             Class = "flex items-center gap-2 justify-end",
-            Children = [searchBtn, langToggle, appearancePopover, darkToggle],
+            Children = actions,
         };
 
         // 3-column grid: brand left, nav centered across full bar (matches uiarc.dev / ArcGallery), tools right
@@ -139,7 +149,7 @@ public sealed partial class GalleryTopBar : Component
             [
                 new Div
                 {
-                    Class = innerClass,
+                    Class = innerClass + " gallery-top-bar",
                     Children =
                     [
                         new Div { Class = "flex items-center justify-start", Children = [brandButton] },
@@ -159,7 +169,7 @@ public sealed partial class GalleryTopBar : Component
                 ? "inline-flex h-8 items-center rounded-full bg-surface px-3.5 text-[13px] font-medium text-foreground shadow-resting transition-all cursor-pointer outline-none"
                 : "inline-flex h-8 items-center rounded-full bg-transparent px-3.5 text-[13px] font-medium text-secondary hover:text-foreground transition-colors cursor-pointer outline-none",
             OnClick = _ => onClick(),
-            Children = [new UIText(label)],
+            Children = [GalleryShell.ButtonText(label)],
         };
         btn.Attributes["type"] = "button";
         return btn;

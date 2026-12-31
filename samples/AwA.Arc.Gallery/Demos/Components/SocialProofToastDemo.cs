@@ -35,7 +35,7 @@ public static partial class SocialProofToastDemo
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "SocialProofToast",
             [
                 new PlaygroundKnob(
@@ -121,30 +121,11 @@ public static partial class SocialProofToastDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
-                sb.AppendLine("@using AwA.Arc.Special.Ai");
-                sb.AppendLine();
                 sb.AppendLine("new SocialProofToast");
                 sb.AppendLine("{");
                 sb.AppendLine("    Simulation = SocialProofToastSimulation.CreateSample(),");
                 sb.AppendLine($"    MaxVisible = {maxStr},");
                 sb.AppendLine($"    Prefill = {Math.Min(3, int.Parse(maxStr))},");
-                if (!expand) sb.AppendLine("    ExpandOnHover = false,");
-                if (selectable) sb.AppendLine("    IsSelectable = true,");
-                if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
-                sb.Append("};");
-                return sb.ToString();
-            },
-            values =>
-            {
-                string maxStr = KnobString(values, "MaxVisible", "3");
-                bool expand = KnobString(values, "ExpandOnHover", "Yes") == "Yes";
-                bool selectable = KnobString(values, "Selectable", "Yes") == "Yes";
-                string motion = KnobString(values, "Motion", "Full");
-
-                var sb = new StringBuilder();
-                sb.AppendLine("new SocialProofToast");
-                sb.AppendLine("{");
-                if (maxStr != "3") sb.AppendLine($"    MaxVisible = {maxStr},");
                 if (!expand) sb.AppendLine("    ExpandOnHover = false,");
                 if (selectable) sb.AppendLine("    IsSelectable = true,");
                 if (motion != "Full") sb.AppendLine($"    MotionLevelOverride = ArcMotionLevel.{motion},");
@@ -156,29 +137,13 @@ public static partial class SocialProofToastDemo
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Hover over the stack to pause the dwell hairline and fan every toast out on a bounce-free MoveSpring (0.24 s). Click the × button on any toast or press Escape while focused to dismiss it — all rendered on a single retained DrawingSurface with 0 per-frame DOM rebuilds.",
+                    "Hover or focus to pause the feed and expand the stack. Press Escape to dismiss a notification.",
                     _ => new Div
                     {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new SocialProofToast
-                            {
-                                Simulation = SocialProofToastSimulation.CreateSample(),
-                                Prefill = 3,
-                                IsSelectable = true,
-                            },
-                        ],
+                        Class = "flex h-[300px] w-full items-start justify-center px-4 pt-16",
+                        Children = [SocialProofToast.CreateActivity()],
                     },
-                    """
-                    new SocialProofToast
-                    {
-                        Simulation = SocialProofToastSimulation.CreateSample(),
-                        Prefill = 3,
-                        MaxVisible = 3,
-                        IsSelectable = true,
-                    };
-                    """,
+                    "SocialProofToast.CreateActivity();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(
@@ -186,15 +151,21 @@ public static partial class SocialProofToastDemo
                     "Push real-time billing or signup events immediately to the front of the stack, pause/resume while keeping remaining dwell time, or restart the feed.",
                     _ => new LivePushControlDemo(),
                     """
-                    toast.Push(new SocialProofEvent(
-                        "live-1",
-                        "Elena Vance",
-                        "upgraded to Enterprise",
-                        Meta: "64 seats",
-                        Time: DateTimeOffset.Now,
-                        Actor: SocialProofActor.Person,
-                        IsVerified: true,
-                        VerifiedLabel: "Verified purchase"));
+                    new SocialProofToast
+                    {
+                        OnReady = toast =>
+                        {
+                            toast.Push(new SocialProofEvent(
+                                "live-1",
+                                "Elena Vance",
+                                "upgraded to Enterprise",
+                                Meta: "64 seats",
+                                Time: DateTimeOffset.Now,
+                                Actor: SocialProofActor.Person,
+                                IsVerified: true,
+                                VerifiedLabel: "Verified purchase"));
+                        },
+                    };
                     """),
             ],
             [

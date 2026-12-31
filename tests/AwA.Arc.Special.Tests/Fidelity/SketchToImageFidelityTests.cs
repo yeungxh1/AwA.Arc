@@ -462,6 +462,24 @@ public sealed partial class SketchToImageFidelityTests
     }
 
     [Fact]
+    public void NarrowCanvasKeepsProportionsWhenTheStageChanges()
+    {
+        using var host = new SpecialTestHost(width: 360, height: 640);
+        var harness = new CardHarness();
+        host.Mount(new Div { Class = "flex w-full max-w-[520px] flex-col items-center", Children = [harness] });
+        foreach (var stage in new[] { SketchToImageStatus.Blocking, SketchToImageStatus.Done, SketchToImageStatus.Sketching })
+        {
+            harness.Status.Value = stage;
+            host.Frame();
+            host.AdvanceClock(120);
+            var paper = host.FindBySlot("arc-sketch-to-image-canvas")!.GetBoundingClientRect();
+            Assert.InRange(paper.Width, 330, 336);
+            Assert.Equal(paper.Width * 2f / 3f, paper.Height, 1f);
+        }
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
     public void Control_SizesCapWidthKeep3To2AspectRatioAndCompactHidesReplayText()
     {
         using var host = new SpecialTestHost(width: 900f, height: 760f);
@@ -547,6 +565,57 @@ public sealed partial class SketchToImageFidelityTests
         Assert.Equal(SketchToImageStatus.Idle, card.Stage);
         Assert.False(card.Player.IsMoving);
         Assert.False(card.IsLoopActive);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void BlurPassesAreReusedUntilTheBitmapChangesAndReleasedOnUnmount()
+    {
+        using var host = new SpecialTestHost(width: 640f, height: 640f);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Full });
+        using var original = new Bitmap(new PixelSize(32, 24));
+        using var replacement = new Bitmap(new PixelSize(24, 32));
+        original.Clear(Color.White);
+        replacement.Clear(Color.White);
+        var harness = new CardHarness();
+        harness.Image.Value = original;
+        harness.Status.Value = SketchToImageStatus.Sketching;
+        host.Mount(harness);
+
+        var card = harness.Instance!;
+        var canvas = card.CanvasEngine;
+        void RenderAt(double phase)
+        {
+            card.ScrubTo(phase);
+            using var frame = host.RenderBitmap(Color.White);
+        }
+
+        RenderAt(.65);
+        var soft = Assert.IsType<Bitmap>(canvas.SoftPass);
+        Assert.Null(canvas.DetailPass);
+        RenderAt(.76);
+        Assert.Same(soft, canvas.SoftPass);
+        var detail = Assert.IsType<Bitmap>(canvas.DetailPass);
+        RenderAt(.80);
+        Assert.Same(detail, canvas.DetailPass);
+
+        original.Clear(Color.Black);
+        RenderAt(.81);
+        Assert.True(soft.IsDisposed && detail.IsDisposed);
+        var updated = Assert.IsType<Bitmap>(canvas.SoftPass);
+        Assert.Equal(0, updated.GetRow(0)[0]);
+        harness.Image.Value = replacement;
+        host.Frame();
+        Assert.True(updated.IsDisposed);
+        Assert.False(original.IsDisposed);
+        RenderAt(.82);
+        var latest = Assert.IsType<Bitmap>(canvas.DetailPass);
+        Assert.Equal(255, latest.GetRow(0)[0]);
+        host.Mount(new Div());
+        Assert.True(latest.IsDisposed);
+        Assert.Null(canvas.SoftPass);
+        Assert.Null(canvas.DetailPass);
+        Assert.False(replacement.IsDisposed);
         Assert.Empty(host.Diagnostics);
     }
 

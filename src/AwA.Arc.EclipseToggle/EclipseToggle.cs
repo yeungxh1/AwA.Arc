@@ -45,6 +45,7 @@ public sealed partial class EclipseToggle : Component
     private bool _dragActivated;
 
     private IDisposable? _loopTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastFrameTime;
     private bool _hasLastFrameTime;
     private int _buildCount;
@@ -513,6 +514,12 @@ public sealed partial class EclipseToggle : Component
         _loopTimer = null;
         if (!IsMounted || Root?.Clock is not { } clock) return;
 
+        // Do not wake the page just to twinkle stars in an invisible demo.
+        // Finish active transitions and keep pointer capture responsive.
+        if (DemoViewport.Enabled && _dragPointerId < 0 && !_engine.HasActiveTransition() &&
+            (_viewport ??= new(_surfaceRef, EnsureLoopOrStop)).WaitIfHidden(Root))
+            return;
+
         bool fullMotion = IsFullMotion;
         var now = clock.Now;
         double dt = _hasLastFrameTime ? (now - _lastFrameTime).TotalSeconds : 1.0 / 60.0;
@@ -533,6 +540,7 @@ public sealed partial class EclipseToggle : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _loopTimer?.Dispose();
         _loopTimer = null;
         _hasLastFrameTime = false;

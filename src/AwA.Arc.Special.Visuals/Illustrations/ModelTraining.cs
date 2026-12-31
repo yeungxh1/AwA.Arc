@@ -68,6 +68,7 @@ public sealed partial class ModelTraining : Component
 
     // Clocks & playback state
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClockNow;
     private bool _hasClockNow;
     private double _wallTime;
@@ -590,6 +591,7 @@ public sealed partial class ModelTraining : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
     }
@@ -598,6 +600,13 @@ public sealed partial class ModelTraining : Component
     {
         _timer = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && AutoPlay && _isPlaying && !_isStepping &&
+            (_viewport ??= new(_rootRef, EnsureTickScheduled)).WaitIfHidden(Root))
+        {
+            _hasClockNow = false;
+            return;
+        }
 
         double dtWall = 0.016;
         if (Root?.Clock is { } clock)

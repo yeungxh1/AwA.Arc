@@ -627,6 +627,66 @@ public sealed partial class LiveVisitorsFidelityTests
         Assert.Empty(host.Diagnostics);
     }
 
+    [Theory]
+    [InlineData(599, false, 504)]
+    [InlineData(372, true, 590)]
+    public void Analytics_Uses_Responsive_Map_Rolling_Page_Totals_And_A_Pausable_Ticker(int width, bool narrow, int expectedHeight)
+    {
+        using var host = new SpecialTestHost(width: width, height: 760);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Full });
+        var dashboard = LiveVisitors.CreateAnalytics(18);
+        host.Mount(dashboard);
+        host.Frame();
+        Assert.Equal(narrow, dashboard.IsNarrow);
+        var bounds = host.FindBySlot("arc-live-visitors")!.GetBoundingClientRect();
+        Assert.InRange(bounds.Height, expectedHeight - 1f, expectedHeight + 1f);
+        var map = host.FindBySlot("arc-live-visitors-map")!.GetBoundingClientRect();
+        Assert.InRange(map.Height, map.Width * .36f - 1f, map.Width * .36f + 1f);
+        Assert.Equal("people online", dashboard.CountEngine.PeopleText);
+        Assert.Equal(["/pricing", "/docs/quickstart", "/", "/changelog"], dashboard.PagesEngine.Keys);
+        Assert.Equal(["berlin", "sf", "tokyo", "london"], dashboard.EventsEngine.Keys);
+        Assert.Equal("17s", dashboard.EventsEngine.TimeTextOf("sf"));
+        Assert.Equal(36, dashboard.EventsEngine.OffsetOf("sf"));
+        Assert.Equal(31, dashboard.PagesEngine.SlotOf("/pricing")!.Counter!.Value);
+
+        int builds = dashboard.BuildCount;
+        for (int i = 0; i < 100; i++) host.AdvanceClock(16);
+        Assert.NotNull(dashboard.MapEngine.LabelText);
+        Assert.Equal("berlin", dashboard.EventsEngine.Keys[1]);
+        Assert.Equal("18s", dashboard.EventsEngine.TimeTextOf("sf"));
+        Assert.Contains("Germany", host.FindBySlot("arc-live-visitors-events")!.GetAttribute("aria-label"));
+        Assert.Equal(builds, dashboard.BuildCount);
+        using var frame = host.RenderBitmap(Color.White);
+        Assert.True(SpecialTestHost.CountNonColorPixels(frame, Color.White) > 500);
+        host.Click(host.FindBySlot("arc-live-visitors-pause")!);
+        double time = dashboard.Simulation!.Time;
+        for (int i = 0; i < 180; i++) host.AdvanceClock(16);
+        Assert.Equal(time, dashboard.Simulation.Time);
+        Assert.False(dashboard.IsLoopActive);
+        host.Click(host.FindBySlot("arc-live-visitors-pause")!);
+        for (int i = 0; i < 160; i++) host.AdvanceClock(16);
+        Assert.True(dashboard.Simulation.Time > time + 2.4);
+        Assert.Equal("berlin", dashboard.EventsEngine.Keys[2]);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Analytics_Reduced_Motion_Updates_Without_Rolling_Or_Sliding()
+    {
+        using var host = new SpecialTestHost(width: 600, height: 700);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Reduced });
+        var card = LiveVisitors.CreateAnalytics(4);
+        host.Mount(card);
+        card.Advance(1.55);
+        Assert.Equal(36, card.EventsEngine.OffsetOf("berlin"));
+        Assert.False(card.CountEngine.IsAnimating);
+        foreach (string key in card.PagesEngine.Keys) Assert.False(card.PagesEngine.SlotOf(key)!.Counter!.IsAnimating);
+        card.AutoPlay = false;
+        var time = card.Simulation!.Time;
+        card.Advance(3.1);
+        Assert.Equal(time, card.Simulation.Time);
+    }
+
     // ---- 4. Extreme performance & zero-rebuild verification ----
 
     [Fact]

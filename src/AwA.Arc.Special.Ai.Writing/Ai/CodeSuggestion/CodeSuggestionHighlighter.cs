@@ -81,7 +81,7 @@ internal static class CodeSuggestionHighlighter
     }
 
     /// <summary>Tokenizes one source line into non-overlapping syntax spans.</summary>
-    public static CodeSuggestionSyntaxSpan[] TokenizeLine(ReadOnlySpan<char> line, string language)
+    public static CodeSuggestionSyntaxSpan[] TokenizeLine(ReadOnlySpan<char> line, string language, bool inline = false)
     {
         if (line.IsEmpty || !Supports(language))
         {
@@ -250,7 +250,7 @@ internal static class CodeSuggestionHighlighter
                 {
                     kind = CodeSuggestionSyntaxKind.Keyword;
                 }
-                else if (isTsx && ContainsWord(s_tsBuiltinTypes, word))
+                else if (isTsx && ContainsWord(s_tsBuiltinTypes, word) && (!inline || char.IsUpper(word[0])))
                 {
                     kind = CodeSuggestionSyntaxKind.Type;
                 }
@@ -258,7 +258,7 @@ internal static class CodeSuggestionHighlighter
                 {
                     kind = CodeSuggestionSyntaxKind.Function;
                 }
-                else if (char.IsUpper(word[0]) && HasLower(word))
+                else if (char.IsUpper(word[0]) && (inline || HasLower(word)))
                 {
                     kind = CodeSuggestionSyntaxKind.Type;
                 }
@@ -299,9 +299,22 @@ internal static class CodeSuggestionHighlighter
     }
 
     /// <summary>Exact Arc OKLCH Light &amp; Dark syntax role colors (mirrors official <c>CodeBlockSyntaxColors</c>).</summary>
-    public static Color ColorFor(CodeSuggestionSyntaxKind kind, ArcDesignTokens tokens)
+    public static Color ColorFor(CodeSuggestionSyntaxKind kind, ArcDesignTokens tokens, bool inline = false)
     {
         bool dark = tokens.IsDark;
+        if (inline && !tokens.IsHighContrast)
+        {
+            return kind switch
+            {
+                CodeSuggestionSyntaxKind.Keyword => dark ? Color.FromRgb(176, 76, 186) : Color.FromRgb(120, 26, 148),
+                CodeSuggestionSyntaxKind.String => dark ? Color.FromRgb(218, 149, 0) : Color.FromRgb(149, 96, 0),
+                CodeSuggestionSyntaxKind.Number => dark ? Color.FromRgb(97, 161, 238) : Color.FromRgb(0, 82, 181),
+                CodeSuggestionSyntaxKind.Function => dark ? Color.FromRgb(63, 148, 241) : Color.FromRgb(0, 88, 229),
+                CodeSuggestionSyntaxKind.Type => dark ? Color.FromRgb(140, 188, 238) : Color.FromRgb(22, 58, 112),
+                CodeSuggestionSyntaxKind.Comment or CodeSuggestionSyntaxKind.Punctuation => tokens.TextSecondary,
+                _ => tokens.Foreground,
+            };
+        }
         return kind switch
         {
             CodeSuggestionSyntaxKind.Comment => tokens.TextMuted,

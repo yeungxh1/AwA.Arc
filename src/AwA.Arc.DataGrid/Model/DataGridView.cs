@@ -216,8 +216,23 @@ public sealed class DataGridView
             for (int k = 0; k < activeSorts.Count; k++)
             {
                 int colIdx = store.IndexOfColumn(activeSorts[k].Key);
-                values[k] = store.GetNormalizedColumn(colIdx);
                 DataGridColumn col = store.Columns[colIdx];
+                object?[] rawCol = store.GetNormalizedColumn(colIdx);
+                if (col.LookupEditor is not null)
+                {
+                    var displaySortVals = new object?[rawCol.Length];
+                    for (int r = 0; r < rawCol.Length; r++)
+                    {
+                        displaySortVals[r] = DataGridSorting.IsEmpty(rawCol[r])
+                            ? null
+                            : DataGridValueFormat.Format(rawCol[r], col, store.Rows[r], culture);
+                    }
+                    values[k] = displaySortVals;
+                }
+                else
+                {
+                    values[k] = rawCol;
+                }
                 orders[k] = col.ColumnType == DataGridColumnType.Select && col.SelectOptions is { Count: > 0 }
                     ? DataGridSorting.OptionOrder(col.SelectOptions)
                     : null;
@@ -452,31 +467,35 @@ public sealed class DataGridView
             if (filter.Values is { Count: > 0 } keepValues)
             {
                 var set = new HashSet<string>(keepValues, StringComparer.OrdinalIgnoreCase);
-                tests.Add(rowIdx => set.Contains(DataGridSorting.TextOf(colVals[rowIdx])));
+                tests.Add(col.LookupEditor is not null
+                    ? rowIdx => set.Contains(DataGridSorting.TextOf(colVals[rowIdx])) ||
+                                set.Contains(DataGridValueFormat.Format(colVals[rowIdx], col, store.Rows[rowIdx], culture))
+                    : rowIdx => set.Contains(DataGridSorting.TextOf(colVals[rowIdx])));
             }
 
             if (filter.Rules is { Count: > 0 } rules)
             {
-                var rulePreds = new List<Func<object?, bool>>(rules.Count);
+                var rulePreds = new List<(Func<object?, bool> Pred, DataGridFilterOperator Op)>(rules.Count);
                 for (int r = 0; r < rules.Count; r++)
                 {
                     DataGridFilterRule rule = rules[r];
                     if (!rule.IsEffective) continue;
                     Func<object?, bool>? rp = DataGridFilterExpression.CompileOperator(
                         col.ColumnType, rule.Operator, rule.Value, rule.ValueTo, culture);
-                    if (rp is not null) rulePreds.Add(rp);
+                    if (rp is not null) rulePreds.Add((rp, rule.Operator));
                 }
                 if (rulePreds.Count > 0)
                 {
-                    Func<object?, bool>[] compiled = rulePreds.ToArray();
+                    var compiled = rulePreds.ToArray();
                     if (filter.Combinator == DataGridFilterCombinator.Or)
                     {
                         tests.Add(rowIdx =>
                         {
                             object? v = colVals[rowIdx];
+                            DataGridRow row = store.Rows[rowIdx];
                             for (int i = 0; i < compiled.Length; i++)
                             {
-                                if (compiled[i](v)) return true;
+                                if (DataGridFilterGroup.MatchesLookupAwareOperator(col, row, v, compiled[i].Pred, compiled[i].Op, culture)) return true;
                             }
                             return false;
                         });
@@ -486,9 +505,10 @@ public sealed class DataGridView
                         tests.Add(rowIdx =>
                         {
                             object? v = colVals[rowIdx];
+                            DataGridRow row = store.Rows[rowIdx];
                             for (int i = 0; i < compiled.Length; i++)
                             {
-                                if (!compiled[i](v)) return false;
+                                if (!DataGridFilterGroup.MatchesLookupAwareOperator(col, row, v, compiled[i].Pred, compiled[i].Op, culture)) return false;
                             }
                             return true;
                         });
@@ -497,10 +517,11 @@ public sealed class DataGridView
             }
             else if (!string.IsNullOrWhiteSpace(filter.Expression))
             {
-                Func<object?, bool>? pred = DataGridFilterExpression.Compile(col.ColumnType, filter.Expression, culture);
+                string exprText = filter.Expression;
+                Func<object?, bool>? pred = DataGridFilterExpression.Compile(col.ColumnType, exprText, culture);
                 if (pred is not null)
                 {
-                    tests.Add(rowIdx => pred(colVals[rowIdx]));
+                    tests.Add(rowIdx => DataGridFilterGroup.MatchesLookupAwareExpression(col, store.Rows[rowIdx], colVals[rowIdx], pred, exprText, culture));
                 }
             }
         }
@@ -550,7 +571,7 @@ public sealed class DataGridView
                             {
                                 string rawText = DataGridSorting.TextOf(val);
                                 if (compiledRx.IsMatch(rawText)) return true;
-                                string dispText = DataGridValueFormat.Format(val, searchCols[c].Col, culture);
+                                string dispText = DataGridValueFormat.Format(val, searchCols[c].Col, store.Rows[rowIdx], culture);
                                 if (!string.Equals(dispText, rawText, StringComparison.Ordinal) && compiledRx.IsMatch(dispText))
                                 {
                                     return true;
@@ -589,7 +610,7 @@ public sealed class DataGridView
                                     matched = true;
                                     break;
                                 }
-                                string dispText = DataGridValueFormat.Format(val, searchCols[c].Col, culture);
+                                string dispText = DataGridValueFormat.Format(val, searchCols[c].Col, store.Rows[rowIdx], culture);
                                 if (!string.Equals(dispText, rawText, StringComparison.Ordinal) &&
                                     compare.IndexOf(dispText, word, opts) >= 0)
                                 {
@@ -688,7 +709,7 @@ public sealed class DataGridView
             object? rawVal = firstVal[key];
             string label = DataGridSorting.IsEmpty(rawVal)
                 ? "(Empty)"
-                : DataGridValueFormat.Format(rawVal, col, culture);
+                : DataGridValueFormat.Format(rawVal, col, members.Length > 0 ? store.Rows[members[0]] : null, culture);
 
             DataGridGroupNode[]? children = null;
             if (level + 1 < groupCols.Count)

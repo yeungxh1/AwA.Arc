@@ -134,14 +134,18 @@ public sealed partial class SourceCitation : Component
         var label = new UIText(NumberText)
         {
             Ref = _textRef,
-            Class = "text-[11px] font-medium leading-none tabular-nums select-none pointer-events-none",
+            Class = IsWebhookExample
+                ? "text-xs font-medium leading-none tabular-nums select-none pointer-events-none"
+                : "text-[11px] font-medium leading-none tabular-nums select-none pointer-events-none",
             Style = BuildTextStyle(),
         };
 
         var chip = new Span
         {
             Ref = _chipRef,
-            Class = "mx-[2px] inline-flex h-[16px] min-w-[16px] items-center justify-center rounded-[5px] px-[4px] pointer-events-none",
+            Class = IsWebhookExample
+                ? "inline-flex h-[17px] min-w-[17px] items-center justify-center rounded-[8px] px-1 pointer-events-none"
+                : "mx-[2px] inline-flex h-[16px] min-w-[16px] items-center justify-center rounded-[5px] px-[4px] pointer-events-none",
             Style = BuildChipStyle(),
             Children = [label],
         };
@@ -236,46 +240,28 @@ public sealed partial class SourceCitation : Component
             btn.SetAttributeOverride("data-highlighted", _highlighted ? "true" : "false");
             btn.SetAttributeOverride("aria-label", _accessibleName);
         }
-        var tokens = ArcThemeManager.PeekTokens();
-        if (_chipRef.Current is { } chip)
+        var (bg, fg) = ChipColors();
+        _chipRef.Current?.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(bg));
+        _textRef.Current?.SetStyleOverride("color", ArcSpecialAiParts.CssColor(fg));
+    }
+
+    private bool IsWebhookExample => _owner?.IsWebhookExample == true;
+
+    private (Color Background, Color Foreground) ChipColors()
+    {
+        var tokens = _owner?.CardTokens ?? ArcThemeManager.PeekTokens();
+        if (_highlighted)
         {
-            var bg = _highlighted
-                ? tokens.Accent
-                : _hovered
-                    ? tokens.Border
-                    : tokens.SurfaceMuted;
-            chip.SetStyleOverride("background-color", ArcSpecialAiParts.CssColor(bg));
+            return IsWebhookExample && !tokens.IsHighContrast
+                ? (ArcSpecialAiParts.WithAlpha(tokens.Accent, .12f), tokens.Accent)
+                : (tokens.Accent, tokens.AccentForeground);
         }
-        if (_textRef.Current is { } text)
-        {
-            var fg = _highlighted
-                ? tokens.AccentForeground
-                : _hovered
-                    ? tokens.Foreground
-                    : tokens.TextSecondary;
-            text.SetStyleOverride("color", ArcSpecialAiParts.CssColor(fg));
-        }
+        return _hovered ? (tokens.Border, tokens.Foreground) : (tokens.SurfaceMuted, tokens.TextSecondary);
     }
 
     private string BuildChipStyle()
-    {
-        var tokens = ArcThemeManager.PeekTokens();
-        var bg = _highlighted
-            ? tokens.Accent
-            : _hovered
-                ? tokens.Border
-                : tokens.SurfaceMuted;
-        return "background-color:" + ArcSpecialAiParts.CssColor(bg) + ";";
-    }
+        => "background-color:" + ArcSpecialAiParts.CssColor(ChipColors().Background) + ";";
 
     private string BuildTextStyle()
-    {
-        var tokens = ArcThemeManager.PeekTokens();
-        var fg = _highlighted
-            ? tokens.AccentForeground
-            : _hovered
-                ? tokens.Foreground
-                : tokens.TextSecondary;
-        return "color:" + ArcSpecialAiParts.CssColor(fg) + ";";
-    }
+        => "color:" + ArcSpecialAiParts.CssColor(ChipColors().Foreground) + ";";
 }

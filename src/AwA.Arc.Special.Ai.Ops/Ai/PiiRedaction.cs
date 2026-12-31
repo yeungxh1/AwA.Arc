@@ -8,7 +8,6 @@ using AwAUI.Graphics;
 using AwAUI.Platform;
 using AwAUI.UI;
 using UIButton = AwAUI.UI.Button;
-using UIInput = AwAUI.UI.Input;
 using UIText = AwAUI.UI.Text;
 
 namespace AwA.Arc.Special.Ai;
@@ -52,11 +51,18 @@ public sealed partial class PiiRedaction : Component
         public readonly Ref<Element> CountBadgeSurfaceRef = new();
         public readonly Ref<Element> SimulatedTagRef = new();
         public readonly Ref<Element> MessageLabelSurfaceRef = new();
-        public readonly Ref<Element> ToggleBtnRef = new();
+        public readonly AiTabStop ToggleBtnRef = new();
         public readonly Ref<Element> ToggleSurfaceRef = new();
         public readonly Ref<Element> MessageBoxRef = new();
         public readonly Ref<Element> EditorWrapRef = new();
         public readonly Ref<Element> EditorRef = new();
+        public readonly Ref<Element> EditorMeasureRef = new();
+        public readonly Ref<Element> MessageHeading = new();
+        public readonly Ref<Element> ReplyHeading = new();
+        public readonly Ref<Element> Footer = new();
+        public readonly Ref<Element> ReplyState = new();
+        public readonly Ref<Element> Returning = new();
+        public readonly Ref<Element>[] ActionIcons = [new(), new(), new(), new()];
         public readonly Ref<Element> MessageSurfaceRef = new();
         public readonly Ref<Element> CellsWrapRef = new();
         public readonly Ref<Element>[] CellBtnRefs = [new(), new(), new(), new(), new(), new(), new()];
@@ -68,7 +74,7 @@ public sealed partial class PiiRedaction : Component
         public readonly Ref<Element> StatusSurfaceRef = new();
         public readonly Ref<Element> CopyBtnRef = new();
         public readonly Ref<Element> CopySurfaceRef = new();
-        public readonly Ref<Element> ResetBtnRef = new();
+        public readonly AiTabStop ResetBtnRef = new();
         public readonly Ref<Element> PrimaryBtnRef = new();
         public readonly Ref<Element> PrimarySurfaceRef = new();
         public readonly Ref<Element> AnnouncerRef = new();
@@ -121,6 +127,7 @@ public sealed partial class PiiRedaction : Component
         public string? LastEditorDisplay;
         public string? LastMessageDisplay;
         public int LastMessageMinHeight = -1;
+        public int InlineLayout = -1;
         public string? LastCopyDisplay;
         public string? LastCopyOpacity;
         public string? LastCopyDisabled;
@@ -150,21 +157,21 @@ public sealed partial class PiiRedaction : Component
         rt.PaintCountBadge = ctx => rt.CountBadge.Paint(
             ctx.DrawingContext,
             new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            PaintTokens,
             Root?.TextEngine);
         rt.PaintMessageLabel = ctx => rt.MessageLabel.Paint(
             ctx.DrawingContext,
             new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            PaintTokens,
             Root?.TextEngine);
         rt.PaintToggle = ctx => rt.ShowOriginalSwitch.Paint(
             ctx.DrawingContext,
             new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            PaintTokens,
             Root?.TextEngine);
         rt.PaintMessage = ctx =>
         {
-            var tokens = ArcThemeManager.PeekTokens();
+            var tokens = PaintTokens;
             rt.CurrentPaintTokens = tokens;
             rt.MessageEngine.Paint(
                 ctx.DrawingContext,
@@ -179,7 +186,7 @@ public sealed partial class PiiRedaction : Component
             var type = s_allTypes[i];
             rt.PaintCells[i] = ctx =>
             {
-                var tokens = ArcThemeManager.PeekTokens();
+                var tokens = PaintTokens;
                 rt.CellEngines[idx].Paint(
                     ctx.DrawingContext,
                     new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
@@ -191,11 +198,11 @@ public sealed partial class PiiRedaction : Component
         rt.PaintFlow = ctx => rt.FlowEngine.Paint(
             ctx.DrawingContext,
             new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            PaintTokens,
             Root?.TextEngine);
         rt.PaintReply = ctx =>
         {
-            var tokens = ArcThemeManager.PeekTokens();
+            var tokens = PaintTokens;
             rt.CurrentPaintTokens = tokens;
             rt.ReplyEngine.Paint(
                 ctx.DrawingContext,
@@ -207,17 +214,17 @@ public sealed partial class PiiRedaction : Component
         rt.PaintStatus = ctx => rt.StatusEngine.Paint(
             ctx.DrawingContext,
             new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            PaintTokens,
             Root?.TextEngine);
         rt.PaintCopy = ctx => rt.CopyEngine.Paint(
             ctx.DrawingContext,
             new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            PaintTokens,
             Root?.TextEngine);
         rt.PaintPrimary = ctx => rt.PrimaryEngine.Paint(
             ctx.DrawingContext,
             new Rect(0f, 0f, ctx.ContentBox.Width, ctx.ContentBox.Height),
-            ArcThemeManager.PeekTokens(),
+            PaintTokens,
             Root?.TextEngine);
         return rt;
     }
@@ -226,7 +233,7 @@ public sealed partial class PiiRedaction : Component
     private Ref<Element> _countBadgeSurfaceRef => Rt.CountBadgeSurfaceRef;
     private Ref<Element> _simulatedTagRef => Rt.SimulatedTagRef;
     private Ref<Element> _messageLabelSurfaceRef => Rt.MessageLabelSurfaceRef;
-    private Ref<Element> _toggleBtnRef => Rt.ToggleBtnRef;
+    private AiTabStop _toggleBtnRef => Rt.ToggleBtnRef;
     private Ref<Element> _toggleSurfaceRef => Rt.ToggleSurfaceRef;
     private Ref<Element> _messageBoxRef => Rt.MessageBoxRef;
     private Ref<Element> _editorWrapRef => Rt.EditorWrapRef;
@@ -242,7 +249,7 @@ public sealed partial class PiiRedaction : Component
     private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
     private Ref<Element> _copyBtnRef => Rt.CopyBtnRef;
     private Ref<Element> _copySurfaceRef => Rt.CopySurfaceRef;
-    private Ref<Element> _resetBtnRef => Rt.ResetBtnRef;
+    private AiTabStop _resetBtnRef => Rt.ResetBtnRef;
     private Ref<Element> _primaryBtnRef => Rt.PrimaryBtnRef;
     private Ref<Element> _primarySurfaceRef => Rt.PrimarySurfaceRef;
     private Ref<Element> _announcerRef => Rt.AnnouncerRef;
@@ -306,6 +313,7 @@ public sealed partial class PiiRedaction : Component
     private CancellationTokenSource? _asyncCts;
 
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private Action<ArcThemeState>? _onThemeChanged;
     private TimeSpan _lastTick;
     private bool _hasLastTick;
@@ -325,7 +333,11 @@ public sealed partial class PiiRedaction : Component
     public Func<string, CancellationToken, Task<string>>? Sender { get; set; }
 
     /// <summary>Model name shown on the flow strip and above the reply.</summary>
-    public string ModelName { get; set; } = "Claude Sonnet 4";
+    public string ModelName
+    {
+        get => field ?? Simulation?.ModelName ?? "Claude Sonnet 4";
+        set;
+    }
 
     /// <summary>Allows editing the message inline before a scan.</summary>
     public bool IsEditable { get; set; } = true;
@@ -543,6 +555,9 @@ public sealed partial class PiiRedaction : Component
     private IReadOnlyList<string> EffectiveNames =>
         Names is { Count: > 0 } ? Names : (Simulation?.Names ?? s_defaultSimulation.Names ?? []);
 
+    private ArcDesignTokens PaintTokens => InlinePreview ? ArcSpecialAiParts.ExampleTokens : ArcThemeManager.PeekTokens();
+
+    private bool InlinePreview => Simulation?.InlinePreview == true;
     private string EffectiveModelName =>
         !string.IsNullOrWhiteSpace(ModelName)
             ? ModelName
@@ -591,6 +606,7 @@ public sealed partial class PiiRedaction : Component
     {
         TakeOver();
         ResetCore();
+        if (InlinePreview && IsEditable) Rt.EditorRef.Current?.Focus();
     }
 
     /// <summary>Toggles between the safe redacted prompt and the marked original message.</summary>
@@ -642,6 +658,7 @@ public sealed partial class PiiRedaction : Component
         if (!HasSafePrompt || _showOriginal) return false;
         TakeOver();
         bool peeked = _messageEngine.TogglePeek(index);
+        if (InlinePreview) (_messageSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
         InvalidateSurface(_messageSurfaceRef);
         EnsureLoop();
         return peeked;
@@ -653,6 +670,7 @@ public sealed partial class PiiRedaction : Component
         string? safe = SafePrompt;
         if (string.IsNullOrEmpty(safe)) return;
         TakeOver();
+        if (Root?.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(safe);
         OnCopy?.Invoke(safe);
         _copyEngine.TriggerCopied(EffectiveMotionLevel);
         InvalidateSurface(_copySurfaceRef);
@@ -707,6 +725,10 @@ public sealed partial class PiiRedaction : Component
 
         var sim = Simulation ?? s_defaultSimulation;
         _message = Message ?? sim.Message ?? string.Empty;
+        Rt.ShowOriginalSwitch.Large = InlinePreview;
+        Rt.MessageEngine.Compact = Rt.ReplyEngine.Compact = Rt.FlowEngine.Compact = InlinePreview;
+        for (int i = 0; i < Rt.CellEngines.Length; i++)
+            Rt.CellEngines[i].CompactType = InlinePreview ? (PiiType)i : null;
         _showOriginal = ShowOriginal;
         _maskStyle = MaskStyle;
 
@@ -719,7 +741,8 @@ public sealed partial class PiiRedaction : Component
             ? PiiRedactionPhase.Idle
             : PiiRedactionPhase.Redacted);
 
-        _replyEngine.SetPlaceholderAndReserve(EffectiveLabels.ReplyPlaceholder, sim.RestoredReply());
+        _replyEngine.SetPlaceholderAndReserve(EffectiveLabels.ReplyPlaceholder, sim.RestoredReply(out var reserved));
+        Rt.MessageEngine.ReservedPreview = InlinePreview && _message == sim.Message ? reserved : null;
 
         if (initial == PiiRedactionPhase.Redacted && !string.IsNullOrWhiteSpace(_message))
         {
@@ -744,6 +767,7 @@ public sealed partial class PiiRedaction : Component
     private void TakeOver()
     {
         if (_tookOver) return;
+        _viewport?.Cancel();
         _tookOver = true;
         if (_stage is FlowStage.AutoPlayLead or FlowStage.AutoPlayBeat or FlowStage.AutoPlayRest)
         {
@@ -1128,7 +1152,7 @@ public sealed partial class PiiRedaction : Component
         _error = null;
         _failedStep = PiiRedactionStep.None;
         _result = null;
-        _showOriginal = false;
+        if (!InlinePreview) _showOriginal = false;
         _copyEngine.Reset();
         ResetCellsToNotChecked();
         ClearReplyCore(instant: false);
@@ -1248,6 +1272,7 @@ public sealed partial class PiiRedaction : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasLastTick = false;
@@ -1260,6 +1285,15 @@ public sealed partial class PiiRedaction : Component
         {
             return;
         }
+        if (!DemoViewport.Enabled && AutoPlay && !_tookOver && AiVisibleTimer.WaitIfHidden(_rootRef, Rt.OnFrameTickAction, out _frameTimer, minimum: .25f))
+        {
+            _hasLastTick = false;
+            return;
+        }
+
+        if (DemoViewport.Enabled && AutoPlay && !_tookOver && IsSimulated && Detector is null &&
+            (_viewport ??= new(_rootRef, EnsureLoop)).WaitIfHidden(Root))
+            return;
 
         var clock = Root?.Clock;
         double dt = 0.016;
@@ -1282,7 +1316,10 @@ public sealed partial class PiiRedaction : Component
         if (rt.CountBadge.Step(dt, level)) InvalidateSurface(rt.CountBadgeSurfaceRef);
         if (rt.MessageLabel.Step(dt, level)) InvalidateSurface(rt.MessageLabelSurfaceRef);
         if (rt.ShowOriginalSwitch.Step(dt, level)) InvalidateSurface(rt.ToggleSurfaceRef);
+        int previousPeek = rt.MessageEngine.PeekEntityIndex;
         if (rt.MessageEngine.Step(dt, level)) InvalidateSurface(rt.MessageSurfaceRef);
+        if (InlinePreview && previousPeek != rt.MessageEngine.PeekEntityIndex)
+            (rt.MessageSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
         if (rt.FlowEngine.Step(dt, level)) InvalidateSurface(rt.FlowSurfaceRef);
         if (rt.ReplyEngine.Step(dt, level)) InvalidateSurface(rt.ReplySurfaceRef);
         if (rt.StatusEngine.Step(dt, level)) InvalidateSurface(rt.StatusSurfaceRef);
@@ -1315,9 +1352,9 @@ public sealed partial class PiiRedaction : Component
                     _stage = FlowStage.None;
                     break;
                 }
-                while (_stageElapsed >= PiiRedactionToken.MarkStaggerSeconds && _scanEntityIndex < _result.Entities.Count)
+                while (_stageElapsed >= (InlinePreview ? .202 : PiiRedactionToken.MarkStaggerSeconds) && _scanEntityIndex < _result.Entities.Count)
                 {
-                    _stageElapsed -= PiiRedactionToken.MarkStaggerSeconds;
+                    _stageElapsed -= (InlinePreview ? .202 : PiiRedactionToken.MarkStaggerSeconds);
                     RevealScanEntity(_scanEntityIndex++);
                 }
                 if (_scanEntityIndex >= _result.Entities.Count)
@@ -1337,7 +1374,7 @@ public sealed partial class PiiRedaction : Component
 
             case FlowStage.SendHopOut:
                 {
-                    double p = Math.Clamp(_stageElapsed / PiiRedactionToken.HopDurationSeconds, 0.0, 1.0);
+                    double p = Math.Clamp(_stageElapsed / (InlinePreview ? .19 : PiiRedactionToken.HopDurationSeconds), 0.0, 1.0);
                     _flowEngine.SetOutConnector(visible: true, progress: p, reversed: false);
                     InvalidateSurface(_flowSurfaceRef);
                     if (p >= 1.0)
@@ -1351,7 +1388,7 @@ public sealed partial class PiiRedaction : Component
                 }
 
             case FlowStage.SendGuardHold:
-                if (_stageElapsed >= PiiRedactionToken.GuardHoldSeconds)
+                if (_stageElapsed >= (InlinePreview ? .05 : PiiRedactionToken.GuardHoldSeconds))
                 {
                     _flowEngine.SetInConnector(visible: true, progress: 0.0, reversed: false);
                     _stage = FlowStage.SendHopIn;
@@ -1362,7 +1399,7 @@ public sealed partial class PiiRedaction : Component
 
             case FlowStage.SendHopIn:
                 {
-                    double p = Math.Clamp(_stageElapsed / PiiRedactionToken.HopDurationSeconds, 0.0, 1.0);
+                    double p = Math.Clamp(_stageElapsed / (InlinePreview ? .19 : PiiRedactionToken.HopDurationSeconds), 0.0, 1.0);
                     _flowEngine.SetInConnector(visible: true, progress: p, reversed: false);
                     InvalidateSurface(_flowSurfaceRef);
                     if (p >= 1.0)
@@ -1373,7 +1410,7 @@ public sealed partial class PiiRedaction : Component
                 }
 
             case FlowStage.ThinkingWait:
-                if (_stageElapsed >= PiiRedactionToken.SimulatedThinkingSeconds)
+                if (_stageElapsed >= (InlinePreview ? .6 : PiiRedactionToken.SimulatedThinkingSeconds))
                 {
                     string raw = SimulatedReply(_result?.Entities ?? []);
                     EnterStreamingStage(raw);
@@ -1382,7 +1419,7 @@ public sealed partial class PiiRedaction : Component
 
             case FlowStage.StreamHopIn:
                 {
-                    double p = Math.Clamp(_stageElapsed / PiiRedactionToken.HopDurationSeconds, 0.0, 1.0);
+                    double p = Math.Clamp(_stageElapsed / (InlinePreview ? .19 : PiiRedactionToken.HopDurationSeconds), 0.0, 1.0);
                     _flowEngine.SetInConnector(visible: true, progress: p, reversed: true);
                     InvalidateSurface(_flowSurfaceRef);
                     if (p >= 1.0)
@@ -1398,10 +1435,10 @@ public sealed partial class PiiRedaction : Component
                 }
 
             case FlowStage.StreamChunks:
-                while (_stageElapsed >= PiiRedactionToken.ChunkIntervalSeconds
+                while (_stageElapsed >= (InlinePreview ? .046 : PiiRedactionToken.ChunkIntervalSeconds)
                        && _streamChunkIndex < _replyEngine.TotalChunks)
                 {
-                    _stageElapsed -= PiiRedactionToken.ChunkIntervalSeconds;
+                    _stageElapsed -= (InlinePreview ? .046 : PiiRedactionToken.ChunkIntervalSeconds);
                     _replyEngine.RevealNextChunk(level);
                     _streamChunkIndex++;
                     InvalidateSurface(_replySurfaceRef);
@@ -1432,7 +1469,7 @@ public sealed partial class PiiRedaction : Component
 
             case FlowStage.RestoreHopOut:
                 {
-                    double p = Math.Clamp(_stageElapsed / PiiRedactionToken.HopDurationSeconds, 0.0, 1.0);
+                    double p = Math.Clamp(_stageElapsed / (InlinePreview ? .19 : PiiRedactionToken.HopDurationSeconds), 0.0, 1.0);
                     _flowEngine.SetOutConnector(visible: true, progress: p, reversed: true);
                     InvalidateSurface(_flowSurfaceRef);
                     if (p >= 1.0)
@@ -1448,7 +1485,7 @@ public sealed partial class PiiRedaction : Component
                     _stage = FlowStage.None;
                     break;
                 }
-                if (_stageElapsed >= PiiRedactionToken.AutoPlayLeadSeconds)
+                if (_stageElapsed >= (InlinePreview ? .88 : PiiRedactionToken.AutoPlayLeadSeconds))
                 {
                     _stage = FlowStage.None;
                     StartScanCore();
@@ -1461,7 +1498,7 @@ public sealed partial class PiiRedaction : Component
                     _stage = FlowStage.None;
                     break;
                 }
-                if (_stageElapsed >= PiiRedactionToken.AutoPlayBeatSeconds)
+                if (_stageElapsed >= (InlinePreview ? .65 : PiiRedactionToken.AutoPlayBeatSeconds))
                 {
                     _stage = FlowStage.None;
                     StartSendCore();
@@ -1474,7 +1511,7 @@ public sealed partial class PiiRedaction : Component
                     _stage = FlowStage.None;
                     break;
                 }
-                if (_stageElapsed >= PiiRedactionToken.AutoPlayRestSeconds)
+                if (_stageElapsed >= (InlinePreview ? 2.75 : PiiRedactionToken.AutoPlayRestSeconds))
                 {
                     ResetCore();
                     if (AutoPlay && !_tookOver && level == ArcMotionLevel.Full)
@@ -1528,6 +1565,7 @@ public sealed partial class PiiRedaction : Component
         InvalidateSurface(rt.ToggleSurfaceRef);
         if (rt.ToggleBtnRef.Current is { } toggleBtn)
         {
+            rt.ToggleBtnRef.SetTabStop(HasSafePrompt);
             SetAttrIfChanged(toggleBtn, "aria-checked", _showOriginal ? "true" : "false", ref rt.LastToggleChecked);
             SetAttrIfChanged(toggleBtn, "aria-disabled", HasSafePrompt ? "false" : "true", ref rt.LastToggleDisabled);
         }
@@ -1540,7 +1578,7 @@ public sealed partial class PiiRedaction : Component
         if (rt.MessageSurfaceRef.Current is { } msgSurf)
         {
             SetStyleIfChanged(msgSurf, "display", editorShown && IsEditable ? "none" : "block", ref rt.LastMessageDisplay);
-            int minH = (int)Math.Round(Math.Max(PiiRedactionToken.MessageMinHeight, rt.MessageEngine.NaturalHeight));
+            int minH = InlinePreview ? 0 : (int)Math.Round(Math.Max(PiiRedactionToken.MessageMinHeight, rt.MessageEngine.NaturalHeight));
             if (rt.LastMessageMinHeight != minH)
             {
                 rt.LastMessageMinHeight = minH;
@@ -1559,6 +1597,7 @@ public sealed partial class PiiRedaction : Component
         RefreshCells(instant);
 
         // Flow strip
+        rt.FlowEngine.Guarded = HasSafePrompt;
         rt.FlowEngine.SetLabels(labels.You, labels.Title, EffectiveModelName);
         InvalidateSurface(rt.FlowSurfaceRef);
 
@@ -1570,7 +1609,15 @@ public sealed partial class PiiRedaction : Component
         InvalidateSurface(rt.ReplySurfaceRef);
 
         // Footer status
-        rt.StatusEngine.Update(_phase, _stopped, StatusFor(_phase), level, instant);
+        string status = StatusFor(_phase);
+        if (InlinePreview)
+        {
+            rt.ReplyEngine.SetPlaceholder(_phase == PiiRedactionPhase.Thinking ? "Thinking" : labels.ReplyPlaceholder);
+            if (IsSimulated && _phase == PiiRedactionPhase.Done && !_isCompact) status += "   " + labels.Simulated;
+        }
+        rt.StatusEngine.Update(_phase, _stopped, status, level, instant);
+        rt.StatusSurfaceRef.Current?.SetAttributeOverride("aria-label", status);
+        rt.MessageSurfaceRef.Current?.SetAttributeOverride("aria-label", showRedacted ? SafePrompt ?? string.Empty : _message);
         InvalidateSurface(rt.StatusSurfaceRef);
 
         // Copy button
@@ -1584,11 +1631,16 @@ public sealed partial class PiiRedaction : Component
         }
 
         // Reset button
-        bool resettable = _phase != PiiRedactionPhase.Idle;
+        bool resettable = _phase != PiiRedactionPhase.Idle && (!InlinePreview || !IsWorking(_phase));
         if (rt.ResetBtnRef.Current is { } resetBtn)
         {
+            rt.ResetBtnRef.SetTabStop(resettable);
             SetStyleIfChanged(resetBtn, "opacity", resettable ? "1" : "0", ref rt.LastResetOpacity);
             SetStyleIfChanged(resetBtn, "pointer-events", resettable ? "auto" : "none", ref rt.LastResetPointerEvents);
+            if (InlinePreview)
+            {
+                resetBtn.SetStyleOverride("display", resettable ? "inline-flex" : "none");
+            }
             SetAttrIfChanged(resetBtn, "aria-hidden", resettable ? "false" : "true", ref rt.LastResetHidden);
         }
 
@@ -1599,6 +1651,23 @@ public sealed partial class PiiRedaction : Component
         if (rt.PrimaryBtnRef.Current is { } primaryBtn)
         {
             SetStyleIfChanged(primaryBtn, "opacity", primaryEnabled ? "1" : "0.5", ref rt.LastPrimaryOpacity);
+            primaryBtn.SetAttributeOverride("aria-label", PrimaryLabel(_phase));
+            if (InlinePreview)
+            {
+                bool done = _phase is PiiRedactionPhase.Done or PiiRedactionPhase.Error;
+                bool busy = IsWorking(_phase);
+                int icon = busy ? 1 : done ? 3 : _phase == PiiRedactionPhase.Idle ? 0 : 2;
+                for (int i = 0; i < rt.ActionIcons.Length; i++)
+                    rt.ActionIcons[i].Current?.SetStyleOverride("display", i == icon ? "flex" : "none");
+                primaryBtn.SetStyleOverride("background-color", busy || done ? "transparent" : null);
+                primaryBtn.SetStyleOverride("color", busy || done ? ArcSpecialAiParts.CssColor(PaintTokens.Foreground) : null);
+                rt.PrimaryEngine.Plain = busy || done;
+                rt.PrimarySurfaceRef.Current?.SetStyleOverride("width", done ? "65px" : "34px");
+                rt.ReplyState.Current?.SetStyleOverride("display", _phase == PiiRedactionPhase.Done ? "flex" : "none");
+                rt.Returning.Current?.SetStyleOverride("display", streaming ? "flex" : "none");
+                (rt.MessageSurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
+                (rt.ReplySurfaceRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
+            }
             SetAttrIfChanged(primaryBtn, "aria-disabled", primaryEnabled ? "false" : "true", ref rt.LastPrimaryDisabled);
         }
 
@@ -1676,6 +1745,11 @@ public sealed partial class PiiRedaction : Component
     {
         if (width <= 0.0) return;
         var rt = Rt;
+        if (InlinePreview)
+        {
+            UpdateInlineLayout(width);
+            return;
+        }
         _isNarrow = width < PiiRedactionToken.NarrowWidth;
         _isCompact = width < PiiRedactionToken.CompactWidth;
 
@@ -1696,6 +1770,37 @@ public sealed partial class PiiRedaction : Component
         {
             SetStyleIfChanged(simTag, "display", IsSimulated && !_isCompact ? "inline-flex" : "none", ref rt.LastSimTagDisplay);
         }
+    }
+
+    private void UpdateInlineLayout(double width)
+    {
+        var rt = Rt;
+        if (rt.RootRef.Current is not { } root || width < 2) return;
+        bool inset = width < 315;
+        bool stack = width < 370;
+        _isCompact = width < 435;
+        _isNarrow = width < 555;
+        int layout = (inset ? 1 : 0) | (stack ? 2 : 0) | (_isCompact ? 4 : 0) | (_isNarrow ? 8 : 0);
+        if (rt.InlineLayout == layout) return;
+        rt.InlineLayout = layout;
+        root.SetStyleOverride("padding", inset ? "8px" : "16px");
+        string heading = _isNarrow ? "44px" : "28px";
+        rt.MessageHeading.Current?.SetStyleOverride("height", heading);
+        rt.ReplyHeading.Current?.SetStyleOverride("height", heading);
+        rt.ShowOriginalSwitch.SmallText = rt.MessageLabel.SmallText = _isNarrow;
+        rt.ToggleBtnRef.Current?.SetStyleOverride("height", heading);
+        InvalidateSurface(rt.ToggleSurfaceRef);
+        InvalidateSurface(rt.MessageLabelSurfaceRef);
+        rt.CellsWrapRef.Current?.SetStyleOverride("grid-template-columns", _isNarrow ? "repeat(2, minmax(0, 1fr))" : "repeat(4, minmax(0, 1fr))");
+        rt.CellsWrapRef.Current?.SetStyleOverride("row-gap", _isNarrow ? "10px" : "8px");
+        rt.FlowEngine.HideYou = _isCompact;
+        InvalidateSurface(rt.FlowSurfaceRef);
+        rt.Footer.Current?.SetStyleOverride("flex-direction", stack ? "column" : "row");
+        rt.Footer.Current?.SetStyleOverride("align-items", stack ? "stretch" : "center");
+        rt.StatusSurfaceRef.Current?.SetStyleOverride("flex-shrink", stack ? "0" : "1");
+        rt.ResetBtnRef.Current?.SetStyleOverride("height", _isNarrow ? "44px" : "32px");
+        rt.PrimaryBtnRef.Current?.SetStyleOverride("height", _isNarrow ? "44px" : "32px");
+        if (_phase == PiiRedactionPhase.Done) RefreshView(instant: true);
     }
 
     private double MeasureRootWidth()
@@ -1736,7 +1841,7 @@ public sealed partial class PiiRedaction : Component
         var labels = EffectiveLabels;
         return phase switch
         {
-            PiiRedactionPhase.Idle => _stopped ? labels.Stopped : labels.Ready,
+            PiiRedactionPhase.Idle => _stopped ? labels.ScanStopped ?? labels.Stopped : labels.Ready,
             PiiRedactionPhase.Scanning => labels.Scanning,
             PiiRedactionPhase.Redacted when _stopped => labels.Stopped,
             PiiRedactionPhase.Redacted => Entities.Count == 0 ? labels.NothingFound : labels.Redacted(Entities.Count),
@@ -1870,28 +1975,33 @@ public sealed partial class PiiRedaction : Component
             AriaLabel = labels.ShowOriginal,
         };
 
-        var toggleBtn = new UIButton
+        var toggleBtn = rt.ToggleBtnRef.Render("original", HasSafePrompt, enabled =>
         {
-            Ref = rt.ToggleBtnRef,
-            Class = "inline-flex items-center bg-transparent p-0 border-0 cursor-pointer outline-none",
-            OnClick = _ => ToggleShowOriginal(),
-            Children = [toggleSurface],
-        };
-        toggleBtn.Attributes["data-slot"] = "arc-pii-redaction-toggle";
-        toggleBtn.Attributes["role"] = "switch";
-        toggleBtn.Attributes["aria-checked"] = _showOriginal ? "true" : "false";
-        toggleBtn.Attributes["aria-label"] = labels.ShowOriginal;
+            var inner = new UIButton
+            {
+                Disabled = !enabled,
+                Class = "inline-flex items-center bg-transparent p-0 border-0 cursor-pointer outline-none",
+                OnClick = _ => ToggleShowOriginal(),
+                Children = [toggleSurface],
+            };
+            inner.Attributes["data-slot"] = "arc-pii-redaction-toggle";
+            inner.Attributes["role"] = "switch";
+            inner.Attributes["aria-checked"] = _showOriginal ? "true" : "false";
+            inner.Attributes["aria-label"] = labels.ShowOriginal;
+            return inner;
+        });
 
-        var editor = new UIInput
+        var editor = new TextArea
         {
             Ref = rt.EditorRef,
             Value = _message,
             Placeholder = labels.Placeholder,
-            Class = "w-full min-h-[66px] bg-transparent text-[13.5px] leading-[22px] text-foreground outline-none",
+            Class = "w-full min-h-[66px] resize-none border-0 bg-transparent p-0 text-[13.5px] leading-[22px] text-foreground outline-none",
             OnInput = e =>
             {
                 TakeOver();
                 _message = e.Value ?? string.Empty;
+                (rt.EditorMeasureRef.Current as DrawingSurfaceElement)?.InvalidateLayout();
                 _result = null;
                 rt.ReplyEngine.Clear(EffectiveMotionLevel, instant: true);
                 rt.CountBadge.Update(0, EffectiveLabels.MaskedBadge, EffectiveMotionLevel, animate: false);
@@ -1903,6 +2013,7 @@ public sealed partial class PiiRedaction : Component
                 {
                     e.PreventDefault();
                     Scan();
+                    if (InlinePreview) rt.PrimaryBtnRef.Current?.Focus();
                 }
             },
         };
@@ -1914,6 +2025,25 @@ public sealed partial class PiiRedaction : Component
             Class = "w-full",
             Children = [editor],
         };
+
+        if (InlinePreview)
+        {
+            editor.Class = "absolute inset-0 h-full w-full resize-none border-0 bg-transparent p-0 text-[13px] leading-[19px] text-foreground outline-none";
+            editor.Style = "min-height:0;resize:none";
+            editor.Attributes["aria-label"] = labels.Message;
+            editor.OnFocus = _ => TakeOver();
+            editorWrap.Class = "relative w-full";
+            editorWrap.Children =
+            [
+                new DrawingSurface
+                {
+                    Ref = rt.EditorMeasureRef,
+                    Class = "block w-full pointer-events-none",
+                    Measure = ctx => rt.MessageEngine.MeasureInline(ctx, _message),
+                },
+                editor,
+            ];
+        }
 
         var messageSurface = new DrawingSurface(rt.PaintMessage)
         {
@@ -1939,6 +2069,7 @@ public sealed partial class PiiRedaction : Component
             [
                 new Div
                 {
+                    Ref = rt.MessageHeading,
                     Class = "flex h-[28px] items-center justify-between gap-2",
                     Children = [messageLabelSurface, toggleBtn],
                 },
@@ -1956,7 +2087,7 @@ public sealed partial class PiiRedaction : Component
             var cellSurface = new DrawingSurface(rt.PaintCells[captureIndex])
             {
                 Ref = rt.CellSurfaceRefs[captureIndex],
-                Class = "h-[52px] w-full pointer-events-none",
+                Class = InlinePreview ? "h-[38px] w-full pointer-events-none" : "h-[52px] w-full pointer-events-none",
                 Role = Role.Image,
                 AriaLabel = labels.LabelFor(captureType),
             };
@@ -1964,8 +2095,10 @@ public sealed partial class PiiRedaction : Component
             var cellBtn = new UIButton
             {
                 Key = "pii-cell-" + captureType.ToString().ToLowerInvariant(),
+                TabIndex = InlinePreview ? -1 : null,
                 Ref = rt.CellBtnRefs[captureIndex],
-                Class = "w-full h-[52px] p-0 border-0 bg-transparent cursor-pointer outline-none text-left",
+                Class = InlinePreview ? "w-full h-[38px] p-0 border-0 bg-transparent cursor-pointer text-left"
+                    : "w-full h-[52px] p-0 border-0 bg-transparent cursor-pointer outline-none text-left",
                 OnClick = _ => ToggleCategory(captureType),
                 Children = [cellSurface],
             };
@@ -2053,14 +2186,21 @@ public sealed partial class PiiRedaction : Component
         copyBtn.Attributes["data-slot"] = "arc-pii-redaction-copy";
         copyBtn.Attributes["aria-label"] = labels.Copy;
 
-        var resetBtn = new UIButton
+        var resetBtn = rt.ResetBtnRef.Render("reset", _phase != PiiRedactionPhase.Idle && (!InlinePreview || !IsWorking(_phase)), enabled =>
         {
-            Ref = rt.ResetBtnRef,
-            Class = "inline-flex h-[32px] min-w-[68px] items-center justify-center rounded-control border border-border-subtle bg-transparent px-3 text-xs font-medium text-secondary hover:text-foreground cursor-pointer outline-none",
-            OnClick = _ => Reset(),
-            Children = [new UIText(labels.Reset)],
-        };
-        resetBtn.Attributes["data-slot"] = "arc-pii-redaction-reset";
+            var inner = new UIButton
+            {
+                Disabled = !enabled,
+                Style = InlinePreview ? "width:61px;" : null,
+                Class = InlinePreview
+                    ? "inline-flex h-8 shrink-0 items-center justify-center bg-transparent text-[13px] text-secondary hover:text-foreground cursor-pointer"
+                    : "inline-flex h-[32px] min-w-[68px] items-center justify-center rounded-control border border-border-subtle bg-transparent px-3 text-xs font-medium text-secondary hover:text-foreground cursor-pointer outline-none",
+                OnClick = _ => Reset(),
+                Children = [new UIText(labels.Reset)],
+            };
+            inner.Attributes["data-slot"] = "arc-pii-redaction-reset";
+            return inner;
+        });
 
         var primarySurface = new DrawingSurface(rt.PaintPrimary)
         {
@@ -2103,7 +2243,7 @@ public sealed partial class PiiRedaction : Component
             Ref = rt.RootRef,
             OnKeyDown = e =>
             {
-                if (e.Key == "Escape" && IsWorking(_phase))
+                if (!InlinePreview && e.Key == "Escape" && IsWorking(_phase))
                 {
                     e.PreventDefault();
                     Stop();
@@ -2121,11 +2261,92 @@ public sealed partial class PiiRedaction : Component
             ],
         };
         root.Attributes["aria-label"] = labels.CardName;
+        if (InlinePreview)
+        {
+            messageSection.Class = "flex flex-col gap-2";
+            messageLabelSurface.Class = "h-6 w-[112px] shrink-0";
+            toggleSurface.Class = "h-6 w-[137px] shrink-0 pointer-events-none";
+            messageBox.Class = "rounded-[14px] bg-surface-muted px-[14px] py-3";
+            messageSurface.Class = "block w-full cursor-pointer";
+            messageSurface.Measure = ctx => rt.MessageEngine.MeasureInline(ctx, _message);
+            cellsGrid.Class = "grid grid-cols-4 gap-2 -mt-1";
+            rt.ShowOriginalSwitch.Compact = rt.MessageLabel.Compact = rt.StatusEngine.Compact = true;
+            rt.PrimaryEngine.Compact = true;
+            flowSurface.Class = "h-7 w-full pointer-events-none";
+            replyBox.Class = "flex flex-col gap-2";
+            replySurface.Class = "block w-full";
+            replySurface.Measure = rt.ReplyEngine.MeasureInline;
+            replyBox.Children =
+            [
+                new Div
+                {
+                    Ref = rt.ReplyHeading,
+                    Class = "flex h-7 items-center gap-2 text-[13px] text-secondary",
+                    Children =
+                    [
+                        ArcSpecialAiParts.Glyph(AiMarks.Claude, "size-4 shrink-0"),
+                        new UIText(EffectiveModelName) { Class = "min-w-0 flex-1 truncate" },
+                        new Div
+                        {
+                            Ref = rt.ReplyState,
+                            Class = "flex items-center gap-1.5 text-xs",
+                            Children = [ArcSpecialAiParts.Glyph(ArcIcons.Check, "size-3.5 text-success"), new UIText("Restored")],
+                        },
+                        new UIText("With placeholders") { Ref = rt.Returning, Class = "shrink-0 text-xs" },
+                    ],
+                },
+                new Div
+                {
+                    Class = "rounded-[14px] bg-surface-muted px-[14px] py-3",
+                    Children = [replySurface],
+                },
+            ];
+            footer.Ref = rt.Footer;
+            footer.Class = "flex items-center justify-between gap-3 border-t border-border-subtle pt-4";
+            footer.Children = [statusSurface, new Div
+            {
+                Class = "ml-auto flex shrink-0 items-center gap-2",
+                Children = [copyBtn, resetBtn, primaryBtn],
+            }];
+            statusSurface.Class = "w-full min-w-0";
+            statusSurface.Style = "height:19px";
+            primaryBtn.Class = "inline-flex h-8 items-center justify-center gap-1.5 rounded-[12px] border border-border bg-accent px-3 text-accent-foreground hover:opacity-90 cursor-pointer";
+            primarySurface.Class = "h-6 w-[34px] pointer-events-none";
+            primaryBtn.Children = [];
+            int index = 0;
+            foreach (var mark in new[] { ArcIcons.ScanText, ArcIcons.Square, ArcIcons.Send, AiMarks.Regenerate })
+            {
+                primaryBtn.Children.Add(new Div
+                {
+                    Ref = rt.ActionIcons[index],
+                    Class = "size-4 shrink-0 items-center justify-center",
+                    Children = [index == 1
+                        ? new Div { Class = "size-2 rounded-[2px] bg-foreground" }
+                        : ArcSpecialAiParts.Glyph(mark, "size-4")],
+                });
+                index++;
+            }
+            primaryBtn.Children.Add(primarySurface);
+            root.Children =
+            [
+                messageSection, cellsGrid, flowSurface, replyBox, footer, announcer,
+                new DrawingSurface
+                {
+                    Class = "absolute inset-x-0 top-0 h-px pointer-events-none",
+                    OnContentBoxChanged = (box, _) =>
+                    {
+                        if (box.Width > 0) UpdateInlineLayout(_containerWidthOverride ?? box.Width + 2);
+                    },
+                },
+            ];
+        }
 
         return ArcSpecialAiParts.Style(
             root,
             "arc-pii-redaction",
-            "flex w-full max-w-[640px] flex-col gap-[14px] rounded-[20px] border border-border bg-surface p-[20px] shadow-resting",
+            InlinePreview
+                ? "relative flex w-full max-w-[640px] flex-col gap-4 rounded-[24px] border border-border bg-surface p-4"
+                : "flex w-full max-w-[640px] flex-col gap-[14px] rounded-[20px] border border-border bg-surface p-[20px] shadow-resting",
             Class,
             Rest);
     }

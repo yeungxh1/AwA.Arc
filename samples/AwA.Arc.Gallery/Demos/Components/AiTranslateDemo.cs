@@ -28,11 +28,31 @@ public static partial class AiTranslateDemo
             new SpecialDemoItem(
                 "AiTranslate",
                 "1:1 Arc inline AI translator: auto-detected source language badge, language pill switcher with 0.24 s gliding highlight, in-place chunked streaming paragraph with per-chunk fades & sentence retirement, critically damped height spring, Original ↔ Translated toggle, and Copy → Check spring morph.",
-                static () => new AiTranslate
-                {
-                    Simulation = AiTranslateSimulation.CreateDefault(),
-                    AutoPlay = true,
-                }));
+                static () => new OfflineMessage()));
+    }
+
+    private sealed partial class OfflineMessage : Component
+    {
+        private readonly AiTranslateSimulation _message = AiTranslateSimulation.CreateOfflineMessage();
+        private readonly State<bool> _fail = new(false);
+
+        protected override Node Build()
+        {
+            _message.OnFailure = () => _fail.Value = false;
+            return new Div
+            {
+                Class = "flex w-full flex-col items-center gap-4",
+                Children =
+                [
+                    new AiTranslate { Simulation = _message, AutoPlay = true },
+                    AiPreview.Toggle("Simulate failure", _fail.Value, enabled =>
+                    {
+                        _message.FailNextRequest = enabled;
+                        _fail.Value = enabled;
+                    }),
+                ],
+            };
+        }
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -94,6 +114,7 @@ public static partial class AiTranslateDemo
                     : "AiTranslateSimulation.CreateDefault()";
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<AiTranslate");
@@ -129,25 +150,10 @@ public static partial class AiTranslateDemo
             [
                 new ComponentDemoSection(
                     "Inline AI translator with gliding language pills",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with strictly 0 per-frame DOM rebuilds: auto-detected source badge, 0.24 s gliding language pill highlight, 34 ms chunked streaming with 140 ms per-chunk fade-in & sentence retirement, 0.24 s critically damped height spring, cached Original ↔ Translated crossfade, and Copy → Check spring morph.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new AiTranslate
-                            {
-                                Simulation = AiTranslateSimulation.CreateDefault(),
-                                AutoPlay = true,
-                            },
-                        ],
-                    },
+                    "Translate Chloé’s message, compare it with the French original or retry after a simulated failure.",
+                    _ => new OfflineMessage(),
                     """
-                    new AiTranslate
-                    {
-                        Simulation = AiTranslateSimulation.CreateDefault(),
-                        AutoPlay = true,
-                    };
+                    new AiTranslate { Simulation = AiTranslateSimulation.CreateOfflineMessage(), AutoPlay = true };
                     """,
                     IsHero: true,
                     Playground: playground),

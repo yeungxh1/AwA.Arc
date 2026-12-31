@@ -42,6 +42,28 @@ internal sealed class ImageRevealChain : IDisposable
     /// <summary>The near-sharp copy the band blends in.</summary>
     public Bitmap Near { get; }
 
+    // Build only for failed jobs. The full-color prediction remains intact for Retry.
+    private Bitmap? _errorPreview;
+    public Bitmap ErrorPreview => _errorPreview ??= CreateErrorPreview();
+
+    private Bitmap CreateErrorPreview()
+    {
+        var preview = new Bitmap(new PixelSize(Near.Width, Near.Height), PixelFormat.Rgba8888);
+        for (int y = 0; y < Near.Height; y++)
+        {
+            var src = Near.GetRow(y);
+            var dst = preview.GetRow(y);
+            for (int i = 0; i < Near.Width * 4; i += 4)
+            {
+                int luma = (54 * src[i] + 183 * src[i + 1] + 19 * src[i + 2] + 128) >> 8;
+                for (int c = 0; c < 3; c++) dst[i + c] = (byte)((9 * luma + src[i + c]) / 10);
+                dst[i + 3] = src[i + 3];
+            }
+        }
+        preview.Invalidate();
+        return preview;
+    }
+
     /// <summary>The original full-resolution bitmap (not owned by this chain).</summary>
     public Bitmap Source { get; }
 
@@ -139,7 +161,7 @@ internal sealed class ImageRevealChain : IDisposable
     }
 
     /// <summary>High-quality area/box average downsampler operating directly on premultiplied <see cref="Bitmap"/> rows.</summary>
-    private static Bitmap ResampleArea(Bitmap source, Rect srcRect, int dstW, int dstH)
+    internal static Bitmap ResampleArea(Bitmap source, Rect srcRect, int dstW, int dstH)
     {
         var dst = new Bitmap(new PixelSize(dstW, dstH), PixelFormat.Rgba8888);
         bool srcBgra = source.Format == PixelFormat.Bgra8888;
@@ -207,7 +229,7 @@ internal sealed class ImageRevealChain : IDisposable
     }
 
     /// <summary>Smooth bilinear upscaler (clamp-to-edge) used once at chain-build time.</summary>
-    private static Bitmap UpscaleBilinear(Bitmap source, int dstW, int dstH)
+    internal static Bitmap UpscaleBilinear(Bitmap source, int dstW, int dstH)
     {
         var dst = new Bitmap(new PixelSize(dstW, dstH), PixelFormat.Rgba8888);
         int srcW = source.Width;
@@ -254,7 +276,7 @@ internal sealed class ImageRevealChain : IDisposable
     }
 
     /// <summary>Fast O(N) separable sliding-window 3-pass box blur (Gaussian approximation) run once at chain-build time.</summary>
-    private static void ApplyFastBoxBlur(Bitmap bmp, int radius, int passes)
+    internal static void ApplyFastBoxBlur(Bitmap bmp, int radius, int passes)
     {
         if (radius <= 0) return;
         int w = bmp.Width;
@@ -348,6 +370,7 @@ internal sealed class ImageRevealChain : IDisposable
 
     public void Dispose()
     {
+        _errorPreview?.Dispose();
         Near.Dispose();
         for (int i = 0; i < Soft.Length; i++)
         {

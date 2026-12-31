@@ -143,6 +143,26 @@ public sealed class ReferralCardSimulation
     /// <summary>Ordered beats that advance referrals through stages.</summary>
     public IReadOnlyList<ReferralCardSimulationBeat> Beats { get; set; } = [];
 
+    /// <summary>Six invited friends and three events leading up to the reward.</summary>
+    public static ReferralCardSimulation CreateNorthwind() => new()
+    {
+        Referrals =
+        [
+            new("ryan", "ryan@ledgerly.com", ReferralStage.Invited, "Ryan Sullivan", "Oct 26"),
+            new("chloe", "chloe@parcel.so", ReferralStage.SignedUp, "Chloe Nguyen", "Oct 23"),
+            new("priya", "priya@hexwork.io", ReferralStage.Invited, "Priya Shah", "Oct 21"),
+            new("daniel", "daniel@fieldnote.studio", ReferralStage.Earned, "Daniel Kim", "Oct 17"),
+            new("jasmine", "jasmine@lumen.dev", ReferralStage.Earned, "Jasmine Brooks", "Oct 12"),
+            new("marcus", "marcus@tidewater.co", ReferralStage.Earned, "Marcus Johnson", "Oct 6"),
+        ],
+        Beats =
+        [
+            new(TimeSpan.FromSeconds(1.4), "chloe", ReferralStage.Earned),
+            new(TimeSpan.FromSeconds(1.5), "ryan", ReferralStage.SignedUp),
+            new(TimeSpan.FromSeconds(1.5), "ryan", ReferralStage.Earned),
+        ],
+    };
+
     /// <summary>Creates the default 4-friend referral program matching the Arc showcase.</summary>
     public static ReferralCardSimulation CreateDefault(bool includeBeats = false)
     {

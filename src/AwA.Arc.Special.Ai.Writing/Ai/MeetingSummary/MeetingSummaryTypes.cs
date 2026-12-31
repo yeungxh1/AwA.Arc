@@ -37,6 +37,9 @@ public enum MeetingSummarySendState
 /// <summary>Meeting participant displayed as an avatar chip / stack member.</summary>
 public sealed record MeetingAttendee(string Id, string Name, string? Role = null)
 {
+    /// <summary>Optional colour index for a local gradient avatar in samples.</summary>
+    public int? AvatarIndex { get; init; }
+
     /// <summary>Optional avatar image URL; initials are drawn when null.</summary>
     public string? AvatarUrl { get; init; }
 }
@@ -180,6 +183,47 @@ public sealed record MeetingSummarySendResult(string? Reference = null, Uri? Url
 /// </summary>
 public sealed class MeetingSummarySimulation
 {
+    /// <summary>Whether auto-play should demonstrate checking and sending after the notes finish.</summary>
+    public bool DemonstrateTasks { get; set; } = true;
+
+    /// <summary>Delay before the simulated notes begin to stream.</summary>
+    public TimeSpan SummarizingDuration { get; set; } = MeetingSummaryTokens.PassDuration;
+
+    /// <summary>Short billing review with a quote per line and two export destinations.</summary>
+    public static MeetingSummarySimulation CreateAnnualReview() => new()
+    {
+        ModelName = "Claude Sonnet 5.5",
+        FirstReferenceNumber = 141,
+        DemonstrateTasks = false,
+        SummarizingDuration = TimeSpan.FromMilliseconds(240),
+        ReferenceFormats = new Dictionary<string, string> { ["linear"] = "PRC-{0}", ["notion"] = "DOC-{0}" },
+        Meeting = new MeetingSummaryData(
+            "Annual plan review", "Tue, Oct 27  ·  10:00 to 10:42", "42 min",
+            [
+                new("diane", "Diane Foster") { AvatarIndex = 0 }, new("nathan", "Nathan Cole") { AvatarIndex = 1 },
+                new("jasmine", "Jasmine Brooks") { AvatarIndex = 2 }, new("marcus", "Marcus Johnson") { AvatarIndex = 3 },
+                new("andre", "Andre Williams") { AvatarIndex = 4 }, new("chloe", "Chloe Nguyen") { AvatarIndex = 5 }, new("ava", "Ava Mitchell"),
+            ],
+            [
+                new("conversion", "Annual plans converted at 31%, monthly at 22%.",
+                    new("chloe", "04:12", "Across 11,400 visitors the annual arm converts at 31 percent. Trial starts are flat, so we're not scaring anyone off.")),
+            ],
+            [
+                new("rollout", "Start with half of new visitors.",
+                    new("diane", "34:02", "Fifty percent of new traffic first. If refunds look normal for two weeks, we open it up.")),
+            ],
+            [
+                new("label", "Update the savings label", "jasmine", "Oct 29", false,
+                    new("jasmine", "32:11", "I'll update the label in the toggle and the mobile sheet today or tomorrow.")),
+                new("toggle", "Ship the billing toggle", "marcus", "Nov 4", false,
+                    new("marcus", "28:14", "Once I have the IDs it's a day of work. I'll keep it behind pricing-v3 until we flip it.")),
+            ])
+        {
+            Platform = "Google Meet",
+            PlatformMark = AiMarks.Meet,
+        },
+    };
+
     /// <summary>The notes of the simulated call.</summary>
     public MeetingSummaryData? Meeting { get; set; }
 

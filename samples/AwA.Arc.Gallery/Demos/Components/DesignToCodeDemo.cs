@@ -28,8 +28,8 @@ public static partial class DesignToCodeDemo
             "DesignToCode",
             new SpecialDemoItem(
                 "DesignToCode",
-                "1:1 Arc screenshot-to-code card: theme-aware design canvas with 1 px Accent scanline & 28 px trailing band, 160 ms region callout boxes & positioned tags, retained OKLCH syntax-highlighted streaming code with 140 ms per-chunk fades, framework target tabs, Copy → Check morph, and interactive live Pricing Card preview.",
-                static () => new DesignToCode { ShowTargetTabs = true }));
+                "Scan a pricing design, stream React and Tailwind code and try the billing switch in the live preview.",
+                DesignToCode.CreatePricingCard));
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -102,6 +102,7 @@ public static partial class DesignToCodeDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<DesignToCode");
@@ -137,27 +138,9 @@ public static partial class DesignToCodeDemo
             [
                 new ComponentDemoSection(
                     "Interactive Design-to-Code pipeline",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: aspect-fitted 240 × 300 Pricing Card canvas with 1 px Accent scanline + 28 px trailing band, 5 detected regions with 160 ms fade-in boxes and left-margin tags, word-paced OKLCH syntax-highlighted streaming code (140 ms per-chunk fades, hanging indent, bidirectional hover/click region linking), framework target tabs, Copy → Check spring morph, and interactive Monthly/Yearly live preview.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new DesignToCode
-                            {
-                                ShowTargetTabs = true,
-                                AutoPlay = true,
-                            },
-                        ],
-                    },
-                    """
-                    new DesignToCode
-                    {
-                        ShowTargetTabs = true,
-                        AutoPlay = true,
-                        OnCompleted = code => Console.WriteLine($"Generated {code.Length} chars"),
-                    };
-                    """,
+                    "Follow the scan from the design to the generated React and Tailwind code. Select a region to see its lines, or open Preview to change billing periods.",
+                    _ => DesignToCode.CreatePricingCard(),
+                    "DesignToCode.CreatePricingCard();",
                     IsHero: true,
                     Playground: playground),
                 new ComponentDemoSection(

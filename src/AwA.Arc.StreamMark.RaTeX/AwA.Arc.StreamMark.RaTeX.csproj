@@ -8,12 +8,20 @@
     <Description>LaTeX math for AwA.Arc.StreamMark via the RaTeX native engine and embedded KaTeX OpenType fonts rendered natively on AwAUI. Install a platform native runtime package (e.g. AwAUI.Arc.StreamMark.RaTeX.Native.osx-arm64) for native layout.</Description>
   </PropertyGroup>
 
+  <!-- The NetWasm Gallery uses StreamMark's source fallback. Keep that
+       assembly separate from desktop builds that can load ratex_ffi. -->
+  <PropertyGroup Condition="'$(ArcGallerySharedFonts)' == 'true'">
+    <IsPackable>false</IsPackable>
+    <OutputPath>bin/$(Configuration)/gallery-browser/</OutputPath>
+    <IntermediateOutputPath>obj/$(Configuration)/gallery-browser/</IntermediateOutputPath>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\AwA.Arc.StreamMark\AwA.Arc.StreamMark.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Fonts/*.ttf" LogicalName="StreamMark.RaTeX.Fonts.%(Filename)%(Extension)" />
+    <EmbeddedResource Condition="'$(ArcGallerySharedFonts)' != 'true'" Include="Fonts/*.ttf" LogicalName="StreamMark.RaTeX.Fonts.%(Filename)%(Extension)" />
     <None Include="Fonts/*.txt" Pack="true" PackagePath="licenses/" Visible="false" />
   </ItemGroup>
 

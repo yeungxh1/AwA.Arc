@@ -842,7 +842,7 @@ internal sealed class AgentStatusFaceEngine
         if (arc > 0.003)
         {
             double mutedMix = Math.Clamp(_arcMuted.Value(_now), 0.0, 1.0);
-            Color arcColor = Oklch.MixOklab(tokens.Foreground, tokens.TextMuted, mutedMix);
+            Color arcColor = Oklch.MixOklab(tokens.Accent, tokens.TextMuted, mutedMix);
             dc.Save();
             dc.Translate(c, c);
             dc.Transform(Matrix3x2.CreateRotation((float)(_spinAngle * Math.PI / 180.0)));
@@ -1463,8 +1463,7 @@ internal sealed class AgentStatusStepListEngine
 
         Color iconColor = row.State switch
         {
-            AgentStatusStepState.Active => tokens.Foreground,
-            AgentStatusStepState.Waiting => tokens.Accent,
+            AgentStatusStepState.Active or AgentStatusStepState.Waiting => tokens.Accent,
             AgentStatusStepState.Failed => tokens.Danger,
             _ => tokens.TextMuted,
         };

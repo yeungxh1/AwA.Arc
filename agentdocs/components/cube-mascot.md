@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Mascots`
 - Gallery: https://awaui.com/arc/ai/cube-mascot
 - Canonical markdown: https://awaui.com/arc/components/cube-mascot.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -43,16 +43,7 @@ Use the narrow package shown above when trimming/package granularity matters. Th
 The following gallery snippet is written for a C# node-producing method. Add the appropriate `using AwA.Arc...` and `using AwAUI.UI` directives for your package.
 
 ````csharp
-using AwA.Arc.Special.Ai;
-
-// Leave Status unset for the self-playing showcase loop, or bind to assistant state:
-new CubeMascot
-{
-    Status = CubeMascotStatus.Thinking,
-    Size = 112f,
-    AssistantName = "Atlas",
-    Announce = true,
-};
+new CubeMascot { Size = 160, AssistantName = "Atlas" };
 ````
 
 ## API reference
@@ -160,16 +151,7 @@ Use Size = 24–40 for compact inline presence beside assistant replies, and Siz
 Switch between Idle, Thinking, Writing, Done, Error, and Self-play to see continuous 420ms cubic-eased pose blends, quarter-turn thinking with arriving faces, writing ground lines, done dip + sparkle, and damped error shake. Hover to guide its gaze or click for a playful tap impulse.
 
 ````csharp
-using AwA.Arc.Special.Ai;
-
-// Leave Status unset for the self-playing showcase loop, or bind to assistant state:
-new CubeMascot
-{
-    Status = CubeMascotStatus.Thinking,
-    Size = 112f,
-    AssistantName = "Atlas",
-    Announce = true,
-};
+new CubeMascot { Size = 160, AssistantName = "Atlas" };
 ````
 
 ### All five assistant states
@@ -177,11 +159,18 @@ new CubeMascot
 Every state is computed from real orthographic 3D rotation, convex-hull silhouette clipping, OKLab three-anchor shading (Top, Front, Side), and a face projected through the active side's affine frame.
 
 ````csharp
-new CubeMascot { Status = CubeMascotStatus.Idle };
-new CubeMascot { Status = CubeMascotStatus.Thinking };
-new CubeMascot { Status = CubeMascotStatus.Writing };
-new CubeMascot { Status = CubeMascotStatus.Done };
-new CubeMascot { Status = CubeMascotStatus.Error };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new CubeMascot { Status = CubeMascotStatus.Idle },
+        new CubeMascot { Status = CubeMascotStatus.Thinking },
+        new CubeMascot { Status = CubeMascotStatus.Writing },
+        new CubeMascot { Status = CubeMascotStatus.Done },
+        new CubeMascot { Status = CubeMascotStatus.Error },
+    ],
+};
 ````
 
 ### Size scale & compact drawing (< 56px)
@@ -189,11 +178,18 @@ new CubeMascot { Status = CubeMascotStatus.Error };
 From 24px inline beside a chat message up to 144px empty states. Below 56px the compact drawing takes over automatically: a larger cube in the frame, bolder eyes, and no mouth, shadow, or printed lines.
 
 ````csharp
-// Inline compact mascot (< 56px)
-new CubeMascot { Size = 24f, Status = CubeMascotStatus.Thinking };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        // Inline compact mascot (< 56px)
+        new CubeMascot { Size = 24f, Status = CubeMascotStatus.Thinking },
 
-// Standard 96px mascot with ground shadow and writing lines
-new CubeMascot { Size = 96f, Status = CubeMascotStatus.Writing };
+        // Standard 96px mascot with ground shadow and writing lines
+        new CubeMascot { Size = 96f, Status = CubeMascotStatus.Writing },
+    ],
+};
 ````
 
 ### OKLab custom palettes & reduced motion
@@ -201,19 +197,26 @@ new CubeMascot { Size = 96f, Status = CubeMascotStatus.Writing };
 Set BodyColor alone and top/side shading anchors derive automatically in OKLab space. Under Reduced or Off motion every state renders its crisp still pose with zero animation loop.
 
 ````csharp
-new CubeMascot
+new Div
 {
-    Status = CubeMascotStatus.Done,
-    BodyColor = Color.FromRgba(0x10, 0xB9, 0x81, 0xFF),
-    FaceColor = Color.White,
-    SparkleColor = Color.FromRgba(0x10, 0xB9, 0x81, 0xFF),
-};
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new CubeMascot
+        {
+            Status = CubeMascotStatus.Done,
+            BodyColor = Color.FromRgba(0x10, 0xB9, 0x81, 0xFF),
+            FaceColor = Color.White,
+            SparkleColor = Color.FromRgba(0x10, 0xB9, 0x81, 0xFF),
+        },
 
-// Reduced motion: still pose with 3 resting writing lines, zero clock loop
-new CubeMascot
-{
-    Status = CubeMascotStatus.Writing,
-    MotionLevelOverride = ArcMotionLevel.Reduced,
+        // Reduced motion: still pose with 3 resting writing lines, zero clock loop
+        new CubeMascot
+        {
+            Status = CubeMascotStatus.Writing,
+            MotionLevelOverride = ArcMotionLevel.Reduced,
+        },
+    ],
 };
 ````
 
@@ -231,4 +234,4 @@ new CubeMascot
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

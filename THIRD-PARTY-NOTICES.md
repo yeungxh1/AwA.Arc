@@ -262,11 +262,15 @@ SOFTWARE.
 
 ---
 
-## 12. Gallery Sample Font (Not Distributed in Library Packages)
+## 12. Gallery Sample Fonts (Not Distributed in Library Packages)
 
 - **Noto Sans SC** ([notofonts/noto-cjk](https://github.com/notofonts/noto-cjk)) — a subset (`NotoSansSC-Subset.otf`) ships with `samples/AwA.Arc.Gallery` and is loaded by the NetWasm gallery for Chinese documentation. It is **NOT** licensed under the MIT License; it is licensed under the **SIL Open Font License, Version 1.1**:
   - © 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc.
   - Complete license text ships in `samples/AwA.Arc.Gallery/Assets/Fonts/OFL-NotoSansSC.txt`.
+
+- **[Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1)** — the AI examples in `samples/AwA.Arc.Gallery` embed the unmodified Regular and Medium TrueType faces.
+  - Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
+  - The [SIL Open Font License, Version 1.1](samples/AwA.Arc.Gallery/Assets/Fonts/Inter/LICENSE.txt) ships with the font files.
 
 ---
 

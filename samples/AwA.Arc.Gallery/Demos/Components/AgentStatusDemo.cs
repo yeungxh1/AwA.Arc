@@ -100,6 +100,7 @@ public static partial class AgentStatusDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<AgentStatus");
@@ -143,7 +144,7 @@ public static partial class AgentStatusDemo
                     """
                     new AgentStatus
                     {
-                        Simulation = AgentRunSimulation.CreateCoding(),
+                        Simulation = new AgentRunSimulation(AgentRunScenario.CreateBilling()),
                         OnAction = e => Console.WriteLine($"{e.Action} ({e.State})"),
                     };
                     """,
@@ -154,9 +155,16 @@ public static partial class AgentStatusDemo
                     "Idle (Ready), Working (shimmer + live timer), NeedsInput (accent dot + inline Approve/Deny), Paused (frozen arc + muted tone), Done (green closed ring + check), Failed (red cross + inline Retry), and Stopped (square + total duration).",
                     _ => BuildStatesGallery(),
                     """
-                    new AgentStatus { Status = AgentStatusRunState.Working, CurrentActivity = new("Checking specs", ArcIcons.ListChecks, 8, 12) };
-                    new AgentStatus { Status = AgentStatusRunState.NeedsInput, CurrentActivity = new("Waiting on you to deploy to staging", ArcIcons.CloudUpload) };
-                    new AgentStatus { Status = AgentStatusRunState.Done, CurrentActivity = new("5 files touched") };
+                    new Div
+                    {
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new AgentStatus { Status = AgentStatusRunState.Working, CurrentActivity = new("Checking specs", ArcIcons.ListChecks, 8, 12) },
+                            new AgentStatus { Status = AgentStatusRunState.NeedsInput, CurrentActivity = new("Waiting on you to deploy to staging", ArcIcons.CloudUpload) },
+                            new AgentStatus { Status = AgentStatusRunState.Done, CurrentActivity = new("5 files touched") },
+                        ],
+                    };
                     """),
                 new ComponentDemoSection(
                     "Expanded panel & segmented progress",
@@ -184,7 +192,13 @@ public static partial class AgentStatusDemo
                         Agent = new AgentStatusModel("Juniper Code 3", ArcIcons.Sparkles),
                         CurrentActivity = new("Waiting on you to deploy to staging", ArcIcons.CloudUpload),
                         DefaultExpanded = true,
-                        Steps = steps,
+                        Steps =
+                        [
+                            new("scan", "Scanned 9 modules", AgentStatusStepState.Done) { Icon = ArcIcons.Search, Duration = TimeSpan.FromMilliseconds(1917) },
+                            new("patch", "Patched lib/dates/parse-due.ts", AgentStatusStepState.Done) { Icon = ArcIcons.FileCode, Duration = TimeSpan.FromMilliseconds(2533) },
+                            new("specs", "12 of 12 specs green", AgentStatusStepState.Done) { Icon = ArcIcons.ListChecks, Duration = TimeSpan.FromMilliseconds(3316) },
+                            new("deploy", "Approval needed to deploy to staging", AgentStatusStepState.Waiting) { Icon = ArcIcons.CloudUpload, StartedAt = DateTimeOffset.UtcNow.AddSeconds(-2) },
+                        ],
                     };
                     """),
                 new ComponentDemoSection(
@@ -197,7 +211,7 @@ public static partial class AgentStatusDemo
                         [
                             new Div
                             {
-                                Class = "w-full max-w-[340px] flex justify-center",
+                                Class = "w-full min-w-0 max-w-[340px] flex justify-center",
                                 Children =
                                 [
                                     new AgentStatus
@@ -238,65 +252,53 @@ public static partial class AgentStatusDemo
 
     private sealed partial class InteractiveAgentStatusHero : Component
     {
-        private readonly State<string> _scenario = new("Coding");
-        private readonly State<string> _lastLog = new("Click the pill to expand the step trace, or switch scenarios.");
-        private AgentRunSimulation? _sim;
+        private readonly State<int> _scenario = new(0);
+        private AgentRunSimulation? _run;
+
+        protected override void OnUnmount() => _run?.Dispose();
 
         protected override Node Build()
         {
-            string sc = _scenario.Value;
-            _sim ??= AgentRunSimulation.CreateCoding();
-
+            int selected = _scenario.Value;
+            var run = _run ??= new AgentRunSimulation(selected == 0
+                ? AgentRunScenario.CreateBilling() : AgentRunScenario.CreateResearchBrief());
+            var replay = AiPreview.Action("Replay", ArcIcons.RotateCcw, run.Replay);
+            replay.Class = replay.Class.Text + " rounded-[13px] border border-border bg-surface";
             return new Div
             {
-                Class = "flex w-full flex-col items-center gap-4 py-2",
+                Class = "flex w-full min-w-0 max-w-[720px] flex-col items-center gap-5",
                 Children =
                 [
                     new Div
                     {
-                        Class = "flex flex-wrap items-center justify-center gap-2",
+                        Class = "gallery-ai-run-stage flex w-full min-w-0 justify-center items-start",
                         Children =
                         [
-                            MakeChip("Coding run", sc == "Coding", () =>
+                            new AgentStatus
                             {
-                                _sim = AgentRunSimulation.CreateCoding();
-                                _scenario.Value = "Coding";
-                                _lastLog.Value = "Loaded 6-step Coding run with staging deploy gate.";
-                            }),
-                            MakeChip("Research run (fail + retry)", sc == "Research", () =>
-                            {
-                                _sim = AgentRunSimulation.CreateResearch();
-                                _scenario.Value = "Research";
-                                _lastLog.Value = "Loaded 5-step Research run (fails at 5/9 pages).";
-                            }),
-                            MakeChip("Replay", false, () =>
-                            {
-                                _sim?.Replay();
-                                _lastLog.Value = "Replaying scenario from Ready...";
-                            }),
+                                Key = selected,
+                                Simulation = run,
+                                SettleAfter = null,
+                            },
                         ],
                     },
-                    new AgentStatus
+                    new Div
                     {
-                        Key = "hero-agent-status-" + sc,
-                        Simulation = _sim,
-                        SettleAfter = null,
-                        OnAction = e => _lastLog.Value = $"Action: {e.Action} while {e.State}",
-                        OnExpandedChanged = open => _lastLog.Value = open ? "Expanded run details panel." : "Collapsed to status pill.",
+                        Class = "flex max-w-full flex-wrap items-center justify-center gap-2",
+                        Children =
+                        [
+                            AiPreview.Tabs(["Coding", "Research"], selected, choice =>
+                            {
+                                _run?.Dispose();
+                                _run = null;
+                                _scenario.Value = choice;
+                            }, "Agent run"),
+                            replay,
+                        ],
                     },
-                    new UIText(_lastLog.Value) { Class = "text-xs text-muted text-center" },
                 ],
             };
         }
-
-        private static UIButton MakeChip(string label, bool active, Action onClick) => new()
-        {
-            Class = active
-                ? "inline-flex h-8 cursor-pointer items-center rounded-pill border border-accent bg-accent px-3 text-xs font-medium text-accent-foreground"
-                : "inline-flex h-8 cursor-pointer items-center rounded-pill border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted",
-            OnClick = _ => onClick(),
-            Children = [new UIText(label)],
-        };
     }
 
     private static Node BuildStatesGallery()
@@ -357,7 +359,7 @@ public static partial class AgentStatusDemo
             rows.Add(new Div
             {
                 Key = "state-row-" + item.Id,
-                Class = "flex flex-col items-start gap-1.5",
+                Class = "flex w-full min-w-0 flex-col items-start gap-1.5",
                 Children =
                 [
                     new UIText(item.Caption) { Class = "text-[11px] font-medium text-muted" },

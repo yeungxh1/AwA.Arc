@@ -54,6 +54,7 @@ internal sealed class ImageGenerationTileEngine
 
     // Deterministic built-in simulation state driven on UIClock
     private bool _simActive;
+    private bool _simFailure;
     private uint _simSeed;
     private double _simDuration;
     private double _simElapsed;
@@ -130,11 +131,12 @@ internal sealed class ImageGenerationTileEngine
         _pillAlpha = 1.0;
     }
 
-    public void BeginSimulated(int run, ImageGenerationRequest request, double aspect, ImageGenerationSimulation simulation)
+    public void BeginSimulated(int run, ImageGenerationRequest request, double aspect, ImageGenerationSimulation simulation, bool retry = false)
     {
         Begin(run, request, aspect);
         var (seed, duration, preview) = simulation.PrepareSimulatedTile(request);
         _simActive = true;
+        _simFailure = !retry && simulation.FailIndex == request.Index;
         _simBeat = false;
         _simSeed = seed;
         _simDuration = duration;
@@ -365,8 +367,15 @@ internal sealed class ImageGenerationTileEngine
             }
             else if (_simElapsed >= FinishBeatSeconds)
             {
-                var finished = _simOwner.CreateResultImage(Request, _simSeed, _simPreview, _simOwner.Painter);
-                Finish(finished, animates);
+                if (_simFailure)
+                {
+                    Fail();
+                }
+                else
+                {
+                    var finished = _simOwner.CreateResultImage(Request, _simSeed, _simPreview, _simOwner.Painter);
+                    Finish(finished, animates);
+                }
                 justFinishedTile = true;
             }
         }
@@ -597,6 +606,59 @@ internal sealed class ImageGenerationTileEngine
         {
             dc.PopLayer();
         }
+    }
+
+    /// <summary>Retained photo preview. Only the dots and percentage change while the job is running.</summary>
+    internal void PaintFilm(DrawingContext dc, Rect rect, ArcDesignTokens tokens, ArcMotionLevel motion, bool thumbnail)
+    {
+        if (rect.IsEmpty) return;
+        dc.Save();
+        dc.ClipRoundRect(new RoundRect(rect, thumbnail ? 11f : 12f));
+        dc.FillRect(rect, tokens.Surface);
+        if (_state == ImageGenerationTileState.Done)
+        {
+            PaintPicture(dc, rect, tokens, motion);
+        }
+        else if (Mosaic is not { } mosaic)
+        {
+            DrawPlaceholderGrid(dc, rect, tokens.BorderSubtle);
+        }
+        else
+        {
+            bool running = _state == ImageGenerationTileState.Running;
+            double progress = running ? Math.Clamp(_shown, 0, 1) : 0;
+            int columns = Math.Max(1, (int)Math.Round(rect.Width / (thumbnail ? 4 : 8)));
+            int rows = Math.Max(1, (int)Math.Round(rect.Height / (thumbnail ? 4 : 8)));
+            float dx = rect.Width / columns;
+            float dy = rect.Height / rows;
+            var level = mosaic.Levels[thumbnail ? 1 : 4];
+            level.BuildColorTable();
+            var colors = level.ColorTable!;
+            float alpha = running ? (float)Smooth(0, .55, progress) : .16f;
+            float blend = (float)Smooth(.68, .99, progress);
+            for (int y = 0; y < rows; y++)
+            {
+                float v = (y + .5f) / rows;
+                int sy = Math.Min(level.Rows - 1, (int)(v * level.Rows));
+                for (int x = 0; x < columns; x++)
+                {
+                    float u = (x + .5f) / columns;
+                    int sx = Math.Min(level.Columns - 1, (int)(u * level.Columns));
+                    var color = colors[sy * level.Columns + sx];
+                    float pulse = 0;
+                    if (running && motion == ArcMotionLevel.Full)
+                    {
+                        double d = Math.Abs((u + v) * .5 - _phase * 1.5 + .25);
+                        pulse = (float)(1 - Smooth(.01, .23, d));
+                    }
+                    float radius = Math.Min(dx, dy) * (.32f + .10f * alpha + .28f * blend - .13f * pulse);
+                    dc.FillCircle(new Point(rect.X + (x + .5f) * dx, rect.Y + (y + .5f) * dy), radius,
+                        ArcSpecialAiParts.WithAlpha(color, (.12f + .88f * alpha) * (1 - .5f * pulse)));
+                }
+            }
+            if (blend > 0 && ActiveBitmap is { IsDisposed: false } source) DrawCover(dc, source, rect, blend);
+        }
+        dc.Restore();
     }
 
     private void PaintPicture(DrawingContext dc, Rect bounds, ArcDesignTokens tokens, ArcMotionLevel motionLevel)

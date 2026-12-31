@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Ai.Multimodal`
 - Gallery: https://awaui.com/arc/ai/sketch-to-image
 - Canonical markdown: https://awaui.com/arc/components/sketch-to-image.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -43,12 +43,10 @@ Use the narrow package shown above when trimming/package granularity matters. Th
 The following gallery snippet is written for a C# node-producing method. Add the appropriate `using AwA.Arc...` and `using AwAUI.UI` directives for your package.
 
 ````csharp
-using AwA.Arc.Special.Ai;
-
-// Self-playing 6-layer pass over the Alpine golden-hour scene
 new SketchToImage
 {
     Scene = SketchToImageSamples.Alpine,
+    ShowScanSweep = false,
     Prompt = SketchToImageSamples.AlpinePrompt,
 };
 ````
@@ -73,6 +71,7 @@ new SketchToImage
 | `Progress` | `double?` | `null` | `set` | `configuration` | Explicit target progress in [0, 1] overriding Status stage ends (0.38 / 0.62 / 0.88 / 1.0). |
 | `Prompt` | `string?` | `AlpinePrompt` | `set` | `configuration` | One-line muted prompt beneath the stage label with full-text tooltip; null or empty hides it. |
 | `Scene` | `SketchToImageScene?` | `Alpine` | `set` | `configuration` | 600 × 400 vector lines, color-blocking regions, warm light position, and optional finished Bitmap. Set null explicitly for blank paper. |
+| `ShowScanSweep` | `bool` | `true` | `set` | `configuration` | Draw an additional scan line while refining. Turn off to use only the two photo passes, grain and light. |
 | `ShowsPlayToggle` | `bool` | `false` | `set` | `configuration` | Shows an optional Play/Pause toggle button beside Replay. |
 | `ShowsReplay` | `bool` | `true` | `set` | `configuration` | Shows the Replay pill button (drops to icon-only below 400 px or in Small size). |
 | `Size` | `ControlSize` | `Medium` | `set` | `configuration` | Caps max card width (Small 340 px, Medium 520 px, Large 720 px) and scales pencil weight (1.25 / 1.5 / 1.75 px). |
@@ -223,15 +222,13 @@ Use SketchToImage to preview image generation pipelines with calm, legible artis
 
 ### Overview
 
-Leave Status unset to watch the full 9-second artist pass loop from blank paper: pencil strokes with a lifting pen tip (0–38%), round-brush color blocking (38–62%), soft/detail blurs with film grain, luminous scan sweep, and warm light (62–88%), and the final crossfade to the sharp image (88–100%). Drag the hairline progress bar to scrub directly.
+Leave Status unset to watch the full 9-second artist pass loop from blank paper: pencil strokes with a lifting pen tip (0–38%), round-brush color blocking (38–62%), two blurred passes with film grain and warm light (62–88%), and the final crossfade to the sharp image (88–100%). Drag the hairline progress bar to scrub directly.
 
 ````csharp
-using AwA.Arc.Special.Ai;
-
-// Self-playing 6-layer pass over the Alpine golden-hour scene
 new SketchToImage
 {
     Scene = SketchToImageSamples.Alpine,
+    ShowScanSweep = false,
     Prompt = SketchToImageSamples.AlpinePrompt,
 };
 ````
@@ -245,8 +242,8 @@ new SketchToImage
 {
     Scene = SketchToImageSamples.Lighthouse,
     Prompt = SketchToImageSamples.LighthousePrompt,
-    Status = currentStage,
-    OnStageChanged = stage => LogStage(stage),
+    Status = SketchToImageStatus.Sketching,
+    OnStageChanged = stage => Console.WriteLine(stage),
 };
 ````
 
@@ -255,19 +252,26 @@ new SketchToImage
 Pass CompareSplit (0..1) to turn the canvas into a draggable wireframe-vs-render split curtain, or enable AllowFreehandSketch to draw custom vector ink strokes directly onto the paper.
 
 ````csharp
-// Draggable before/after sketch-to-render curtain
-new SketchToImage
+new Div
 {
-    Scene = SketchToImageSamples.Botanical,
-    Prompt = SketchToImageSamples.BotanicalPrompt,
-    CompareSplit = 0.48,
-};
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        // Draggable before/after sketch-to-render curtain
+        new SketchToImage
+        {
+            Scene = SketchToImageSamples.Botanical,
+            Prompt = SketchToImageSamples.BotanicalPrompt,
+            CompareSplit = 0.48,
+        },
 
-// Interactive freehand sketch overlay
-new SketchToImage
-{
-    Scene = SketchToImageSamples.Pavilion,
-    AllowFreehandSketch = true,
+        // Interactive freehand sketch overlay
+        new SketchToImage
+        {
+            Scene = SketchToImageSamples.Pavilion,
+            AllowFreehandSketch = true,
+        },
+    ],
 };
 ````
 
@@ -276,8 +280,15 @@ new SketchToImage
 Small (340 px) and narrow cards (< 400 px) automatically drop Replay to an icon-only pill. Neutral tone draws pencil lines, stage glyph, and progress bar in Foreground ink. Under Reduced motion, stage transitions crossfade cleanly in 160 ms without stroke motion.
 
 ````csharp
-new SketchToImage { Size = ControlSize.Small, Tone = SketchToImageTone.Neutral };
-new SketchToImage { Status = SketchToImageStatus.Blocking, MotionLevelOverride = ArcMotionLevel.Reduced };
+new Div
+{
+    Class = "flex flex-wrap items-center justify-center gap-4",
+    Children =
+    [
+        new SketchToImage { Size = ControlSize.Small, Tone = SketchToImageTone.Neutral },
+        new SketchToImage { Status = SketchToImageStatus.Blocking, MotionLevelOverride = ArcMotionLevel.Reduced },
+    ],
+};
 ````
 
 ## Related
@@ -294,4 +305,4 @@ new SketchToImage { Status = SketchToImageStatus.Blocking, MotionLevelOverride =
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

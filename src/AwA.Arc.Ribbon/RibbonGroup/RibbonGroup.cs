@@ -399,7 +399,7 @@ public sealed partial class RibbonGroup : Component
                 Shortcut = item.Shortcut,
                 IsEnabled = item.IsEnabled,
                 IsChecked = item.IsChecked,
-                OnCheckedChange = item.OnCheckedChange,
+                OnCheckedChange = item.ChangeChecked,
                 OnClick = item.OnClick,
                 CanPinToQuickAccess = item.CanPinToQuickAccess,
                 QuickAccessKey = item.QuickAccessKey,

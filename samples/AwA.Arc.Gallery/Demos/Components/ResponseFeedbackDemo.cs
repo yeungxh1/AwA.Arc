@@ -30,13 +30,40 @@ public static partial class ResponseFeedbackDemo
             "ResponseFeedback",
             new SpecialDemoItem(
                 "ResponseFeedback",
-                "1:1 Arc AI response feedback card & standalone FeedbackActions bar: Copy → Check spring morph, 0.94 press-scale thumbs with 160 ms fill crossfade, bounce-free 0.26 s spring-height reason/comment drawer, 280 ms stroke-draw thank-you confirmation & Undo — with 0 per-frame DOM rebuilds.",
-                static () => new ResponseFeedback()));
+                "1:1 Arc AI response feedback card & standalone FeedbackActions bar: Copy → Check spring morph, 0.94 press-scale thumbs with 160 ms fill crossfade, bounce-free 0.24 s spring-height reason/comment drawer, 280 ms stroke-draw thank-you confirmation & Undo — with 0 per-frame DOM rebuilds.",
+                static () => new QueryExample()));
+    }
+
+    private sealed partial class QueryExample : Component
+    {
+        private readonly State<bool> _failNext = new(false);
+
+        protected override Node Build()
+        {
+            var example = ResponseFeedback.CreateQueryExample();
+            example.SimulateSendError = () =>
+            {
+                bool fail = _failNext.Value;
+                _failNext.Value = false;
+                return fail;
+            };
+            return new Div
+            {
+                Class = "flex w-full min-w-0 flex-col items-center gap-4",
+                Children = [example, new ErrorToggle { Enabled = _failNext }],
+            };
+        }
+    }
+
+    private sealed partial class ErrorToggle : Component
+    {
+        public required State<bool> Enabled { get; init; }
+        protected override Node Build() => AiPreview.Toggle("Simulate send error", Enabled.Value, enabled => Enabled.Value = enabled);
     }
 
     public static ComponentPageSpec BuildSpec()
     {
-        var playground = new ComponentPlaygroundSpec(
+        var playground = AiPreview.CSharpPlayground(
             "ResponseFeedback",
             [
                 new PlaygroundKnob(
@@ -135,27 +162,16 @@ public static partial class ResponseFeedbackDemo
                     MotionLevelOverride = motion,
                 };
             },
-            values => BuildCode(values, includeUsing: true),
-            values => BuildCode(values, includeUsing: false));
+            BuildCode);
 
         return new ComponentPageSpec(
             [
                 new ComponentDemoSection(
                     "Interactive Playground",
-                    "Click Copy to see the spring-morphed Checkmark, press Thumbs Up or Thumbs Down for the 160 ms fill fade and 0.26 s bounce-free drawer expand, toggle inverted reason chips, add an optional note, submit for the 280 ms stroke-draw thank-you tick, or click Undo — all with 0 per-frame DOM rebuilds.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children = [new ResponseFeedback()],
-                    },
+                    "Rate a reply, choose reasons, submit details or try a simulated send failure.",
+                    _ => new QueryExample(),
                     """
-                    new ResponseFeedback
-                    {
-                        MessageId = "msg-42",
-                        ModelName = "Arc Assistant",
-                        AllowsRegenerate = true,
-                        AllowComment = true,
-                    };
+                    ResponseFeedback.CreateQueryExample();
                     """,
                     IsHero: true,
                     Playground: playground),
@@ -222,14 +238,19 @@ public static partial class ResponseFeedbackDemo
                         };
                     },
                     """
-                    new ResponseFeedback
+                    Node BuildExample()
                     {
-                        MessageId = "msg-retry-1",
-                        FeedbackHandler = async (submission, ct) =>
+                        int attempts = 0;
+                        return new ResponseFeedback
                         {
-                            await api.SaveFeedbackAsync(submission, ct);
-                        },
-                    };
+                            MessageId = "msg-retry-1",
+                            FeedbackHandler = async (submission, ct) =>
+                            {
+                                await Task.Delay(600, ct);
+                                if (++attempts == 1) throw new InvalidOperationException("Connection lost. Please retry.");
+                            },
+                        };
+                    }
                     """),
             ],
             [
@@ -247,7 +268,7 @@ public static partial class ResponseFeedbackDemo
             ]);
     }
 
-    private static string BuildCode(IReadOnlyDictionary<string, object> values, bool includeUsing)
+    private static string BuildCode(IReadOnlyDictionary<string, object> values)
     {
         string preset = KnobString(values, "Preset", "EdgeWorker");
         bool allowsRegen = KnobBool(values, "AllowsRegenerate", true);
@@ -258,11 +279,6 @@ public static partial class ResponseFeedbackDemo
         string motion = KnobString(values, "Motion", "Full");
 
         var sb = new StringBuilder();
-        if (includeUsing)
-        {
-            sb.AppendLine("@using AwA.Arc.Special.Ai");
-            sb.AppendLine();
-        }
 
         if (preset == "StandaloneActions")
         {

@@ -15,6 +15,8 @@ internal interface IAiWorkflowRunHost
     /// <summary>The app's real step runner, or null to simulate.</summary>
     AiWorkflowStepRunner? StepRunner { get; }
 
+    TimeSpan StepGap { get; }
+
     AiWorkflowLabels Labels { get; }
 
     /// <summary>The accent dot starts gliding down the connector into <paramref name="step"/>.</summary>
@@ -410,7 +412,7 @@ internal sealed class AiWorkflowRunner
             return;
         }
 
-        _pending = Scheduler.Schedule(Gap, () =>
+        _pending = Scheduler.Schedule(_host.StepGap, () =>
         {
             if (generation == _generation)
             {

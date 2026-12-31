@@ -99,6 +99,7 @@ public sealed partial class StatusDot : Component
     private bool _hasLastTickTime;
     private IDisposable? _morphTimer;
     private IDisposable? _pulseLoop;
+    private DemoViewport? _viewport;
     private Action<DrawingSurfacePaintContext>? _drawDelegate;
     private Action? _tickDelegate;
 
@@ -527,6 +528,7 @@ public sealed partial class StatusDot : Component
 
     private void StopTimers()
     {
+        _viewport?.Cancel();
         _morphTimer?.Dispose();
         _morphTimer = null;
         _pulseLoop?.Dispose();
@@ -539,6 +541,15 @@ public sealed partial class StatusDot : Component
         if (!IsMounted || Root is not { Clock: { } clock })
         {
             StopTimers();
+            return;
+        }
+
+        if (DemoViewport.Enabled && _pulseLoop is not null &&
+            (_viewport ??= new(_surfaceRef, UpdateLoops)).WaitIfHidden(Root))
+        {
+            _pulseLoop.Dispose();
+            _pulseLoop = null;
+            _hasLastTickTime = false;
             return;
         }
 

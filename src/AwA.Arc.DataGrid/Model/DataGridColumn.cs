@@ -146,6 +146,14 @@ public sealed class DataGridColumn
     /// <summary>Optional callback providing filtered options for <see cref="DataGridColumnType.Lookup"/> inline editors.</summary>
     public Func<string, IReadOnlyList<string>>? LookupProvider { get; set; }
 
+    /// <summary>
+    /// Optional rich <see cref="Lookup"/> picker configuration for <see cref="DataGridColumnType.Lookup"/> columns.
+    /// When set, editing opens the full <see cref="Lookup"/> Dropdown or Modal picker with multi-column search,
+    /// local or async remote paging, display label resolution, and atomic multi-field writeback.
+    /// When null, <see cref="DataGridColumnType.Lookup"/> falls back to <see cref="LookupProvider"/>.
+    /// </summary>
+    public DataGridLookupEditorOptions? LookupEditor { get; set; }
+
     /// <summary>Optional input mask for <see cref="DataGridColumnType.Masked"/> editors (e.g. <c>"(###) ###-####"</c>).</summary>
     public string? InputMask { get; set; }
 

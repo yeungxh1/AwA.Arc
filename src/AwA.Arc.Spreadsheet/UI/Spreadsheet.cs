@@ -29,8 +29,6 @@ public sealed partial class Spreadsheet : Component
 
     // Reactive UI state (NEVER written inside Build())
     private readonly State<int> _revision = new(0);
-    private readonly State<float> _scrollTop = new(0f);
-    private readonly State<float> _scrollLeft = new(0f);
     private readonly State<double> _measuredViewportWidth = new(0.0);
     private readonly State<bool> _editing = new(false);
     private readonly State<bool> _editingInFormulaBar = new(false);
@@ -43,9 +41,12 @@ public sealed partial class Spreadsheet : Component
     private readonly State<string?> _renamingSheetId = new((string?)null);
     private readonly State<string> _renameDraft = new(string.Empty);
     private readonly State<string?> _statusMessage = new((string?)null);
+    private readonly State<SpreadsheetDataValidationViolation?> _validationAlert = new((SpreadsheetDataValidationViolation?)null);
+    private readonly State<bool> _listDropdownOpen = new(false);
 
     private readonly Ref<Element> _rootRef = new();
     private readonly Ref<Element> _viewportRef = new();
+    private readonly Ref<Element> _inlineEditorRef = new();
 
     // Pointer interaction state
     private bool _draggingSelection;
@@ -61,15 +62,8 @@ public sealed partial class Spreadsheet : Component
     private double _resizeStartSize;
     private long? _resizePointerId;
 
-    // Cached axis prefix sums for active sheet
-    private string? _axisCacheSheetId;
-    private int _axisCacheVersion = -1;
-    private double[] _colOffsets = Array.Empty<double>();
-    private double[] _colWidths = Array.Empty<double>();
-    private double[] _rowOffsets = Array.Empty<double>();
-    private double[] _rowHeights = Array.Empty<double>();
-    private double _totalContentWidth;
-    private double _totalContentHeight;
+    private readonly AxisOffsets _colOffsets = new();
+    private readonly AxisOffsets _rowOffsets = new();
     private int _buildCount;
 
     internal int BuildCount => _buildCount;
@@ -115,6 +109,13 @@ public sealed partial class Spreadsheet : Component
 
     public Action<SpreadsheetSelection>? OnSelectionChanged { get; set; }
 
+    /// <summary>Invoked when a cell edit, paste, fill, or clear violates a data validation rule.</summary>
+    public Action<SpreadsheetDataValidationResult>? OnValidationFailed { get; set; }
+
+    public SpreadsheetDataValidationViolation? ActiveValidationAlert => _validationAlert.Peek();
+
+    public void DismissValidationAlert() => _validationAlert.Value = null;
+
     public string? Class { get; set; }
 
     [CaptureUnmatchedAttributes]
@@ -141,26 +142,47 @@ public sealed partial class Spreadsheet : Component
         if (_boundWorkbook is not null)
         {
             _boundWorkbook.Changed -= HandleWorkbookChanged;
+            _boundWorkbook.ValidationFailed -= HandleWorkbookValidationFailed;
         }
         _boundWorkbook = target;
         _boundWorkbook.Changed += HandleWorkbookChanged;
-        _axisCacheVersion = -1;
+        _boundWorkbook.ValidationFailed += HandleWorkbookValidationFailed;
         _selection.Clamp(target.ActiveSheet);
     }
 
     private void HandleWorkbookChanged(SpreadsheetChangeEvent evt)
     {
-        _axisCacheVersion = -1;
         _selection.Clamp(ActiveSheet);
         OnWorkbookChanged?.Invoke(evt);
         BumpRevision();
     }
 
+    private void HandleWorkbookValidationFailed(SpreadsheetDataValidationResult result)
+    {
+        SpreadsheetDataValidationViolation? primary = result.PrimaryViolation;
+        if (primary is not null)
+        {
+            if (primary.ShowAlert)
+            {
+                _validationAlert.Value = primary;
+            }
+            _statusMessage.Value = string.IsNullOrEmpty(primary.Title)
+                ? primary.Message
+                : $"{primary.Title}: {primary.Message}";
+        }
+        OnValidationFailed?.Invoke(result);
+        BumpRevision();
+    }
+
     protected override void OnUnmount()
     {
+        ClearCellCache();
+        _colOffsets.Clear();
+        _rowOffsets.Clear();
         if (_boundWorkbook is not null)
         {
             _boundWorkbook.Changed -= HandleWorkbookChanged;
+            _boundWorkbook.ValidationFailed -= HandleWorkbookValidationFailed;
             _boundWorkbook = null;
         }
         base.OnUnmount();
@@ -168,53 +190,71 @@ public sealed partial class Spreadsheet : Component
 
     private void BumpRevision() => _revision.Value = _revision.Peek() + 1;
 
-    private void EnsureAxisCaches(SpreadsheetWorkbook wb, SpreadsheetSheet sheet)
+    // Store prefix corrections only for explicitly sized rows/columns. A large
+    // sparse sheet needs no per-row arrays. Changing cell contents or extending
+    // the grid does not invalidate the offsets of the existing rows.
+    private sealed class AxisOffsets
     {
-        if (_axisCacheVersion == wb.Version && string.Equals(_axisCacheSheetId, sheet.Id, StringComparison.Ordinal))
+        private IReadOnlyDictionary<int, double>? _sizes;
+        private int _version;
+        private double _step;
+        private int[] _indices = [];
+        private double[] _corrections = [];
+
+        public int Count { get; private set; }
+
+        public void Clear()
         {
-            return;
+            _sizes = null;
+            _indices = [];
+            _corrections = [];
         }
 
-        int colCount = sheet.ColumnCount;
-        int rowCount = sheet.RowCount;
+        public void Update(int count, double step, IReadOnlyDictionary<int, double> sizes, int version)
+        {
+            Count = count;
+            if (ReferenceEquals(sizes, _sizes) && _version == version && _step == step) return;
+            if (_indices.Length != sizes.Count)
+            {
+                _indices = new int[sizes.Count];
+                _corrections = new double[sizes.Count];
+            }
+            int n = 0;
+            foreach (int index in sizes.Keys) _indices[n++] = index;
+            Array.Sort(_indices);
+            double delta = 0;
+            for (int i = 0; i < n; i++)
+            {
+                delta += sizes[_indices[i]] - step;
+                _corrections[i] = delta;
+            }
+            _sizes = sizes;
+            _version = version;
+            _step = step;
+        }
 
-        if (_colWidths.Length != colCount)
+        public double this[int boundary]
         {
-            _colWidths = new double[colCount];
-            _colOffsets = new double[colCount + 1];
+            get
+            {
+                double baseline = boundary * _step;
+                if (_indices.Length == 0 || boundary <= _indices[0]) return baseline;
+                if (boundary > _indices[^1]) return baseline + _corrections[^1];
+                // A size override changes the next boundary, never its own.
+                int index = Array.BinarySearch(_indices, boundary);
+                int previous = (index < 0 ? ~index : index) - 1;
+                return baseline + _corrections[previous];
+            }
         }
-        double x = 0.0;
-        for (int c = 0; c < colCount; c++)
-        {
-            _colOffsets[c] = x;
-            double w = sheet.GetColumnWidth(c);
-            _colWidths[c] = w;
-            x += w;
-        }
-        _colOffsets[colCount] = x;
-        _totalContentWidth = x;
-
-        if (_rowHeights.Length != rowCount)
-        {
-            _rowHeights = new double[rowCount];
-            _rowOffsets = new double[rowCount + 1];
-        }
-        double y = 0.0;
-        for (int r = 0; r < rowCount; r++)
-        {
-            _rowOffsets[r] = y;
-            double h = sheet.GetRowHeight(r);
-            _rowHeights[r] = h;
-            y += h;
-        }
-        _rowOffsets[rowCount] = y;
-        _totalContentHeight = y;
-
-        _axisCacheSheetId = sheet.Id;
-        _axisCacheVersion = wb.Version;
     }
 
-    private static int FindIndexAtOffset(double[] offsets, int count, double pos)
+    private void EnsureAxisCaches(SpreadsheetSheet sheet)
+    {
+        _colOffsets.Update(sheet.ColumnCount, sheet.DefaultColumnWidth, sheet.ColumnWidths, sheet.ColumnSizeVersion);
+        _rowOffsets.Update(sheet.RowCount, sheet.DefaultRowHeight, sheet.RowHeights, sheet.RowSizeVersion);
+    }
+
+    private static int FindIndexAtOffset(AxisOffsets offsets, int count, double pos)
     {
         if (count <= 0) return 0;
         if (pos <= 0.0) return 0;
@@ -230,20 +270,10 @@ public sealed partial class Spreadsheet : Component
     }
 
     private double MergedWidth(SpreadsheetMergeRange merge)
-    {
-        double sum = 0.0;
-        int end = Math.Min(merge.EndColumn, _colWidths.Length - 1);
-        for (int c = merge.StartColumn; c <= end; c++) sum += _colWidths[c];
-        return sum;
-    }
+        => _colOffsets[Math.Min(merge.EndColumn + 1, _colOffsets.Count)] - _colOffsets[merge.StartColumn];
 
     private double MergedHeight(SpreadsheetMergeRange merge)
-    {
-        double sum = 0.0;
-        int end = Math.Min(merge.EndRow, _rowHeights.Length - 1);
-        for (int r = merge.StartRow; r <= end; r++) sum += _rowHeights[r];
-        return sum;
-    }
+        => _rowOffsets[Math.Min(merge.EndRow + 1, _rowOffsets.Count)] - _rowOffsets[merge.StartRow];
 
     // ---- Public imperative actions ----
 
@@ -294,7 +324,7 @@ public sealed partial class Spreadsheet : Component
         if (_clipboard is not null && (sysText is null || string.Equals(sysText, _clipboard.Text, StringComparison.Ordinal)))
         {
             pasted = ActiveWorkbook.PastePayload(sheet, dest, _clipboard);
-            if (_clipboard.IsCut) _clipboard = null;
+            if (pasted.HasValue && _clipboard.IsCut) _clipboard = null;
         }
         else if (!string.IsNullOrEmpty(sysText))
         {
@@ -303,9 +333,10 @@ public sealed partial class Spreadsheet : Component
 
         if (pasted.HasValue)
         {
+            if (ActiveWorkbook.LastValidationResult.IsValid) _validationAlert.Value = null;
             _selection.SelectRange(sheet, pasted.Value);
             OnSelectionChanged?.Invoke(_selection);
-            _statusMessage.Value = $"Pasted {pasted.Value.ToA1()}";
+            if (ActiveWorkbook.LastValidationResult.IsValid) _statusMessage.Value = $"Pasted {pasted.Value.ToA1()}";
             BumpRevision();
         }
     }
@@ -318,7 +349,11 @@ public sealed partial class Spreadsheet : Component
     {
         if (ReadOnly || ActiveSheet.ReadOnly) return 0;
         int filled = ActiveWorkbook.FillDown(ActiveSheet, _selection.Range);
-        if (filled > 0) _statusMessage.Value = $"Filled {filled} cell(s)";
+        if (filled > 0 && ActiveWorkbook.LastValidationResult.IsValid)
+        {
+            _validationAlert.Value = null;
+            _statusMessage.Value = $"Filled {filled} cell(s)";
+        }
         return filled;
     }
 
@@ -327,7 +362,7 @@ public sealed partial class Spreadsheet : Component
         if (ReadOnly || ActiveSheet.ReadOnly) return false;
         SpreadsheetSheet sheet = ActiveSheet;
         SpreadsheetRange range = _selection.Range;
-        if (sheet.GetIntersectingMerges(range).Count > 0)
+        if (sheet.IntersectsMerge(range))
         {
             int removed = ActiveWorkbook.UnmergeCells(sheet, range);
             _selection.Clamp(sheet);
@@ -408,9 +443,24 @@ public sealed partial class Spreadsheet : Component
     public void BeginEdit(string? initialDraft = null, bool inFormulaBar = false)
     {
         if (ReadOnly || ActiveSheet.IsCellReadOnly(_selection.ActiveCell.Row, _selection.ActiveCell.Column)) return;
+        _listDropdownOpen.Value = false;
+        _validationAlert.Value = null;
         _editDraft.Value = initialDraft ?? ActiveSheet.GetRawInput(_selection.ActiveCell.Row, _selection.ActiveCell.Column);
         _editingInFormulaBar.Value = inFormulaBar;
         _editing.Value = true;
+        if (!inFormulaBar)
+        {
+            RevealCell(ActiveSheet, _selection.ActiveCell);
+            Root?.RequestAfterLayout(FocusInlineEditor);
+        }
+    }
+
+    private void FocusInlineEditor()
+    {
+        if (!_editing.Peek() || _editingInFormulaBar.Peek() ||
+            _inlineEditorRef.Current is not InputElement { IsAttached: true } input) return;
+        input.Focus();
+        input.SetSelectionRange(input.Value.Length, input.Value.Length);
     }
 
     public void CommitEdit(bool moveDown = false, bool moveRight = false, bool moveLeft = false)
@@ -421,10 +471,21 @@ public sealed partial class Spreadsheet : Component
         _editing.Value = false;
         _editingInFormulaBar.Value = false;
 
-        ActiveWorkbook.SetCellInput(ActiveSheet, addr, draft);
+        ActiveWorkbook.TrySetCellInput(ActiveSheet, addr, draft, out SpreadsheetDataValidationResult validation);
+        if (validation.IsBlocked)
+        {
+            OnSelectionChanged?.Invoke(_selection);
+            BumpRevision();
+            return;
+        }
+        if (validation.IsValid)
+        {
+            _validationAlert.Value = null;
+        }
         if (moveDown) _selection.Navigate(ActiveSheet, SpreadsheetNavKey.Enter);
         else if (moveRight) _selection.Navigate(ActiveSheet, SpreadsheetNavKey.Tab);
         else if (moveLeft) _selection.Navigate(ActiveSheet, SpreadsheetNavKey.ShiftTab);
+        if (moveDown || moveRight || moveLeft) RevealCell(ActiveSheet, _selection.ActiveCell);
         OnSelectionChanged?.Invoke(_selection);
         BumpRevision();
     }
@@ -510,8 +571,9 @@ public sealed partial class Spreadsheet : Component
         while (dst.Sheets.Count > 1) dst.DeleteSheet(dst.Sheets[^1]);
         SpreadsheetSheet first = dst.Sheets[0];
         SpreadsheetRange? used = first.GetUsedRange();
-        if (used.HasValue) dst.ClearRange(first, used.Value, recordHistory: false);
+        if (used.HasValue) dst.ClearRange(first, used.Value, recordHistory: false, validate: false);
         dst.UnmergeCells(first, new SpreadsheetRange(new SpreadsheetAddress(0, 0), new SpreadsheetAddress(first.RowCount - 1, first.ColumnCount - 1)), recordHistory: false);
+        first.ClearDataValidationsInternal();
         first.SetFreezePanes(0, 0);
 
         for (int s = 0; s < snap.Sheets.Count; s++)
@@ -519,6 +581,7 @@ public sealed partial class Spreadsheet : Component
             SpreadsheetSheetSnapshot ss = snap.Sheets[s];
             SpreadsheetSheet sheet = s == 0 ? first : dst.AddSheet(ss.Name, switchTo: false);
             if (s == 0) dst.RenameSheet(sheet, ss.Name, out _);
+            sheet.ResetDimensions(ss.DefaultColumnWidth, ss.DefaultRowHeight);
             sheet.ReadOnly = ss.ReadOnly;
             sheet.TabColor = ss.TabColor;
             sheet.GridLinesVisible = ss.GridLinesVisible;
@@ -536,6 +599,17 @@ public sealed partial class Spreadsheet : Component
                 SpreadsheetMergeSnapshot ms = ss.Merges[m];
                 sheet.AddMergeInternal(new SpreadsheetMergeRange(ms.StartRow, ms.StartColumn, ms.RowSpan, ms.ColSpan));
             }
+            for (int v = 0; v < ss.DataValidations.Count; v++)
+            {
+                SpreadsheetDataValidationSnapshot dv = ss.DataValidations[v];
+                var range = new SpreadsheetRange(new SpreadsheetAddress(dv.StartRow, dv.StartColumn), new SpreadsheetAddress(dv.EndRow, dv.EndColumn)).Normalize();
+                if (!range.Start.IsValid || !range.End.IsValid) continue;
+                string id = !string.IsNullOrWhiteSpace(dv.Id) ? dv.Id.Trim() : dst.NextValidationId(sheet);
+                int order = dv.Order > 0 ? dv.Order : dst.NextValidationOrder();
+                var entry = new SpreadsheetDataValidationEntry(id, range, dv.ToRule(), order);
+                sheet.AddDataValidationInternal(entry);
+                dst.SyncValidationSequences(entry.Id, entry.Order);
+            }
             for (int i = 0; i < ss.Cells.Count; i++)
             {
                 SpreadsheetCellEntrySnapshot ce = ss.Cells[i];
@@ -550,6 +624,7 @@ public sealed partial class Spreadsheet : Component
 
     private void SyncMeasuredViewportWidth()
     {
+        if (ViewportWidth > 0 && double.IsFinite(ViewportWidth)) return;
         if (_viewportRef.Current is { } el)
         {
             double w = el.BoundingRect.Width;
@@ -577,24 +652,25 @@ public sealed partial class Spreadsheet : Component
 
         // Subscribe to reactive state (STRICTLY NO state writes in Build())
         _ = _revision.Value;
-        float scrollTop = _scrollTop.Value;
-        float scrollLeft = _scrollLeft.Value;
+        var scroll = _viewportRef.Current?.ScrollController;
+        double scrollTop = scroll?.OffsetY ?? 0;
+        double scrollLeft = scroll?.OffsetX ?? 0;
         _ = _measuredViewportWidth.Value;
         bool editing = _editing.Value;
         bool editingInBar = _editingInFormulaBar.Value;
-        string editDraft = _editDraft.Value;
-        bool nameBoxFocused = _nameBoxFocused.Value;
-        string nameBoxDraft = _nameBoxDraft.Value;
         bool fgOpen = _fgPaletteOpen.Value;
         bool bgOpen = _bgPaletteOpen.Value;
         bool exportOpen = _exportMenuOpen.Value;
         string? renamingSheetId = _renamingSheetId.Value;
         string renameDraft = _renameDraft.Value;
         string? statusMsg = _statusMessage.Value;
+        SpreadsheetDataValidationViolation? validationAlert = _validationAlert.Value;
+        bool listDropdownOpen = _listDropdownOpen.Value;
 
         SpreadsheetWorkbook wb = ActiveWorkbook;
         SpreadsheetSheet sheet = wb.ActiveSheet;
-        EnsureAxisCaches(wb, sheet);
+        EnsureAxisCaches(sheet);
+        SpreadsheetDataValidationPrompt? activePrompt = sheet.GetDataValidationPrompt(_selection.ActiveCell);
 
         double vpWidth = EffectiveViewportWidth;
         double gridHeight = Math.Max(160.0, Height - (ShowToolbar ? 40.0 : 0.0) - (ShowFormulaBar ? 34.0 : 0.0) - (ShowSheetTabs ? 32.0 : 0.0) - (ShowStatusBar ? 28.0 : 0.0));
@@ -606,9 +682,21 @@ public sealed partial class Spreadsheet : Component
         }
         if (ShowFormulaBar)
         {
-            children.Add(BuildFormulaBar(sheet, editing, editingInBar, editDraft, nameBoxFocused, nameBoxDraft));
+            children.Add(new SpreadsheetEditView
+            {
+                Content = () => BuildFormulaBar(sheet, editing, editingInBar, _editDraft.Value,
+                    _nameBoxFocused.Value, _nameBoxDraft.Value),
+            });
         }
-        children.Add(BuildGridViewport(wb, sheet, scrollTop, scrollLeft, vpWidth, gridHeight, editing, editingInBar, editDraft));
+        children.Add(BuildGridViewport(wb, sheet, scrollTop, scrollLeft, vpWidth, gridHeight, editing, editingInBar, listDropdownOpen));
+        if (validationAlert is not null)
+        {
+            children.Add(BuildValidationAlertBar(validationAlert));
+        }
+        if (activePrompt.HasValue)
+        {
+            children.Add(BuildValidationPromptBar(activePrompt.Value));
+        }
         if (ShowSheetTabs)
         {
             children.Add(BuildSheetTabs(wb, renamingSheetId, renameDraft));
@@ -704,6 +792,79 @@ public sealed partial class Spreadsheet : Component
         return bar;
     }
 
+    private Node BuildValidationAlertBar(SpreadsheetDataValidationViolation alert)
+    {
+        (AwAUI.Svg.SvgDocument icon, string toneCls, string severityAttr) = alert.Severity switch
+        {
+            SpreadsheetDataValidationErrorStyle.Warning => (ArcIcons.TriangleAlert, "border-warning/30 bg-warning-subtle/60 text-warning", "warning"),
+            SpreadsheetDataValidationErrorStyle.Info => (ArcIcons.Info, "border-accent/30 bg-accent-subtle/60 text-accent", "info"),
+            _ => (ArcIcons.CircleAlert, "border-danger/30 bg-danger-subtle/60 text-danger", "stop"),
+        };
+
+        var msgKids = new NodeList
+        {
+            ArcSpreadsheetParts.Glyph(icon, "size-3.5 shrink-0"),
+        };
+        if (!string.IsNullOrEmpty(alert.Title))
+        {
+            msgKids.Add(new Span(alert.Title) { Class = "text-[11px] font-semibold shrink-0" });
+        }
+        if (!string.IsNullOrEmpty(alert.Message))
+        {
+            msgKids.Add(new UIText(alert.Message) { Class = "text-[11px] text-foreground truncate min-w-0" });
+        }
+
+        var dismissBtn = new UIButton
+        {
+            Class = "arc-ss-btn inline-flex size-5 shrink-0 items-center justify-center rounded-control border-0 bg-transparent text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer",
+            OnClick = _ => _validationAlert.Value = null,
+            Children = [ArcSpreadsheetParts.Glyph(ArcIcons.X, "size-3")],
+        };
+        dismissBtn.Attributes["type"] = "button";
+        dismissBtn.Attributes["aria-label"] = "Dismiss validation alert";
+
+        var bar = new Div
+        {
+            Class = $"flex min-h-7 items-center justify-between gap-2 border-t px-3 py-1 {toneCls}",
+            Children =
+            [
+                new Div { Class = "flex items-center gap-1.5 min-w-0", Children = msgKids },
+                dismissBtn,
+            ],
+        };
+        bar.Attributes["role"] = "alert";
+        bar.Attributes["data-slot"] = "arc-spreadsheet-validation-alert";
+        bar.Attributes["data-severity"] = severityAttr;
+        bar.Attributes["data-rule-id"] = alert.RuleId;
+        return bar;
+    }
+
+    private static Node BuildValidationPromptBar(SpreadsheetDataValidationPrompt prompt)
+    {
+        var kids = new NodeList
+        {
+            ArcSpreadsheetParts.Glyph(ArcIcons.Info, "size-3.5 shrink-0 text-accent"),
+        };
+        if (!string.IsNullOrEmpty(prompt.Title))
+        {
+            kids.Add(new Span(prompt.Title) { Class = "text-[11px] font-semibold text-foreground shrink-0" });
+        }
+        if (!string.IsNullOrEmpty(prompt.Message))
+        {
+            kids.Add(new UIText(prompt.Message) { Class = "text-[11px] text-secondary truncate min-w-0" });
+        }
+
+        var bar = new Div
+        {
+            Class = "flex min-h-7 items-center gap-1.5 border-t border-border-subtle bg-accent-subtle/40 px-3 py-1",
+            Children = kids,
+        };
+        bar.Attributes["role"] = "note";
+        bar.Attributes["data-slot"] = "arc-spreadsheet-validation-prompt";
+        bar.Attributes["data-rule-id"] = prompt.RuleId;
+        return bar;
+    }
+
     private static UIButton MakeToolBtn(
         AwAUI.Svg.SvgDocument icon,
         string label,
@@ -732,4 +893,13 @@ public sealed partial class Spreadsheet : Component
         if (active) btn.Attributes["aria-pressed"] = "true";
         return btn;
     }
+}
+
+// A keystroke changes the inline editor and its formula-bar mirror, not the grid.
+// Read the draft state here so both inputs stay controlled without rebuilding rows.
+internal sealed partial class SpreadsheetEditView : Component
+{
+    public required Func<Node> Content { get; set; }
+
+    protected override Node Build() => Content();
 }

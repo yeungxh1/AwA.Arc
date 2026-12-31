@@ -137,6 +137,7 @@ public sealed partial class CustomerGalaxy : Component
 
     private Action<DrawingSurfacePaintContext>? _paintDelegate;
     private IDisposable? _frameSchedule;
+    private DemoViewport? _viewport;
     private Action? _tickAction;
     private bool _readyFired;
 
@@ -399,6 +400,7 @@ public sealed partial class CustomerGalaxy : Component
 
     private void StopAnimationLoop()
     {
+        _viewport?.Cancel();
         _frameSchedule?.Dispose();
         _frameSchedule = null;
     }
@@ -407,6 +409,10 @@ public sealed partial class CustomerGalaxy : Component
     {
         _frameSchedule = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && AutoRotate && !_dragging &&
+            (_viewport ??= new(_surfaceRef, EnsureAnimationLoop)).WaitIfHidden(Root))
+            return;
 
         FrameTickCount++;
         const double dt = 1.0 / 60.0;

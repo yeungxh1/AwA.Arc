@@ -55,4 +55,14 @@ public sealed class DataGridRow
 
     public DataGridRow Clone(string? newId = null)
         => new(newId ?? Id, _values, PinSide);
+
+    internal void RestoreFromSnapshot(IReadOnlyDictionary<string, object?> values, DataGridRowPinSide pinSide)
+    {
+        _values.Clear();
+        foreach (KeyValuePair<string, object?> kv in values)
+        {
+            _values[kv.Key] = kv.Value;
+        }
+        PinSide = pinSide;
+    }
 }

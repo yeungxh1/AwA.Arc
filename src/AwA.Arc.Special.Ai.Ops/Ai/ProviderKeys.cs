@@ -49,6 +49,9 @@ public sealed partial class ProviderKeys : Component
 
         public ProviderKeysFormPhase FormPhase { get; set; } = ProviderKeysFormPhase.Closed;
         public ProviderKeySaveMode FormMode { get; set; } = ProviderKeySaveMode.Add;
+        public readonly State<int> EditorRevision = new(0);
+        public readonly string HelperId = "provider-key-help-" + Guid.NewGuid().ToString("N");
+        public Ref<Element>? FormTrigger;
         public string DraftKey { get; set; } = string.Empty;
         public string? FormError { get; set; }
         public string? FormDetail { get; set; }
@@ -76,8 +79,9 @@ public sealed partial class ProviderKeys : Component
 
         public readonly Ref<Element> RowRootRef = new();
         public readonly Ref<Element> InfoSurfaceRef = new();
-        public readonly Ref<Element> StatusBtnRef = new();
+        public readonly AiTabStop StatusBtnRef = new();
         public readonly Ref<Element> StatusSurfaceRef = new();
+        public readonly Ref<Element> MetaSurfaceRef = new();
         public readonly Ref<Element> KeyActionsRef = new();
         public readonly Ref<Element> RevealBtnRef = new();
         public readonly Ref<Element> RevealSurfaceRef = new();
@@ -96,6 +100,7 @@ public sealed partial class ProviderKeys : Component
         public readonly Ref<Element> SaveBtnRef = new();
         public readonly Ref<Element> SaveSurfaceRef = new();
         public readonly Ref<Element> HelperSurfaceRef = new();
+        public readonly Ref<Element> SampleRef = new();
 
         public string ShownKey { get; set; } = string.Empty;
         public string ShownStatus { get; set; } = string.Empty;
@@ -106,6 +111,7 @@ public sealed partial class ProviderKeys : Component
         public Action<DrawingSurfacePaintContext>? PaintInfo;
         public Func<DrawingSurfaceMeasureContext, Size>? MeasureStatus;
         public Action<DrawingSurfacePaintContext>? PaintStatus;
+        public Action<DrawingSurfacePaintContext>? PaintMeta;
         public Func<DrawingSurfaceMeasureContext, Size>? MeasureReveal;
         public Action<DrawingSurfacePaintContext>? PaintReveal;
         public Func<DrawingSurfaceMeasureContext, Size>? MeasureCopy;
@@ -186,6 +192,7 @@ public sealed partial class ProviderKeys : Component
 
     // Runtime & clock state
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClock;
     private bool _hasClock;
     private bool _themeSubscribed;
@@ -202,7 +209,8 @@ public sealed partial class ProviderKeys : Component
     protected override bool PropsEqual(Component other)
     {
         if (other is not ProviderKeys o) return false;
-        return string.Equals(_title, o._title, StringComparison.Ordinal)
+        return _example == o._example
+            && string.Equals(_title, o._title, StringComparison.Ordinal)
             && string.Equals(_description, o._description, StringComparison.Ordinal)
             && string.Equals(_footer, o._footer, StringComparison.Ordinal)
             && ReferenceEquals(_providers, o._providers)
@@ -230,6 +238,7 @@ public sealed partial class ProviderKeys : Component
     protected override void AdoptProps(Component other)
     {
         var o = (ProviderKeys)other;
+        _example = o._example;
         Title = o._title;
         Description = o._description;
         Footer = o._footer;
@@ -683,6 +692,7 @@ public sealed partial class ProviderKeys : Component
 
         row.MeasureStatus = ctx => row.StatusEngine.Measure(ctx.AvailableWidth);
         row.PaintStatus = ctx => row.StatusEngine.Paint(ctx, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
+        row.PaintMeta = ctx => row.StatusEngine.PaintMeta(ctx, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
 
         row.MeasureReveal = _ => row.RevealIconEngine.Measure();
         row.PaintReveal = ctx => row.RevealIconEngine.Paint(ctx, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
@@ -700,7 +710,7 @@ public sealed partial class ProviderKeys : Component
         row.PaintUndo = ctx => row.UndoEngine.Paint(ctx, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
 
         row.MeasureSave = _ => row.SaveBtnEngine.Measure();
-        row.PaintSave = ctx => row.SaveBtnEngine.Paint(ctx, ArcThemeManager.PeekTokens());
+        row.PaintSave = ctx => row.SaveBtnEngine.Paint(ctx, ArcThemeManager.PeekTokens(), _example ? _icons : null);
 
         row.MeasureHelper = ctx => row.HelperEngine.Measure(ctx.AvailableWidth);
         row.PaintHelper = ctx => row.HelperEngine.Paint(ctx, ArcThemeManager.PeekTokens(), EffectiveMotionLevel);
@@ -823,6 +833,7 @@ public sealed partial class ProviderKeys : Component
         else
         {
             RefreshRow(row, instant: false);
+            row.UndoBtnRef.Current?.Focus();
             EnsureTimerState();
         }
     }
@@ -840,6 +851,7 @@ public sealed partial class ProviderKeys : Component
         EmitKeysChanged(row.Provider.Id, ProviderKeysChange.Restored);
         Announce(EffectiveLabels.RestoredAnnouncement(row.Provider.Name), simulated: false);
         RefreshRow(row, instant: false);
+        row.RemoveBtnRef.Current?.Focus();
         EnsureTimerState();
     }
 
@@ -866,10 +878,14 @@ public sealed partial class ProviderKeys : Component
         }
     }
 
-    internal void OpenForm(RowState row, ProviderKeySaveMode mode)
+    internal void OpenForm(RowState row, ProviderKeySaveMode mode, Ref<Element>? trigger = null)
     {
         if (_isLoading) return;
+        if (_example)
+            foreach (var other in _rows)
+                if (!ReferenceEquals(other, row)) CloseForm(other);
         CancelFormWork(row);
+        row.FormTrigger = trigger ?? (mode == ProviderKeySaveMode.Add ? row.AddBtnRef : row.RotateBtnRef);
         row.FormMode = mode;
         row.FormPhase = ProviderKeysFormPhase.Editing;
         row.DraftKey = string.Empty;
@@ -879,9 +895,16 @@ public sealed partial class ProviderKeys : Component
         row.ErrorFor = null;
         row.DrawerSpring.SetTarget(1.0, EffectiveMotionLevel);
 
-        row.InputRef.Current?.SetAttributeOverride("value", string.Empty);
+        row.EditorRevision.Value = row.EditorRevision.Peek() + 1;
         RefreshRow(row, instant: false);
+        row.InputRef.Current?.Focus();
         EnsureTimerState();
+    }
+
+    private void CancelEditing(RowState row)
+    {
+        CloseForm(row);
+        row.FormTrigger?.Current?.Focus();
     }
 
     internal void CloseForm(RowState row)
@@ -1117,7 +1140,8 @@ public sealed partial class ProviderKeys : Component
         }
 
         row.FormPhase = ProviderKeysFormPhase.Connected;
-        row.FormDetail = result.Detail;
+        row.FormDetail = result.Detail ?? (_example && _testKey is null && row.Provider.Id == "xai"
+            ? "Grok 4.7 answered in 379 ms" : null);
         row.PendingSavedKey = trimmed;
         RefreshForm(row, instant: false);
 
@@ -1146,10 +1170,10 @@ public sealed partial class ProviderKeys : Component
             ProviderKeyStatus.Connected,
             trimmed,
             last4,
-            EffectiveLabels.LastUsed(TimeSpan.Zero),
+            _example ? "Not used yet" : EffectiveLabels.LastUsed(TimeSpan.Zero),
             null)
         {
-            LastUsedAt = now,
+            LastUsedAt = _example ? null : now,
             CheckedAt = now,
         };
 
@@ -1158,7 +1182,7 @@ public sealed partial class ProviderKeys : Component
         row.PendingSavedKey = null;
         row.FormPhase = ProviderKeysFormPhase.Closed;
         row.DraftKey = string.Empty;
-        row.InputRef.Current?.SetAttributeOverride("value", string.Empty);
+        row.EditorRevision.Value = row.EditorRevision.Peek() + 1;
         row.DrawerSpring.SetTarget(0.0, EffectiveMotionLevel);
 
         row.Key = saved;
@@ -1255,6 +1279,10 @@ public sealed partial class ProviderKeys : Component
         {
             keyText = string.Empty;
         }
+        else if (_example && key is null)
+        {
+            keyText = "Get one at " + ConsoleName(row);
+        }
         else if (hasPending)
         {
             keyText = EffectiveLabels.KeyRemoved;
@@ -1274,6 +1302,9 @@ public sealed partial class ProviderKeys : Component
             keyText = ProviderKey.Mask(key, row.Provider);
             keyMono = true;
         }
+        RefreshAddButton();
+        row.InfoEngine.Example = row.StatusEngine.Example = _example;
+        row.StatusEngine.SeparateMeta = _example && _isNarrow;
         row.ShownKey = keyText;
         row.InfoEngine.Update(row.Provider, keyText, keyMono, keyStrong, _isLoading, motion, instant);
         InvalidateSurface(row.InfoSurfaceRef);
@@ -1285,8 +1316,10 @@ public sealed partial class ProviderKeys : Component
         row.ShownMeta = metaText;
         row.StatusEngine.Update(statusKind, statusText, metaText, _isLoading, motion, instant);
         InvalidateSurface(row.StatusSurfaceRef);
+        InvalidateSurface(row.MetaSurfaceRef);
 
         bool retestable = hasKey && !row.IsRetesting && !hasPending;
+        row.StatusBtnRef.SetTabStop(retestable);
         if (row.StatusBtnRef.Current is { } statusBtn)
         {
             statusBtn.SetStyleOverride("cursor", retestable ? "pointer" : "default");
@@ -1310,7 +1343,9 @@ public sealed partial class ProviderKeys : Component
         {
             revBtn.SetAttributeOverride("aria-pressed", row.IsRevealed ? "true" : "false");
             revBtn.SetAttributeOverride("aria-disabled", hasValue ? "false" : "true");
-            revBtn.SetAttributeOverride("aria-label", EffectiveLabels.RevealName(row.Provider.Name));
+            revBtn.SetAttributeOverride("aria-label", _example
+                ? row.IsRevealed ? $"Hide the {row.Provider.Name} key" : $"{EffectiveLabels.RevealName(row.Provider.Name)} for {_revealDuration.TotalSeconds:0} seconds"
+                : EffectiveLabels.RevealName(row.Provider.Name));
             revBtn.SetStyleOverride("cursor", hasValue ? "pointer" : "not-allowed");
         }
 
@@ -1393,7 +1428,7 @@ public sealed partial class ProviderKeys : Component
                     {
                         case ProviderKeyFormat.Valid:
                             kind = "valid";
-                            text = EffectiveLabels.LooksRight;
+                            text = _example ? "Format looks right" : EffectiveLabels.LooksRight;
                             break;
                         case ProviderKeyFormat.WrongPrefix:
                             kind = "invalid";
@@ -1407,7 +1442,7 @@ public sealed partial class ProviderKeys : Component
                             break;
                         default:
                             kind = "hint";
-                            text = EffectiveLabels.FormHint(row.Provider.Name, row.Provider.KeyPrefix);
+                            text = _example ? ExampleHint(row) : EffectiveLabels.FormHint(row.Provider.Name, row.Provider.KeyPrefix);
                             break;
                     }
                 }
@@ -1415,24 +1450,38 @@ public sealed partial class ProviderKeys : Component
         }
 
         row.ShownHelper = text;
+        row.HelperSurfaceRef.Current?.SetAttributeOverride("aria-label", text);
+        row.HelperEngine.Example = _example;
         row.HelperEngine.Update(kind, text, motion, instant);
         InvalidateSurface(row.HelperSurfaceRef);
 
-        row.SaveBtnEngine.Update(EffectiveLabels.Save, phase == ProviderKeysFormPhase.Testing);
+        bool rotating = row.FormMode == ProviderKeySaveMode.Rotate;
+        string saveText = !_example ? EffectiveLabels.Save : phase == ProviderKeysFormPhase.Connected
+            ? rotating ? "Rotated" : "Saved" : rotating ? "Rotate" : "Save key";
+        if (_example && phase == ProviderKeysFormPhase.Testing) saveText = EffectiveLabels.Testing;
+        row.SaveBtnEngine.Update(saveText, phase == ProviderKeysFormPhase.Testing, phase == ProviderKeysFormPhase.Connected);
         InvalidateSurface(row.SaveSurfaceRef);
 
         if (row.InputRef.Current is { } inp)
         {
             inp.SetAttributeOverride("aria-invalid", invalid ? "true" : "false");
             inp.SetAttributeOverride("aria-label", EffectiveLabels.InputLabel(row.Provider.Name));
-            inp.SetStyleOverride("border-color", invalid ? "var(--arc-danger)" : "var(--arc-border)");
+            inp.SetStyleOverride("border-color", invalid ? "var(--arc-danger)"
+                : _example && phase == ProviderKeysFormPhase.Connected ? "var(--arc-success)" : "var(--arc-border)");
             inp.SetStyleOverride("opacity", busy ? "0.7" : "1");
+        }
+
+        if (row.SampleRef.Current is { } sampleBtn)
+        {
+            sampleBtn.SetStyleOverride("opacity", busy ? "0.4" : "1");
+            sampleBtn.SetAttributeOverride("aria-disabled", busy ? "true" : "false");
         }
 
         if (row.SaveBtnRef.Current is { } saveBtn)
         {
+            saveBtn.SetAttributeOverride("aria-label", saveText);
             saveBtn.SetAttributeOverride("aria-disabled", busy ? "true" : "false");
-            saveBtn.SetStyleOverride("opacity", busy ? "0.75" : "1");
+            saveBtn.SetStyleOverride("opacity", busy && !_example ? "0.75" : "1");
         }
     }
 
@@ -1448,7 +1497,7 @@ public sealed partial class ProviderKeys : Component
             return;
         }
 
-        float targetH = _isNarrow ? ProviderKeysTokens.FormHeightNarrow : ProviderKeysTokens.FormHeightWide;
+        float targetH = _example ? (_isNarrow ? (_touch ? 150f : 126f) : 106f) : _isNarrow ? ProviderKeysTokens.FormHeightNarrow : ProviderKeysTokens.FormHeightWide;
         float h = (float)(targetH * progress);
         drawer.SetStyleOverride("display", "flex");
         drawer.SetStyleOverride("height", FormattableString.Invariant($"{h:0.##}px"));
@@ -1472,9 +1521,10 @@ public sealed partial class ProviderKeys : Component
     private string ResolveMeta(RowState row)
     {
         var key = row.Key;
-        if (key is null) return string.Empty;
+        if (key is null) return _example && row.PendingRemoval is not null ? "Removed just now" : string.Empty;
         if (key.Status == ProviderKeyStatus.Invalid)
         {
+            if (_example) return key.CheckedAt is not null ? "Rejected just now" : key.LastUsed ?? EffectiveLabels.Rejected;
             return string.IsNullOrEmpty(key.Error) ? EffectiveLabels.Rejected : key.Error!;
         }
         if (key.LastUsedAt is { } usedAt)
@@ -1499,6 +1549,7 @@ public sealed partial class ProviderKeys : Component
             var row = _rows[i];
             InvalidateSurface(row.InfoSurfaceRef);
             InvalidateSurface(row.StatusSurfaceRef);
+            InvalidateSurface(row.MetaSurfaceRef);
             InvalidateSurface(row.RevealSurfaceRef);
             InvalidateSurface(row.CopySurfaceRef);
             InvalidateSurface(row.RotateSurfaceRef);
@@ -1511,6 +1562,11 @@ public sealed partial class ProviderKeys : Component
 
     // ------------------------------------------------------------------ Single UIClock Frame Loop (zero idle timers)
 
+    // Hiding a skeleton must not extend a key reveal, undo window or pending verification.
+    private static bool HasDeadline(RowState row) =>
+        row.IsRevealed || row.PendingRemoval is not null || row.CopyFeedbackRemaining > 0.001 ||
+        row.RetestSimActive || row.FormSimActive || row.ConnectedHoldActive;
+
     private bool NeedsFrameLoop()
     {
         var motion = EffectiveMotionLevel;
@@ -1521,12 +1577,7 @@ public sealed partial class ProviderKeys : Component
         for (int i = 0; i < _rows.Count; i++)
         {
             var row = _rows[i];
-            if (row.IsRevealed
-                || row.PendingRemoval is not null
-                || row.CopyFeedbackRemaining > 0.001
-                || row.RetestSimActive
-                || row.FormSimActive
-                || row.ConnectedHoldActive
+            if (HasDeadline(row)
                 || row.DrawerSpring.IsAnimating
                 || row.InfoEngine.IsAnimating(motion)
                 || row.StatusEngine.IsAnimating(motion)
@@ -1569,6 +1620,7 @@ public sealed partial class ProviderKeys : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _hasClock = false;
@@ -1582,6 +1634,10 @@ public sealed partial class ProviderKeys : Component
             _hasClock = false;
             return;
         }
+
+        if (DemoViewport.Enabled && _isLoading && !_rows.Exists(HasDeadline) &&
+            (_viewport ??= new(_rootRef, EnsureTimerState)).WaitIfHidden(Root))
+            return;
 
         TimeSpan now = clock.Now;
         double dt = _hasClock ? (now - _lastClock).TotalSeconds : 0.016;
@@ -1695,6 +1751,7 @@ public sealed partial class ProviderKeys : Component
             if (row.StatusEngine.Step(dt, motion))
             {
                 InvalidateSurface(row.StatusSurfaceRef);
+                InvalidateSurface(row.MetaSurfaceRef);
             }
             if (row.RevealIconEngine.Step(dt, motion))
             {
@@ -1739,7 +1796,7 @@ public sealed partial class ProviderKeys : Component
             rowNodes.Add(BuildRowNode(row, isFirst: i == 0));
         }
 
-        var header = new Div
+        var header = _example ? BuildExampleHeader() : new Div
         {
             Ref = _headerRef,
             Class = "flex flex-col gap-0.5 border-b border-border-subtle px-5 pt-[18px] pb-3",
@@ -1795,10 +1852,34 @@ public sealed partial class ProviderKeys : Component
             ],
         };
 
+        root.Children.Add(new DrawingSurface
+        {
+            Class = "absolute inset-x-0 top-0 h-px pointer-events-none",
+            OnContentBoxChanged = (box, _) =>
+            {
+                if (box.Width <= 0) return;
+                bool narrow = box.Width < _narrowWidth;
+                bool touch = _example && box.Width < 553;
+                bool tight = _example && box.Width < 336;
+                if (_isNarrow == narrow && _touch == touch && _tight == tight) return;
+                _isNarrow = narrow;
+                _touch = touch;
+                _tight = tight;
+                Invalidate();
+            },
+        });
+        UseEffect(() =>
+        {
+            SyncChrome();
+            RefreshAllRows(instant: true);
+            return null;
+        }, _buildCount);
+
         return ArcSpecialAiParts.Style(
             root,
             "arc-provider-keys",
-            "flex w-full max-w-2xl flex-col overflow-hidden rounded-[20px] border border-border bg-surface shadow-resting",
+            _example ? "relative flex w-full max-w-[680px] flex-col overflow-hidden rounded-[24px] border border-border bg-surface" :
+            "relative flex w-full max-w-2xl flex-col overflow-hidden rounded-[20px] border border-border bg-surface shadow-resting",
             Class,
             Rest);
     }
@@ -1808,7 +1889,7 @@ public sealed partial class ProviderKeys : Component
         var infoSurface = new DrawingSurface(row.PaintInfo!)
         {
             Ref = row.InfoSurfaceRef,
-            Class = "min-w-0 flex-1 h-10 pointer-events-none",
+            Class = _example ? "min-w-0 flex-1 h-[42px] pointer-events-none" : "min-w-0 flex-1 h-10 pointer-events-none",
             Role = Role.Image,
             Measure = row.MeasureInfo,
         };
@@ -1817,20 +1898,29 @@ public sealed partial class ProviderKeys : Component
         var statusSurface = new DrawingSurface(row.PaintStatus!)
         {
             Ref = row.StatusSurfaceRef,
-            Class = "w-[138px] h-10 pointer-events-none",
+            Class = !_example ? "w-[138px] h-10 pointer-events-none" : _isNarrow
+                ? "w-[108px] h-[22px] pointer-events-none" : "w-[132px] h-[42px] pointer-events-none",
             Role = Role.Image,
             Measure = row.MeasureStatus,
         };
         statusSurface.Attributes["aria-hidden"] = "true";
 
-        var statusBtn = new UIButton
+        var statusBtn = row.StatusBtnRef.Render("provider-status", row.Key is not null && !_isLoading && !row.IsRetesting && row.PendingRemoval is null, enabled =>
         {
-            Ref = row.StatusBtnRef,
-            Class = "inline-flex items-center rounded-[10px] px-1.5 py-0.5 text-left transition-colors hover:bg-surface-muted/60 focus-visible:outline-none",
-            OnClick = _ => RetestRow(row),
-            Children = [statusSurface],
-        };
-        statusBtn.Attributes["data-slot"] = "arc-provider-keys-status";
+            var inner = new UIButton
+            {
+                Disabled = !enabled,
+                Class = _example && _isNarrow
+                    ? "absolute top-0 right-0 inline-flex h-[22px] items-center rounded-pill text-left hover:bg-surface-muted"
+                    : _example
+                    ? "inline-flex shrink-0 items-center rounded-[10px] text-left transition-colors hover:bg-surface-muted/60"
+                    : "inline-flex items-center rounded-[10px] px-1.5 py-0.5 text-left transition-colors hover:bg-surface-muted/60 focus-visible:outline-none",
+                OnClick = _ => RetestRow(row),
+                Children = [statusSurface],
+            };
+            inner.Attributes["data-slot"] = "arc-provider-keys-status";
+            return inner;
+        });
 
         // Reveal icon button
         var revealSurface = new DrawingSurface(row.PaintReveal!)
@@ -1923,14 +2013,22 @@ public sealed partial class ProviderKeys : Component
         var keyActions = new Div
         {
             Ref = row.KeyActionsRef,
-            Class = "flex items-center gap-[2px]",
-            Children = [revealBtn, copyBtn, rotateBtn, removeBtn],
+            Style = _example ? _touch ? "width:156px;" : "width:128px;" : null,
+            Class = _example ? "flex shrink-0 items-center gap-0.5" : "flex items-center gap-[2px]",
+            Children = _example
+                ? [
+                    new Tooltip { Content = "Reveal key", Children = [revealBtn] },
+                    new Tooltip { Content = "Copy key", Children = [copyBtn] },
+                    new Tooltip { Content = "Rotate key", Children = [rotateBtn] },
+                    new Tooltip { Content = "Remove key", Children = [removeBtn] },
+                ]
+                : [revealBtn, copyBtn, rotateBtn, removeBtn],
         };
 
         var addBtn = new UIButton
         {
             Ref = row.AddBtnRef,
-            Class = "inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-border bg-surface-muted px-3 text-[12.5px] font-medium text-foreground hover:bg-surface-muted/80 cursor-pointer",
+            Class = _example ? ExampleAddClass : "inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-border bg-surface-muted px-3 text-[12.5px] font-medium text-foreground hover:bg-surface-muted/80 cursor-pointer",
             OnClick = _ => ToggleForm(row, ProviderKeySaveMode.Add),
             Children =
             [
@@ -1964,35 +2062,57 @@ public sealed partial class ProviderKeys : Component
             Children = [keyActions, addBtn, undoBtn],
         };
 
-        var headRow = new Div
+        var headRow = new Div { Class = "flex items-center gap-3", Children = [infoSurface, statusBtn, actionsCol] };
+        if (_example && _isNarrow)
         {
-            Class = "flex items-center gap-3",
-            Children = [infoSurface, statusBtn, actionsCol],
-        };
+            if (_touch)
+            {
+                foreach (var action in new[] { revealBtn, copyBtn, rotateBtn, removeBtn })
+                    action.Class = "inline-flex size-10 shrink-0 items-center justify-center rounded-full hover:bg-surface-muted transition-colors cursor-pointer";
+                undoBtn.Class = "inline-flex h-11 items-center justify-center rounded-[12px] border border-border bg-surface cursor-pointer hover:bg-surface-muted";
+            }
+            actionsCol.Class = "flex shrink-0 items-center justify-end";
+            headRow = BuildStackedExampleRow(row, infoSurface, statusBtn, actionsCol);
+        }
+        else if (_isNarrow)
+        {
+            headRow = new Div
+            {
+                Class = "flex min-w-0 flex-col gap-1",
+                Children =
+                [
+                    new Div { Class = "flex min-w-0 flex-wrap items-center gap-1", Children = [infoSurface, statusBtn] },
+                    new Div { Class = "flex justify-end", Children = [actionsCol] },
+                ],
+            };
+        }
 
         // Inline Add / Rotate form drawer (always mounted, spring-driven imperatively)
-        var keyInput = new UIInput
+        UIInput MakeInput()
         {
-            Ref = row.InputRef,
-            Placeholder = row.Provider.KeyPrefix.Length > 0 ? row.Provider.KeyPrefix + "…" : "Paste API key…",
-            Class = "min-w-0 flex-1 h-9 rounded-[10px] border border-border bg-background px-3 font-mono text-[12.5px] text-foreground outline-none",
-            OnInput = e => HandleDraftInput(row, e.Value),
-            OnSubmit = _ => SubmitForm(row),
-            OnKeyDown = e =>
+            var field = new UIInput
             {
-                if (string.Equals(e.Key, "Escape", StringComparison.Ordinal))
-                {
-                    CloseForm(row);
-                }
-            },
-        };
-        keyInput.Attributes["data-slot"] = "arc-provider-keys-input";
+                Ref = row.InputRef,
+                Value = row.DraftKey,
+                Placeholder = _example ? ExamplePlaceholder(row) : row.Provider.KeyPrefix.Length > 0 ? row.Provider.KeyPrefix + "…" : "Paste API key…",
+                Class = _example
+                    ? (_isNarrow ? "w-full " : "min-w-0 flex-1 ") + (_touch ? "h-11 text-base " : "h-8 text-[12.5px] ") +
+                        "rounded-[6px] border border-border bg-surface px-3.5 font-mono text-foreground"
+                    : "min-w-0 flex-1 h-9 rounded-[10px] border border-border bg-background px-3 font-mono text-[12.5px] text-foreground outline-none",
+                OnInput = e => HandleDraftInput(row, e.Value),
+                OnSubmit = _ => SubmitForm(row),
+            };
+            field.Attributes["data-slot"] = "arc-provider-keys-input";
+            field.Attributes["aria-describedby"] = row.HelperId;
+            return field;
+        }
+        var keyInput = new KeyEditor { Row = row, CreateField = MakeInput };
 
         var cancelBtn = new UIButton
         {
             Ref = row.CancelBtnRef,
             Class = "inline-flex h-9 items-center justify-center rounded-[10px] border border-border bg-surface-muted px-3 text-[12.5px] font-medium text-secondary hover:text-foreground cursor-pointer",
-            OnClick = _ => CloseForm(row),
+            OnClick = _ => CancelEditing(row),
             Children = [new UIText(EffectiveLabels.Cancel)],
         };
         cancelBtn.Attributes["data-slot"] = "arc-provider-keys-cancel";
@@ -2000,7 +2120,7 @@ public sealed partial class ProviderKeys : Component
         var saveSurface = new DrawingSurface(row.PaintSave!)
         {
             Ref = row.SaveSurfaceRef,
-            Class = "w-16 h-5 pointer-events-none",
+            Class = _example ? "w-full h-5 pointer-events-none" : "w-16 h-5 pointer-events-none",
             Role = Role.Image,
             Measure = row.MeasureSave,
         };
@@ -2018,16 +2138,23 @@ public sealed partial class ProviderKeys : Component
         var helperSurface = new DrawingSurface(row.PaintHelper!)
         {
             Ref = row.HelperSurfaceRef,
+            Id = row.HelperId,
             Class = "w-full h-[22px] pointer-events-none",
-            Role = Role.Image,
             Measure = row.MeasureHelper,
         };
         helperSurface.Attributes["data-slot"] = "arc-provider-keys-helper";
-        helperSurface.Attributes["aria-hidden"] = "true";
+        helperSurface.Attributes["role"] = "status";
 
         var formDrawer = new Div
         {
             Ref = row.FormDrawerRef,
+            OnKeyDown = e =>
+            {
+                if (e.Key != "Escape" || row.FormPhase == ProviderKeysFormPhase.Closed) return;
+                e.PreventDefault();
+                e.StopPropagation();
+                CancelEditing(row);
+            },
             Class = "flex flex-col gap-2 overflow-hidden pl-[44px] pt-3",
             Style = "display: none; height: 0px; opacity: 0;",
             Children =
@@ -2040,6 +2167,23 @@ public sealed partial class ProviderKeys : Component
                 helperSurface,
             ],
         };
+        if (_example)
+        {
+            formDrawer.Class = !_isNarrow ? "flex flex-col overflow-hidden ml-8 mr-[-12px] pt-[14px]" : _tight
+                ? "flex flex-col overflow-hidden pt-2 -mx-2"
+                : "flex flex-col overflow-hidden pt-2 ml-8 -mr-2";
+            formDrawer.Children = [BuildExampleForm(row, keyInput, cancelBtn, saveBtn, helperSurface)];
+        }
+        else if (_isNarrow)
+        {
+            formDrawer.Class = "flex flex-col gap-1 overflow-hidden pt-3";
+            formDrawer.Children =
+            [
+                new Div { Class = "flex w-full min-w-0", Children = [keyInput] },
+                new Div { Class = "flex items-center justify-end gap-2", Children = [cancelBtn, saveBtn] },
+                helperSurface,
+            ];
+        }
         formDrawer.Attributes["data-slot"] = "arc-provider-keys-form";
 
         var rowRoot = new Div

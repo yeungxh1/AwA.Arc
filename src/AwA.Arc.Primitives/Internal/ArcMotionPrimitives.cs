@@ -1227,6 +1227,8 @@ public sealed partial class ArcRollingDigits : Component
         "transform: translateY(-90%);",
     ];
 
+    private Ref<Element>? _reelRef;
+
     public string Text { get; set; } = "0";
     public string? Class { get; set; }
 
@@ -1234,6 +1236,13 @@ public sealed partial class ArcRollingDigits : Component
     {
         var parts = ArcFormatting.ToParts(Text ?? "0", CultureInfo.InvariantCulture);
         var nodes = new NodeList(parts.Count);
+        // Timers and accessible values stay current. Only skip the transform
+        // transition when this update cannot be seen.
+        var reelRef = DemoViewport.Enabled ? _reelRef ??= new() : null;
+        bool hidden = reelRef is not null && Root is { } root && DemoViewport.IsOffscreen(root, reelRef.Current);
+        string reelClass = hidden
+            ? "block text-center whitespace-pre leading-[1.15]"
+            : "arc-digit-reel block text-center whitespace-pre leading-[1.15]";
 
         for (int i = 0; i < parts.Count; i++)
         {
@@ -1250,7 +1259,7 @@ public sealed partial class ArcRollingDigits : Component
                         // The whole 0..9 reel is one text element, one digit per line
                         new UIText(ReelText)
                         {
-                            Class = "arc-digit-reel block text-center whitespace-pre leading-[1.15]",
+                            Class = reelClass,
                             Style = s_digitTransforms[digit],
                         },
                     ],
@@ -1269,6 +1278,7 @@ public sealed partial class ArcRollingDigits : Component
 
         return new Span
         {
+            Ref = reelRef,
             Class = ArcParts.Cn("inline-flex items-baseline tabular-nums", Class),
             Children = nodes,
         };

@@ -22,7 +22,7 @@ public sealed class GhostMascotLayout
         SparkleSize = 7.0,
         LineY = 91.0,
         LineStart = 70.0,
-        LineEnd = 97.0,
+        LineEnd = 93.0,
         PenLength = 13.0,
         HasGround = true,
     };

@@ -186,6 +186,7 @@ internal sealed class TeamSwitcherIconCache
 /// </summary>
 internal sealed class TeamSwitcherFaceEngine
 {
+    internal bool Compact { get; set; }
     private struct SwapSlot<T>
     {
         public T? Outgoing;
@@ -369,7 +370,7 @@ internal sealed class TeamSwitcherFaceEngine
             return;
         }
 
-        float textX = tileSize + TeamSwitcherTokens.TriggerGap;
+        float textX = tileSize + (Compact ? 12 : TeamSwitcherTokens.TriggerGap);
         float textW = MathF.Max(1f, bounds.Width - textX);
         float blockH = TeamSwitcherTokens.NameLineHeight + TeamSwitcherTokens.PlanLineHeight;
         float topY = (bounds.Height - blockH) * 0.5f;
@@ -378,13 +379,13 @@ internal sealed class TeamSwitcherFaceEngine
         if (!string.IsNullOrEmpty(_nameSlot.Outgoing) && _nameSlot.OutOpacity > 0.005f)
         {
             PaintSingleLine(dc, textEngine, _nameSlot.Outgoing, textX, topY, textW, TeamSwitcherTokens.NameLineHeight,
-                TeamSwitcherTokens.NameFontSize, FontWeight.Medium,
+                Compact ? 13 : TeamSwitcherTokens.NameFontSize, FontWeight.Medium,
                 ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * _nameSlot.OutOpacity));
         }
         if (!string.IsNullOrEmpty(_nameSlot.Current) && _nameSlot.InOpacity > 0.005f)
         {
             PaintSingleLine(dc, textEngine, _nameSlot.Current, textX, topY + _nameSlot.InRiseY, textW, TeamSwitcherTokens.NameLineHeight,
-                TeamSwitcherTokens.NameFontSize, FontWeight.Medium,
+                Compact ? 13 : TeamSwitcherTokens.NameFontSize, FontWeight.Medium,
                 ArcSpecialAiParts.WithAlpha(tokens.Foreground, tokens.Foreground.A * _nameSlot.InOpacity));
         }
 
@@ -490,6 +491,7 @@ internal sealed class TeamSwitcherFaceEngine
 /// </summary>
 internal sealed class TeamSwitcherChevronEngine
 {
+    internal bool Compact { get; set; }
     private TeamSwitcherSpringScalar _openSpring;
     private double _spinAngle;
     private bool _isSwitching;
@@ -556,7 +558,21 @@ internal sealed class TeamSwitcherChevronEngine
             {
                 dc.Transform(Matrix3x2.CreateRotation((float)_spinAngle));
             }
-            iconCache.Draw(dc, ArcIcons.LoaderCircle, new Rect(-spinSize * 0.5f, -spinSize * 0.5f, spinSize, spinSize), tokens.TextMuted);
+            if (Compact)
+            {
+                var stroke = new Stroke(1.5f, StrokeCap.Round, StrokeJoin.Round);
+                for (int i = 0; i < 8; ++i)
+                {
+                    float angle = i * (MathF.PI / 4);
+                    float x = MathF.Cos(angle), y = MathF.Sin(angle);
+                    dc.DrawLine(new Point(x * 3.5f, y * 3.5f), new Point(x * 6.5f, y * 6.5f),
+                        ArcSpecialAiParts.WithAlpha(tokens.Foreground, .16f + i * .115f), stroke);
+                }
+            }
+            else
+            {
+                iconCache.Draw(dc, ArcIcons.LoaderCircle, new Rect(-spinSize * .5f, -spinSize * .5f, spinSize, spinSize), tokens.TextMuted);
+            }
             dc.Restore();
             return;
         }
@@ -589,6 +605,7 @@ internal sealed class TeamSwitcherChevronEngine
 /// </summary>
 internal sealed class TeamSwitcherHighlightEngine
 {
+    internal bool Compact { get; set; }
     private TeamSwitcherSpringScalar _y;
     private TeamSwitcherSpringScalar _height;
     private double _opacity;
@@ -674,7 +691,9 @@ internal sealed class TeamSwitcherHighlightEngine
         {
             return;
         }
-        Color fill = ArcSpecialAiParts.WithAlpha(tokens.SurfaceMuted, tokens.SurfaceMuted.A * (float)_opacity);
+        Color fill = Compact
+            ? ArcSpecialAiParts.WithAlpha(tokens.Accent, (tokens.IsDark ? .16f : .08f) * (float)_opacity)
+            : ArcSpecialAiParts.WithAlpha(tokens.SurfaceMuted, tokens.SurfaceMuted.A * (float)_opacity);
         var rect = new RoundRect(new Rect(0f, y, bounds.Width, h), TeamSwitcherTokens.HighlightRadius);
         dc.FillRoundRect(rect, fill);
     }

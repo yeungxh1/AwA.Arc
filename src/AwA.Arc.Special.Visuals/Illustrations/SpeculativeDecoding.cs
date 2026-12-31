@@ -118,6 +118,7 @@ public sealed partial class SpeculativeDecoding : Component
 
     // Clock timer
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastClockNow;
     private bool _hasClockNow;
 
@@ -980,6 +981,7 @@ public sealed partial class SpeculativeDecoding : Component
 
     private void StopTimer()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
     }
@@ -988,6 +990,9 @@ public sealed partial class SpeculativeDecoding : Component
     {
         _timer = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && (_viewport ??= new(_rootRef, EnsureTickScheduled)).WaitIfHidden(Root))
+            return;
 
         double dt = s_frameStep.TotalSeconds;
         if (Root?.Clock is { } clock)

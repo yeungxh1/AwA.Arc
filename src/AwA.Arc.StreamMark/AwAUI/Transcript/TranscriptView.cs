@@ -159,6 +159,7 @@ public class TranscriptView : Component
                 OnPointerDown = Panel.SelectionController.HandlePointerDown,
                 OnPointerMove = Panel.SelectionController.HandlePointerMove,
                 OnPointerUp = Panel.SelectionController.HandlePointerUp,
+                OnPointerCancel = Panel.SelectionController.HandlePointerUp,
                 OnKeyDown = Panel.SelectionController.HandleKeyDown,
                 Children = children,
             };

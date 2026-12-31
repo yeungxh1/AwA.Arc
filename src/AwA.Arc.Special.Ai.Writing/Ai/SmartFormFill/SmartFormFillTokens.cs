@@ -15,28 +15,28 @@ internal static class SmartFormFillTokens
     // ---- Card & well geometry (from TKCode.Arc SmartFormFillToken) ----
     public const float CardCornerRadius = 20f;
     public const float CardPadding = 20f;
-    public const float SectionGap = 20f;
-    public const float TitleFontSize = 17f;
-    public const float TitleLineHeight = 24f;
+    public const float SectionGap = 16f;
+    public const float TitleFontSize = 15f;
+    public const float TitleLineHeight = 17f;
     public const float DescriptionFontSize = 13f;
     public const float DescriptionLineHeight = 20f;
-    public const float WellCornerRadius = 16f;
+    public const float WellCornerRadius = 14f;
     public const float WellPadding = 12f;
     public const float WellGap = 10f;
     public const float WellHeadingFontSize = 12f;
-    public const float EditorHeight = 168f;
+    public const float EditorHeight = 182f;
     public const float EditorMinHeight = 200f;
-    public const float SourcePaddingX = 12f;
-    public const float SourcePaddingY = 10f;
+    public const float SourcePaddingX = 16f;
+    public const float SourcePaddingY = 14f;
     public const float SourceFontSize = 13f;
-    public const float SourceLineHeight = 21f;
+    public const float SourceLineHeight = 22f;
     public const float HighlightCornerRadius = 4f;
     public const float HighlightOutsetX = 2f;
-    public const float HighlightOutsetY = 1f;
+    public const float HighlightOutsetY = -2f;
     public const double HighlightRestOpacity = 0.60;
     public const float FieldColumnGap = 12f;
-    public const float FieldRowGap = 14f;
-    public const float LabelFontSize = 13f;
+    public const float FieldRowGap = 12f;
+    public const float LabelFontSize = 12f;
     public const float LabelLineHeight = 18f;
     public const float LabelGap = 6f;
     public const float DotSize = 6f;
@@ -44,13 +44,13 @@ internal static class SmartFormFillTokens
     public const float BadgeFontSize = 12f;
     public const float NoteFontSize = 12f;
     public const float NoteLineHeight = 16f;
-    public const float LogoSize = 20f;
+    public const float LogoSize = 16f;
     public const float LogoCornerRadius = 6f;
-    public const float CheckButtonSize = 26f;
+    public const float CheckButtonSize = 32f;
     public const float CheckGlyphSize = 14f;
     public const double TintPeakOpacity = 0.14;
-    public const float StatusGlyphSize = 15f;
-    public const float StatusFontSize = 13f;
+    public const float StatusGlyphSize = 14f;
+    public const float StatusFontSize = 12f;
     public const float ProgressHairlineHeight = 2f;
 
     // ---- Container query breakpoints (from TKCode.Arc SmartFormFill) ----
@@ -98,6 +98,15 @@ internal static class SmartFormFillTokens
     public const double ProgressEaseSeconds = 0.240;
 
     // ---- Autoplay delays (1:1 with TKCode.Arc SmartFormFill.Autoplay) ----
+    // The contact preview highlights the ambiguous field before marking it as checked.
+    public static readonly TimeSpan ContactInitialDelay = TimeSpan.FromMilliseconds(700);
+    public static readonly TimeSpan ContactReadTime = TimeSpan.FromMilliseconds(700);
+    public static readonly TimeSpan ContactArrivalHold = TimeSpan.FromMilliseconds(240);
+    public static readonly TimeSpan ContactInspectDelay = TimeSpan.FromMilliseconds(1700);
+    public static readonly TimeSpan ContactCheckDelay = TimeSpan.FromMilliseconds(750);
+    public static readonly TimeSpan ContactUndoDelay = TimeSpan.FromMilliseconds(1800);
+    public static readonly TimeSpan ContactNextDelay = TimeSpan.FromMilliseconds(600);
+
     public static readonly TimeSpan AutoplayPasteDelay = TimeSpan.FromMilliseconds(900);
     public static readonly TimeSpan AutoplayReviewDelay = TimeSpan.FromMilliseconds(2200);
     public static readonly TimeSpan AutoplayUndoDelay = TimeSpan.FromMilliseconds(1600);

@@ -1,11 +1,11 @@
 using System;
-using AwA.Arc.Audio;
 using AwA.Arc.Gallery;
-using AwA.Arc.Video;
 using AwAUI.Desktop;
 
-ArcAudio.UseNativeBackend();
-ArcVideo.UseNativeBackend();
+#if ARC_GALLERY_MEDIA
+AwA.Arc.Audio.ArcAudio.UseNativeBackend();
+AwA.Arc.Video.ArcVideo.UseNativeBackend();
+#endif
 
 bool dark = Array.IndexOf(args, "--dark") >= 0;
 string? page = Option("--page");

@@ -20,6 +20,40 @@ public sealed class FolderStackFidelityTests
     private static readonly string ShotDir = Path.Combine(Path.GetTempPath(), "awa-arc-fidelity-shots");
 
     [Fact]
+    public void OnlyStaticOpaqueStagesWithinThePixelBudgetCanBeRetained()
+    {
+        var item = new FolderStackItem { Id = "test", SceneIndex = 0 };
+        var folder = new FolderStack();
+        Assert.Null(folder.StageBackground);
+        Assert.False(FolderStack.CanRetainClosedStage(null, 520, 400, 2, [item]));
+        Assert.False(FolderStack.CanRetainClosedStage(new Color(1, 1, 1, 0.5f), 520, 400, 2, [item]));
+        Assert.True(FolderStack.CanRetainClosedStage(Color.White, 520, 400, 2, [item]));
+        Assert.False(FolderStack.CanRetainClosedStage(Color.White, 520, 400, 3, [item]));
+        Assert.False(FolderStack.CanRetainClosedStage(Color.White, 0, 400, 2, [item]));
+        Assert.False(FolderStack.CanRetainClosedStage(Color.White, 4097, 24, 1, [item]));
+        Assert.False(FolderStack.CanRetainClosedStage(Color.White, 520, 400, float.NaN, [item]));
+
+        item.Painter = (_, _) => { };
+        Assert.False(FolderStack.CanRetainClosedStage(Color.White, 520, 400, 2, [item]));
+        item.Painter = null;
+        using var bitmap = new Bitmap(new PixelSize(4, 4));
+        item.Image = bitmap;
+        Assert.False(FolderStack.CanRetainClosedStage(Color.White, 520, 400, 2, [item]));
+    }
+
+    [Fact]
+    public void CaptureWaitsForTheWholeFolderTriggerToEnterTheViewport()
+    {
+        var clip = new Rect(280, 80, 960, 776);
+        Assert.False(FolderStack.IsFolderInView(new Rect(718, 810, 200, 126), clip));
+        Assert.False(FolderStack.IsFolderInView(new Rect(718, 79, 200, 126), clip));
+        Assert.False(FolderStack.IsFolderInView(new Rect(279, 180, 200, 126), clip));
+        Assert.False(FolderStack.IsFolderInView(Rect.Empty, clip));
+        Assert.True(FolderStack.IsFolderInView(new Rect(718, 730, 200, 126), clip));
+        Assert.True(FolderStack.IsFolderInView(new Rect(718, 427.5f, 200, 126), clip));
+    }
+
+    [Fact]
     public void Geometry_PosesStaggerAndFlapPerspective_MatchOfficialArcFormulas()
     {
         // Responsive fan scale: 1.0 at >= 460px, clamped to 0.55 on narrow stages

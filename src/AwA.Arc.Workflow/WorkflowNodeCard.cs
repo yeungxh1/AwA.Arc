@@ -332,6 +332,7 @@ internal sealed partial class WorkflowRunningSpinner : Component
 
     private readonly Ref<Element> _svgRef = new();
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private TimeSpan _startTime;
     private bool _hasStart;
 
@@ -373,6 +374,8 @@ internal sealed partial class WorkflowRunningSpinner : Component
                 ApplyRotation(0f);
                 return;
             }
+            if (DemoViewport.Enabled && (_viewport ??= new(_svgRef, StartLoop)).WaitIfHidden(Root))
+                return;
             ApplyRotation(CurrentAngle(clock.Now));
             ScheduleNext();
         }
@@ -382,6 +385,7 @@ internal sealed partial class WorkflowRunningSpinner : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
     }

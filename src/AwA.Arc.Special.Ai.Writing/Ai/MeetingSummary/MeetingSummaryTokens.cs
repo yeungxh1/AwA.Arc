@@ -16,6 +16,11 @@ internal static class MeetingSummaryTokens
         "<path d=\"M16 13l5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5 " +
         "M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z\"/></svg>");
 
+    public static readonly SvgDocument MutedMic = SvgDocument.Parse(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' " +
+        "fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'>" +
+        "<path d='M2 2l20 20M9 5a3 3 0 0 1 6 0v6m-6-2v3a3 3 0 0 0 4.5 2.6M5 10v2a7 7 0 0 0 11.5 5.4M19 10v2q0 1.7-.6 2.5M12 19v3M8 22h8'/></svg>");
+
     public static readonly string[] UiFonts =
         ["Inter", "-apple-system", "BlinkMacSystemFont", "SF Pro Text", "Segoe UI", "Roboto", "sans-serif"];
 
@@ -31,8 +36,8 @@ internal static class MeetingSummaryTokens
     public const float TitleLineHeight = 22f;
     public const float MetaFontSize = 12f;
     public const float HeadingFontSize = 12f;
-    public const float LineFontSize = 13.5f;
-    public const float LineLineHeight = 20.5f;
+    public const float LineFontSize = 13f;
+    public const float LineLineHeight = 22f;
     public const float BulletSize = 5f;
     public const float CheckHitSize = 28f;
     public const float CheckSize = 16f;

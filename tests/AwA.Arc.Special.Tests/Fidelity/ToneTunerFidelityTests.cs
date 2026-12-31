@@ -67,6 +67,81 @@ public sealed partial class ToneTunerFidelityTests
         return new MountedPair(host, mounted!);
     }
 
+    [Theory]
+    [InlineData(ToneVoice.Neutral, "27/8 40/12 58/30 29/0 41/0 60/19 45/30 57/35 79/57")]
+    [InlineData(ToneVoice.Friendly, "34/22 47/26 65/44 35/18 47/18 66/37 50/34 62/39 84/61")]
+    [InlineData(ToneVoice.Confident, "21/14 34/18 52/36 29/14 41/15 60/34 44/34 56/40 78/62")]
+    [InlineData(ToneVoice.Empathetic, "37/28 50/34 68/52 41/28 53/29 72/48 56/47 68/52 90/74")]
+    public void BillingWordCountsMatchTheThreeSliderStops(ToneVoice voice, string expected)
+    {
+        var demo = ToneTunerSimulation.CreateBillingReply();
+        var counts = new List<string>();
+        for (int f = 0; f < 3; f++)
+        for (int d = 0; d < 3; d++)
+        {
+            var reply = demo.Rewrite(new ToneSettings(f, d, voice));
+            var (marks, changed) = ToneTunerText.MailChanges(demo.Original, reply);
+            var total = ToneTunerText.MailWords(reply, null).Count;
+            counts.Add($"{total}/{changed}");
+            Assert.All(marks, mark => Assert.DoesNotContain("\n", reply.Substring(mark.Start, mark.Length)));
+        }
+        Assert.Equal(expected, string.Join(" ", counts));
+    }
+
+    [Theory]
+    [InlineData(655, false)]
+    [InlineData(743, false)]
+    [InlineData(744, true)]
+    public void BillingFrameUsesTheSpaceOutsideTheCappedCard(int width, bool framed)
+    {
+        using var host = new SpecialTestHost(width: width, height: 940);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Off });
+        host.Mount(ToneTuner.CreateBillingExample());
+        host.AdvanceClock(80);
+        var card = host.FindBySlot("arc-tone-tuner")!;
+        Assert.Equal(framed ? "true" : "false", card.GetAttribute("data-framed"));
+        var bounds = card.GetBoundingClientRect();
+        Assert.Equal(640, bounds.Width);
+        Assert.InRange(Math.Abs(bounds.X * 2 + bounds.Width - width), 0, 1);
+        var preview = host.FindBySlot("arc-tone-tuner-preview")!.GetBoundingClientRect();
+        Assert.Equal(framed ? 638 : 640, preview.Width);
+    }
+
+    [Fact]
+    public void BillingTourStopsOnUserInputAndCopyUsesTheCurrentReply()
+    {
+        using var host = new SpecialTestHost(width: 360, height: 1050);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Full });
+        var tuner = ToneTuner.CreateBillingExample();
+        string? copied = null;
+        tuner.OnCopy = value => copied = value;
+        host.Mount(tuner);
+        Assert.True(tuner.IsTouring);
+        host.AdvanceClock(2600);
+        Assert.Equal(26, tuner.ChangedWords);
+        Assert.True(tuner.IsCompact);
+        Assert.True(tuner.IsStacked);
+        host.AdvanceClock(2500);
+        Assert.Equal(14, tuner.ChangedWords);
+        Assert.Equal(ToneVoice.Confident, tuner.Value.Voice);
+        host.Click(host.FindBySlot("arc-tone-tuner-diff")!);
+        Assert.False(tuner.ShowChanges);
+        Assert.False(tuner.IsTouring);
+        Assert.Equal(14, tuner.ChangedWords);
+        host.KeyDown(host.FindBySlot("arc-tone-tuner-slider-detail")!, "End");
+        host.AdvanceClock(1200);
+        Assert.Equal(34, tuner.ChangedWords);
+        var clipboard = new AiTestClipboard();
+        host.Root.Input.Clipboard = clipboard;
+        host.Click(host.FindBySlot("arc-tone-tuner-copy")!);
+        Assert.Equal(copied, clipboard.Text);
+        Assert.Equal(tuner.DisplayedText, copied);
+        host.AdvanceClock(3600);
+        Assert.False(tuner.IsClockActive);
+        Assert.Equal(1, tuner.BuildCount);
+        Assert.Empty(host.Diagnostics);
+    }
+
     // ---- 1. Pure Text, Sentence Alignment, WordDiff & Simulation Rules ----
 
     [Fact]

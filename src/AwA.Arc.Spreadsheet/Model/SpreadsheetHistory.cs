@@ -140,6 +140,34 @@ public sealed class SpreadsheetFreezeCommand : ISpreadsheetUndoCommand
         => workbook.ApplyFreeze(_sheetId, _afterRows, _afterCols, SpreadsheetChangeReason.Redo);
 }
 
+/// <summary>Reversible add/remove/clear data validation rule command.</summary>
+public sealed class SpreadsheetDataValidationCommand : ISpreadsheetUndoCommand
+{
+    private readonly string _sheetId;
+    private readonly IReadOnlyList<SpreadsheetDataValidationEntry> _removed;
+    private readonly IReadOnlyList<SpreadsheetDataValidationEntry> _added;
+
+    public string Description { get; }
+
+    public SpreadsheetDataValidationCommand(
+        string description,
+        string sheetId,
+        IReadOnlyList<SpreadsheetDataValidationEntry> removed,
+        IReadOnlyList<SpreadsheetDataValidationEntry> added)
+    {
+        Description = description;
+        _sheetId = sheetId;
+        _removed = removed;
+        _added = added;
+    }
+
+    public void Undo(SpreadsheetWorkbook workbook)
+        => workbook.ApplyDataValidationChange(_sheetId, _added, _removed, SpreadsheetChangeReason.Undo);
+
+    public void Redo(SpreadsheetWorkbook workbook)
+        => workbook.ApplyDataValidationChange(_sheetId, _removed, _added, SpreadsheetChangeReason.Redo);
+}
+
 /// <summary>Bounded Undo/Redo command history stack for <see cref="SpreadsheetWorkbook"/>.</summary>
 public sealed class SpreadsheetHistory
 {

@@ -11,7 +11,7 @@
 - Implementation package: `AwAUI.Arc.Special.Growth`
 - Gallery: https://awaui.com/arc/ai/upgrade-prompt
 - Canonical markdown: https://awaui.com/arc/components/upgrade-prompt.md
-- Generated from AwA.Arc `0.3.11`
+- Generated from AwA.Arc `0.4.0`
 
 ## Agent selection contract
 
@@ -43,13 +43,7 @@ Use the narrow package shown above when trimming/package granularity matters. Th
 The following gallery snippet is written for a C# node-producing method. Add the appropriate `using AwA.Arc...` and `using AwAUI.UI` directives for your package.
 
 ````csharp
-new UpgradePrompt
-{
-    Used = 480,
-    Limit = 500,
-    Unit = "AI credits",
-    ResetsOn = "Nov 1",
-};
+UpgradePrompt.CreateExports();
 ````
 
 ## API reference
@@ -225,7 +219,7 @@ Presentation state of UpgradePrompt (1:1 with official `TKCode.Arc.UpgradePrompt
 
 ## Implementation notes
 
-Contextual SaaS quota-limit upgrade card (1:1 fidelity rebuild of official `TKCode.Arc.UpgradePrompt`) engineered for extreme performance with strictly 0 per-frame DOM rebuilds and 0 idle timers: Retained DrawingSurface header (36 px tinted badge with pop-swapped glyph, 18/24 semibold title, 2-line 14/20 description crossfading in place). Retained DrawingSurface usage quota meter with 8 px clipped pill bar animating on `FillSpring (0.5 s, bounce 0)` so the rounded end never stretches, settling to the new plan limit in `Success` green upon upgrade. Retained DrawingSurface rolling price odometer (`PriceRoll = Spring(0.28 s, bounce 0)`) with tabular numerals and per-digit vertical reel clip, paired with a bounce-free spring gliding Monthly ↔ Yearly billing toggle and automatic savings badge. Constant-height overlapping grid cell for Offer / Success / Reminder body and footer panels (100 ms exit, 100 ms delay + 160 ms enter with 4 px rise) so the card never changes size across states. Async UpgradeHandler with rotating `LoaderCircle` spinner, cancellation on unmount/reset, error recovery (`Try again`) in the reserved billing-note slot, deterministic UIClock simulation, Light/Dark OKLCH parity, and `Full`/`Reduced`/`Off` motion compliance.
+Contextual SaaS quota-limit upgrade card (1:1 fidelity rebuild of official `TKCode.Arc.UpgradePrompt`) engineered for extreme performance with strictly 0 per-frame DOM rebuilds and 0 idle timers: Retained DrawingSurface header (36 px tinted badge with pop-swapped glyph, 18/24 semibold title, 2-line 14/20 description crossfading in place). Retained DrawingSurface usage quota meter with 8 px clipped pill bar animating on `FillSpring (0.5 s, bounce 0)` so the rounded end never stretches, settling to the new plan limit in `Success` green upon upgrade. Retained DrawingSurface rolling price odometer (`PriceRoll = Spring(0.30 s, bounce 0)`) with tabular numerals and per-digit vertical reel clip, paired with a bounce-free spring gliding Monthly ↔ Yearly billing toggle and automatic savings badge. Constant-height overlapping grid cell for Offer / Success / Reminder body and footer panels (100 ms exit, 100 ms delay + 160 ms enter with 4 px rise) so the card never changes size across states. Async UpgradeHandler with rotating `LoaderCircle` spinner, cancellation on unmount/reset, error recovery (`Try again`) in the reserved billing-note slot, deterministic UIClock simulation, Light/Dark OKLCH parity, and `Full`/`Reduced`/`Off` motion compliance.
 
 ## Accessibility and interaction
 
@@ -234,7 +228,7 @@ Contextual SaaS quota-limit upgrade card (1:1 fidelity rebuild of official `TKCo
 ## Motion
 
 - Retained DrawingSurface usage quota meter with 8 px clipped pill bar animating on `FillSpring (0.5 s, bounce 0)` so the rounded end never stretches, settling to the new plan limit in `Success` green upon upgrade.
-- Retained DrawingSurface rolling price odometer (`PriceRoll = Spring(0.28 s, bounce 0)`) with tabular numerals and per-digit vertical reel clip, paired with a bounce-free spring gliding Monthly ↔ Yearly billing toggle and automatic savings badge.
+- Retained DrawingSurface rolling price odometer (`PriceRoll = Spring(0.30 s, bounce 0)`) with tabular numerals and per-digit vertical reel clip, paired with a bounce-free spring gliding Monthly ↔ Yearly billing toggle and automatic savings badge.
 - Async UpgradeHandler with rotating `LoaderCircle` spinner, cancellation on unmount/reset, error recovery (`Try again`) in the reserved billing-note slot, deterministic UIClock simulation, Light/Dark OKLCH parity, and `Full`/`Reduced`/`Off` motion compliance.
 
 ## Responsive and platform behavior
@@ -254,16 +248,10 @@ Contextual SaaS quota-limit upgrade card (1:1 fidelity rebuild of official `TKCo
 
 ### Interactive Playground
 
-Toggle Monthly ↔ Yearly to watch the gliding pill and spring price odometer roll in place, click Upgrade to run the simulated flow and watch the quota bar settle to 2,000 credits, or click Maybe later for the constant-height reminder — all with 0 per-frame DOM rebuilds.
+Compare billing intervals after reaching the export limit. Try the simulated upgrade or choose Maybe later.
 
 ````csharp
-new UpgradePrompt
-{
-    Used = 480,
-    Limit = 500,
-    Unit = "AI credits",
-    ResetsOn = "Nov 1",
-};
+UpgradePrompt.CreateExports();
 ````
 
 ### Async UpgradeHandler & Error Recovery
@@ -271,16 +259,20 @@ new UpgradePrompt
 Demonstrates a real async UpgradeHandler: toggle simulated payment failure to see the Danger CircleAlert message appear in the reserved billing-note slot without shifting card height, then retry cleanly.
 
 ````csharp
-new UpgradePrompt
+Node BuildExample()
 {
-    Used = 500,
-    Limit = 500,
-    UpgradeHandler = async (selection, ct) =>
+    int attempts = 0;
+    return new UpgradePrompt
     {
-        await Task.Delay(700, ct);
-        if (failNext) throw new InvalidOperationException("Card was declined. Update billing details.");
-    },
-};
+        Used = 500,
+        Limit = 500,
+        UpgradeHandler = async (selection, ct) =>
+        {
+            await Task.Delay(700, ct);
+            if (++attempts == 1) throw new InvalidOperationException("Card was declined. Update billing details.");
+        },
+    };
+}
 ````
 
 ## Related
@@ -297,4 +289,4 @@ new UpgradePrompt
 - API names, defaults, and types were extracted from the compiled component assembly; examples and descriptions come from the gallery registry; selection rules marked by inference must not be treated as behavioral guarantees beyond the quoted source notes.
 
 ---
-Generated machine-readable agent documentation for AwA.Arc 0.3.11. Do not edit this file directly; update the generator or its curated metadata.
+Generated machine-readable agent documentation for AwA.Arc 0.4.0. Do not edit this file directly; update the generator or its curated metadata.

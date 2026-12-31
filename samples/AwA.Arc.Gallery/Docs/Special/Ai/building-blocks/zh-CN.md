@@ -7,7 +7,7 @@ summary: "生成式 AI 应用拼装动画插图：六个圆角 UI 模块无回�
 
 ## 何时使用
 
-`BuildingBlocks` 为 AI 应用、页面或仪表板生成器提供专属加载与引导插图。六个圆角模块——导航栏、带渐变商品图的主卡片、折线图表、带头像的行、带滑动开关的设置行以及胶囊 CTA 按钮——沿临界阻尼弹簧（`0.52 s`，间隔 `40 ms`）无回弹飞入虚线槽位，先以着色占位块落位，随后淡入中性内容并绘制柱形与折线，最后完成主题配色渲染；同时底部状态行依次显示 `Laying out`、`Adding components`、`Styling` 与 `Ready`。
+`BuildingBlocks` 为 AI 应用、页面或仪表板生成器提供专属加载与引导插图。六个圆角模块——导航栏、带商品图的主卡片、折线图表、带头像的行、带滑动开关的设置行以及胶囊 CTA 按钮——沿临界阻尼弹簧（`0.52 s`，间隔 `40 ms`）无回弹飞入虚线槽位，先以着色占位块落位，随后淡入中性内容并绘制柱形与折线，最后完成主题配色渲染；同时底部状态行依次显示 `Laying out`、`Adding components`、`Styling` 与 `Ready`。
 
 - **生成式 UI 加载过程**：当模型正在流式生成代码或界面布局时，直观呈现页面正在拼装成型。
 - **会返回界面的助手消息气泡**：在最终可交互界面挂载之前，提供结构清晰、节奏平稳的过渡视觉。
@@ -69,7 +69,7 @@ blocks.Status = BuildingBlocksStatus.Done;
 ### 结构
 
 1. **迷你应用外框**：柔和底色画布，内部标出六个模块的虚线槽位，随 `Small`（`280 px`）、`Medium`（`400 px`）、`Large`（`560 px`）或自定义 `StageWidth` 等比缩放且永不溢出容器。
-2. **六个动态拼装模块**：导航栏、带渐变商品图的主卡片、折线图表、带头像的行、带滑动开关的设置行与胶囊 CTA 按钮。
+2. **六个动态拼装模块**：导航栏、带商品图的主卡片、折线图表、带头像的行、带滑动开关的设置行与胶囊 CTA 按钮。
 3. **状态栏（`IsLabelVisible`）**：位于画面下方固定高度的页脚，包含四格流光状态图标（完成后变为对勾）、交叉淡化的阶段文案（`Laying out` → `Adding components` → `Styling` → `Ready`）以及可选 `Replay` 按钮。
 
 ### 预设尺寸与等比缩放
@@ -142,6 +142,8 @@ blocks.Status = BuildingBlocksStatus.Done;
 | `Size` | `BuildingBlocksSize` | `Medium` | 预设宽度（`Small` 280 px、`Medium` 400 px、`Large` 560 px），绝不超出父容器。 |
 | `StageWidth` | `float?` | `null` | 显式逻辑像素舞台宽度；正有限值时覆盖 `Size`。 |
 | `Status` | `BuildingBlocksStatus?` | `null` | 生命周期状态（`Idle`、`Building`、`Done`），为 `null` 时播放内置模拟循环。 |
+| `ProductImage` | `Bitmap?` | `null` | 样式阶段显示的商品照片，由调用方管理位图生命周期。 |
+| `Portraits` | `IReadOnlyList<Bitmap>?` | `null` | 头像行和导航栏最多使用三张照片，由调用方管理位图生命周期。 |
 | `Tint` | `Color?` | `null` | 显式品牌/产品着色，优先级高于 `Tone`。 |
 | `Tone` | `BuildingBlocksTone` | `Accent` | 未设置 `Tint` 时的色彩来源（`Accent`、`Neutral` 或 `Monochrome`）。 |
 | `OnPhaseChanged` | `Action<BuildingBlocksPhase>?` | `null` | 当前可见 `Phase` 每次切换时触发。 |

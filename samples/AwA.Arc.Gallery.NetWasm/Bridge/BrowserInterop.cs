@@ -165,6 +165,9 @@ internal static partial class BrowserInterop
     [JSImport("storageSaveFile", ModuleName)]
     public static partial Task<string?> StorageSaveFile(string suggestedName);
 
+    [JSImport("storageFolderChildren", ModuleName)]
+    public static partial Task<string> StorageFolderChildren(int handle);
+
     [JSImport("storageFileSize", ModuleName)]
     public static partial Task<double> StorageFileSize(int handle);
 
@@ -232,6 +235,9 @@ internal static partial class BrowserInterop
 
     [JSImport("notificationClearAll", ModuleName)]
     public static partial void NotificationClearAll();
+
+    [JSImport("takeFont", ModuleName)]
+    public static partial byte[] TakeFont(string name);
 
     [JSImport("fetchAssetBytes", ModuleName)]
     public static partial Task<byte[]> FetchAssetBytes(string url);

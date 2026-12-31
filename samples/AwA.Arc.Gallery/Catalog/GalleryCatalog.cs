@@ -527,20 +527,22 @@ public static class GalleryCatalog
     private static Dictionary<string, GalleryEntry> BuildIndex()
     {
         var map = new Dictionary<string, GalleryEntry>(StringComparer.OrdinalIgnoreCase);
+        // Canonical slugs take precedence over class aliases in either order.
+        // In particular, the Toast class belongs to toast-card, not /toast.
         foreach (var d in Docs)
         {
             map[d.Slug] = d;
-            map[d.ClassName] = d;
+            map.TryAdd(d.ClassName, d);
         }
         foreach (var c in AllComponents)
         {
             map[c.Slug] = c;
-            map[c.ClassName] = c;
+            map.TryAdd(c.ClassName, c);
         }
         // uiarc.dev slug alias
         if (map.TryGetValue("ai-command-palette", out var aiCmd))
         {
-            map["ai-command"] = aiCmd;
+            map.TryAdd("ai-command", aiCmd);
         }
         return map;
     }

@@ -26,6 +26,9 @@ public sealed class SpreadsheetSelection
     public SpreadsheetAddress AnchorCell { get; private set; } = new(0, 0);
     public SpreadsheetRange Range { get; private set; } = new(new SpreadsheetAddress(0, 0), new SpreadsheetAddress(0, 0));
 
+    // Range is normalized, so its End is not the moving edge of a backwards selection.
+    internal SpreadsheetAddress Extent { get; private set; }
+
     public void SelectCell(SpreadsheetSheet sheet, int row, int column)
     {
         int r = Math.Clamp(row, 0, sheet.RowCount - 1);
@@ -33,6 +36,7 @@ public sealed class SpreadsheetSelection
         SpreadsheetAddress anchor = sheet.ResolveAnchor(r, c);
         ActiveCell = anchor;
         AnchorCell = anchor;
+        Extent = anchor;
         Range = sheet.ExpandToMerges(new SpreadsheetRange(anchor, anchor));
     }
 
@@ -40,8 +44,8 @@ public sealed class SpreadsheetSelection
     {
         int r = Math.Clamp(row, 0, sheet.RowCount - 1);
         int c = Math.Clamp(column, 0, sheet.ColumnCount - 1);
-        var target = new SpreadsheetAddress(r, c);
-        Range = sheet.ExpandToMerges(new SpreadsheetRange(AnchorCell, target));
+        Extent = new SpreadsheetAddress(r, c);
+        Range = sheet.ExpandToMerges(new SpreadsheetRange(AnchorCell, Extent));
     }
 
     public void SelectRange(SpreadsheetSheet sheet, SpreadsheetRange range)
@@ -55,6 +59,7 @@ public sealed class SpreadsheetSelection
         AnchorCell = sheet.ResolveAnchor(clamped.MinRow, clamped.MinColumn);
         ActiveCell = AnchorCell;
         Range = clamped;
+        Extent = new SpreadsheetAddress(maxR, maxC);
     }
 
     public void SelectAll(SpreadsheetSheet sheet)
@@ -62,6 +67,7 @@ public sealed class SpreadsheetSelection
         AnchorCell = new SpreadsheetAddress(0, 0);
         ActiveCell = new SpreadsheetAddress(0, 0);
         Range = new SpreadsheetRange(new SpreadsheetAddress(0, 0), new SpreadsheetAddress(sheet.RowCount - 1, sheet.ColumnCount - 1));
+        Extent = Range.End;
     }
 
     public void Clamp(SpreadsheetSheet sheet)
@@ -79,6 +85,7 @@ public sealed class SpreadsheetSelection
         int maxR = Math.Clamp(Range.MaxRow, 0, Math.Max(0, sheet.RowCount - 1));
         int minC = Math.Clamp(Range.MinColumn, 0, Math.Max(0, sheet.ColumnCount - 1));
         int maxC = Math.Clamp(Range.MaxColumn, 0, Math.Max(0, sheet.ColumnCount - 1));
+        Extent = new SpreadsheetAddress(Math.Clamp(Extent.Row, minR, maxR), Math.Clamp(Extent.Column, minC, maxC));
         Range = sheet.ExpandToMerges(new SpreadsheetRange(new SpreadsheetAddress(minR, minC), new SpreadsheetAddress(maxR, maxC)));
     }
 
@@ -96,8 +103,9 @@ public sealed class SpreadsheetSelection
     {
         int maxRow = sheet.RowCount - 1;
         int maxCol = sheet.ColumnCount - 1;
-        SpreadsheetAddress cur = extend ? Range.End : ActiveCell;
-        SpreadsheetMergeRange? activeMerge = sheet.GetMergedRangeAt(ActiveCell);
+        SpreadsheetAddress cur = extend ? Extent : ActiveCell;
+        // Move past the entire merge at the moving edge, including on reverse selections.
+        SpreadsheetMergeRange? merge = sheet.GetMergedRangeAt(cur);
 
         int nextRow = cur.Row;
         int nextCol = cur.Column;
@@ -106,29 +114,29 @@ public sealed class SpreadsheetSelection
         {
             case SpreadsheetNavKey.Up:
                 if (ctrl) nextRow = 0;
-                else nextRow = Math.Max(0, (activeMerge.HasValue && !extend ? activeMerge.Value.StartRow : cur.Row) - 1);
+                else nextRow = Math.Max(0, (merge?.StartRow ?? cur.Row) - 1);
                 break;
 
             case SpreadsheetNavKey.Down:
             case SpreadsheetNavKey.Enter:
                 if (ctrl && key == SpreadsheetNavKey.Down) nextRow = maxRow;
-                else nextRow = Math.Min(maxRow, (activeMerge.HasValue && !extend ? activeMerge.Value.EndRow : cur.Row) + 1);
+                else nextRow = Math.Min(maxRow, (merge?.EndRow ?? cur.Row) + 1);
                 break;
 
             case SpreadsheetNavKey.ShiftEnter:
-                nextRow = Math.Max(0, (activeMerge.HasValue ? activeMerge.Value.StartRow : cur.Row) - 1);
+                nextRow = Math.Max(0, (merge?.StartRow ?? cur.Row) - 1);
                 break;
 
             case SpreadsheetNavKey.Left:
             case SpreadsheetNavKey.ShiftTab:
                 if (ctrl && key == SpreadsheetNavKey.Left) nextCol = 0;
-                else nextCol = Math.Max(0, (activeMerge.HasValue && !extend ? activeMerge.Value.StartColumn : cur.Column) - 1);
+                else nextCol = Math.Max(0, (merge?.StartColumn ?? cur.Column) - 1);
                 break;
 
             case SpreadsheetNavKey.Right:
             case SpreadsheetNavKey.Tab:
                 if (ctrl && key == SpreadsheetNavKey.Right) nextCol = maxCol;
-                else nextCol = Math.Min(maxCol, (activeMerge.HasValue && !extend ? activeMerge.Value.EndColumn : cur.Column) + 1);
+                else nextCol = Math.Min(maxCol, (merge?.EndColumn ?? cur.Column) + 1);
                 break;
 
             case SpreadsheetNavKey.Home:
@@ -160,7 +168,7 @@ public sealed class SpreadsheetSelection
 
         if (extend && key is SpreadsheetNavKey.Up or SpreadsheetNavKey.Down or SpreadsheetNavKey.Left or SpreadsheetNavKey.Right or SpreadsheetNavKey.Home or SpreadsheetNavKey.End or SpreadsheetNavKey.PageUp or SpreadsheetNavKey.PageDown)
         {
-            Range = sheet.ExpandToMerges(new SpreadsheetRange(AnchorCell, new SpreadsheetAddress(nextRow, nextCol)));
+            ExtendTo(sheet, nextRow, nextCol);
         }
         else
         {

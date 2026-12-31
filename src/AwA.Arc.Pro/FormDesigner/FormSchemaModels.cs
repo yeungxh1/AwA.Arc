@@ -83,8 +83,16 @@ public sealed class FormFieldSchema
     public string? Description { get; set; }
     public string? DefaultValue { get; set; }
     public bool ReadOnly { get; set; }
+
+    /// <summary>Opt-in flag: when true and conditional rules hide this field, its stored value is cleared.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ClearWhenHidden { get; set; }
+
     public List<FormFieldOption> Options { get; set; } = new();
     public FormFieldValidation Validation { get; set; } = new();
+
+    /// <summary>Optional declarative conditional rules controlling Visible, Enabled, Required, and ReadOnly states.</summary>
+    public List<FieldConditionalRule>? Rules { get; set; }
 
     public FormFieldSchema Clone() => new()
     {
@@ -99,8 +107,10 @@ public sealed class FormFieldSchema
         Description = Description,
         DefaultValue = DefaultValue,
         ReadOnly = ReadOnly,
+        ClearWhenHidden = ClearWhenHidden,
         Options = Options.Select(static o => o.Clone()).ToList(),
         Validation = Validation.Clone(),
+        Rules = Rules?.Select(static r => r.Clone()).ToList(),
     };
 }
 
@@ -212,6 +222,8 @@ public sealed class FormSchema
                 Description = f.Description,
                 Required = f.Validation.Required,
                 ReadOnly = f.ReadOnly,
+                ClearWhenHidden = f.ClearWhenHidden,
+                Rules = f.Rules?.Select(static r => r.Clone()).ToList(),
                 Span = Math.Max(1, (int)Math.Ceiling(f.ColumnSpan / 6.0)),
                 Min = f.Validation.Min,
                 Max = f.Validation.Max,
@@ -227,25 +239,70 @@ public sealed class FormSchema
         return result;
     }
 
+    /// <summary>Compiles a deterministic dependency-ordered conditional rule plan for this schema.</summary>
+    public FieldRulePlan CompileRulePlan()
+    {
+        var descriptors = new FieldRuleDescriptor[Fields.Count];
+        for (int i = 0; i < Fields.Count; i++)
+        {
+            FormFieldSchema f = Fields[i];
+            string key = string.IsNullOrWhiteSpace(f.Key) ? f.Id : f.Key;
+            var baseState = new EffectiveFieldState(
+                Visible: true,
+                Enabled: true,
+                Required: f.Kind != FormDesignerFieldKind.SectionHeader && f.Validation.Required,
+                ReadOnly: f.ReadOnly,
+                ClearWhenHidden: f.ClearWhenHidden);
+            descriptors[i] = new FieldRuleDescriptor(key, baseState, f.Rules);
+        }
+        return FieldRuleEngine.Compile(descriptors, FieldRuleScope.Form, comparer: StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Validates conditional rules for cycles, self-dependencies, and invalid field references.</summary>
+    public IReadOnlyList<FieldRuleDiagnostic> ValidateRules()
+        => CompileRulePlan().StaticDiagnostics;
+
+    /// <summary>Evaluates effective field states for all fields in deterministic dependency order.</summary>
+    public FieldRuleEvaluationResult EvaluateFieldStates(IReadOnlyDictionary<string, string?> values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        var plan = CompileRulePlan();
+        return plan.EvaluateAll(key => values.TryGetValue(key, out string? v) ? v : null);
+    }
+
     /// <summary>
-    /// Validates a dictionary of string values against every interactive field's <see cref="FormFieldValidation"/> rules.
+    /// Validates a dictionary of string values against every visible interactive field's effective state and
+    /// <see cref="FormFieldValidation"/> rules. Hidden fields are excluded from validation.
     /// Returns a map from field key to validation error message (empty when valid).
     /// </summary>
     public Dictionary<string, string> Validate(IReadOnlyDictionary<string, string?> values)
+        => Validate(values, out _);
+
+    /// <summary>
+    /// Validates <paramref name="values"/> while also returning the full conditional rule evaluation result
+    /// (effective field states, evaluation order, and structured rule diagnostics).
+    /// </summary>
+    public Dictionary<string, string> Validate(
+        IReadOnlyDictionary<string, string?> values,
+        out FieldRuleEvaluationResult evaluation)
     {
         ArgumentNullException.ThrowIfNull(values);
+        evaluation = EvaluateFieldStates(values);
         var errors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (FormFieldSchema field in Fields)
         {
             if (field.Kind == FormDesignerFieldKind.SectionHeader) continue;
             string key = string.IsNullOrWhiteSpace(field.Key) ? field.Id : field.Key;
+            EffectiveFieldState state = evaluation.GetState(key);
+            if (!state.Visible) continue;
+
             values.TryGetValue(key, out string? raw);
             string text = raw?.Trim() ?? string.Empty;
             FormFieldValidation rules = field.Validation;
             string label = string.IsNullOrWhiteSpace(field.Label) ? key : field.Label;
 
-            if (rules.Required)
+            if (state.Required)
             {
                 bool missing = field.Kind is FormDesignerFieldKind.Checkbox or FormDesignerFieldKind.Switch
                     ? !string.Equals(text, "true", StringComparison.OrdinalIgnoreCase)
@@ -324,6 +381,16 @@ public sealed class FormSchema
 [JsonSerializable(typeof(List<FormFieldOption>))]
 [JsonSerializable(typeof(FormFieldValidation))]
 [JsonSerializable(typeof(FormDesignerFieldKind))]
+[JsonSerializable(typeof(FieldConditionalRule))]
+[JsonSerializable(typeof(List<FieldConditionalRule>))]
+[JsonSerializable(typeof(FieldConditionGroup))]
+[JsonSerializable(typeof(List<FieldConditionGroup>))]
+[JsonSerializable(typeof(FieldCondition))]
+[JsonSerializable(typeof(List<FieldCondition>))]
+[JsonSerializable(typeof(FieldConditionOperator))]
+[JsonSerializable(typeof(FieldConditionLogic))]
+[JsonSerializable(typeof(FieldRuleEffect))]
+[JsonSerializable(typeof(List<string>))]
 public sealed partial class FormSchemaJsonContext : JsonSerializerContext;
 
 [JsonSourceGenerationOptions(
@@ -334,4 +401,14 @@ public sealed partial class FormSchemaJsonContext : JsonSerializerContext;
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = true)]
 [JsonSerializable(typeof(FormSchema))]
+[JsonSerializable(typeof(FieldConditionalRule))]
+[JsonSerializable(typeof(List<FieldConditionalRule>))]
+[JsonSerializable(typeof(FieldConditionGroup))]
+[JsonSerializable(typeof(List<FieldConditionGroup>))]
+[JsonSerializable(typeof(FieldCondition))]
+[JsonSerializable(typeof(List<FieldCondition>))]
+[JsonSerializable(typeof(FieldConditionOperator))]
+[JsonSerializable(typeof(FieldConditionLogic))]
+[JsonSerializable(typeof(FieldRuleEffect))]
+[JsonSerializable(typeof(List<string>))]
 internal sealed partial class FormSchemaIndentedJsonContext : JsonSerializerContext;

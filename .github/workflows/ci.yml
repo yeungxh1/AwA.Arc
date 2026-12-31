@@ -38,8 +38,9 @@ jobs:
       - name: Restore solution
         run: dotnet restore AwA.Arc.slnx
 
+      # The renderer frame budgets measure optimized code, not a Debug JIT build.
       - name: Build solution
-        run: dotnet build AwA.Arc.slnx --no-restore
+        run: dotnet build AwA.Arc.slnx -c Release --no-restore
 
       - name: Verify Desktop Gallery build (Windows)
         if: matrix.os == 'windows-latest'
@@ -79,14 +80,21 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: dotnet run --project tools/AwA.Arc.AgentDocs/AwA.Arc.AgentDocs.csproj
 
+      - name: Install system fonts for CJK text shaping tests
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+
       # Platform coverage notes:
       # - All solution projects (including samples/AwA.Arc.Gallery.Desktop) and all headless test suites run on
       #   ubuntu-latest, macos-arm64, and windows-latest.
       # - AwA.Arc.StreamMark.RaTeX.Native currently ships a bundled native binary for osx-arm64 only; native RaTeX
       #   FFI layout is verified on macos-arm64, while ubuntu-latest and windows-latest verify graceful fallback.
       # - Release AOT/Trim analyzer verification, AgentDocs validation, and NetWasm build run on ubuntu-latest.
+      # Avoid competing test processes during the timed rendering tests.
       - name: Test solution
-        run: dotnet test AwA.Arc.slnx --no-build --verbosity normal
+        run: dotnet test AwA.Arc.slnx -c Release --no-build -m:1 --verbosity normal
 
   netwasm-build:
     name: Build Gallery.NetWasm (ubuntu-latest)
@@ -100,7 +108,7 @@ jobs:
       - name: Shallow clone AwAUI for Browser/WebGL source links
         run: |
           rm -rf ../AwAUI
-          git clone --depth 1 --branch v0.3.25 https://github.com/AwAUI/AwAUI.git ../AwAUI
+          git clone --depth 1 --branch v0.4.0 https://github.com/AwAUI/AwAUI.git ../AwAUI
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v6

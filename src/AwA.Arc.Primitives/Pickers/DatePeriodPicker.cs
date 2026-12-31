@@ -307,6 +307,14 @@ public sealed partial class DatePeriodPicker : Component
         }
 
         bool isOpen = !Disabled && _open.Value;
+        UseEffect(() =>
+        {
+            if (Disabled && _open.Peek())
+            {
+                _open.Value = false;
+            }
+            return null;
+        }, Disabled);
         int fyStart = DatePeriodMath.NormalizeStartMonth(FiscalYearStartMonth);
         var today = DateOnly.FromDateTime(DateTime.Today);
 
@@ -527,10 +535,8 @@ public sealed partial class DatePeriodPicker : Component
             var p = periods[i];
             int idx = i;
             bool isSelected = applied.HasValue && applied.Value.Granularity == p.Granularity && applied.Value.Year == p.Year && applied.Value.Index == p.Index;
-            bool isBlocked = IsPeriodBlocked(p, out var closedLabel);
+            bool disabledCell = IsPeriodBlocked(p, out var closedLabel);
             bool isClosed = closedLabel is not null;
-            bool isOutOfYearBounds = (MinYear.HasValue && p.Year < MinYear.Value) || (MaxYear.HasValue && p.Year > MaxYear.Value);
-            bool disabledCell = isBlocked || isOutOfYearBounds;
 
             string cellLabel = granularity switch
             {
@@ -659,6 +665,7 @@ public sealed partial class DatePeriodPicker : Component
     private bool IsPeriodBlocked(DatePeriod period, out string? closedLabel)
     {
         closedLabel = null;
+        if (period.Year < MinYear || period.Year > MaxYear) return true;
         if (ClosedPeriods is { Count: > 0 } closed)
         {
             for (int i = 0; i < closed.Count; i++)

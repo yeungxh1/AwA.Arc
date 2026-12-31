@@ -29,11 +29,74 @@ public static partial class GhostTextDemo
             new SpecialDemoItem(
                 "GhostText",
                 "1:1 Arc inline AI autocomplete editor on retained DrawingSurfaces with 0 per-frame DOM rebuilds: unified text + 140 ms per-chunk fading ghost completion, 200 ms OKLab ink-merge on accept, Tab / Cmd+Right / Alt+] / Esc keyboard workflow, shimmering Thinking chip, and deterministic GhostTextSimulation.",
-                static () => new GhostText
+                PullRequest));
+    }
+
+    private static Node PullRequest()
+    {
+        var heading = new Div
+        {
+            Class = "flex w-full items-start gap-3 border-b border-border-subtle px-4 py-3.5",
+            Children =
+            [
+                new AwAUI.UI.Svg(AiMarks.GitHub) { Class = "mt-0.5 size-4 shrink-0", AriaLabel = "GitHub" },
+                new Div
                 {
-                    Label = "Follow-up note",
-                    Footer = "Press Tab to accept · Alt+] to cycle",
-                }));
+                    Class = "flex min-w-0 flex-col gap-0.5",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "flex flex-wrap items-center gap-2 text-[13px] leading-5",
+                            Children =
+                            [
+                                new UIText("Fix duplicate charges") { Class = "font-medium text-foreground" },
+                                new UIText("#4127") { Class = "font-mono text-muted" },
+                            ],
+                        },
+                        new Div
+                        {
+                            Class = "flex items-center gap-1.5 text-xs leading-5 text-muted",
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Class = "size-4 rounded-full",
+                                    Style = "background:linear-gradient(45deg,#9c99fa,#59a5d0,#93f3e8,#5179c2);",
+                                },
+                                new UIText("Daniel Kim · main"),
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+        return new Div
+        {
+            Class = "flex w-full min-w-0 flex-col",
+            AriaLabel = "Pull request #4127",
+            Children =
+            [
+                heading,
+                new Div
+                {
+                    Class = "flex w-full flex-col pl-4 pr-1.5 pt-1",
+                    Children =
+                    [
+                        new GhostText
+                        {
+                            Variant = GhostTextVariant.Plain,
+                            Rows = 6,
+                            Placeholder = "",
+                            Footer = "Type to edit",
+                            Model = new GhostTextModel("Claude Haiku 5.5", AiMarks.Claude),
+                            Simulation = GhostTextSimulation.CreatePullRequest(),
+                            Rest = new AttributeDictionary { ["aria-label"] = "Pull request description" },
+                        },
+                    ],
+                },
+            ],
+        };
     }
 
     public static ComponentPageSpec BuildSpec()
@@ -114,6 +177,7 @@ public static partial class GhostTextDemo
                 string motion = KnobString(values, "Motion", "Full");
 
                 var sb = new StringBuilder();
+                sb.AppendLine("@using AwA.Arc");
                 sb.AppendLine("@using AwA.Arc.Special.Ai");
                 sb.AppendLine();
                 sb.AppendLine("<GhostText");
@@ -149,27 +213,17 @@ public static partial class GhostTextDemo
             [
                 new ComponentDemoSection(
                     "Interactive inline AI autocomplete",
-                    "Ported 1:1 from official TKCode.Arc onto retained DrawingSurfaces with 0 per-frame DOM rebuilds: unified text + ghost layout via ParagraphBuilder fast recolor reuse, 140 ms per-chunk fades, 200 ms OKLab ink-merge with subtle accept flash, 180 ms bounce-free height tween, right-edge-anchored 200 ms pill chip, and full Tab / Cmd+Right / Alt+] / Esc shortcuts.",
-                    _ => new Div
-                    {
-                        Class = "flex w-full justify-center py-2",
-                        Children =
-                        [
-                            new GhostText
-                            {
-                                Label = "Follow-up note",
-                                Footer = "Tab to accept · ⌘ → word · Alt+] next · Esc dismiss",
-                                Model = new GhostTextModel("GPT-4o mini"),
-                            },
-                        ],
-                    },
+                    "Watch a pull request take shape. Start typing to take over, accept one word at a time, press Tab to complete the suggestion, or dismiss the remainder with Escape.",
+                    _ => PullRequest(),
                     """
                     new GhostText
                     {
-                        Label = "Follow-up note",
-                        Footer = "Tab to accept · ⌘ → word · Alt+] next · Esc dismiss",
-                        Model = new GhostTextModel("GPT-4o mini"),
-                        OnAccepted = accepted => Console.WriteLine($"Accepted: {accepted}"),
+                        Variant = GhostTextVariant.Plain,
+                        Rows = 6,
+                        Placeholder = "",
+                        Footer = "Type to edit",
+                        Model = new GhostTextModel("Claude Haiku 5.5"),
+                        Simulation = GhostTextSimulation.CreatePullRequest(),
                     };
                     """,
                     IsHero: true,
@@ -229,16 +283,23 @@ public static partial class GhostTextDemo
                         ],
                     },
                     """
-                    new GhostText
+                    new Div
                     {
-                        IsMultiline = false,
-                        Text = "We shipped",
-                    };
+                        Class = "flex w-full min-w-0 flex-col gap-4",
+                        Children =
+                        [
+                            new GhostText
+                            {
+                                IsMultiline = false,
+                                Text = "We shipped",
+                            },
 
-                    new GhostText
-                    {
-                        Variant = GhostTextVariant.Plain,
-                        Text = "Please review",
+                            new GhostText
+                            {
+                                Variant = GhostTextVariant.Plain,
+                                Text = "Please review",
+                            },
+                        ],
                     };
                     """),
             ],

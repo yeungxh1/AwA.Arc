@@ -79,6 +79,7 @@ public sealed partial class ReasoningTree : Component
     private double _stageHeight = 394.0;
     private bool _resizeScheduled;
     private IDisposable? _timer;
+    private DemoViewport? _viewport;
     private IDisposable? _resizeTimer;
 
     // Chrome snapshot to avoid redundant DOM rebuilds
@@ -231,6 +232,7 @@ public sealed partial class ReasoningTree : Component
 
     protected override void OnUnmount()
     {
+        _viewport?.Cancel();
         _timer?.Dispose();
         _timer = null;
         _resizeTimer?.Dispose();
@@ -694,6 +696,7 @@ public sealed partial class ReasoningTree : Component
         }
         else
         {
+            _viewport?.Cancel();
             _timer?.Dispose();
             _timer = null;
         }
@@ -703,6 +706,9 @@ public sealed partial class ReasoningTree : Component
     {
         _timer = null;
         if (!IsMounted) return;
+
+        if (DemoViewport.Enabled && (_viewport ??= new(_stageRef, UpdateLoop)).WaitIfHidden(Root))
+            return;
 
         double dt = s_frameStep.TotalSeconds;
         _wallTime += dt;

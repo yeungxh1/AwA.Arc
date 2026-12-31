@@ -64,6 +64,20 @@ public sealed class AiWorkflowLabels
 
         return new AiWorkflowLabels
         {
+            Confidence = value => ArcLocalization.Text(localization, "arc.AiWorkflow.Confidence", "{0} confidence", value),
+            RunAgain = ArcLocalization.Text(localization, "arc.AiWorkflow.RunAgain", d.RunAgain),
+            Now = ArcLocalization.Text(localization, "arc.AiWorkflow.Now", d.Now),
+            Trigger = ArcLocalization.Text(localization, "arc.AiWorkflow.Trigger", d.Trigger),
+            AiStep = ArcLocalization.Text(localization, "arc.AiWorkflow.AiStep", d.AiStep),
+            Branch = ArcLocalization.Text(localization, "arc.AiWorkflow.Branch", d.Branch),
+            ActionStep = ArcLocalization.Text(localization, "arc.AiWorkflow.ActionStep", d.ActionStep),
+            AddTo = value => ArcLocalization.Text(localization, "arc.AiWorkflow.AddTo", "Add to {0}", value),
+            StepsReady = value => ArcLocalization.Text(localization, "arc.AiWorkflow.StepsReady", "{0} steps, test runs are simulated", value),
+            SimulatedPassed = value => ArcLocalization.Text(localization, "arc.AiWorkflow.SimulatedPassed", "Passed in {0}, simulated, nothing was sent", value),
+            TriggerHeading = ArcLocalization.Text(localization, "arc.AiWorkflow.TriggerHeading", d.TriggerHeading),
+            TriggerHint = ArcLocalization.Text(localization, "arc.AiWorkflow.TriggerHint", d.TriggerHint),
+            LoadingSteps = ArcLocalization.Text(localization, "arc.AiWorkflow.LoadingSteps", d.LoadingSteps),
+            RunningTest = ArcLocalization.Text(localization, "arc.AiWorkflow.RunningTest", d.RunningTest),
             TestRun = ArcLocalization.Text(localization, "arc.AiWorkflow.TestRun", d.TestRun),
             Stop = ArcLocalization.Text(localization, "arc.AiWorkflow.Stop", d.Stop),
             Retry = ArcLocalization.Text(localization, "arc.AiWorkflow.Retry", d.Retry),
@@ -110,6 +124,20 @@ public sealed class AiWorkflowLabels
         };
     }
 
+    public Func<string, string> Confidence { get; init; } = static value => $"{value} confidence";
+    public string RunAgain { get; init; } = "Run again";
+    public string Now { get; init; } = "now";
+    public string Trigger { get; init; } = "Trigger";
+    public string AiStep { get; init; } = "AI step";
+    public string Branch { get; init; } = "Branch";
+    public string ActionStep { get; init; } = "Action";
+    public Func<string, string> AddTo { get; init; } = static value => $"Add to {value}";
+    public Func<int, string> StepsReady { get; init; } = static value => $"{value} steps, test runs are simulated";
+    public Func<string, string> SimulatedPassed { get; init; } = static value => $"Passed in {value}, simulated, nothing was sent";
+    public string TriggerHeading { get; init; } = "Start with a trigger";
+    public string TriggerHint { get; init; } = "Pick the event that starts this workflow.";
+    public string LoadingSteps { get; init; } = "Loading steps";
+    public string RunningTest { get; init; } = "Running test";
     public string TestRun { get; init; } = "Test run";
     public string Stop { get; init; } = "Stop";
     public string Retry { get; init; } = "Retry";

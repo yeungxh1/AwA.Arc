@@ -298,6 +298,118 @@ public sealed class Graphics3DTests
     }
 
     [Fact]
+    public void SoftwareRenderer3D_IndexedProjectionMatchesExpandedGeometryAcrossDraws()
+    {
+        Vector3[] points =
+        [
+            new(-0.9f, -0.8f, 0.2f), new(0.9f, -0.8f, -0.1f),
+            new(0.9f, 0.8f, 0.2f), new(-0.9f, 0.8f, -0.1f),
+        ];
+        ushort[] indices = [0, 1, 2, 0, 2, 3];
+        var camera = new PerspectiveCamera(50f, 1.25f, 0.1f, 100f) { Position = new Vector3(0f, 0f, 3f) };
+        camera.LookAt(Vector3.Zero);
+        var renderer = new SoftwareRenderer3D { ToneMapping = ToneMapping.None };
+        using var indexed = new Bitmap(new PixelSize(125, 100), PixelFormat.Bgra8888);
+        using var expanded = new Bitmap(new PixelSize(125, 100), PixelFormat.Bgra8888);
+
+        Scene MakeScene(BufferGeometry geometry)
+        {
+            var scene = new Scene();
+            scene.Add(new Mesh(geometry, new BasicMaterial { Color = ColorF.White, Side = Side.Double })
+                { Position = new Vector3(-0.6f, 0f, 0f) });
+            scene.Add(new Mesh(geometry, new BasicMaterial { Color = ColorF.FromHex(0x1265be), Side = Side.Double })
+                { Position = new Vector3(0.6f, 0.1f, 0.15f) });
+            return scene;
+        }
+
+        foreach (bool largeIndices in new[] { false, true })
+        {
+            var geometry = new BufferGeometry().SetAttribute(BufferGeometry.Position, VertexAttribute.Float(points));
+            if (largeIndices) geometry.SetIndex(Array.ConvertAll(indices, i => (uint)i));
+            else geometry.SetIndex(indices);
+            var plain = new BufferGeometry().SetAttribute(BufferGeometry.Position,
+                VertexAttribute.Float(Array.ConvertAll(indices, i => points[i])));
+            var stats = renderer.Render(MakeScene(geometry), camera, indexed);
+            Assert.True(stats.PixelsShaded > 1000);
+            Assert.Equal(renderer.Render(MakeScene(plain), camera, expanded), stats);
+            for (int y = 0; y < indexed.Height; y++)
+                Assert.True(indexed.GetRow(y).SequenceEqual(expanded.GetRow(y)), $"Mismatch at row {y}");
+
+            points[0].Y += 0.27f;
+            camera.Position += new Vector3(0.2f, 0.35f, 0f);
+            camera.LookAt(Vector3.Zero);
+        }
+    }
+
+    [Fact]
+    public void SoftwareRenderer3D_SubpixelTriangleCanCoverExactlyOnePixelCenter()
+    {
+        // Map world coordinates directly to pixel coordinates. One tiny triangle
+        // contains a pixel center, the other lies strictly between samples.
+        Vector3[] points =
+        [
+            new(9.4f, 7.4f, 0f), new(9.6f, 7.4f, 0f), new(9.5f, 7.6f, 0f),
+            new(2.1f, 2.1f, 0f), new(2.25f, 2.1f, 0f), new(2.15f, 2.2f, 0f),
+        ];
+        var scene = new Scene();
+        var geometry = new BufferGeometry().SetAttribute(BufferGeometry.Position, VertexAttribute.Float(points));
+        scene.Add(new Mesh(geometry, new BasicMaterial { Color = ColorF.White, Side = Side.Double }));
+        var camera = new OrthographicCamera(0, 16, 16, 0, 0.1f, 10f) { Position = new Vector3(0f, 0f, 1f) };
+        camera.LookAt(Vector3.Zero);
+        using var bitmap = new Bitmap(new PixelSize(16, 16), PixelFormat.Rgba8888);
+        var renderer = new SoftwareRenderer3D { ToneMapping = ToneMapping.None };
+        var stats = renderer.Render(scene, camera, bitmap);
+        Assert.Equal(2, stats.TrianglesDrawn);
+        Assert.Equal(1, stats.PixelsShaded);
+        Assert.Equal(255, bitmap.GetRow(8)[9 * 4]);
+    }
+
+    [Theory]
+    [InlineData(TextureColorSpace.Srgb, PixelFormat.Rgba8888)]
+    [InlineData(TextureColorSpace.Srgb, PixelFormat.Bgra8888)]
+    [InlineData(TextureColorSpace.Linear, PixelFormat.Rgba8888)]
+    [InlineData(TextureColorSpace.Linear, PixelFormat.Bgra8888)]
+    public void SoftwareRenderer3D_UnlitTextureMatchesTintAndExposurePath(TextureColorSpace space, PixelFormat format)
+    {
+        // Include all component values. The sRGB decode/encode tables quantize
+        // several dark values, so copying the source bytes would be incorrect.
+        byte[] rgba = new byte[256 * 4];
+        for (int i = 0; i < 256; i++)
+        {
+            rgba[i * 4] = (byte)i;
+            rgba[i * 4 + 1] = (byte)(255 - i);
+            rgba[i * 4 + 2] = (byte)(i ^ 0x5a);
+            rgba[i * 4 + 3] = (byte)(i % 5 == 0 ? 0 : 255);
+        }
+
+        var texture = new Texture(new TextureImage(16, 16, rgba), space);
+        var material = new BasicMaterial { Color = ColorF.White, Map = texture };
+        var scene = new Scene { Background = new ColorF(0.1f, 0.2f, 0.3f) };
+        scene.Add(new Mesh(new PlaneGeometry(2f, 2f), material));
+        var camera = new OrthographicCamera(-1f, 1f, 1f, -1f, 0.1f, 10f) { Position = new Vector3(0f, 0f, 2f) };
+        camera.LookAt(Vector3.Zero);
+        var renderer = new SoftwareRenderer3D();
+        using var fast = new Bitmap(new PixelSize(32, 32), format);
+        using var general = new Bitmap(new PixelSize(32, 32), format);
+        foreach (var tone in new[] { ToneMapping.None, ToneMapping.Linear })
+        {
+            renderer.ToneMapping = tone;
+            material.AlphaTest = tone == ToneMapping.None ? 0f : 0.5f;
+            material.Color = ColorF.White;
+            renderer.Exposure = 1f;
+            var actual = renderer.Render(scene, camera, fast);
+            // Half the tint and double the exposure cancel exactly on the general path.
+            material.Color = new ColorF(0.5f, 0.5f, 0.5f);
+            renderer.Exposure = 2f;
+            var expected = renderer.Render(scene, camera, general);
+            Assert.Equal(expected, actual);
+            Assert.InRange(actual.PixelsShaded, 700, tone == ToneMapping.None ? 1024 : 900);
+            for (int y = 0; y < 32; ++y)
+                Assert.True(general.GetRow(y).SequenceEqual(fast.GetRow(y)), $"Row {y} differs ({tone})");
+        }
+    }
+
+    [Fact]
     public void SoftwareRenderer3D_IncrementsBitmapVersionAndSamplesTexture()
     {
         var scene = new Scene { Background = new ColorF(0.05f, 0.05f, 0.08f) };

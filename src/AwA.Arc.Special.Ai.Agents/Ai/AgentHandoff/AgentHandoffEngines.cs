@@ -349,6 +349,8 @@ internal static class AgentHandoffDraw
 /// </summary>
 internal sealed class AgentHandoffHeaderEngine
 {
+    internal bool Branded { get; set; }
+
     private string _title = string.Empty;
     private string? _subtitle;
     private bool _isCompact;
@@ -539,19 +541,23 @@ internal sealed class AgentHandoffHeaderEngine
     {
         if (size.Width <= 1f || size.Height <= 1f) return;
 
-        float padX = _isCompact ? AgentHandoffTokens.HeaderPadXCompact : AgentHandoffTokens.HeaderPadX;
+        float padX = Branded && !_isCompact ? 20f : _isCompact ? AgentHandoffTokens.HeaderPadXCompact : AgentHandoffTokens.HeaderPadX;
         float centerY = (size.Height - 1f) * 0.5f;
 
         // 1. Header marker (32x32)
-        float markSize = AgentHandoffTokens.HeaderMarkSize;
+        float markSize = Branded ? 28f : AgentHandoffTokens.HeaderMarkSize;
         float markCx = padX + markSize * 0.5f;
 
-        if (_statusKind == AgentHandoffStatusKind.Transferring)
+        if (!Branded && _statusKind == AgentHandoffStatusKind.Transferring)
         {
             AgentHandoffDraw.DrawPulseRing(dc, markCx, centerY, markSize * 0.5f, _pulsePhase, tokens.Accent, level, ref _pulseBuilder);
         }
 
-        if (_hasPrevMarker && _markerSwapElapsed < _markerSwapDuration)
+        if (Branded)
+        {
+            icons.Draw(dc, AiMarks.Northwind, new Rect(padX, centerY - 14f, 28f, 28f), tokens.Foreground);
+        }
+        else if (_hasPrevMarker && _markerSwapElapsed < _markerSwapDuration)
         {
             float p = Math.Clamp((float)(_markerSwapElapsed / Math.Max(0.001, _markerSwapDuration)), 0f, 1f);
             float ease = (float)AgentHandoffTokens.StandardEase(p);
@@ -596,10 +602,10 @@ internal sealed class AgentHandoffHeaderEngine
             + AgentHandoffTokens.StatusPadRight;
         float maxPillW = MathF.Max(72f, size.Width * 0.45f);
         pillW = MathF.Min(pillW, maxPillW);
-        float pillX = size.Width - padX - pillW;
+        float pillX = size.Width - padX - pillW - (Branded ? 26f : 0f);
         float pillY = centerY - pillH * 0.5f;
 
-        dc.FillRoundRect(new RoundRect(new Rect(pillX, pillY, pillW, pillH), pillH * 0.5f), tokens.SurfaceMuted);
+        if (!Branded) dc.FillRoundRect(new RoundRect(new Rect(pillX, pillY, pillW, pillH), pillH * 0.5f), tokens.SurfaceMuted);
 
         float statusContentX = pillX + AgentHandoffTokens.StatusPadLeft;
         float statusTextMaxW = MathF.Max(16f, pillW - AgentHandoffTokens.StatusPadLeft - AgentHandoffTokens.StatusGlyphSize - AgentHandoffTokens.StatusGap - AgentHandoffTokens.StatusPadRight);
@@ -629,14 +635,14 @@ internal sealed class AgentHandoffHeaderEngine
         }
 
         // 3. Title + optional Subtitle
-        float textLeft = padX + markSize + AgentHandoffTokens.HeaderGap;
+        float textLeft = padX + markSize + (Branded ? 12f : AgentHandoffTokens.HeaderGap);
         float textMaxW = MathF.Max(24f, pillX - 8f - textLeft);
 
         var titleLayout = _titleCache.Get(
             textEngine,
             _title,
-            AgentHandoffTokens.TitleFontSize,
-            AgentHandoffTokens.TitleLineHeight,
+            Branded ? 13f : AgentHandoffTokens.TitleFontSize,
+            Branded ? 14f : AgentHandoffTokens.TitleLineHeight,
             FontWeight.Medium,
             tokens.Foreground,
             textMaxW,
@@ -731,7 +737,13 @@ internal sealed class AgentHandoffHeaderEngine
         }
         else
         {
-            icons.Draw(dc, AgentHandoffDraw.StatusGlyph(kind), new Rect(x, gCy - gSize * 0.5f, gSize, gSize), ArcSpecialAiParts.WithAlpha(glyphColor, alpha));
+            var glyph = Branded ? kind switch
+            {
+                AgentHandoffStatusKind.Assistant => AiMarks.Assistant,
+                AgentHandoffStatusKind.Resolved => ArcIcons.Check,
+                _ => AgentHandoffDraw.StatusGlyph(kind),
+            } : AgentHandoffDraw.StatusGlyph(kind);
+            icons.Draw(dc, glyph, new Rect(x, gCy - gSize * 0.5f, gSize, gSize), ArcSpecialAiParts.WithAlpha(glyphColor, alpha));
         }
 
         var layout = cache.Get(
@@ -754,6 +766,13 @@ internal sealed class AgentHandoffHeaderEngine
 /// </summary>
 internal sealed class AgentHandoffGutterEngine
 {
+    private static readonly LinearGradientBrush s_orderAvatar = new(
+        new Point(4f, 17f), new Point(18f, 6f),
+        [new GradientStop(0f, Color.FromRgb(65, 126, 210)), new GradientStop(.35f, Color.FromRgb(202, 186, 241)),
+         new GradientStop(.72f, Color.FromRgb(231, 85, 138)), new GradientStop(1f, Color.FromRgb(113, 34, 113))]);
+
+    internal bool Simple { get; set; }
+
     public bool LineAbove;
     public bool LineBelow;
     public bool IsCard;
@@ -867,18 +886,28 @@ internal sealed class AgentHandoffGutterEngine
             }
 
             // Subtle pulsing status ring around provider marker while transferring
-            AgentHandoffDraw.DrawPulseRing(dc, cx, markerCy, AgentHandoffTokens.MarkerSize * 0.5f, _travelTime, tokens.Accent, level, ref _pulseBuilder);
+            if (!Simple) AgentHandoffDraw.DrawPulseRing(dc, cx, markerCy, AgentHandoffTokens.MarkerSize * 0.5f, _travelTime, tokens.Accent, level, ref _pulseBuilder);
         }
 
         // Marker badge (24x24)
         if (IsPersonMarker)
         {
+            if (Simple)
+            {
+                dc.FillRoundRect(new RoundRect(new Rect(cx - 9f, markerCy - 9f, 18f, 18f), 9f), s_orderAvatar);
+                return;
+            }
             AgentHandoffDraw.DrawPersonAvatar(dc, textEngine, cx, markerCy, AgentHandoffTokens.MarkerSize, PersonName, 1f, tokens, isDark, ref _avatarCache);
         }
         else
         {
             Color glyphColor = ExplicitGlyphColor
                 ?? (IsAccentMarker ? tokens.Accent : IsSuccessMarker ? tokens.Success : tokens.TextSecondary);
+            if (Simple)
+            {
+                icons.Draw(dc, MarkerGlyph, new Rect(cx - 7f, markerCy - 7f, 14f, 14f), glyphColor);
+                return;
+            }
             AgentHandoffDraw.DrawGlyphMarker(
                 dc,
                 cx,
@@ -903,6 +932,8 @@ internal sealed class AgentHandoffGutterEngine
 /// </summary>
 internal sealed class AgentHandoffStreamTextEngine
 {
+    internal float MessageSize { get; set; } = AgentHandoffTokens.MessageFontSize;
+
     private struct FadeChunk
     {
         public int Start;
@@ -987,7 +1018,7 @@ internal sealed class AgentHandoffStreamTextEngine
         var layout = _settledCache.Get(
             engine,
             _text,
-            AgentHandoffTokens.MessageFontSize,
+            MessageSize,
             AgentHandoffTokens.MessageLineHeight,
             FontWeight.Normal,
             color,
@@ -1011,7 +1042,7 @@ internal sealed class AgentHandoffStreamTextEngine
             var layout = _settledCache.Get(
                 engine,
                 _text,
-                AgentHandoffTokens.MessageFontSize,
+                MessageSize,
                 AgentHandoffTokens.MessageLineHeight,
                 FontWeight.Normal,
                 color,
@@ -1024,7 +1055,7 @@ internal sealed class AgentHandoffStreamTextEngine
         var baseStyle = new TextStyle
         {
             FontFamilies = AgentHandoffTokens.UiFonts,
-            FontSize = AgentHandoffTokens.MessageFontSize,
+            FontSize = MessageSize,
             FontWeight = FontWeight.Normal,
             Color = color,
             LineHeight = new LineHeight(new PixelLineHeight(AgentHandoffTokens.MessageLineHeight)),
@@ -1048,7 +1079,7 @@ internal sealed class AgentHandoffStreamTextEngine
                 var fadeStyle = new TextStyle
                 {
                     FontFamilies = AgentHandoffTokens.UiFonts,
-                    FontSize = AgentHandoffTokens.MessageFontSize,
+                    FontSize = MessageSize,
                     FontWeight = FontWeight.Normal,
                     Color = ArcSpecialAiParts.WithAlpha(color, color.A * alpha),
                     LineHeight = new LineHeight(new PixelLineHeight(AgentHandoffTokens.MessageLineHeight)),
@@ -1240,6 +1271,8 @@ internal sealed class AgentHandoffTypingEngine
 /// </summary>
 internal sealed class AgentHandoffCardTitleEngine
 {
+    internal bool Simple { get; set; }
+
     private AgentHandoffStatusKind _kind = AgentHandoffStatusKind.Transferring;
     private string _text = string.Empty;
     private bool _hasPrev;
@@ -1379,21 +1412,22 @@ internal sealed class AgentHandoffCardTitleEngine
         float gCy = cy + yOffset;
         Color glyphColor = AgentHandoffDraw.StatusColor(kind, tokens);
 
+        bool plain = Simple && kind == AgentHandoffStatusKind.Transferring;
         if (kind == AgentHandoffStatusKind.Transferring)
         {
-            AgentHandoffDraw.DrawSpinner(dc, gSize * 0.5f, gCy, gSize, _spinAngle, _pulsePhase, alpha, glyphColor, tokens.Border, level, ref spinnerTrackBuilder, ref spinnerArcBuilder);
+            if (!plain) AgentHandoffDraw.DrawSpinner(dc, gSize * 0.5f, gCy, gSize, _spinAngle, _pulsePhase, alpha, glyphColor, tokens.Border, level, ref spinnerTrackBuilder, ref spinnerArcBuilder);
         }
         else
         {
-            icons.Draw(dc, AgentHandoffDraw.StatusGlyph(kind), new Rect(0f, gCy - gSize * 0.5f, gSize, gSize), ArcSpecialAiParts.WithAlpha(glyphColor, alpha));
+            icons.Draw(dc, Simple && kind == AgentHandoffStatusKind.Resolved ? ArcIcons.Check : AgentHandoffDraw.StatusGlyph(kind), new Rect(0f, gCy - gSize * 0.5f, gSize, gSize), ArcSpecialAiParts.WithAlpha(glyphColor, alpha));
         }
 
-        float textX = gSize + 6f;
+        float textX = plain ? 0f : gSize + 6f;
         float maxW = MathF.Max(16f, width - textX);
         var layout = cache.Get(
             textEngine,
             text,
-            AgentHandoffTokens.TitleFontSize,
+            Simple ? 13f : AgentHandoffTokens.TitleFontSize,
             AgentHandoffTokens.TitleLineHeight,
             FontWeight.Medium,
             ArcSpecialAiParts.WithAlpha(tokens.Foreground, alpha),

@@ -66,6 +66,77 @@ public sealed partial class AgentCursorFidelityTests
         new("p2", AgentCursorBlockKind.Paragraph, "Next week we plan to recieve feedback from five customers."),
     ];
 
+    [Theory]
+    [InlineData(336)]
+    [InlineData(631)]
+    public void BillingLaunchShowsTheWholeDocumentBeforeTheFirstCursorFlight(int width)
+    {
+        var (host, card) = MountCard(c => c.Simulation = AgentCursorSimulation.CreateBillingLaunch(),
+            ArcMotionLevel.Full, width: width);
+        using (host)
+        {
+            Assert.Equal(AgentCursorPhase.Thinking, card.Phase);
+            Assert.NotEmpty(card.LiveBlocks);
+            Assert.All(card.LiveBlocks, block =>
+            {
+                Assert.True(block.View.NaturalHeight > 0);
+                Assert.Equal(block.View.NaturalHeight, block.View.CurrentHeight);
+            });
+        }
+    }
+
+    [Fact]
+    public void BillingLaunch_Rewrites_Inserts_And_Fixes_Then_Allows_Undo_Or_Accept()
+    {
+        var (host, card) = MountCard(c =>
+        {
+            c.Simulation = AgentCursorSimulation.CreateBillingLaunch();
+            c.ShowPlaybackControls = false;
+            c.Loop = false;
+        }, ArcMotionLevel.Full, width: 631);
+        using (host)
+        {
+            Assert.Equal("Reading the doc", card.StatusText);
+            Assert.True(StepUntil(host, card, () => card.StatusText == "Rewriting goals", 1.3));
+            Assert.True(StepUntil(host, card, () => card.StatusText == "Adding heading", 1.8));
+            Assert.Equal("Show live usage and send alerts before teams hit their budget.", Block(card, "goals").Text);
+            Assert.True(StepUntil(host, card, () => card.StatusText == "Fixing a typo", 2));
+            Assert.Equal("Rollout", Block(card, "rollout-heading").Text);
+            Assert.True(StepUntil(host, card, () => card.Phase == AgentCursorPhase.Review, 1.7));
+            Assert.Equal("3 edits ready for review", card.StatusText);
+            Assert.Contains("workspaces", Block(card, "rollout").Text);
+            card.Undo();
+            Assert.Contains("workpsaces", Block(card, "rollout").Text);
+            Assert.Equal("Undid 3 edits", card.StatusText);
+            card.Ask();
+            Assert.True(StepUntil(host, card, () => card.Phase == AgentCursorPhase.Review, 6.4));
+            card.Accept();
+            Assert.Equal("Accepted 3 edits", card.StatusText);
+            Assert.Equal(0, card.PendingChanges);
+            Assert.Equal(1, card.BuildCount);
+        }
+    }
+
+    [Fact]
+    public void BillingLaunch_ConnectionError_And_Retry_NeverModifyTheDocument()
+    {
+        var (host, card) = MountCard(c => c.Simulation = AgentCursorSimulation.CreateBillingLaunch(connectionError: true),
+            ArcMotionLevel.Full);
+        using (host)
+        {
+            string goals = Block(card, "goals").Text;
+            for (int i = 0; i < 2; i++)
+            {
+                if (i > 0) card.Ask();
+                Assert.True(StepUntil(host, card, () => card.Phase == AgentCursorPhase.Error, 1.6));
+                Assert.Equal("Connection lost", card.StatusText);
+                Assert.Equal("Retry", card.ActionText);
+                Assert.Equal(goals, Block(card, "goals").Text);
+                Assert.False(card.IsReviewBarShown);
+            }
+        }
+    }
+
     // ---- 1. Pure Text & Geometry Algorithm 1:1 Parity ----
 
     [Fact]

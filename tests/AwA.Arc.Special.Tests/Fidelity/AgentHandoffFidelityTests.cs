@@ -221,6 +221,64 @@ public sealed partial class AgentHandoffFidelityTests
     }
 
     [Fact]
+    public void OrderSupport_ChangesSummaryOnEarlyRequest_AndRetriesWithTheFullOrder()
+    {
+        using var sim = AgentHandoffSimulation.CreateOrderSupport();
+        sim.Start();
+        RunSim(sim, 2.2);
+        sim.RequestHuman();
+        RunSim(sim, 2.7);
+        Assert.Equal(AgentHandoffStage.Transferring, sim.Stage);
+        Assert.Equal("Not decided yet", sim.Summary!.Fields[2].Value);
+        sim.CancelTransfer();
+        RunSim(sim, 1.8);
+        Assert.Equal(AgentHandoffStage.Assistant, sim.Stage);
+        Assert.Null(sim.Summary);
+        Assert.Contains("still here", sim.Messages[^1].Text);
+        sim.Scenario = AgentHandoffScenario.Unavailable;
+        RunSim(sim, 9.8);
+        Assert.Equal(AgentHandoffStage.Unavailable, sim.Stage);
+        Assert.True(sim.IsWaiting);
+        Assert.Equal("Full refund", sim.Summary!.Fields[2].Value);
+        sim.Retry();
+        RunSim(sim, 4.4);
+        Assert.Equal(AgentHandoffStage.Connected, sim.Stage);
+        Assert.Contains("$499", sim.AgentMessages[0].Text);
+        RunSim(sim, 4);
+        Assert.Equal(AgentHandoffStage.Resolved, sim.Stage);
+        RunSim(sim, 4.4);
+        Assert.Equal(AgentHandoffStage.Assistant, sim.Stage);
+        Assert.Empty(sim.AgentMessages);
+    }
+
+    [Fact]
+    public void OrderSupport_Unavailable_Summary_Collapses_And_Retry_Transfers()
+    {
+        using var sim = AgentHandoffSimulation.CreateOrderSupport(AgentHandoffScenario.Unavailable);
+        var (host, _) = MountHandoff(setup: h => h.Simulation = sim);
+        using (host)
+        {
+            RunSim(sim, 2.2);
+            host.AdvanceClock(16);
+            host.Click(host.FindBySlot("arc-agent-handoff-transfer")!);
+            RunSim(sim, 10, () => sim.Stage == AgentHandoffStage.Unavailable);
+            host.AdvanceClock(16);
+            Assert.Equal(AgentHandoffStage.Unavailable, sim.Stage);
+            var expanded = host.FindBySlot("arc-agent-handoff-summary")!.GetBoundingClientRect();
+            var drawer = host.FindBySlot("arc-agent-handoff-summary-body")!.GetBoundingClientRect();
+            Assert.True(drawer.Height > 0);
+            host.Click(host.FindBySlot("arc-agent-handoff-summary-toggle")!);
+            host.AdvanceClock(16);
+            Assert.Equal(expanded.Height - drawer.Height, host.FindBySlot("arc-agent-handoff-summary")!.GetBoundingClientRect().Height);
+            host.Click(host.FindBySlot("arc-agent-handoff-retry")!);
+            Assert.Equal(AgentHandoffStage.Transferring, sim.Stage);
+            RunSim(sim, 4.4);
+            Assert.Equal(AgentHandoffStage.Connected, sim.Stage);
+            Assert.Empty(host.Diagnostics);
+        }
+    }
+
+    [Fact]
     public void Reduced_And_Unavailable_Simulations_And_Interactive_Actions()
     {
         // Reduced plays replies whole and stops at Resolved

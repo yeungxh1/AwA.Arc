@@ -187,7 +187,8 @@ internal sealed class SourceCardsCountEngine
         if (!lookup.TryGetValue(runSpan, out var layout))
         {
             if (_runs.Count > 128) _runs.Clear();
-            string runText = runSpan.ToString();
+            // Numeric and text runs are shaped separately. Preserve spaces at their seams.
+            string runText = runSpan.ToString().Replace(' ', '\u00a0');
             var para = new ParagraphStyle
             {
                 TextStyle = new TextStyle
@@ -323,13 +324,14 @@ internal sealed class SourceCardsStatusLineEngine
 
     public double SpinAngle => _spinAngle;
     public double ShimmerSweep => _shimmerSweep;
+    internal bool IsSwitchingStatus => _iconFade < 0.999 || _wordFade < 0.999 || _metaFade < 0.999;
 
     public bool IsAnimating(ArcMotionLevel level)
     {
         if (level == ArcMotionLevel.Off) return false;
         if (_icon == IconKind.Spinner) return true;
         if (_wordShimmer && level == ArcMotionLevel.Full) return true;
-        if (_iconFade < 0.999 || _wordFade < 0.999 || _metaFade < 0.999) return true;
+        if (IsSwitchingStatus) return true;
         return Count.IsAnimating(level);
     }
 
@@ -997,7 +999,9 @@ internal sealed class SourceCardsCardEngine
         string domain,
         string letter,
         ArcDesignTokens tokens,
-        SourceCardsIconCache icons)
+        SourceCardsIconCache icons,
+        bool example = false,
+        bool compact = false)
     {
         if (bounds.Width <= 1f || bounds.Height <= 1f) return;
 
@@ -1020,7 +1024,8 @@ internal sealed class SourceCardsCardEngine
         float hlT = (float)SourceCardsTokens.StandardEase(Math.Clamp(HighlightT, 0.0, 1.0));
 
         // 1. Highlight accent outline (2px, 3px outside card, radius 15px)
-        if (hlT > 0.002f)
+        bool tint = example && !tokens.IsHighContrast;
+        if (!tint && hlT > 0.002f)
         {
             float outM = SourceCardsTokens.OutlineOutset;
             var outRect = new Rect(-outM, -outM, bounds.Width + outM * 2f, bounds.Height + outM * 2f);
@@ -1044,28 +1049,33 @@ internal sealed class SourceCardsCardEngine
         // 3. Card surface & border
         Color bg = SourceCardsTokens.LerpColor(tokens.Surface, tokens.SurfaceMuted, hoverT);
         Color border = SourceCardsTokens.LerpColor(tokens.BorderSubtle, tokens.Border, hoverT);
+        if (tint)
+        {
+            bg = SourceCardsTokens.LerpColor(bg, tokens.Accent, (tokens.IsDark ? .11f : .055f) * hlT);
+            border = SourceCardsTokens.LerpColor(border, tokens.Accent, .55f * hlT);
+        }
         var cardRect = new Rect(0.5f, 0.5f, bounds.Width - 1f, bounds.Height - 1f);
         var cardRr = new RoundRect(cardRect, SourceCardsTokens.CardCornerRadius);
         dc.FillRoundRect(cardRr, bg);
         dc.StrokeRoundRect(cardRr, border, new Stroke(1f));
 
-        float pad = SourceCardsTokens.CardPadding;
+        float pad = example && compact ? 11f : SourceCardsTokens.CardPadding;
         float innerW = MathF.Max(0f, bounds.Width - pad * 2f);
         float lineH = SourceCardsTokens.LineHeight;
 
         // 4. Number chip (top right of domain row)
         string numStr = SourceCardsFormat.Number(number);
-        var numLayout = GetNumLayout(engine, numStr);
-        float chipW = MathF.Max(SourceCardsTokens.NumberMinWidth, MathF.Ceiling(numLayout.Width + SourceCardsTokens.NumberPaddingX * 2f));
-        float chipH = SourceCardsTokens.NumberHeight;
-        float chipX = pad + innerW - chipW;
+        var numLayout = GetNumLayout(engine, numStr, example);
+        float chipW = MathF.Max(example ? 18f : SourceCardsTokens.NumberMinWidth, MathF.Ceiling(numLayout.Width + SourceCardsTokens.NumberPaddingX * 2f));
+        float chipH = example ? 18f : SourceCardsTokens.NumberHeight;
+        float chipX = pad + innerW - chipW + (example ? 4f : 0f);
         float chipY = pad + (lineH - chipH) * 0.5f;
 
         Color chipBaseBg = SourceCardsTokens.LerpColor(tokens.SurfaceMuted, tokens.Surface, hoverT);
-        Color chipBg = SourceCardsTokens.LerpColor(chipBaseBg, tokens.Accent, hlT);
-        Color chipFg = SourceCardsTokens.LerpColor(tokens.TextSecondary, tokens.AccentForeground, hlT);
+        Color chipBg = SourceCardsTokens.LerpColor(chipBaseBg, tokens.Accent, tint ? .12f * hlT : hlT);
+        Color chipFg = SourceCardsTokens.LerpColor(tokens.TextSecondary, tint ? tokens.Accent : tokens.AccentForeground, hlT);
 
-        dc.FillRoundRect(new RoundRect(new Rect(chipX, chipY, chipW, chipH), SourceCardsTokens.NumberCornerRadius), chipBg);
+        dc.FillRoundRect(new RoundRect(new Rect(chipX, chipY, chipW, chipH), example ? 8f : SourceCardsTokens.NumberCornerRadius), chipBg);
         numLayout.Paint(
             dc,
             new Point(chipX + (chipW - numLayout.Width) * 0.5f, chipY + (chipH - numLayout.Height) * 0.5f),
@@ -1077,11 +1087,12 @@ internal sealed class SourceCardsCardEngine
         SourceCardsMarkPainter.Paint(
             dc, engine, icons, source.Icon, letter,
             pad, markY, markSz,
-            tokens.SurfaceMuted, tokens.TextSecondary);
+            tokens.SurfaceMuted, example ? tokens.Foreground : tokens.TextSecondary);
 
         // 6. Domain text (ellipsized between mark and number chip)
-        float domX = pad + markSz + SourceCardsTokens.MarkGap;
-        float domMaxW = MathF.Max(4f, chipX - SourceCardsTokens.MarkGap - domX);
+        float gap = example ? (compact ? 4f : 8f) : SourceCardsTokens.MarkGap;
+        float domX = pad + markSz + gap;
+        float domMaxW = MathF.Max(4f, chipX - gap - domX);
         if (!string.IsNullOrEmpty(domain) && domMaxW > 6f)
         {
             var domLayout = GetDomainLayout(engine, domain, domMaxW);
@@ -1115,7 +1126,7 @@ internal sealed class SourceCardsCardEngine
         _titleLayout = null;
     }
 
-    private TextLayout GetNumLayout(TextEngine engine, string text)
+    private TextLayout GetNumLayout(TextEngine engine, string text, bool example)
     {
         SyncEngine(engine);
         if (_numLayout is not null && string.Equals(_numText, text, StringComparison.Ordinal)) return _numLayout;
@@ -1125,7 +1136,7 @@ internal sealed class SourceCardsCardEngine
             TextStyle = new TextStyle
             {
                 FontFamilies = SourceCardsTokens.UiFonts,
-                FontSize = SourceCardsTokens.NumberFontSize,
+                FontSize = example ? 12f : SourceCardsTokens.NumberFontSize,
                 FontWeight = FontWeight.Medium,
                 Color = Color.Black,
             },
@@ -1176,7 +1187,7 @@ internal sealed class SourceCardsCardEngine
             {
                 FontFamilies = SourceCardsTokens.UiFonts,
                 FontSize = SourceCardsTokens.TitleFontSize,
-                FontWeight = FontWeight.Medium,
+                FontWeight = FontWeight.Normal,
                 Color = Color.Black,
                 LineHeight = new LineHeight(new PixelLineHeight(SourceCardsTokens.LineHeight)),
             },
@@ -1323,7 +1334,8 @@ internal sealed class SourceCardsStackEngine
         return dirty;
     }
 
-    public void Paint(DrawingContext dc, TextEngine engine, Size bounds, ArcDesignTokens tokens, SourceCardsIconCache icons)
+    public void Paint(DrawingContext dc, TextEngine engine, Size bounds, ArcDesignTokens tokens,
+        SourceCardsIconCache icons, bool example = false, bool compact = false)
     {
         if (bounds.Width <= 1f || bounds.Height <= 1f) return;
 
@@ -1339,7 +1351,8 @@ internal sealed class SourceCardsStackEngine
         float hlT = (float)SourceCardsTokens.StandardEase(Math.Clamp(HighlightT, 0.0, 1.0));
 
         // 1. Highlight accent outline
-        if (hlT > 0.002f)
+        bool tint = example && !tokens.IsHighContrast;
+        if (!tint && hlT > 0.002f)
         {
             float outM = SourceCardsTokens.OutlineOutset;
             var outRect = new Rect(-outM, -outM, bounds.Width + outM * 2f, bounds.Height + outM * 2f);
@@ -1362,31 +1375,38 @@ internal sealed class SourceCardsStackEngine
         // 2. Card box
         Color bg = SourceCardsTokens.LerpColor(tokens.Surface, tokens.SurfaceMuted, hoverT);
         Color border = SourceCardsTokens.LerpColor(tokens.BorderSubtle, tokens.Border, hoverT);
+        if (tint)
+        {
+            bg = SourceCardsTokens.LerpColor(bg, tokens.Accent, (tokens.IsDark ? .11f : .055f) * hlT);
+            border = SourceCardsTokens.LerpColor(border, tokens.Accent, .55f * hlT);
+        }
         var cardRr = new RoundRect(new Rect(0.5f, 0.5f, bounds.Width - 1f, bounds.Height - 1f), SourceCardsTokens.CardCornerRadius);
         dc.FillRoundRect(cardRr, bg);
         dc.StrokeRoundRect(cardRr, border, new Stroke(1f));
 
-        float pad = SourceCardsTokens.CardPadding;
+        float pad = example && compact ? 11f : SourceCardsTokens.CardPadding;
         float innerW = MathF.Max(0f, bounds.Width - pad * 2f);
         float lineH = SourceCardsTokens.LineHeight;
 
         // 3. Overlapping 18px favicon discs with 6px overlap and 1.5px surface ring
         float markSz = SourceCardsTokens.StackMarkSize;
-        float stepX = markSz - SourceCardsTokens.StackMarkOverlap;
+        float stepX = example ? 15f : markSz - SourceCardsTokens.StackMarkOverlap;
         float markY = pad + (lineH - markSz) * 0.5f;
-        for (int i = 0; i < Marks.Count; i++)
+        int markCount = example ? Math.Min(3, Marks.Count) : Marks.Count;
+        for (int i = 0; i < markCount; i++)
         {
             var (icon, letter) = Marks[i];
             float mx = pad + i * stepX;
             SourceCardsMarkPainter.Paint(
                 dc, engine, icons, icon, letter,
                 mx, markY, markSz,
-                tokens.BorderSubtle, tokens.TextSecondary,
+                tokens.BorderSubtle, example ? tokens.Foreground : tokens.TextSecondary,
                 ringColor: bg, ringThickness: SourceCardsTokens.StackMarkRing);
         }
 
         // 4. Rolling "+4 more"
-        float moreY = pad + lineH + SourceCardsTokens.TitleMarginTop;
+        bool hideSites = example && compact;
+        float moreY = hideSites ? bounds.Height - pad - lineH : pad + lineH + SourceCardsTokens.TitleMarginTop;
         dc.Save();
         dc.ClipRect(new Rect(pad - 1f, moreY - 4f, innerW + 2f, lineH + 8f));
         MoreCount.Paint(dc, engine, pad, moreY, tokens.Foreground);
@@ -1394,7 +1414,7 @@ internal sealed class SourceCardsStackEngine
 
         // 5. Muted sites line ("DevAnswers, Edgehost Docs, WikiRef, …")
         float sitesY = moreY + lineH;
-        if (!string.IsNullOrEmpty(SitesText) && innerW > 8f)
+        if (!hideSites && !string.IsNullOrEmpty(SitesText) && innerW > 8f)
         {
             var sitesLayout = GetSitesLayout(engine, SitesText, innerW);
             sitesLayout.Paint(
@@ -1441,7 +1461,7 @@ internal static class SourceCardsSkeletonPainter
 {
     private static readonly Stroke s_cardBorderStroke = new(1f);
 
-    public static void Paint(DrawingContext dc, Size bounds, ArcDesignTokens tokens, double phaseSeconds, ArcMotionLevel level)
+    public static void Paint(DrawingContext dc, Size bounds, ArcDesignTokens tokens, double phaseSeconds, ArcMotionLevel level, bool compact = false)
     {
         if (bounds.Width <= 1f || bounds.Height <= 1f) return;
 
@@ -1449,7 +1469,7 @@ internal static class SourceCardsSkeletonPainter
         dc.FillRoundRect(cardRr, tokens.Surface);
         dc.StrokeRoundRect(cardRr, tokens.BorderSubtle, s_cardBorderStroke);
 
-        float pad = SourceCardsTokens.CardPadding;
+        float pad = compact ? 11f : SourceCardsTokens.CardPadding;
         float innerW = MathF.Max(0f, bounds.Width - pad * 2f);
         float lineH = SourceCardsTokens.LineHeight;
         float strength = (float)SourceCardsTokens.SkeletonStrength(phaseSeconds, level);
@@ -1659,7 +1679,7 @@ internal sealed class SourceCardsPreviewEngine
         SourceCardsMarkPainter.Paint(
             dc, engine, icons, Source.Icon, Letter,
             pad, y + (SourceCardsTokens.LineHeight - markSz) * 0.5f, markSz,
-            tokens.SurfaceMuted, tokens.TextSecondary);
+            tokens.SurfaceMuted, tokens.Foreground);
 
         float rightEdge = pad + innerW;
         if (_relLayout is not null)

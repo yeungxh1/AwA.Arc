@@ -172,6 +172,7 @@ public static class ArcAmbientMotion
             _entries.Add(entry);
             if (_root.Clock is { } clock)
             {
+                if (_waiting) StopWaiting();
                 entry.Apply(now);
                 _timer ??= clock.ScheduleFrame(_tick);
             }
@@ -188,8 +189,31 @@ public static class ArcAmbientMotion
             _entries.Remove(entry);
             if (_entries.Count == 0)
             {
+                if (_waiting) StopWaiting();
                 _timer?.Dispose();
                 _timer = null;
+            }
+        }
+
+        // A root shares one frame callback. If every target is outside the
+        // viewport, replace it with a single listener until a target returns.
+        private bool _waiting;
+
+        private void StopWaiting()
+        {
+            _root.LayoutCompleted -= CheckVisibility;
+            _waiting = false;
+        }
+
+        private void CheckVisibility(UIRoot root)
+        {
+            if (!_waiting || root.Clock is not { } clock) return;
+            for (int i = 0; i < _entries.Count; i++)
+            {
+                if (_entries[i].IsHidden(root)) continue;
+                StopWaiting();
+                _timer ??= clock.ScheduleFrame(_tick);
+                return;
             }
         }
 
@@ -202,11 +226,15 @@ public static class ArcAmbientMotion
             }
 
             double seconds = clock.Now.TotalSeconds;
+            bool filter = DemoViewport.Enabled;
+            bool hasVisibleTarget = false;
             _ticking = true;
             try
             {
                 for (int i = 0; i < _entries.Count; i++)
                 {
+                    if (filter && _entries[i].IsHidden(_root)) continue;
+                    hasVisibleTarget = true;
                     _entries[i].Apply(seconds);
                 }
             }
@@ -220,9 +248,15 @@ public static class ArcAmbientMotion
                 _removedWhileTicking = false;
                 _entries.RemoveAll(static e => e.Stopped);
             }
-            if (_entries.Count > 0)
+            if (_entries.Count == 0 || _timer is not null) return;
+            if (hasVisibleTarget)
             {
                 _timer = clock.ScheduleFrame(_tick);
+            }
+            else
+            {
+                _waiting = true;
+                _root.LayoutCompleted += CheckVisibility;
             }
         }
     }
@@ -232,6 +266,8 @@ public static class ArcAmbientMotion
         private Element? _driven;
 
         public bool Stopped { get; private set; }
+
+        public bool IsHidden(UIRoot root) => DemoViewport.IsOffscreen(root, target.Current);
 
         public void Apply(double seconds)
         {

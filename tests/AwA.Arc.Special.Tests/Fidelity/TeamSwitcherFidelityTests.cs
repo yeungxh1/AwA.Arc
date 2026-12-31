@@ -26,6 +26,93 @@ namespace AwA.Arc.Special.Tests.Fidelity;
 [Collection("SpecialTheme")]
 public sealed partial class TeamSwitcherFidelityTests
 {
+    [Fact]
+    public void Directory_FiltersInPlaceGlidesSwitchesAndCancelsTheOlderChoice()
+    {
+        using var host = new SpecialTestHost(375, 720);
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Full });
+        var picker = TeamSwitcher.CreateWorkspaces();
+        host.Mount(picker);
+        host.AdvanceClock(500);
+        Assert.True(picker.IsOpen);
+        Assert.Equal("Linear", picker.CurrentWorkspace!.Name);
+        var menu = host.FindBySlot("arc-team-switcher-menu")!;
+        Assert.Equal(434f, menu.GetBoundingClientRect().Height, 1f);
+        var field = host.FindBySlot("arc-team-switcher-search")!;
+        host.Click(field);
+        host.TypeText("Stripe");
+        Assert.Equal(3, picker.NavItemCount);
+        Assert.Equal("Stripe", picker.HighlightedLabel);
+        host.KeyDown(field, PhysicalKey.Escape);
+        Assert.Empty(Assert.IsType<InputElement>(field).Value);
+        Assert.True(picker.IsOpen);
+        Assert.Equal(8, picker.NavItemCount);
+        host.KeyDown(field, PhysicalKey.ArrowDown);
+        host.AdvanceClock(300);
+        Assert.Equal("Vercel", picker.HighlightedLabel);
+        host.KeyDown(field, PhysicalKey.Enter);
+        host.AdvanceClock(260);
+        Assert.False(picker.IsOpen);
+        Assert.Equal("Switching workspace", picker.FaceEngine.LineText);
+        Assert.Equal("Vercel", picker.PendingWorkspace!.Name);
+        host.KeyDown(host.FindBySlot("arc-team-switcher-trigger")!, PhysicalKey.Digit3, "3", KeyModifiers.Meta);
+        host.AdvanceClock(850);
+        Assert.Equal("Stripe", picker.CurrentWorkspace!.Name);
+        Assert.Equal("Enterprise · 1,240 members", picker.FaceEngine.LineText);
+        Assert.Equal(1, picker.BuildCount);
+        host.AdvanceClock(640);
+        Assert.False(picker.HasActiveLoop);
+        Assert.Empty(host.Diagnostics);
+    }
+
+    [Fact]
+    public void Directory_InlineFormsKeepTheirSizeAndInsertNewMemberships()
+    {
+        using var host = new SpecialTestHost(599, 820);
+        var picker = TeamSwitcher.CreateWorkspaces();
+        host.Mount(picker);
+        host.AdvanceClock(340);
+        host.Click(host.FindBySlot("arc-team-switcher-create")!);
+        host.AdvanceClock(350);
+        Assert.Equal(TeamSwitcherView.Create, picker.CurrentView);
+        host.Click(host.FindBySlot("arc-team-switcher-create-submit")!);
+        host.AdvanceClock(120);
+        Assert.NotNull(host.FindBySlot("arc-team-switcher-create-error"));
+        host.Click(host.FindBySlot("arc-team-switcher-create-input")!);
+        host.TypeText("Northwind");
+        host.AdvanceClock(100);
+        host.Click(host.FindBySlot("arc-team-switcher-create-submit")!);
+        host.AdvanceClock(250);
+        Assert.True(picker.IsSubmitting);
+        host.AdvanceClock(430);
+        Assert.True(picker.IsSwitching);
+        Assert.False(picker.IsOpen);
+        host.AdvanceClock(850);
+        Assert.Equal("Northwind", picker.CurrentWorkspace!.Name);
+        Assert.Equal(7, picker.EffectiveWorkspaces.Count);
+
+        picker.Open();
+        host.AdvanceClock(470);
+        host.Click(host.FindBySlot("arc-team-switcher-join")!);
+        host.AdvanceClock(300);
+        Assert.Equal(434f, host.FindBySlot("arc-team-switcher-menu")!.GetBoundingClientRect().Height, 1f);
+        host.Click(host.FindBySlot("arc-team-switcher-sample")!);
+        host.AdvanceClock(120);
+        host.Click(host.FindBySlot("arc-team-switcher-join-submit")!);
+        host.AdvanceClock(1680);
+        Assert.Equal("Resend", picker.CurrentWorkspace!.Name);
+        Assert.Equal(8, picker.EffectiveWorkspaces.Count);
+        picker.Open();
+        host.AdvanceClock(400);
+        Assert.Equal(240, picker.HighlightEngine.CurrentY, 1);
+        Assert.Equal("Resend", picker.HighlightedLabel);
+        host.ClickAt(new Point(12, 44));
+        host.AdvanceClock(610);
+        Assert.False(picker.IsOpen);
+        Assert.False(picker.HasActiveLoop);
+        Assert.Empty(host.Diagnostics);
+    }
+
     private static (SpecialTestHost Host, TeamSwitcher Switcher) MountSwitcher(
         ArcMotionLevel level = ArcMotionLevel.Full,
         ArcAppearance appearance = ArcAppearance.Light,

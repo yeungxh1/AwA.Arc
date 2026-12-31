@@ -29,7 +29,7 @@ public sealed class ArcTestHost : IDisposable
     public SoftwareRenderBackend Backend { get; }
     public List<UIDiagnostic> Diagnostics { get; } = new();
 
-    public ArcTestHost(float width = 960f, float height = 720f, float scale = 1f, bool resetTheme = true)
+    public ArcTestHost(float width = 960f, float height = 720f, float scale = 1f, bool resetTheme = true, AwAUI.Text.TextEngine? textEngine = null)
     {
         ArcControls.Register();
         ArcTheme.Register();
@@ -38,7 +38,7 @@ public sealed class ArcTestHost : IDisposable
             ArcThemeManager.Apply(ArcThemeState.Default);
         }
 
-        Pipeline = new RenderPipeline(new TestTextEngine())
+        Pipeline = new RenderPipeline(textEngine ?? new TestTextEngine())
         {
             IncludeAppStyleSheets = true,
         };

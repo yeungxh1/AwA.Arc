@@ -33,13 +33,12 @@ internal sealed partial class StarterPromptsComposerHost : Component
     public Action? OnEscapeRequested { get; set; }
     public Action<StarterPromptsComposerHost>? OnHostMounted { get; set; }
 
-    protected override void OnMount()
-    {
-        _value = InitialValue ?? string.Empty;
-        _placeholder = InitialPlaceholder ?? string.Empty;
-        _ariaLabel = string.IsNullOrEmpty(InitialAriaLabel) ? "Message" : InitialAriaLabel;
-        OnHostMounted?.Invoke(this);
-    }
+    private readonly Ref<Element> _input = new();
+    private bool _initialized;
+    public bool Multiline { get; set; }
+    public void FocusInput() => _input.Current?.Focus();
+
+    protected override void OnMount() => OnHostMounted?.Invoke(this);
 
     public void SyncValue(string value, bool readOnly, string? ariaLabel = null)
     {
@@ -58,25 +57,38 @@ internal sealed partial class StarterPromptsComposerHost : Component
 
     protected override Node Build()
     {
-        var input = new UIInput
+        if (!_initialized)
         {
-            Value = _value,
-            ReadOnly = _readOnly,
-            Placeholder = _placeholder,
-            Class = "w-full min-h-[38px] bg-transparent text-[14px] leading-[22px] text-foreground placeholder:text-muted outline-none",
-            OnInput = e =>
+            _initialized = true;
+            _value = InitialValue;
+            _placeholder = InitialPlaceholder;
+            _ariaLabel = string.IsNullOrEmpty(InitialAriaLabel) ? "Message" : InitialAriaLabel;
+        }
+
+        UIInput input = Multiline ? new TextArea() : new UIInput();
+        input.Ref = _input;
+        if (Multiline) input.Style = "min-height:0;resize:none";
+        input.Value = _value;
+        input.ReadOnly = _readOnly;
+        input.Placeholder = _placeholder;
+        input.Class = Multiline
+            ? "block h-[60px] w-full bg-transparent text-[13px] leading-5 placeholder:text-muted outline-none " + (_readOnly ? "text-secondary" : "text-foreground")
+            : "w-full min-h-[38px] bg-transparent text-[14px] leading-[22px] text-foreground placeholder:text-muted outline-none";
+        input.OnInput = e =>
+        {
+            _value = e.Value;
+            OnUserInput?.Invoke(e.Value);
+        };
+        if (!Multiline) input.OnSubmit = _ => OnSubmitRequested?.Invoke();
+        input.OnKeyDown = e =>
+        {
+            if (e.Key == "Escape") OnEscapeRequested?.Invoke();
+            if (Multiline && e.Key == "Enter" && (e.Modifiers & AwAUI.Platform.KeyModifiers.Shift) == 0)
             {
-                _value = e.Value;
-                OnUserInput?.Invoke(e.Value);
-            },
-            OnSubmit = _ => OnSubmitRequested?.Invoke(),
-            OnKeyDown = e =>
-            {
-                if (e.Key == "Escape")
-                {
-                    OnEscapeRequested?.Invoke();
-                }
-            },
+                e.PreventDefault();
+                e.StopPropagation();
+                if (!_readOnly) OnSubmitRequested?.Invoke();
+            }
         };
         input.Attributes["data-slot"] = "arc-starter-prompts-input";
         input.Attributes["aria-label"] = _ariaLabel;
@@ -116,19 +128,19 @@ public sealed partial class StarterPrompts : Component
         public readonly Ref<Element> GreetingRef = new();
         public readonly Ref<Element> TabsTrackRef = new();
         public readonly Ref<Element> TabGlideSurfaceRef = new();
-        public readonly List<Ref<Element>> TabBtnRefs = [];
-        public readonly Ref<Element> ShuffleBtnRef = new();
+        public readonly List<AiTabStop> TabBtnRefs = [];
+        public readonly AiTabStop ShuffleBtnRef = new();
         public readonly Ref<Element> ShuffleSurfaceRef = new();
         public readonly Ref<Element> ShuffleLabelRef = new();
         public readonly Ref<Element> GridRef = new();
-        public readonly List<Ref<Element>> CardBtnRefs = [];
+        public readonly List<AiTabStop> CardBtnRefs = [];
         public readonly List<Ref<Element>> CardSurfaceRefs = [];
         public readonly Ref<Element> ComposerRef = new();
         public readonly Ref<Element> ComposerInputWrapRef = new();
         public readonly Ref<Element> ModelRef = new();
         public readonly Ref<Element> StatusSurfaceRef = new();
         public readonly Ref<Element> RetryBtnRef = new();
-        public readonly Ref<Element> SendBtnRef = new();
+        public readonly AiTabStop SendBtnRef = new();
         public readonly Ref<Element> SendSurfaceRef = new();
 
         public readonly StarterPromptsDeck Deck;
@@ -158,19 +170,19 @@ public sealed partial class StarterPrompts : Component
     private Ref<Element> _greetingRef => Rt.GreetingRef;
     private Ref<Element> _tabsTrackRef => Rt.TabsTrackRef;
     private Ref<Element> _tabGlideSurfaceRef => Rt.TabGlideSurfaceRef;
-    private List<Ref<Element>> _tabBtnRefs => Rt.TabBtnRefs;
-    private Ref<Element> _shuffleBtnRef => Rt.ShuffleBtnRef;
+    private List<AiTabStop> _tabBtnRefs => Rt.TabBtnRefs;
+    private AiTabStop _shuffleBtnRef => Rt.ShuffleBtnRef;
     private Ref<Element> _shuffleSurfaceRef => Rt.ShuffleSurfaceRef;
     private Ref<Element> _shuffleLabelRef => Rt.ShuffleLabelRef;
     private Ref<Element> _gridRef => Rt.GridRef;
-    private List<Ref<Element>> _cardBtnRefs => Rt.CardBtnRefs;
+    private List<AiTabStop> _cardBtnRefs => Rt.CardBtnRefs;
     private List<Ref<Element>> _cardSurfaceRefs => Rt.CardSurfaceRefs;
     private Ref<Element> _composerRef => Rt.ComposerRef;
     private Ref<Element> _composerInputWrapRef => Rt.ComposerInputWrapRef;
     private Ref<Element> _modelRef => Rt.ModelRef;
     private Ref<Element> _statusSurfaceRef => Rt.StatusSurfaceRef;
     private Ref<Element> _retryBtnRef => Rt.RetryBtnRef;
-    private Ref<Element> _sendBtnRef => Rt.SendBtnRef;
+    private AiTabStop _sendBtnRef => Rt.SendBtnRef;
     private Ref<Element> _sendSurfaceRef => Rt.SendSurfaceRef;
 
     // Retained rendering engines & icon DisplayList cache
@@ -213,6 +225,7 @@ public sealed partial class StarterPrompts : Component
 
     // Single shared UIClock frame loop
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private Action<ArcThemeState>? _onThemeChanged;
     private TimeSpan _lastTick;
     private bool _hasLastTick;
@@ -441,6 +454,7 @@ public sealed partial class StarterPrompts : Component
             ApplyComposerTextOpacity(1.0);
         }
 
+        if (_conversation) _composerHost?.FocusInput();
         Announce(EffectiveLabels.Picked(prompt.Title));
         OnPromptSelected?.Invoke(prompt);
         EnsureLoopRunning();
@@ -624,14 +638,23 @@ public sealed partial class StarterPrompts : Component
         _cardEngines.Clear();
         for (int i = 0; i < _slotCount; i++)
         {
-            _cardBtnRefs.Add(new Ref<Element>());
+            _cardBtnRefs.Add(new AiTabStop());
             _cardSurfaceRefs.Add(new Ref<Element>());
-            var engine = new StarterPromptsCardEngine();
+            var engine = new StarterPromptsCardEngine { Conversation = _conversation, Index = i };
             engine.SetLoading(IsLoading);
             _cardEngines.Add(engine);
         }
 
+        _tabGlide.Conversation = _sendEngine.Conversation = _statusEngine.Conversation = _conversation;
         var children = new NodeList(6);
+        if (_conversation)
+        {
+            children.Add(new DrawingSurface(_ => { })
+            {
+                Class = "absolute left-0 top-0 h-px w-full pointer-events-none",
+                OnContentBoxChanged = (box, _) => UpdateResponsiveLayout(_containerWidthOverride ?? MeasureRootWidth()),
+            });
+        }
 
         // 0. Polite live announcer (visually hidden)
         var announcer = new Div
@@ -655,7 +678,7 @@ public sealed partial class StarterPrompts : Component
                 var greetingEl = new UIText(Greeting!)
                 {
                     Ref = _greetingRef,
-                    Class = "text-[24px] leading-[30px] font-semibold tracking-[-0.4px] text-foreground",
+                    Class = _conversation ? "text-[20px] leading-[22px] font-medium tracking-[-0.4px] text-foreground" : "text-[24px] leading-[30px] font-semibold tracking-[-0.4px] text-foreground",
                 };
                 greetingEl.Attributes["data-slot"] = "arc-starter-prompts-greeting";
                 greetingEl.Attributes["role"] = "heading";
@@ -678,7 +701,9 @@ public sealed partial class StarterPrompts : Component
         var tabsTrack = new Div
         {
             Ref = _tabsTrackRef,
-            Class = "relative inline-flex flex-wrap items-center gap-0.5 rounded-pill bg-surface-muted p-[3px]",
+            Class = _conversation
+                ? "relative inline-flex min-w-0 items-center gap-0.5 rounded-[14px] border border-border bg-surface-muted p-[3px]"
+                : "relative inline-flex flex-wrap items-center gap-0.5 rounded-pill bg-surface-muted p-[3px]",
         };
         tabsTrack.Attributes["data-slot"] = "arc-starter-prompts-tabs";
         tabsTrack.Attributes["role"] = "tablist";
@@ -707,30 +732,36 @@ public sealed partial class StarterPrompts : Component
             string tabId = _tabIds[i];
             StarterPromptCategory? cat = i == 0 ? null : _deck.Tabs[i - 1];
             string label = cat?.Label ?? labels.All;
-            var btnRef = new Ref<Element>();
+            var btnRef = new AiTabStop();
             _tabBtnRefs.Add(btnRef);
 
             var btnChildren = new NodeList(2);
-            if (cat?.Icon is { } iconDoc)
+            if (!_conversation && cat?.Icon is { } iconDoc)
             {
                 btnChildren.Add(ArcSpecialAiParts.Glyph(iconDoc, "size-3.5 shrink-0 pointer-events-none"));
             }
             btnChildren.Add(new UIText(label));
 
-            var tabBtn = new UIButton
+            bool tabSelected = string.Equals(tabId, _activeCategory, StringComparison.OrdinalIgnoreCase);
+            tabsTrack.Children.Add(btnRef.Render("starter-tab-" + tabId, tabSelected, active =>
             {
-                Key = "starter-tab-" + tabId,
-                Ref = btnRef,
-                Class = "relative z-10 inline-flex items-center gap-1.5 rounded-pill px-3 py-1.5 text-xs font-medium cursor-pointer select-none outline-none transition-colors",
-                OnClick = _ => SelectCategory(tabId),
-                OnKeyDown = e => OnTabKeyDown(e, tabIndex),
-                Children = btnChildren,
-            };
-            tabBtn.Attributes["type"] = "button";
-            tabBtn.Attributes["role"] = "tab";
-            tabBtn.Attributes["data-slot"] = "arc-starter-prompts-tab";
-            tabBtn.Attributes["data-category"] = tabId;
-            tabsTrack.Children.Add(tabBtn);
+                var tabBtn = new UIButton
+                {
+                    Class = _conversation
+                        ? "relative z-10 inline-flex h-8 items-center justify-center rounded-[10px] px-3 text-[13px] font-medium cursor-pointer select-none outline-none transition-colors"
+                        : "relative z-10 inline-flex items-center gap-1.5 rounded-pill px-3 py-1.5 text-xs font-medium cursor-pointer select-none outline-none transition-colors",
+                    OnClick = _ => SelectCategory(tabId),
+                    OnKeyDown = e => OnTabKeyDown(e, tabIndex),
+                    Children = btnChildren,
+                };
+                tabBtn.Attributes["type"] = "button";
+                tabBtn.Attributes["role"] = "tab";
+                tabBtn.Attributes["aria-selected"] = active ? "true" : "false";
+                tabBtn.Attributes["aria-pressed"] = active ? "true" : "false";
+                tabBtn.Attributes["data-slot"] = "arc-starter-prompts-tab";
+                tabBtn.Attributes["data-category"] = tabId;
+                return tabBtn;
+            }));
         }
 
         var shuffleSurface = new DrawingSurface(ctx => _shuffleEngine.Paint(
@@ -750,35 +781,40 @@ public sealed partial class StarterPrompts : Component
         var shuffleLabel = new UIText(labels.Shuffle)
         {
             Ref = _shuffleLabelRef,
-            Class = "text-xs font-medium",
+            Class = _conversation ? "text-[13px] font-medium" : "text-xs font-medium",
         };
 
-        var shuffleBtn = new UIButton
+        var shuffleBtn = _shuffleBtnRef.Render("shuffle", CanShuffleNow, enabled =>
         {
-            Ref = _shuffleBtnRef,
-            Class = "inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer select-none outline-none transition-colors shrink-0",
-            OnClick = _ => Shuffle(),
-            OnPointerEnter = _ =>
+            var inner = new UIButton
             {
-                _shuffleHovered = true;
-                _shuffleEngine.SetState(CanShuffleNow, true);
-                InvalidateSurface(_shuffleSurfaceRef);
-            },
-            OnPointerLeave = _ =>
-            {
-                _shuffleHovered = false;
-                _shuffleEngine.SetState(CanShuffleNow, false);
-                InvalidateSurface(_shuffleSurfaceRef);
-            },
-            Children = [shuffleSurface, shuffleLabel],
-        };
-        shuffleBtn.Attributes["type"] = "button";
-        shuffleBtn.Attributes["data-slot"] = "arc-starter-prompts-shuffle";
-        shuffleBtn.Attributes["aria-label"] = labels.ShuffleName;
+                Disabled = !enabled,
+                Class = "inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-xs font-medium text-secondary hover:bg-surface-muted hover:text-foreground cursor-pointer select-none outline-none transition-colors shrink-0",
+                OnClick = _ => Shuffle(),
+                OnPointerEnter = _ =>
+                {
+                    _shuffleHovered = true;
+                    _shuffleEngine.SetState(CanShuffleNow, true);
+                    InvalidateSurface(_shuffleSurfaceRef);
+                },
+                OnPointerLeave = _ =>
+                {
+                    _shuffleHovered = false;
+                    _shuffleEngine.SetState(CanShuffleNow, false);
+                    InvalidateSurface(_shuffleSurfaceRef);
+                },
+                Children = [shuffleSurface, shuffleLabel],
+            };
+            inner.Attributes["type"] = "button";
+            inner.Attributes["data-slot"] = "arc-starter-prompts-shuffle";
+            inner.Attributes["aria-label"] = labels.ShuffleName;
+            return inner;
+        });
 
         var toolbar = new Div
         {
-            Class = "mt-5 flex flex-wrap items-center justify-between gap-2",
+            Ref = _toolbar,
+            Class = _conversation ? "mt-6 flex items-center justify-between gap-2" : "mt-5 flex flex-wrap items-center justify-between gap-2",
             Children = [tabsTrack, shuffleBtn],
         };
         children.Add(toolbar);
@@ -787,7 +823,7 @@ public sealed partial class StarterPrompts : Component
         var grid = new Div
         {
             Ref = _gridRef,
-            Class = "mt-3 grid grid-cols-1 gap-[10px] sm:grid-cols-2",
+            Class = _conversation ? "mt-3 grid grid-cols-1 gap-2" : "mt-3 grid grid-cols-1 gap-[10px] sm:grid-cols-2",
         };
         grid.Attributes["data-slot"] = "arc-starter-prompts-grid";
         grid.Attributes["role"] = "group";
@@ -810,32 +846,35 @@ public sealed partial class StarterPrompts : Component
                 Key = FormattableString.Invariant($"starter-card-surf-{i}"),
                 Ref = surfaceRef,
                 Role = Role.Image,
-                Class = "block h-[112px] w-full pointer-events-none",
+                Class = _conversation ? "block h-[98px] w-full pointer-events-none" : "block h-[112px] w-full pointer-events-none",
             };
             cardSurface.Attributes["data-slot"] = "arc-starter-prompts-card-surface";
             cardSurface.Attributes["aria-hidden"] = "true";
 
-            var cardBtn = new UIButton
+            bool cardLive = !IsLoading && slotIndex < prompts.Count;
+            grid.Children.Add(btnRef.Render(FormattableString.Invariant($"starter-card-{i}"), cardLive, active =>
             {
-                Key = FormattableString.Invariant($"starter-card-{i}"),
-                Ref = btnRef,
-                Class = "block w-full p-0 m-0 border-0 bg-transparent text-left cursor-pointer outline-none select-none",
-                OnClick = _ => OnCardActivated(slotIndex),
-                OnKeyDown = e => OnCardKeyDown(e, slotIndex),
-                OnPointerEnter = _ => OnCardPointer(slotIndex, hovered: true, pressed: false),
-                OnPointerLeave = _ => OnCardPointer(slotIndex, hovered: false, pressed: false),
-                OnPointerDown = _ => OnCardPointer(slotIndex, hovered: true, pressed: true),
-                OnPointerUp = _ => OnCardPointer(slotIndex, hovered: true, pressed: false),
-                OnFocus = _ => OnCardFocus(slotIndex, focused: true),
-                OnBlur = _ => OnCardFocus(slotIndex, focused: false),
-                Children = [cardSurface],
-            };
-            cardBtn.Attributes["type"] = "button";
-            cardBtn.Attributes["data-slot"] = "arc-starter-prompts-card";
-            cardBtn.Attributes["data-slot-index"] = i.ToString(CultureInfo.InvariantCulture);
-            grid.Children.Add(cardBtn);
+                var cardBtn = new UIButton
+                {
+                    Disabled = !active,
+                    Class = "block w-full p-0 m-0 border-0 bg-transparent text-left cursor-pointer outline-none select-none",
+                    OnClick = _ => OnCardActivated(slotIndex),
+                    OnKeyDown = e => OnCardKeyDown(e, slotIndex),
+                    OnPointerEnter = _ => OnCardPointer(slotIndex, hovered: true, pressed: false),
+                    OnPointerLeave = _ => OnCardPointer(slotIndex, hovered: false, pressed: false),
+                    OnPointerDown = _ => OnCardPointer(slotIndex, hovered: true, pressed: true),
+                    OnPointerUp = _ => OnCardPointer(slotIndex, hovered: true, pressed: false),
+                    OnFocus = _ => OnCardFocus(slotIndex, focused: true),
+                    OnBlur = _ => OnCardFocus(slotIndex, focused: false),
+                    Children = [cardSurface],
+                };
+                cardBtn.Attributes["type"] = "button";
+                cardBtn.Attributes["data-slot"] = "arc-starter-prompts-card";
+                cardBtn.Attributes["data-slot-index"] = slotIndex.ToString(CultureInfo.InvariantCulture);
+                return cardBtn;
+            }));
         }
-        children.Add(grid);
+        children.Add(_conversation && prompts.Count == 0 && !IsLoading ? EmptyDeck() : grid);
 
         // 4. Built-in composer (optional via ShowsComposer)
         if (ShowsComposer)
@@ -843,6 +882,7 @@ public sealed partial class StarterPrompts : Component
             var inputHost = new StarterPromptsComposerHost
             {
                 Key = "starter-composer-host",
+                Multiline = _conversation,
                 InitialValue = Text ?? string.Empty,
                 InitialPlaceholder = Placeholder ?? string.Empty,
                 InitialAriaLabel = labels.Composer,
@@ -867,12 +907,13 @@ public sealed partial class StarterPrompts : Component
             }
             if (!string.IsNullOrEmpty(ModelName))
             {
-                modelChildren.Add(new UIText(ModelName!) { Class = "text-[12px] font-medium text-secondary truncate" });
+                modelChildren.Add(new UIText(ModelName!) { Class = _conversation ? "text-[12px] text-muted truncate" : "text-[12px] font-medium text-secondary truncate" });
             }
+            if (_conversation) modelChildren.Add(_badge = new AppBadge());
             var modelChip = new Div
             {
                 Ref = _modelRef,
-                Class = "inline-flex items-center gap-1.5 min-w-0 shrink-0",
+                Class = _conversation ? "inline-flex items-center gap-1.5 min-w-0" : "inline-flex items-center gap-1.5 min-w-0 shrink-0",
                 Children = modelChildren,
             };
             modelChip.Attributes["data-slot"] = "arc-starter-prompts-model";
@@ -900,16 +941,20 @@ public sealed partial class StarterPrompts : Component
             var retryBtn = new UIButton
             {
                 Ref = _retryBtnRef,
-                Class = "rounded-control px-2 py-1 text-xs font-medium text-danger hover:bg-danger-subtle cursor-pointer shrink-0",
+                Class = _conversation
+                    ? "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] px-3 text-[13px] font-medium text-secondary hover:bg-surface-muted cursor-pointer"
+                    : "rounded-control px-2 py-1 text-xs font-medium text-danger hover:bg-danger-subtle cursor-pointer shrink-0",
                 OnClick = _ => Submit(),
-                Children = [new UIText(labels.Retry)],
+                Children = _conversation
+                    ? [ArcSpecialAiParts.Glyph(ArcIcons.RotateCcw, "size-3.5"), new UIText(labels.Retry)]
+                    : [new UIText(labels.Retry)],
             };
             retryBtn.Attributes["type"] = "button";
             retryBtn.Attributes["data-slot"] = "arc-starter-prompts-retry";
 
             var statusRow = new Div
             {
-                Class = "flex flex-1 min-w-0 items-center gap-2 px-3",
+                Class = _conversation ? "flex flex-1 min-w-0 items-center gap-2" : "flex flex-1 min-w-0 items-center gap-2 px-3",
                 Children = [statusSurface, retryBtn],
             };
 
@@ -923,48 +968,56 @@ public sealed partial class StarterPrompts : Component
                 Key = "starter-send-surf",
                 Ref = _sendSurfaceRef,
                 Role = Role.Image,
-                Class = "size-8 block pointer-events-none",
+                Class = _conversation ? "size-9 block pointer-events-none" : "size-8 block pointer-events-none",
             };
             sendSurface.Attributes["data-slot"] = "arc-starter-prompts-send-surface";
             sendSurface.Attributes["aria-hidden"] = "true";
 
-            var sendBtn = new UIButton
+            var sendBtn = _sendBtnRef.Render("send", CanSendNow, enabled =>
             {
-                Ref = _sendBtnRef,
-                Class = "inline-flex size-8 items-center justify-center rounded-pill p-0 border-0 bg-transparent cursor-pointer shrink-0 outline-none",
-                OnClick = _ =>
+                var inner = new UIButton
                 {
-                    if (_sendStatus == StarterPromptsSendStatus.Sending) StopSending();
-                    else Submit();
-                },
-                OnPointerEnter = _ =>
-                {
-                    _sendHovered = true;
-                    _sendEngine.SetState(_sendStatus == StarterPromptsSendStatus.Sending, CanSendNow, true, EffectiveMotionLevel);
-                    InvalidateSurface(_sendSurfaceRef);
-                },
-                OnPointerLeave = _ =>
-                {
-                    _sendHovered = false;
-                    _sendEngine.SetState(_sendStatus == StarterPromptsSendStatus.Sending, CanSendNow, false, EffectiveMotionLevel);
-                    InvalidateSurface(_sendSurfaceRef);
-                },
-                Children = [sendSurface],
-            };
-            sendBtn.Attributes["type"] = "button";
-            sendBtn.Attributes["data-slot"] = "arc-starter-prompts-send";
-            sendBtn.Attributes["aria-label"] = labels.Send;
+                    Disabled = !enabled,
+                    Class = _conversation
+                        ? "inline-flex size-9 items-center justify-center rounded-[12px] p-0 border-0 bg-transparent cursor-pointer shrink-0 outline-none"
+                        : "inline-flex size-8 items-center justify-center rounded-pill p-0 border-0 bg-transparent cursor-pointer shrink-0 outline-none",
+                    OnClick = _ =>
+                    {
+                        if (_sendStatus == StarterPromptsSendStatus.Sending) StopSending();
+                        else Submit();
+                    },
+                    OnPointerEnter = _ =>
+                    {
+                        _sendHovered = true;
+                        _sendEngine.SetState(_sendStatus == StarterPromptsSendStatus.Sending, CanSendNow, true, EffectiveMotionLevel);
+                        InvalidateSurface(_sendSurfaceRef);
+                    },
+                    OnPointerLeave = _ =>
+                    {
+                        _sendHovered = false;
+                        _sendEngine.SetState(_sendStatus == StarterPromptsSendStatus.Sending, CanSendNow, false, EffectiveMotionLevel);
+                        InvalidateSurface(_sendSurfaceRef);
+                    },
+                    Children = [sendSurface],
+                };
+                inner.Attributes["type"] = "button";
+                inner.Attributes["data-slot"] = "arc-starter-prompts-send";
+                inner.Attributes["aria-label"] = labels.Send;
+                return inner;
+            });
 
             var footer = new Div
             {
-                Class = "mt-1.5 flex h-8 items-center justify-between gap-2",
+                Class = _conversation ? "mt-2 flex h-9 items-center justify-between gap-2" : "mt-1.5 flex h-8 items-center justify-between gap-2",
                 Children = [modelChip, statusRow, sendBtn],
             };
 
             var composer = new Div
             {
                 Ref = _composerRef,
-                Class = "mt-4 flex flex-col rounded-[20px] border border-border bg-surface px-4 pt-3 pb-2.5 shadow-resting focus-within:border-border-strong transition-colors",
+                Class = _conversation
+                    ? "mt-4 flex flex-col rounded-[20px] border border-border bg-surface pl-4 pr-2 pt-3.5 pb-2 focus-within:border-border-strong transition-colors"
+                    : "mt-4 flex flex-col rounded-[20px] border border-border bg-surface px-4 pt-3 pb-2.5 shadow-resting focus-within:border-border-strong transition-colors",
                 Children = [inputWrap, footer],
             };
             composer.Attributes["data-slot"] = "arc-starter-prompts-composer";
@@ -988,7 +1041,7 @@ public sealed partial class StarterPrompts : Component
         return ArcSpecialAiParts.Style(
             root,
             "arc-starter-prompts",
-            "flex w-full max-w-[680px] flex-col rounded-[28px] border border-border bg-surface p-7 shadow-resting",
+            _conversation ? "relative flex w-full max-w-[720px] flex-col p-6" : "flex w-full max-w-[680px] flex-col rounded-[28px] border border-border bg-surface p-7 shadow-resting",
             Class,
             Rest);
     }
@@ -1147,9 +1200,7 @@ public sealed partial class StarterPrompts : Component
 
             var btn = _tabBtnRefs[i].Current;
             if (btn is null) continue;
-            btn.SetAttributeOverride("aria-selected", active ? "true" : "false");
-            btn.SetAttributeOverride("aria-pressed", active ? "true" : "false");
-            btn.SetAttributeOverride("tabindex", active ? "0" : "-1");
+            _tabBtnRefs[i].SetTabStop(active);
             btn.SetStyleOverride("color", active ? activeColor : inactiveColor);
         }
 
@@ -1215,7 +1266,7 @@ public sealed partial class StarterPrompts : Component
 
             var prompt = _cardEngines[i].Target;
             bool live = prompt is not null && !_isLoading;
-            btn.SetAttributeOverride("tabindex", live ? "0" : "-1");
+            _cardBtnRefs[i].SetTabStop(live);
             btn.SetAttributeOverride("aria-disabled", live ? "false" : "true");
             btn.SetAttributeOverride("aria-hidden", (!live && !_isLoading) ? "true" : "false");
             btn.SetStyleOverride("pointer-events", live ? "auto" : "none");
@@ -1243,6 +1294,7 @@ public sealed partial class StarterPrompts : Component
 
         if (_shuffleBtnRef.Current is { } btn)
         {
+            _shuffleBtnRef.SetTabStop(canShuffle);
             btn.SetAttributeOverride("aria-disabled", canShuffle ? "false" : "true");
             btn.SetStyleOverride("opacity", canShuffle ? "1" : "0.45");
             btn.SetStyleOverride("pointer-events", canShuffle ? "auto" : "none");
@@ -1276,6 +1328,7 @@ public sealed partial class StarterPrompts : Component
 
     private void SetSendStatus(StarterPromptsSendStatus status, string? error, bool simulated)
     {
+        _successRemaining = _conversation && status == StarterPromptsSendStatus.Sent ? 2.6 : 0;
         _sendStatus = status;
         _sendError = status == StarterPromptsSendStatus.Failed ? error : null;
         _sentSimulated = simulated;
@@ -1311,13 +1364,29 @@ public sealed partial class StarterPrompts : Component
         if (_sendBtnRef.Current is { } sendBtn)
         {
             sendBtn.SetAttributeOverride("aria-label", sending ? labels.StopSending : labels.Send);
+            _sendBtnRef.SetTabStop(canSend);
             sendBtn.SetAttributeOverride("aria-disabled", canSend ? "false" : "true");
             sendBtn.SetStyleOverride("pointer-events", canSend ? "auto" : "none");
         }
 
         if (_retryBtnRef.Current is { } retryBtn)
         {
-            retryBtn.SetStyleOverride("display", _sendStatus == StarterPromptsSendStatus.Failed ? null : "none");
+            retryBtn.SetStyleOverride("display", _sendStatus == StarterPromptsSendStatus.Failed ? "inline-flex" : "none");
+        }
+
+        if (_conversation)
+        {
+            _modelRef.Current?.SetStyleOverride("display", _sendStatus == StarterPromptsSendStatus.Idle ? "inline-flex" : "none");
+            _badge?.Show(_pickedPrompt?.ResolveApp());
+            for (int i = 0; i < _cardEngines.Count; i++)
+            {
+                var card = _cardEngines[i];
+                if (card.Selected != _pickedPrompt)
+                {
+                    card.Selected = _pickedPrompt;
+                    InvalidateSurface(_cardSurfaceRefs[i]);
+                }
+            }
         }
 
         if (_rootRef.Current is { } rootEl)
@@ -1348,7 +1417,7 @@ public sealed partial class StarterPrompts : Component
 
         if (_rootRef.Current is { } rootEl)
         {
-            rootEl.SetStyleOverride("padding", narrow ? "18px" : "28px");
+            rootEl.SetStyleOverride("padding", _conversation ? (narrow ? "16px" : "24px") : narrow ? "18px" : "28px");
             rootEl.SetStyleOverride("border-radius", narrow ? "20px" : "28px");
             rootEl.SetAttributeOverride("data-narrow", narrow ? "true" : "false");
             rootEl.SetAttributeOverride("data-compact", compactShuffle ? "true" : "false");
@@ -1356,13 +1425,21 @@ public sealed partial class StarterPrompts : Component
 
         if (_greetingRef.Current is { } greetingEl)
         {
-            greetingEl.SetStyleOverride("font-size", narrow ? "20px" : "24px");
-            greetingEl.SetStyleOverride("line-height", narrow ? "26px" : "30px");
+            greetingEl.SetStyleOverride("font-size", _conversation || narrow ? "20px" : "24px");
+            greetingEl.SetStyleOverride("line-height", _conversation ? "22px" : narrow ? "26px" : "30px");
         }
 
         if (_shuffleLabelRef.Current is { } shuffleLabel)
         {
-            shuffleLabel.SetStyleOverride("display", compactShuffle ? "none" : null);
+            shuffleLabel.SetStyleOverride("display", compactShuffle ? "none" : "block");
+        }
+
+        if (_conversation)
+        {
+            _toolbar.Current?.SetStyleOverride("margin-top", narrow ? "16px" : "24px");
+            _shuffleBtnRef.Current?.SetStyleOverride("padding", compactShuffle ? "8px" : "8px 12px");
+            foreach (var tab in _tabBtnRefs)
+                tab.Current?.SetStyleOverride("padding", width < 350 ? "0 6px" : "0 12px");
         }
 
         if (_gridRef.Current is { } gridEl)
@@ -1415,6 +1492,14 @@ public sealed partial class StarterPrompts : Component
         {
             return;
         }
+        if (simulated && _simulateFailure)
+        {
+            _simulatedSendActive = false;
+            _simulatedSendRemaining = 0;
+            SetSendStatus(StarterPromptsSendStatus.Failed, EffectiveLabels.Failed, simulated);
+            Announce(EffectiveLabels.Failed);
+            return;
+        }
         _pickedPrompt = null;
         _composerText = string.Empty;
         _simulatedSendActive = false;
@@ -1429,7 +1514,7 @@ public sealed partial class StarterPrompts : Component
     {
         if (!IsMounted) return false;
         var level = EffectiveMotionLevel;
-        if (_simulatedSendActive) return true;
+        if (_simulatedSendActive || _successRemaining > 0) return true;
         if (_tabGlide.IsAnimating) return true;
         if (_shuffleEngine.IsAnimating) return true;
         if (_textFadeActive) return true;
@@ -1461,6 +1546,7 @@ public sealed partial class StarterPrompts : Component
 
     private void StopLoop()
     {
+        _viewport?.Cancel();
         if (_frameTimer is not null)
         {
             _frameTimer.Dispose();
@@ -1476,6 +1562,10 @@ public sealed partial class StarterPrompts : Component
         {
             return;
         }
+
+        if (DemoViewport.Enabled && !_simulatedSendActive &&
+            (_viewport ??= new(_rootRef, EnsureLoopRunning)).WaitIfHidden(Root))
+            return;
 
         var clock = Root?.Clock;
         double dt = 0.016;
@@ -1561,6 +1651,9 @@ public sealed partial class StarterPrompts : Component
         {
             InvalidateSurface(_sendSurfaceRef);
         }
+
+        if (_successRemaining > 0 && (_successRemaining -= dt) <= 0)
+            SetSendStatus(StarterPromptsSendStatus.Idle, null, simulated: false);
 
         // 7. Simulated send countdown
         if (_simulatedSendActive)

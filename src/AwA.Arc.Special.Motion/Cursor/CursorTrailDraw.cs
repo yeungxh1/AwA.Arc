@@ -370,6 +370,7 @@ public sealed partial class CursorTrailDraw : Component
 
     // Single frame loop
     private IDisposable? _frameTimer;
+    private DemoViewport? _viewport;
     private TimeSpan _lastTickClock;
     private bool _hasLastTickClock;
     private Action? _onFrameTickDelegate;
@@ -2171,6 +2172,7 @@ public sealed partial class CursorTrailDraw : Component
 
     private void StopFrameTimer()
     {
+        _viewport?.Cancel();
         _frameTimer?.Dispose();
         _frameTimer = null;
         _hasLastTickClock = false;
@@ -2183,6 +2185,11 @@ public sealed partial class CursorTrailDraw : Component
         {
             return;
         }
+        if (DemoViewport.Enabled && _intro is not null && _activePointerId < 0 &&
+            (!_down || _downFromIntro) &&
+            (_viewport ??= new(_rootRef, EnsureFrameTimer)).WaitIfHidden(Root))
+            return;
+
         double dt = s_frameInterval.TotalSeconds;
         if (Root?.Clock is { } clock)
         {

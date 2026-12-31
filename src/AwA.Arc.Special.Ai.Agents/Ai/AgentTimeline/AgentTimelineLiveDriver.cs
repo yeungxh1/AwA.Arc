@@ -210,7 +210,7 @@ public sealed class AgentTimelineLiveDriver : IDisposable
 
     private AgentTimelineRun NewRun()
     {
-        var run = new AgentTimelineRun { Title = _source.Title };
+        var run = new AgentTimelineRun { Title = _source.Title, IsSimulatedStream = true };
         for (int i = 0; i < _source.Agents.Count; i++)
         {
             run.Agents.Add(_source.Agents[i]);

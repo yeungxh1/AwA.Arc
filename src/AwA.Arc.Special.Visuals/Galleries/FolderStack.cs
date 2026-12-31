@@ -152,6 +152,11 @@ public sealed partial class FolderStack : Component
     private bool _isMotionRunning;
     private IDisposable? _animTimer;
 
+    private Bitmap? _restBitmap;
+    private IDisposable? _restTimer;
+    private UIRoot? _waitingForView;
+    private (float Width, float Height, float Scale) _restSize;
+
     /// <summary>Files inside the folder; defaults to the seven official ArcGallery Moodboard files when null or empty.</summary>
     public IReadOnlyList<FolderStackItem>? Items { get; set; }
 
@@ -187,6 +192,9 @@ public sealed partial class FolderStack : Component
 
     /// <summary>Fixed height of the folder stack stage in px (default 400).</summary>
     public float StageHeight { get; set; } = (float)FolderStackGeometry.DefaultStageHeight;
+
+    /// <summary>Optional solid background for the stage. The default leaves the surrounding surface visible.</summary>
+    public Color? StageBackground { get; set; }
 
     /// <summary>When true, disables backdrop blur on the front flap and preview scrim and renders opaque surfaces.</summary>
     public bool ReduceTransparency { get; set; }
@@ -307,6 +315,7 @@ public sealed partial class FolderStack : Component
 
     protected override void OnUnmount()
     {
+        ClearRestSurface();
         StopMotionLoop();
     }
 
@@ -317,6 +326,8 @@ public sealed partial class FolderStack : Component
 
     protected override Node Build()
     {
+        // Parameters, item content and theme can all change on a rebuild.
+        ClearRestSurface();
         // Subscribe to theme tokens so appearance/accent switches trigger repaint.
         _ = ArcThemeManager.Tokens;
 
@@ -1347,7 +1358,99 @@ public sealed partial class FolderStack : Component
         }
     }
 
-    private void InvalidateStagePaint() => (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    private void InvalidateStagePaint()
+    {
+        ClearRestSurface();
+        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+    }
+
+    private void ClearRestSurface()
+    {
+        if (_waitingForView is { } root)
+        {
+            root.LayoutCompleted -= OnRestLayout;
+            _waitingForView = null;
+        }
+        _restTimer?.Dispose();
+        _restTimer = null;
+        _restBitmap?.Dispose();
+        _restBitmap = null;
+        _restSize = default;
+    }
+
+    private bool TryDrawRestSurface(DrawingSurfacePaintContext ctx)
+    {
+        // Replaying transformed shadows in the web renderer uploads one raster
+        // mask per card on every scroll. Only retain the closed, static artwork.
+        if (_isMotionRunning || _isOpen || _returningPreviewIndex >= 0 || _previewIndex >= 0 ||
+            Root is not { Clock: not null } root) return false;
+
+        var box = ctx.ContentBox;
+        var size = (box.Width, box.Height, ctx.Scale);
+        if (_restSize != size)
+        {
+            ClearRestSurface();
+            _restSize = size;
+            if (!CanRetainClosedStage(StageBackground, box.Width, box.Height, ctx.Scale, _fannedItems)) return false;
+            // Don't allocate a bitmap for a demo below the fold. The surface is
+            // retained, so a scroll alone need not re-enter this paint callback.
+            _waitingForView = root;
+            root.LayoutCompleted += OnRestLayout;
+            OnRestLayout(root);
+        }
+        if (_restBitmap is not { } bitmap) return false;
+        ctx.DrawingContext.DrawImage(bitmap, box);
+        return true;
+    }
+
+    internal static bool CanRetainClosedStage(Color? background, float width, float height, float scale,
+        IReadOnlyList<FolderStackItem> items)
+    {
+        // Translucent stages depend on whatever is behind the frosted glass.
+        if (background is not { A: 1f }) return false;
+        float w = MathF.Ceiling(width * scale), h = MathF.Ceiling(height * scale);
+        if (w is not (> 1 and <= 4096) || h is not (> 1 and <= 4096) || w * h > 1_572_864) return false;
+        for (int i = 0; i < items.Count; ++i)
+            if (items[i].Image is not null || items[i].Painter is not null) return false;
+        return true;
+    }
+
+    internal static bool IsFolderInView(Rect trigger, Rect clip)
+    {
+        // The artwork sits near the bottom of the stage. A mostly visible
+        // stage can still leave the folder itself clipped below the fold.
+        if (trigger.IsEmpty || clip.IsEmpty) return false;
+        return trigger.Left >= clip.Left && trigger.Right <= clip.Right &&
+            trigger.Top >= clip.Top && trigger.Bottom <= clip.Bottom;
+    }
+
+    private bool IsFolderInView() =>
+        _triggerRef.Current is { IsAttached: true } trigger &&
+        IsFolderInView(trigger.GetBoundingClientRect(), trigger.GetClippingRect());
+
+    private void OnRestLayout(UIRoot root)
+    {
+        if (!ReferenceEquals(root, _waitingForView) || _restTimer is not null ||
+            root.Clock is not { } clock || !IsFolderInView()) return;
+        _restTimer = clock.Schedule(TimeSpan.FromMilliseconds(16), CaptureClosedFolder);
+    }
+
+    private void CaptureClosedFolder()
+    {
+        _restTimer = null;
+        if (_waitingForView is not { } root || _isOpen || _isMotionRunning || !IsFolderInView() ||
+            _surfaceRef.Current is not DrawingSurfaceElement { IsAttached: true } surface)
+            return;
+        root.LayoutCompleted -= OnRestLayout;
+        _waitingForView = null;
+        try
+        {
+            _restBitmap = surface.CaptureSubtreeSnapshot(_restSize.Scale, Color.Transparent);
+        }
+        catch (InvalidOperationException) { return; }
+        catch (NotSupportedException) { return; }
+        if (_restBitmap is not null) surface.InvalidatePaint();
+    }
 
     // High-fidelity DrawingSurface Painter ------------------------------------------------------------------------
 
@@ -1367,6 +1470,8 @@ public sealed partial class FolderStack : Component
             UpdateMotionTargets(MotionTrigger.Layout, immediate: true);
         }
         _renderedStageRect = rect;
+        if (OperatingSystem.IsBrowser() && TryDrawRestSurface(ctx)) return;
+        if (StageBackground is { } color) dc.FillRect(rect, color);
 
         var tokens = ArcThemeManager.PeekTokens();
         bool isDark = tokens.IsDark;
